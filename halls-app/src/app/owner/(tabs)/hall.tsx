@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
@@ -13,7 +13,7 @@ import { useOverlays } from '@/state/overlays';
 import { colors, radius, space } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Bank, Eye, Info, Plus, SignOut, Trash, Wallet } from '@/ui/icons';
-import { Card, Chip, Field, Note, Segmented } from '@/ui/kit';
+import { Card, Chip, Field, Note, Segmented, Toggle } from '@/ui/kit';
 import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
 
@@ -89,13 +89,7 @@ function HallForm({ hall }: { hall: Hall }) {
                   {published ? 'الصالة تظهر في البحث وتستقبل الحجوزات' : 'الصالة مخفية ولا تستقبل حجوزات جديدة'}
                 </T>
               </View>
-              <Switch
-                value={published}
-                onValueChange={setPublished}
-                trackColor={{ true: colors.primary, false: colors.sandDeep }}
-                thumbColor={colors.white}
-                accessibilityLabel="ظاهرة للزبائن"
-              />
+              <Toggle value={published} onChange={setPublished} label="ظاهرة للزبائن" />
             </View>
             <Button label="معاينة صفحة الصالة" variant="outline" size="md" icon={Eye} onPress={() => router.push(`/hall/${hall.id}`)} />
           </View>

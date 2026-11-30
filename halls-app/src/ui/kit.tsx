@@ -266,6 +266,22 @@ export function Segmented<V extends string>({
   );
 }
 
+/** On/off switch drawn by hand so it looks the same on iOS, Android and web. */
+export function Toggle({ value, onChange, label }: { value: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <Pressable
+      onPress={() => onChange(!value)}
+      hitSlop={8}
+      accessibilityRole="switch"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: value }}
+      style={[styles.toggle, { backgroundColor: value ? colors.primary : colors.sandDeep, alignItems: value ? 'flex-end' : 'flex-start' }]}
+    >
+      <View style={styles.knob} />
+    </Pressable>
+  );
+}
+
 /** Label / value line used in summaries and receipts. */
 export function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
@@ -352,6 +368,8 @@ const styles = StyleSheet.create({
   fieldMulti: { alignItems: 'flex-start' },
   input: {
     flex: 1,
+    // Browsers give inputs an intrinsic width; without this a narrow field clips its own text.
+    minWidth: 0,
     height: 50,
     fontFamily: fonts.text,
     fontSize: 15,
@@ -365,4 +383,6 @@ const styles = StyleSheet.create({
   segment: { flex: 1, height: 38, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   segmentOn: { backgroundColor: colors.surface },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
+  toggle: { width: 52, height: 32, borderRadius: 16, padding: 3, justifyContent: 'center' },
+  knob: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.white },
 });
