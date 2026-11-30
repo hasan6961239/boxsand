@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
@@ -65,7 +65,7 @@ function HallForm({ hall }: { hall: Hall }) {
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding">
       <ScrollView
         contentContainerStyle={{ paddingTop: insets.top + space.md, padding: space.xl, gap: space.xxl, paddingBottom: space.xxxl }}
         keyboardShouldPersistTaps="handled"
@@ -107,7 +107,6 @@ function HallForm({ hall }: { hall: Hall }) {
                     value={prices[s.id].price}
                     onChangeText={(v) => setPrices((p) => ({ ...p, [s.id]: { ...p[s.id], price: digits(v) } }))}
                     keyboardType="number-pad"
-                    style={{ textAlign: 'left' }}
                   />
                 </View>
                 <View style={{ flex: 1 }}>
@@ -116,7 +115,6 @@ function HallForm({ hall }: { hall: Hall }) {
                     value={prices[s.id].weekend}
                     onChangeText={(v) => setPrices((p) => ({ ...p, [s.id]: { ...p[s.id], weekend: digits(v) } }))}
                     keyboardType="number-pad"
-                    style={{ textAlign: 'left' }}
                   />
                 </View>
               </View>
@@ -131,7 +129,6 @@ function HallForm({ hall }: { hall: Hall }) {
             value={deposit}
             onChangeText={(v) => setDeposit(digits(v))}
             keyboardType="number-pad"
-            style={{ textAlign: 'left' }}
             hint="المبلغ الذي يحوّله الزبون لتأكيد الحجز."
           />
           <View style={{ gap: 6 }}>
@@ -186,7 +183,6 @@ function HallForm({ hall }: { hall: Hall }) {
             onChangeText={setPhone}
             keyboardType="phone-pad"
             maxLength={14}
-            style={{ textAlign: 'left' }}
           />
           <Note icon={Info} text="تعديل الاسم والموقع والصور والمرافق يتم حالياً عن طريق إدارة التطبيق." />
         </View>
@@ -268,7 +264,6 @@ function AddMethodSheet({ onClose, onAdd }: { onClose: () => void; onAdd: (m: Pa
           value={number}
           onChangeText={setNumber}
           keyboardType="numbers-and-punctuation"
-          style={{ textAlign: 'left' }}
           error={bad(number)}
         />
       </View>

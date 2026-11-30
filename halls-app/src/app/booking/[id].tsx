@@ -1,7 +1,7 @@
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
@@ -57,7 +57,7 @@ export default function BookingScreen() {
   const canCancel = b.status === 'tentative' || b.status === 'review';
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding">
       <Header title="تفاصيل الحجز" onBack={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/bookings'))} />
       <ScrollView
         contentContainerStyle={{ padding: space.xl, paddingTop: space.sm, gap: space.xl, paddingBottom: space.xxxl + insets.bottom }}
@@ -248,7 +248,6 @@ function PayDeposit({ booking, hall }: { booking: Booking; hall: Hall }) {
           onChangeText={setReference}
           placeholder="كما يظهر في إشعار المصرف"
           keyboardType="number-pad"
-          style={{ textAlign: 'left' }}
         />
         {imageUri ? (
           <View style={styles.attached}>

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, View } from 'react-native';
 
 import { api } from '@/data/api';
 import { isLibyanMobile } from '@/data/format';
@@ -32,7 +32,7 @@ export default function EditProfile() {
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding">
       <Header title="بياناتي" />
       <ScrollView contentContainerStyle={{ padding: space.xl, gap: space.lg }} keyboardShouldPersistTaps="handled">
         <Field label="الاسم" icon={User} value={name} onChangeText={setName} autoComplete="name" error={touched ? nameErr : undefined} />
@@ -44,7 +44,6 @@ export default function EditProfile() {
           placeholder="0912345678"
           keyboardType="phone-pad"
           maxLength={14}
-          style={{ textAlign: 'left' }}
           hint="يُعبَّأ تلقائياً في نموذج الحجز."
           error={touched ? phoneErr : undefined}
         />

@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import type { ReactNode } from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   TextInput,
@@ -374,7 +375,10 @@ const styles = StyleSheet.create({
     fontFamily: fonts.text,
     fontSize: 15,
     color: colors.ink,
-    textAlign: 'right',
+    // Native inputs already start on the right in an RTL layout, and there
+    // 'right' would mean "end". A browser needs it spelled out, because an
+    // empty input has no text to take its direction from.
+    ...(Platform.OS === 'web' ? { textAlign: 'right' } : null),
     padding: 0,
     // react-native-web draws its own focus ring; the field border replaces it.
     outlineStyle: 'none',

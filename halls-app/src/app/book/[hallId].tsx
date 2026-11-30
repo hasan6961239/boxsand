@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
@@ -55,7 +55,7 @@ export default function BookScreen() {
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding">
       <Header title="حجز مبدئي" />
       <ScrollView
         contentContainerStyle={{ padding: space.xl, gap: space.xl, paddingBottom: 130 + insets.bottom }}
@@ -122,7 +122,6 @@ export default function BookScreen() {
             keyboardType="phone-pad"
             autoComplete="tel"
             maxLength={14}
-            style={{ textAlign: 'left' }}
             hint="تتصل بك الصالة على هذا الرقم لتأكيد التفاصيل."
             error={touched ? phoneErr : undefined}
           />

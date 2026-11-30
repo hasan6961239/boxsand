@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
 
 import { DEMO_MODE } from '@/config';
 import { useAuth } from '@/data/hooks';
@@ -47,7 +47,7 @@ export default function SignIn() {
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding">
       <Header />
       <ScrollView contentContainerStyle={{ padding: space.xl, gap: space.xl }} keyboardShouldPersistTaps="handled">
         <View style={{ gap: 4 }}>
@@ -94,7 +94,6 @@ export default function SignIn() {
             autoCorrect={false}
             autoComplete="email"
             textContentType="emailAddress"
-            style={{ textAlign: 'left' }}
             error={touched ? emailErr : undefined}
           />
           <Field
@@ -107,7 +106,6 @@ export default function SignIn() {
             autoCapitalize="none"
             autoComplete={mode === 'in' ? 'current-password' : 'new-password'}
             textContentType={mode === 'in' ? 'password' : 'newPassword'}
-            style={{ textAlign: 'left' }}
             error={touched ? passErr : undefined}
             onSubmitEditing={submit}
             trailing={

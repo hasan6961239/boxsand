@@ -166,7 +166,6 @@ function ManualBookingSheet({ hall, date, slot, onClose }: { hall: Hall; date: I
           placeholder="0912345678"
           keyboardType="phone-pad"
           maxLength={14}
-          style={{ textAlign: 'left' }}
           error={touched ? phoneErr : undefined}
         />
         <View style={{ gap: 6 }}>
