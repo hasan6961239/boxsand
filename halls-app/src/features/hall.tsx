@@ -1,0 +1,267 @@
+import { Image } from 'expo-image';
+import { router } from 'expo-router';
+import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+
+import { api } from '@/data/api';
+import { todayISO } from '@/data/dates';
+import { audienceShort, fmtDate, money, num } from '@/data/format';
+import { useAct, useFavorites } from '@/data/hooks';
+import type { AmenityId, HallSummary, ISO, Photo } from '@/data/types';
+import { useOverlays } from '@/state/overlays';
+import { colors, radius, space } from '@/theme';
+import {
+  Armchair,
+  Baby,
+  CalendarCheck,
+  Car,
+  CookingPot,
+  Crown,
+  Heart,
+  Lightning,
+  MapPin,
+  Mosque,
+  ShieldCheck,
+  Snowflake,
+  SpeakerHigh,
+  Star,
+  UsersThree,
+  Wheelchair,
+  type Icon,
+} from '@/ui/icons';
+import { Tag } from '@/ui/kit';
+import { T } from '@/ui/T';
+
+export const AMENITIES: Record<AmenityId, { label: string; icon: Icon }> = {
+  generator: { label: 'مولّد كهربائي', icon: Lightning },
+  ac: { label: 'تكييف مركزي', icon: Snowflake },
+  parking: { label: 'موقف سيارات', icon: Car },
+  kitchen: { label: 'مطبخ مجهّز', icon: CookingPot },
+  bridal: { label: 'غرفة العروس', icon: Crown },
+  kosha: { label: 'كوشة جاهزة', icon: Armchair },
+  sound: { label: 'نظام صوت', icon: SpeakerHigh },
+  prayer: { label: 'مصلّى', icon: Mosque },
+  kids: { label: 'ركن أطفال', icon: Baby },
+  access: { label: 'مدخل لذوي الإعاقة', icon: Wheelchair },
+  security: { label: 'حراسة', icon: ShieldCheck },
+};
+
+export function PhotoView({ photo, style }: { photo: Photo; style?: StyleProp<ViewStyle> }) {
+  return (
+    <View style={[{ backgroundColor: colors.sandDeep, overflow: 'hidden' }, style]}>
+      <Image
+        source={typeof photo === 'string' ? { uri: photo } : photo}
+        style={StyleSheet.absoluteFill}
+        contentFit="cover"
+        transition={180}
+      />
+    </View>
+  );
+}
+
+export function useFavoriteToggle(hallId: string) {
+  const favs = useFavorites();
+  const toggle = useAct(api.toggleFavorite);
+  const { memberOnly, toast } = useOverlays();
+  const on = !!favs.data?.includes(hallId);
+  return {
+    on,
+    toggle: () =>
+      memberOnly(() => {
+        toggle.mutate([hallId]);
+        toast(on ? 'أُزيلت من المفضلة' : 'أُضيفت إلى المفضلة');
+      }, 'سجّل دخولك لتحفظ الصالات التي أعجبتك وترجع إليها لاحقاً.'),
+  };
+}
+
+export function HeartButton({ hallId, size = 38 }: { hallId: string; size?: number }) {
+  const { on, toggle } = useFavoriteToggle(hallId);
+  return (
+    <Pressable
+      onPress={toggle}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={on ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
+      accessibilityState={{ selected: on }}
+      style={({ pressed }) => [
+        styles.heart,
+        { width: size, height: size, borderRadius: size / 2, transform: [{ scale: pressed ? 0.9 : 1 }] },
+      ]}
+    >
+      <Heart size={size * 0.5} color={on ? colors.primary : colors.ink} weight={on ? 'fill' : 'bold'} />
+    </Pressable>
+  );
+}
+
+export function Rating({ value, count }: { value: number; count?: number }) {
+  return (
+    <View style={styles.rating}>
+      <Star size={13} color={colors.brass} weight="fill" />
+      <T v="smallM">{value.toFixed(1)}</T>
+      {count !== undefined ? (
+        <T v="small" color="ink3">
+          ({num(count)})
+        </T>
+      ) : null}
+    </View>
+  );
+}
+
+/** Full-width list card: the photo carries it, the text sits on the page. */
+export function HallCard({ hall, date }: { hall: HallSummary; date?: ISO }) {
+  const dateMode = !!date;
+  const unavailable = dateMode && hall.freeOnDate === false;
+  return (
+    <Pressable
+      onPress={() => router.push({ pathname: '/hall/[id]', params: date ? { id: hall.id, date } : { id: hall.id } })}
+      accessibilityRole="button"
+      accessibilityLabel={`${hall.name}، ${hall.area}`}
+      style={({ pressed }) => [{ opacity: pressed ? 0.9 : 1 }]}
+    >
+      <View>
+        <PhotoView photo={hall.photos[0]} style={[styles.cardPhoto, unavailable ? { opacity: 0.55 } : null]} />
+        <View style={styles.cardTopRow}>
+          <View style={styles.photoTag}>
+            <T v="caption">{audienceShort[hall.audience]}</T>
+          </View>
+          <HeartButton hallId={hall.id} />
+        </View>
+      </View>
+      <View style={styles.cardBody}>
+        <View style={styles.cardTitleRow}>
+          <T v="h2" numberOfLines={1} style={{ flex: 1 }}>
+            {hall.name}
+          </T>
+          <Rating value={hall.rating} count={hall.ratingCount} />
+        </View>
+        <View style={styles.metaRow}>
+          <View style={styles.meta}>
+            <MapPin size={14} color={colors.ink3} weight="bold" />
+            <T v="small" color="ink2">
+              {hall.area}
+            </T>
+          </View>
+          <View style={styles.dot} />
+          <View style={styles.meta}>
+            <UsersThree size={14} color={colors.ink3} weight="bold" />
+            <T v="small" color="ink2">
+              حتى {num(hall.capacity)} ضيف
+            </T>
+          </View>
+        </View>
+        <View style={styles.cardFoot}>
+          <View style={styles.priceRow}>
+            <T v="small" color="ink2">
+              من
+            </T>
+            <T v="h3">{money(hall.fromPrice)}</T>
+          </View>
+          {dateMode ? (
+            <Tag label={hall.freeOnDate ? 'متاحة في هذا اليوم' : 'محجوزة في هذا اليوم'} tone={hall.freeOnDate ? 'green' : 'neutral'} />
+          ) : hall.nextFree ? (
+            <Tag label={`أقرب موعد: ${hall.nextFree === todayISO() ? 'اليوم' : fmtDate(hall.nextFree)}`} tone="green" icon={CalendarCheck} />
+          ) : (
+            <Tag label="لا مواعيد قريبة" />
+          )}
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+/** Tall arch-topped card for the featured rail. */
+export function HallArch({ hall }: { hall: HallSummary }) {
+  return (
+    <Pressable
+      onPress={() => router.push(`/hall/${hall.id}`)}
+      accessibilityRole="button"
+      accessibilityLabel={hall.name}
+      style={({ pressed }) => [styles.arch, { opacity: pressed ? 0.9 : 1 }]}
+    >
+      <PhotoView photo={hall.photos[0]} style={styles.archPhoto} />
+      <T v="h3" numberOfLines={1} style={{ marginTop: 10 }}>
+        {hall.name}
+      </T>
+      <T v="small" color="ink2" numberOfLines={1}>
+        {hall.area} · {audienceShort[hall.audience]}
+      </T>
+      <T v="smallM" style={{ marginTop: 2 }}>
+        من {money(hall.fromPrice)}
+      </T>
+    </Pressable>
+  );
+}
+
+/** Compact row used in favourites and the owner hall switcher. */
+export function HallLine({ hall, right }: { hall: HallSummary; right?: React.ReactNode }) {
+  return (
+    <Pressable
+      onPress={() => router.push(`/hall/${hall.id}`)}
+      accessibilityRole="button"
+      accessibilityLabel={hall.name}
+      style={({ pressed }) => [styles.line, { opacity: pressed ? 0.85 : 1 }]}
+    >
+      <PhotoView photo={hall.photos[0]} style={styles.linePhoto} />
+      <View style={{ flex: 1, gap: 1 }}>
+        <T v="h3" numberOfLines={1}>
+          {hall.name}
+        </T>
+        <T v="small" color="ink2" numberOfLines={1}>
+          {hall.area} · {audienceShort[hall.audience]}
+        </T>
+        <View style={[styles.priceRow, { marginTop: 2 }]}>
+          <T v="smallM">من {money(hall.fromPrice)}</T>
+          <View style={styles.dot} />
+          <Rating value={hall.rating} />
+        </View>
+      </View>
+      {right}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  heart: { backgroundColor: 'rgba(255,255,255,0.94)', alignItems: 'center', justifyContent: 'center' },
+  rating: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  cardPhoto: { width: '100%', aspectRatio: 1.55, borderRadius: radius.lg },
+  cardTopRow: {
+    position: 'absolute',
+    top: 12,
+    start: 12,
+    end: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  photoTag: {
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    paddingHorizontal: 11,
+    height: 28,
+    borderRadius: 14,
+    justifyContent: 'center',
+  },
+  cardBody: { paddingTop: 12, gap: 4 },
+  cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  meta: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dot: { width: 3, height: 3, borderRadius: 2, backgroundColor: colors.ink3 },
+  cardFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 },
+  priceRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  arch: { width: 164 },
+  archPhoto: {
+    width: 164,
+    height: 212,
+    borderTopLeftRadius: 82,
+    borderTopRightRadius: 82,
+    borderBottomLeftRadius: radius.md,
+    borderBottomRightRadius: radius.md,
+  },
+  line: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  linePhoto: {
+    width: 76,
+    height: 92,
+    borderTopLeftRadius: 38,
+    borderTopRightRadius: 38,
+    borderBottomLeftRadius: radius.sm,
+    borderBottomRightRadius: radius.sm,
+  },
+});

@@ -1,0 +1,368 @@
+import { router } from 'expo-router';
+import type { ReactNode } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+  type StyleProp,
+  type TextInputProps,
+  type ViewStyle,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { colors, fonts, radius, space, type ColorName } from '@/theme';
+import { ArrowRight, type Icon } from './icons';
+import { T } from './T';
+
+/* ───────────── Layout ───────────── */
+
+/** Round icon button; `floating` puts it on a white disc for use over photos. */
+export function IconButton({
+  icon: IconCmp,
+  onPress,
+  label,
+  floating,
+  tint = 'ink',
+  weight = 'bold',
+  size = 40,
+}: {
+  icon: Icon;
+  onPress?: () => void;
+  label: string;
+  floating?: boolean;
+  tint?: ColorName;
+  weight?: 'regular' | 'bold' | 'fill';
+  size?: number;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => [
+        {
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: floating ? 'rgba(255,255,255,0.94)' : colors.sand,
+          opacity: pressed ? 0.7 : 1,
+        },
+      ]}
+    >
+      <IconCmp size={size * 0.48} color={colors[tint]} weight={weight} />
+    </Pressable>
+  );
+}
+
+/** Stack-screen header with a back button on the leading (right, in RTL) side. */
+export function Header({ title, right, onBack }: { title?: string; right?: ReactNode; onBack?: () => void }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
+      <IconButton
+        icon={ArrowRight}
+        label="رجوع"
+        onPress={onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/')))}
+      />
+      <T v="h3" style={styles.headerTitle} numberOfLines={1} center>
+        {title ?? ''}
+      </T>
+      <View style={styles.headerRight}>{right}</View>
+    </View>
+  );
+}
+
+export function Divider({ style }: { style?: StyleProp<ViewStyle> }) {
+  return <View style={[{ height: StyleSheet.hairlineWidth * 2, backgroundColor: colors.line }, style]} />;
+}
+
+export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return <View style={[styles.card, style]}>{children}</View>;
+}
+
+export function SectionTitle({ title, action, onAction }: { title: string; action?: string; onAction?: () => void }) {
+  return (
+    <View style={styles.sectionTitle}>
+      <T v="h2">{title}</T>
+      {action ? (
+        <Pressable onPress={onAction} hitSlop={10} accessibilityRole="button">
+          <T v="smallM" color="primary">
+            {action}
+          </T>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+/* ───────────── Small pieces ───────────── */
+
+export function Chip({
+  label,
+  selected,
+  onPress,
+  icon: IconCmp,
+}: {
+  label: string;
+  selected?: boolean;
+  onPress?: () => void;
+  icon?: Icon;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: !!selected }}
+      style={({ pressed }) => [
+        styles.chip,
+        selected ? styles.chipOn : null,
+        { opacity: pressed ? 0.75 : 1 },
+      ]}
+    >
+      {IconCmp ? <IconCmp size={15} color={selected ? colors.white : colors.ink2} weight="bold" /> : null}
+      <T v="smallM" color={selected ? 'white' : 'ink'}>
+        {label}
+      </T>
+    </Pressable>
+  );
+}
+
+type Tone = 'green' | 'amber' | 'red' | 'neutral' | 'primary' | 'brass';
+
+const tones: Record<Tone, { bg: string; fg: ColorName }> = {
+  green: { bg: colors.greenSoft, fg: 'green' },
+  amber: { bg: colors.amberSoft, fg: 'amber' },
+  red: { bg: colors.redSoft, fg: 'red' },
+  neutral: { bg: colors.sand, fg: 'ink2' },
+  primary: { bg: colors.primarySoft, fg: 'primary' },
+  brass: { bg: colors.brassSoft, fg: 'brass' },
+};
+
+export function Tag({ label, tone = 'neutral', icon: IconCmp }: { label: string; tone?: Tone; icon?: Icon }) {
+  const t = tones[tone];
+  return (
+    <View style={[styles.tag, { backgroundColor: t.bg }]}>
+      {IconCmp ? <IconCmp size={13} color={colors[t.fg]} weight="bold" /> : null}
+      <T v="caption" color={t.fg}>
+        {label}
+      </T>
+    </View>
+  );
+}
+
+/** Inline notice: explains a rule or a state without interrupting the flow. */
+export function Note({ text, tone = 'neutral', icon: IconCmp }: { text: string; tone?: Tone; icon?: Icon }) {
+  const t = tones[tone];
+  return (
+    <View style={[styles.note, { backgroundColor: t.bg }]}>
+      {IconCmp ? <IconCmp size={18} color={colors[t.fg]} weight="bold" style={{ marginTop: 3 }} /> : null}
+      <T v="small" color={tone === 'neutral' ? 'ink2' : t.fg} style={{ flex: 1 }}>
+        {text}
+      </T>
+    </View>
+  );
+}
+
+export function Empty({
+  icon: IconCmp,
+  title,
+  text,
+  children,
+}: {
+  icon: Icon;
+  title: string;
+  text?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <View style={styles.empty}>
+      <View style={styles.emptyIcon}>
+        <IconCmp size={30} color={colors.primary} weight="regular" />
+      </View>
+      <T v="h2" center>
+        {title}
+      </T>
+      {text ? (
+        <T v="small" color="ink2" center style={{ maxWidth: 280 }}>
+          {text}
+        </T>
+      ) : null}
+      {children ? <View style={{ marginTop: space.md, alignSelf: 'stretch' }}>{children}</View> : null}
+    </View>
+  );
+}
+
+/* ───────────── Forms ───────────── */
+
+export function Field({
+  label,
+  hint,
+  error,
+  icon: IconCmp,
+  trailing,
+  style,
+  ...input
+}: TextInputProps & { label: string; hint?: string; error?: string; icon?: Icon; trailing?: ReactNode }) {
+  return (
+    <View style={{ gap: 6 }}>
+      <T v="smallM" color="ink2">
+        {label}
+      </T>
+      <View style={[styles.field, error ? { borderColor: colors.red } : null, input.multiline ? styles.fieldMulti : null]}>
+        {IconCmp ? <IconCmp size={19} color={colors.ink3} /> : null}
+        <TextInput
+          placeholderTextColor={colors.ink3}
+          accessibilityLabel={label}
+          {...input}
+          style={[styles.input, input.multiline ? { height: 84, textAlignVertical: 'top', paddingTop: 12 } : null, style]}
+        />
+        {trailing}
+      </View>
+      {error ? (
+        <T v="caption" color="red">
+          {error}
+        </T>
+      ) : hint ? (
+        <T v="caption" color="ink3">
+          {hint}
+        </T>
+      ) : null}
+    </View>
+  );
+}
+
+export function Segmented<V extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: { value: V; label: string }[];
+  value: V;
+  onChange: (v: V) => void;
+}) {
+  return (
+    <View style={styles.segmented}>
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <Pressable
+            key={o.value}
+            onPress={() => onChange(o.value)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: on }}
+            style={[styles.segment, on ? styles.segmentOn : null]}
+          >
+            <T v="smallM" color={on ? 'ink' : 'ink2'} center>
+              {o.label}
+            </T>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Label / value line used in summaries and receipts. */
+export function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <View style={styles.row}>
+      <T v={strong ? 'bodyM' : 'small'} color={strong ? 'ink' : 'ink2'}>
+        {label}
+      </T>
+      <T v={strong ? 'h3' : 'smallM'}>{value}</T>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: space.lg,
+    paddingBottom: 10,
+    backgroundColor: colors.bg,
+    gap: space.sm,
+  },
+  headerTitle: { flex: 1 },
+  headerRight: { minWidth: 40, alignItems: 'flex-end' },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.line,
+    padding: space.lg,
+  },
+  sectionTitle: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    paddingHorizontal: space.xl,
+    marginBottom: space.md,
+  },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 38,
+    paddingHorizontal: 15,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
+  chipOn: { backgroundColor: colors.ink, borderColor: colors.ink },
+  tag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    height: 24,
+    borderRadius: 7,
+    alignSelf: 'flex-start',
+  },
+  note: { flexDirection: 'row', gap: 10, padding: space.md, borderRadius: radius.md, alignItems: 'flex-start' },
+  empty: { alignItems: 'center', gap: 8, paddingHorizontal: space.xxl, paddingVertical: space.xxxl },
+  emptyIcon: {
+    width: 68,
+    height: 84,
+    borderTopLeftRadius: 34,
+    borderTopRightRadius: 34,
+    borderBottomLeftRadius: 10,
+    borderBottomRightRadius: 10,
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  field: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 52,
+    paddingHorizontal: 14,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
+  fieldMulti: { alignItems: 'flex-start' },
+  input: {
+    flex: 1,
+    height: 50,
+    fontFamily: fonts.text,
+    fontSize: 15,
+    color: colors.ink,
+    textAlign: 'right',
+    padding: 0,
+    // react-native-web draws its own focus ring; the field border replaces it.
+    outlineStyle: 'none',
+  } as object,
+  segmented: { flexDirection: 'row', backgroundColor: colors.sand, borderRadius: radius.md, padding: 4, gap: 4 },
+  segment: { flex: 1, height: 38, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  segmentOn: { backgroundColor: colors.surface },
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
+});

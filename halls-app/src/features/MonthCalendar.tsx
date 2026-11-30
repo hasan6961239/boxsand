@@ -1,0 +1,203 @@
+import { Pressable, StyleSheet, View } from 'react-native';
+
+import { addDays, addMonths, daysInMonth, monthStart, todayISO, weekColumn } from '@/data/dates';
+import { dayNum, fmtDate, fmtMonth, WEEK_HEADER } from '@/data/format';
+import type { DayAvailability, DayState, ISO } from '@/data/types';
+import { colors, fonts, radius, space } from '@/theme';
+import { CaretLeft, CaretRight } from '@/ui/icons';
+import { IconButton } from '@/ui/kit';
+import { T } from '@/ui/T';
+
+type Mode = 'customer' | 'owner';
+
+type Props = {
+  /** Any day inside the month on screen. */
+  month: ISO;
+  onMonth: (m: ISO) => void;
+  days: Record<ISO, DayAvailability> | undefined;
+  selected?: ISO | null;
+  onSelect?: (d: ISO) => void;
+  mode?: Mode;
+  /** Owner view: days with a receipt waiting for a decision. */
+  flagged?: Set<ISO>;
+  /** Customers cannot page back before the current month. */
+  allowPast?: boolean;
+};
+
+const stateLabel: Record<DayState, string> = {
+  free: 'متاح',
+  partial: 'فترة واحدة متاحة',
+  tentative: 'حجز مبدئي',
+  booked: 'محجوز',
+  blocked: 'غير متاح',
+  past: 'تاريخ مضى',
+};
+
+type Look = { bg: string; border: string; fg: string; strike?: boolean; dim?: boolean; bold?: boolean };
+
+function lookFor(state: DayState, mode: Mode): Look {
+  switch (state) {
+    case 'free':
+    case 'partial':
+      return { bg: colors.surface, border: colors.line, fg: colors.ink };
+    case 'tentative':
+      return { bg: colors.amberSoft, border: colors.amberSoft, fg: colors.amber, bold: true };
+    case 'booked':
+      return mode === 'owner'
+        ? { bg: colors.primarySoft, border: colors.primarySoft, fg: colors.primary, bold: true }
+        : { bg: colors.sand, border: colors.sand, fg: colors.ink3, strike: true };
+    case 'blocked':
+      return { bg: colors.sand, border: colors.sand, fg: colors.ink3, strike: true };
+    case 'past':
+      return { bg: 'transparent', border: 'transparent', fg: colors.ink3, dim: true };
+  }
+}
+
+export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode = 'customer', flagged, allowPast }: Props) {
+  const first = monthStart(month);
+  const today = todayISO();
+  const count = daysInMonth(first);
+  const lead = weekColumn(first);
+  const canGoBack = allowPast || first > monthStart(today);
+
+  const cells: (ISO | null)[] = [
+    ...Array.from({ length: lead }, () => null),
+    ...Array.from({ length: count }, (_, i) => addDays(first, i)),
+  ];
+  while (cells.length % 7 !== 0) cells.push(null);
+
+  return (
+    <View>
+      <View style={styles.head}>
+        <T v="h2">{fmtMonth(first)}</T>
+        <View style={styles.nav}>
+          <View style={{ opacity: canGoBack ? 1 : 0.3 }}>
+            <IconButton
+              icon={CaretRight}
+              label="الشهر السابق"
+              size={36}
+              onPress={canGoBack ? () => onMonth(addMonths(first, -1)) : undefined}
+            />
+          </View>
+          <IconButton icon={CaretLeft} label="الشهر التالي" size={36} onPress={() => onMonth(addMonths(first, 1))} />
+        </View>
+      </View>
+
+      <View style={styles.week}>
+        {WEEK_HEADER.map((d, i) => (
+          <T key={d} v="caption" color={i >= 5 ? 'primary' : 'ink3'} center style={styles.weekCell}>
+            {d}
+          </T>
+        ))}
+      </View>
+
+      <View style={styles.grid}>
+        {cells.map((date, i) => {
+          if (!date) return <View key={`x${i}`} style={styles.cell} />;
+          const info = days?.[date];
+          const state: DayState = info?.state ?? (date < today ? 'past' : 'free');
+          const isSel = selected === date;
+          const look = lookFor(state, mode);
+          const disabled = !onSelect || (state === 'past' && mode === 'customer');
+          return (
+            <View key={date} style={styles.cell}>
+              <Pressable
+                disabled={disabled}
+                onPress={() => onSelect?.(date)}
+                accessibilityRole="button"
+                accessibilityLabel={`${fmtDate(date)}، ${stateLabel[state]}`}
+                accessibilityState={{ selected: isSel, disabled }}
+                style={({ pressed }) => [
+                  styles.tile,
+                  {
+                    backgroundColor: isSel ? colors.primary : look.bg,
+                    borderColor: isSel ? colors.primary : look.border,
+                    opacity: look.dim ? 0.5 : pressed ? 0.7 : 1,
+                  },
+                ]}
+              >
+                <T
+                  v="num"
+                  center
+                  style={{
+                    fontFamily: look.bold || isSel ? fonts.displaySemi : fonts.displayMed,
+                    color: isSel ? colors.white : look.fg,
+                    textDecorationLine: look.strike && !isSel ? 'line-through' : 'none',
+                  }}
+                >
+                  {dayNum(date)}
+                </T>
+                {state === 'partial' ? (
+                  <View style={[styles.mark, { backgroundColor: isSel ? colors.white : colors.amber }]} />
+                ) : date === today ? (
+                  <View style={[styles.mark, { backgroundColor: isSel ? colors.white : colors.brass }]} />
+                ) : null}
+                {flagged?.has(date) ? <View style={styles.flag} /> : null}
+              </Pressable>
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+export function CalendarLegend({ mode = 'customer', twoSlots }: { mode?: Mode; twoSlots?: boolean }) {
+  const items: { label: string; look: Look; dot?: boolean }[] =
+    mode === 'owner'
+      ? [
+          { label: 'متاح', look: lookFor('free', mode) },
+          { label: 'مبدئي', look: lookFor('tentative', mode) },
+          { label: 'مؤكد', look: lookFor('booked', mode) },
+          { label: 'مغلق', look: lookFor('blocked', mode) },
+        ]
+      : [
+          { label: 'متاح', look: lookFor('free', mode) },
+          ...(twoSlots ? [{ label: 'فترة واحدة', look: lookFor('partial', mode), dot: true }] : []),
+          { label: 'حجز مبدئي', look: lookFor('tentative', mode) },
+          { label: 'محجوز', look: lookFor('booked', mode) },
+        ];
+  return (
+    <View style={styles.legend}>
+      {items.map((it) => (
+        <View key={it.label} style={styles.legendItem}>
+          <View style={[styles.swatch, { backgroundColor: it.look.bg, borderColor: it.look.border }]}>
+            {it.dot ? <View style={[styles.mark, { bottom: 2, backgroundColor: colors.amber }]} /> : null}
+          </View>
+          <T v="caption" color="ink2">
+            {it.label}
+          </T>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: space.md },
+  nav: { flexDirection: 'row', gap: 8 },
+  week: { flexDirection: 'row', marginBottom: 4 },
+  weekCell: { width: `${100 / 7}%` },
+  grid: { flexDirection: 'row', flexWrap: 'wrap' },
+  cell: { width: `${100 / 7}%`, aspectRatio: 1, padding: 3 },
+  tile: {
+    flex: 1,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mark: { position: 'absolute', bottom: 5, width: 4, height: 4, borderRadius: 2 },
+  flag: {
+    position: 'absolute',
+    top: 4,
+    end: 4,
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: colors.red,
+  },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: space.md },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  swatch: { width: 18, height: 18, borderRadius: 6, borderWidth: 1, alignItems: 'center' },
+});

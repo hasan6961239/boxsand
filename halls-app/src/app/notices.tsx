@@ -1,0 +1,84 @@
+import { router } from 'expo-router';
+import { useEffect } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { api } from '@/data/api';
+import { useAct, useNotices } from '@/data/hooks';
+import { colors, radius, space } from '@/theme';
+import { Bell } from '@/ui/icons';
+import { Empty, Header } from '@/ui/kit';
+import { T } from '@/ui/T';
+
+function ago(at: number): string {
+  const mins = Math.max(1, Math.round((Date.now() - at) / 60_000));
+  if (mins < 60) return `قبل ${mins} د`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `قبل ${hours} س`;
+  return `قبل ${Math.round(hours / 24)} ي`;
+}
+
+export default function Notices() {
+  const insets = useSafeAreaInsets();
+  const notices = useNotices();
+  const markRead = useAct(api.markNoticesRead);
+  const hasUnread = notices.data?.some((n) => !n.read);
+
+  // Opening the list is what "reads" the notices; keep the unread styling for this visit.
+  useEffect(() => {
+    if (!hasUnread) return;
+    const t = setTimeout(() => markRead.mutate([]), 2500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasUnread]);
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <Header title="الإشعارات" />
+      {notices.data && notices.data.length === 0 ? (
+        <Empty icon={Bell} title="لا إشعارات بعد" text="تصلك هنا تحديثات حجوزاتك: التأكيد، انتهاء المهلة، وردّ الصالة." />
+      ) : (
+        <ScrollView contentContainerStyle={{ padding: space.xl, paddingTop: space.sm, gap: space.sm, paddingBottom: space.xxxl + insets.bottom }}>
+          {notices.data?.map((n) => (
+            <Pressable
+              key={n.id}
+              disabled={!n.bookingId}
+              onPress={() => n.bookingId && router.push(`/booking/${n.bookingId}`)}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.row, !n.read ? styles.unread : null, { opacity: pressed ? 0.8 : 1 }]}
+            >
+              <View style={[styles.dot, { backgroundColor: n.read ? 'transparent' : colors.primary }]} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: space.sm }}>
+                  <T v="bodyM" style={{ flex: 1 }}>
+                    {n.title}
+                  </T>
+                  <T v="caption" color="ink3">
+                    {ago(n.at)}
+                  </T>
+                </View>
+                <T v="small" color="ink2">
+                  {n.body}
+                </T>
+              </View>
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    gap: 10,
+    padding: space.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
+  unread: { backgroundColor: colors.primarySoft, borderColor: colors.primarySoft },
+  dot: { width: 8, height: 8, borderRadius: 4, marginTop: 9 },
+});
