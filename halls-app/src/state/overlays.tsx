@@ -25,7 +25,8 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   const { isMember } = useSession();
   const [toastText, setToastText] = useState<string | null>(null);
   const [gate, setGate] = useState<string | null>(null);
-  const fade = useRef(new Animated.Value(0)).current;
+  // Held in state, not a ref: it is read while rendering.
+  const [fade] = useState(() => new Animated.Value(0));
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const toast = useCallback(

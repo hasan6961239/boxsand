@@ -20,13 +20,13 @@ export const slotOf = (hall: Hall, slotId: string): Slot => hall.slots.find((s) 
 
 /** Re-renders every 30 s so a hold's remaining time stays current. */
 export function useRemaining(expiresAt: number | null | undefined): string | null {
-  const [, tick] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!expiresAt) return;
-    const t = setInterval(() => tick((n) => n + 1), 30_000);
+    const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(t);
   }, [expiresAt]);
-  return expiresAt ? fmtRemaining(expiresAt - Date.now()) : null;
+  return expiresAt ? fmtRemaining(expiresAt - now) : null;
 }
 
 /** Date block shown like a torn-off calendar leaf. */
