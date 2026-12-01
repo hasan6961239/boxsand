@@ -233,6 +233,82 @@ function ok(cond, name, detail) {
     ok(r.j.ok, 'ربطه من جديد (رمز جهاز جديد) يعمل', r.j);
     r = await call('POST', 'unlink', { branch: B, device: OTHER, target: SEC });
     ok(r.j.ok && r.j.phone === false, 'فك ربط كمبيوتر ثانٍ: يخرج من القائمة فقط (يرجع إن بقي شغّالاً)', r.j);
+
+    console.log('\n== كلفة كل دقيقة على D1: لا استعلام يقرأ الجدول كله (الحد المجاني 5 ملايين صف مقروء في اليوم) ==');
+    /* مصراتة وصلت 96% من الحد (2026-11-25) بكمبيوتر واحد: كل تسليم كان يقرأ أوامر الفرع كلها (MAX(id) بلا فهرس)
+       وقطع السجل كلها (MAX(seq_to))، والجهاز الثاني يقرأ القطع من أولها في كل سؤال. هنا جدولان بحجم أشهر من الشغل */
+    const big = await C.start({ secret: 'big', timing: true });
+    try {
+      const bcall = async (method, op, q, body) => {
+        const x = await fetch(big.url + '/v2/' + op + '?' + new URLSearchParams(q), { method, headers: { 'X-Shop-Key': 'big' }, body });
+        const text = await x.text();
+        let j = null;
+        try { j = JSON.parse(text); } catch (e) { }
+        return { status: x.status, j, text, h: x.headers };
+      };
+      const BB = 'bigshop', BM = 'bigmain00001', BS = 'bigsecond002', bchain = 'bigchain0001';
+      await bcall('GET', 'hello', { branch: BB, device: BM, role: 'main' });
+      await bcall('GET', 'hello', { branch: BB, device: BS, role: 'second' });
+      await bcall('POST', 'snap', { branch: BB, device: BM, chain: bchain, id: 0, ver: 4, part: 0, parts: 1 }, 'SNAP');
+      const raw = big.env.DB.raw, PIECES = 60000, CMDS = 200000, at = Date.now();
+      raw.exec('BEGIN');
+      const insL = raw.prepare("INSERT INTO v2_log(branch, chain, seq_from, seq_to, ver, at, data) VALUES(?, ?, ?, ?, 4, ?, ?)");
+      for (let i = 0; i < PIECES; i++) insL.run(BB, bchain, i * 5 + 1, i * 5 + 5, at, 'P' + i);
+      const insC = raw.prepare("INSERT INTO v2_cmd(branch, device, n, at, data) VALUES(?, ?, ?, ?, '{}')");
+      for (let i = 0; i < CMDS; i++) insC.run(BB, BS, i + 1, at);
+      for (let i = 0; i < 50; i++) insC.run('othershop', 'otherdev0001', i + 1, at);       // أرقامها أكبر، وليست لهذا الفرع
+      raw.exec('COMMIT');
+      const head = PIECES * 5;
+      r = await bcall('GET', 'hello', { branch: BB, device: BS, role: 'second' });
+      ok(r.j.logTo === head && r.j.cmdMax === CMDS, 'التسليم: آخر رقم في السجل، وآخر أمر لهذا الفرع وحده', [r.j.logTo, r.j.cmdMax]);
+      r = await bcall('GET', 'log', { branch: BB, chain: bchain, after: 0 });
+      ok(r.text === 'P0' && r.h.get('x-from') === '1' && r.h.get('x-to') === '5', 'السجل بعد 0: أول قطعة', [r.text, r.h.get('x-from')]);
+      r = await bcall('GET', 'log', { branch: BB, chain: bchain, after: 7 });
+      ok(r.text === 'P1' && r.h.get('x-from') === '6' && r.h.get('x-to') === '10', 'رقم وسط قطعة: القطعة التي تحويه', [r.text, r.h.get('x-from')]);
+      r = await bcall('GET', 'log', { branch: BB, chain: bchain, after: head - 1 });
+      ok(r.text === 'P' + (PIECES - 1) && r.h.get('x-to') === String(head), 'آخر رقم: آخر قطعة', [r.text, r.h.get('x-to')]);
+      r = await bcall('GET', 'log', { branch: BB, chain: bchain, after: head });
+      ok(r.status === 204, 'بعد آخر رقم: لا جديد (204)', r.status);
+      r = await bcall('GET', 'log', { branch: BB, chain: bchain, after: head + 1000 });
+      ok(r.status === 204, 'وأبعد منه كذلك', r.status);
+      r = await bcall('GET', 'cmds', { branch: BB, after: CMDS - 2, limit: 50 });
+      ok(r.j.cmds.length === 2 && r.j.cmds[0].id === CMDS - 1 && r.j.cmds[1].id === CMDS, 'الأوامر بعد رقم: أوامر الفرع وحده بالترتيب', r.j.cmds.map(c => c.id));
+      r = await bcall('POST', 'log', { branch: BB, device: BM, chain: bchain, from: head + 1, to: head + 3, ver: 4 }, 'NEW');
+      ok(r.j.ok && r.j.last === head + 3, 'رفع قطعة بعد الأخيرة', r.j);
+      r = await bcall('GET', 'log', { branch: BB, chain: bchain, after: head });
+      ok(r.text === 'NEW' && r.h.get('x-from') === String(head + 1), 'والجهاز الثاني يأخذها', [r.text, r.h.get('x-from')]);
+      /* قطع قديمة قُصّت (بعد النسخة اليومية بأسبوع) */
+      raw.prepare("DELETE FROM v2_log WHERE branch = ? AND seq_to <= 1000").run(BB);
+      r = await bcall('GET', 'log', { branch: BB, chain: bchain, after: 10 });
+      ok(r.status === 410 && r.j.code === 'gone', 'قطعة قُصّت: 410 فيعيد الجهاز التحميل من النسخة', [r.status, r.j]);
+      r = await bcall('GET', 'log', { branch: BB, chain: bchain, after: 1000 });
+      ok(r.text === 'P200' && r.h.get('x-from') === '1001', 'وأول ما بقي يُقرأ', [r.text, r.h.get('x-from')]);
+
+      /* دقيقة شغل، أربعين مرة: جهاز المحل، جهاز ثانٍ، هاتف، «لا جديد» في السجل والأوامر، ورفع قطعة مكررة */
+      big.timing.length = 0;
+      big.env.DB.stats.sql.clear();
+      for (let i = 0; i < 40; i++) {
+        await bcall('GET', 'hello', { branch: BB, device: BM, role: 'main' });
+        await bcall('GET', 'hello', { branch: BB, device: BS, role: 'second' });
+        await bcall('GET', 'hello', { branch: BB, device: 'bigphone0003', role: 'phone', name: 'هاتف|' });
+        await bcall('GET', 'log', { branch: BB, chain: bchain, after: head + 3 });
+        await bcall('GET', 'cmds', { branch: BB, after: CMDS, limit: 50 });
+        await bcall('POST', 'log', { branch: BB, device: BM, chain: bchain, from: head + 1, to: head + 3, ver: 4 }, 'NEW');
+      }
+      const hot = [...big.env.DB.stats.sql.keys()], heavy = [];
+      for (const sql of hot) {
+        if (!/^\s*SELECT/i.test(sql)) continue;
+        const plan = raw.prepare('EXPLAIN QUERY PLAN ' + sql).all(...new Array((sql.match(/\?/g) || []).length).fill(1)).map(x => x.detail).join(' | ');
+        const tiny = /\bv2_catalog\b/.test(sql);                 // صف واحد لكل فرع
+        if (!tiny && (/\bSCAN\b/.test(plan) || /TEMP B-TREE/.test(plan) || /\b(MAX|MIN|COUNT|SUM)\s*\(/i.test(sql))) heavy.push(sql + ' ⇐ ' + plan);
+      }
+      ok(hot.length >= 8 && heavy.length === 0, 'استعلامات الدقيقة (' + hot.length + '): لا مسح لجدول، ولا ترتيب مؤقت، ولا MAX/COUNT على جدول يكبر', heavy);
+      const d1s = big.timing.map(t => t.d1).sort((a, b) => a - b), med = d1s[d1s.length >> 1], p90 = d1s[Math.floor(d1s.length * 0.9)];
+      ok(d1s.length === 240 && med < 1 && p90 < 3, 'ووقت D1 للطلب على ' + CMDS.toLocaleString('en') + ' أمر و' + PIECES.toLocaleString('en') +
+        ' قطعة: الوسيط ' + med.toFixed(3) + ' ms و90% تحت ' + p90.toFixed(3) + ' ms (كان بالميلي ثوانٍ لكل تسليم)', [med, p90]);
+    } finally {
+      await big.close();
+    }
   } catch (e) {
     fail++; failures.push('توقف: ' + (e && e.stack || e));
     console.log('  FAIL  توقف: ' + (e && e.stack || e));

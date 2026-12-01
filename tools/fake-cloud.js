@@ -35,26 +35,29 @@ const ROOT = path.join(__dirname, '..');
 
 function d1(file) {
   const db = new DatabaseSync(file || ':memory:');
-  const stats = { reads: 0, writes: 0 };
+  /* sql: نص كل استعلام نُفّذ وعدد مراته (test-cloud يفحص به أن استعلامات كل دقيقة لا تمسح جدولاً كاملاً) */
+  const stats = { reads: 0, writes: 0, sql: new Map() };
+  const note = sql => stats.sql.set(sql, (stats.sql.get(sql) || 0) + 1);
   function stmt(sql, args) {
     const s = {
       bind(...a) { return stmt(sql, a); },
       async first(col) {
-        stats.reads++;
+        stats.reads++; note(sql);
         const r = d1Run(() => db.prepare(sql).get(...args));
         if (r === undefined) return null;
         return col ? r[col] : Object.assign({}, r);
       },
       async all() {
-        stats.reads++;
+        stats.reads++; note(sql);
         return { success: true, results: d1Run(() => db.prepare(sql).all(...args)).map(r => Object.assign({}, r)) };
       },
       async run() {
-        stats.writes++;
+        stats.writes++; note(sql);
         const r = d1Run(() => db.prepare(sql).run(...args));
         return { success: true, meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
       },
       _exec() {
+        note(sql);
         if (/^\s*(SELECT|WITH)/i.test(sql)) return { success: true, results: db.prepare(sql).all(...args) };
         stats.writes++;
         const r = db.prepare(sql).run(...args);
