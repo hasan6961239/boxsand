@@ -591,6 +591,20 @@ async function power() {
     ok(r.body && r.body.ok === false && r.body.full && same((await load(K)).s, pn), 'وفرق لا يستقيم: يطلب الملف كله، ولا يُكتب شيء', r.body);
     r = await sendPatch(K, patchOf(a0.s, pn), { 'X-X3-Rev': a0.rev });
     ok(r.status === 409 && r.body && r.body.notOwner, 'وبلا ملكية النافذة يُرفض كالحفظ الكامل', r);
+    /* الحفظ نفسه وصل مرتين على النسخة نفسها (النافذة أُغلقت والحفظ في الطريق فأرسلته ثانيةً، أو ردّ لم يصل
+       فأُعيد): كان يُطبَّق مرتين — الكمية تنقص مرتين والفاتورة تأخذ رقماً آخر */
+    const tw = await load(K);
+    const twN = sale(tw.s, 'p-twice');
+    const twBody = patchOf(tw.s, twN);
+    const tw1 = await sendPatch(K, twBody, { 'X-Owner': owK, 'X-X3-Rev': tw.rev });
+    const tw2 = await sendPatch(K, twBody, { 'X-Owner': owK, 'X-X3-Rev': tw.rev });
+    ok(tw1.body && tw1.body.ok && tw2.body && tw2.body.ok && tw2.body.rev === tw1.body.rev && same((await load(K)).s, twN),
+      'الحفظ نفسه وصل مرتين: طُبّق مرة واحدة، والرد هو نفسه', [tw1.body, tw2.body]);
+    const twFull = sale(twN, 'p-twice-full');
+    const tf1 = await K.raw('/api/save', twFull, { 'X-Owner': owK, 'X-X3-Rev': tw1.body.rev });
+    const tf2 = await K.raw('/api/save', twFull, { 'X-Owner': owK, 'X-X3-Rev': tw1.body.rev });
+    ok(tf1.body && tf1.body.ok && tf2.body && tf2.body.ok && tf2.body.rev === tf1.body.rev && same((await load(K)).s, twFull),
+      'والحفظ الكامل نفسه مرتين كذلك', [tf1.body, tf2.body]);
     byPatch = true;
     owK = await cuts(K, owK, 'المحل بالفرق', delays);
     byPatch = false;

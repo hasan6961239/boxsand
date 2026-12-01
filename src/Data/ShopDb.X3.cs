@@ -665,7 +665,8 @@ namespace Qirtasiya.Data
             return sec;
         }
 
-        /* موضع المعرّف في القسم، أو ‎-1 */
+        /* موضع المعرّف في القسم، أو ‎-1. الفهرس تتشاركه نسخ، ومنها ما تقرؤه المرآة في خيطها والحفظ يمدّه في
+           خيطه: كل قراءة وكتابة فيه تحت قفله */
         static int X3Index(X3Sec s, string id)
         {
             X3Map m = s.Map;
@@ -674,11 +675,10 @@ namespace Qirtasiya.Data
                 m = new X3Map(s.Ids.Count);
                 for (int i = 0; i < s.Ids.Count; i++) m.D[s.Ids[i]] = i;
                 m.Tip = s.Ids;
-                s.Map = m;
-                s.Off = 0;
+                s.Map = m;          // بعد اكتماله (Off صفر من الأصل)
             }
             int v;
-            if (!m.D.TryGetValue(id, out v)) return -1;
+            lock (m) { if (!m.D.TryGetValue(id, out v)) return -1; }
             v += s.Off;
             return v >= 0 && v < s.Ids.Count && string.Equals(s.Ids[v], id, StringComparison.Ordinal) ? v : -1;
         }
@@ -1159,18 +1159,21 @@ namespace Qirtasiya.Data
             hint.From = runFrom; hint.Cnt = runEnd - runFrom; hint.Before = before;
             /* الفهرس نفسه للنسخة الجديدة: مواضع ما بقي تزيح كلها بالمقدار نفسه، والجديد يُضاف له. إن كان
                الأصل آخر ما مُدّ له الفهرس، ولا معرّف جديد فيه من قبل (سجل حُذف ثم عاد): وإلا تبني فهرسها هي */
-            if (hint.Cnt > 0 && X3Index(bs, bs.Ids[runFrom]) == runFrom && bs.Map.Tip == bs.Ids)
+            if (hint.Cnt > 0 && X3Index(bs, bs.Ids[runFrom]) == runFrom)
             {
                 X3Map m = bs.Map;
-                bool free = true;
-                foreach (int i in fresh) if (m.D.ContainsKey(ids[i])) { free = false; break; }
-                if (free)
+                lock (m)
                 {
-                    int off = bs.Off + before - runFrom;
-                    foreach (int i in fresh) m.D[ids[i]] = i - off;
-                    m.Tip = ids;
-                    ns.Map = m;
-                    ns.Off = off;
+                    bool free = m.Tip == bs.Ids;
+                    if (free) foreach (int i in fresh) if (m.D.ContainsKey(ids[i])) { free = false; break; }
+                    if (free)
+                    {
+                        int off = bs.Off + before - runFrom;
+                        foreach (int i in fresh) m.D[ids[i]] = i - off;
+                        m.Tip = ids;
+                        ns.Off = off;
+                        ns.Map = m;
+                    }
                 }
             }
             return ns;

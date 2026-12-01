@@ -1853,18 +1853,14 @@ namespace Qirtasiya
         }
 
         /* المرآة مما حفظته الشاشة (مقطّعاً) وهو ما في القاعدة عند gen: يُكتب قطعةً قطعة، بلا نص واحد ولا
-           مصفوفة بحجم الملف في الذاكرة. تغيّرت القاعدة بعده: حفظ أحدث ينتظر دوره فيكتبها هو، وإلا من القاعدة */
+           مصفوفة بحجم الملف في الذاكرة. تغيّرت القاعدة بعده (حفظ أحدث، جهاز آخر): من القاعدة نفسها، فمن طلب
+           المرآة الآن (النسخة الاحتياطية، الإغلاق) يجدها على آخر ما فيها */
         static void X3MirrorDoc(ShopDb d, ShopDb.X3Doc doc, long gen)
         {
             lock (IoLock)
             {
                 X3TakeOutside(d);
-                if (d.X3Gen != gen)
-                {
-                    lock (X3PendLock) { if (X3Pend) return; }
-                    X3WriteMirror(d);
-                    return;
-                }
+                if (d.X3Gen != gen) { X3WriteMirror(d); return; }
                 X3PutMirror(doc);
             }
         }
