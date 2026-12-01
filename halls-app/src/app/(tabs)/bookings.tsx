@@ -1,86 +1,116 @@
-import { router } from 'expo-router';
-import { useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { todayISO } from '@/data/dates';
 import { relDay } from '@/data/format';
 import { useHalls, useMyBookings, useSession } from '@/data/hooks';
-import type { Booking } from '@/data/types';
-import { DateLeaf, StatusTag, useRemaining } from '@/features/booking';
+import type { Booking, HallSummary } from '@/data/model';
+import { bookingSlotShort } from '@/data/slots';
+import { DateLeaf, RefundTag, StatusTag, useRemaining } from '@/features/booking';
+import { PhotoView } from '@/features/hall';
 import { makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
-import { CaretLeft, ClockCountdown, Ticket } from '@/ui/icons';
-import { Empty, Segmented } from '@/ui/kit';
+import { BellRinging, ClockCountdown, Ticket } from '@/ui/icons';
+import { Empty, Loading, LoadError } from '@/ui/kit';
 import { T } from '@/ui/T';
 
-type Tab = 'upcoming' | 'past';
+const waitsOnCustomer = (b: Booking) => b.status === 'tentative';
+const waitsOnHall = (b: Booking) => b.status === 'review';
 
-const isLive = (b: Booking) => b.status === 'tentative' || b.status === 'review' || b.status === 'confirmed';
-
+/** The customer's bookings: what needs them first, then what is coming, then what is over. */
 export default function MyBookings() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { isMember } = useSession();
+  const { isMember, ready } = useSession();
   const bookings = useMyBookings();
+  // A booking carries no hall name of its own; the catalogue supplies it, and a photo.
   const halls = useHalls({});
-  const [tab, setTab] = useState<Tab>('upcoming');
+  const [refreshing, setRefreshing] = useState(false);
+
+  // The hall answers from its own phone, so the list is looked at again each time this tab is opened.
+  const { refetch } = bookings;
+  useFocusEffect(
+    useCallback(() => {
+      if (isMember) void refetch();
+    }, [isMember, refetch]),
+  );
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await Promise.all([bookings.refetch(), halls.refetch()]).catch(() => {});
+    setRefreshing(false);
+  };
 
   const today = todayISO();
   const all = bookings.data ?? [];
-  const upcoming = all.filter((b) => isLive(b) && b.date >= today);
-  const past = all.filter((b) => !(isLive(b) && b.date >= today)).reverse();
-  const list = tab === 'upcoming' ? upcoming : past;
-  const nameOf = (id: string) => halls.data?.find((h) => h.id === id)?.name ?? '';
+  // The server lists by date, earliest first. Holds come before requests: only the customer can move those on.
+  const attention = [...all.filter(waitsOnCustomer), ...all.filter(waitsOnHall)];
+  const upcoming = all.filter((b) => b.status === 'confirmed' && b.date >= today);
+  const over = all.filter((b) => !waitsOnCustomer(b) && !waitsOnHall(b) && !(b.status === 'confirmed' && b.date >= today)).reverse();
+  const hallOf = (id: string) => halls.data?.find((h) => h.id === id);
+
+  const section = (title: string, list: Booking[], muted?: boolean) =>
+    list.length === 0 ? null : (
+      <View style={{ gap: space.md }}>
+        <T v="h2">{title}</T>
+        {list.map((b) => (
+          <BookingRow key={b.id} booking={b} hall={hallOf(b.hallId)} muted={muted} />
+        ))}
+      </View>
+    );
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top + space.md }}>
-      <View style={{ paddingHorizontal: space.xl, gap: space.lg }}>
-        <T v="h1">حجوزاتي</T>
-        {isMember ? (
-          <Segmented
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: 'upcoming', label: `القادمة${upcoming.length ? ` (${upcoming.length})` : ''}` },
-              { value: 'past', label: 'السابقة' },
-            ]}
-          />
-        ) : null}
-      </View>
+      <T v="h1" style={{ paddingHorizontal: space.xl }}>
+        حجوزاتي
+      </T>
 
-      {!isMember ? (
-        <Empty icon={Ticket} title="حجوزاتك تظهر هنا" text="سجّل دخولك لتحجز صالة وتتابع حالة الحجز والعربون.">
-          <Button label="تسجيل الدخول" onPress={() => router.push('/welcome')} />
+      {!ready ? (
+        <Loading />
+      ) : !isMember ? (
+        <Empty icon={Ticket} title="حجوزاتك تظهر هنا" text="سجّل دخولك لتحجز صالة وتتابع حجزك وعربونك خطوة بخطوة.">
+          <Button label="تسجيل الدخول" onPress={() => router.push('/sign-in')} />
         </Empty>
-      ) : bookings.data && list.length === 0 ? (
-        <Empty
-          icon={Ticket}
-          title={tab === 'upcoming' ? 'لا حجوزات قادمة' : 'لا حجوزات سابقة'}
-          text={tab === 'upcoming' ? 'اختر تاريخ مناسبتك وشاهد الصالات المتاحة فيه.' : undefined}
+      ) : bookings.data ? (
+        <ScrollView
+          contentContainerStyle={{ padding: space.xl, paddingTop: space.lg, gap: space.xxl, flexGrow: 1 }}
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primaryText} colors={[colors.primary]} />}
         >
-          {tab === 'upcoming' ? <Button label="تصفّح الصالات" variant="soft" onPress={() => router.push('/(tabs)')} /> : null}
-        </Empty>
-      ) : (
-        <ScrollView contentContainerStyle={{ padding: space.xl, gap: space.md }} showsVerticalScrollIndicator={false}>
-          {list.map((b) => (
-            <BookingRow key={b.id} booking={b} hallName={nameOf(b.hallId)} muted={tab === 'past'} />
-          ))}
+          {all.length === 0 ? (
+            <Empty icon={Ticket} title="لا حجوزات بعد" text="اختر تاريخ مناسبتك وشاهد الصالات المتاحة فيه، ثم احجز مبدئياً من صفحة الصالة.">
+              <Button label="تصفّح الصالات" variant="soft" onPress={() => router.push('/(tabs)')} />
+            </Empty>
+          ) : (
+            <>
+              {section('لم تكتمل بعد', attention)}
+              {section('القادمة', upcoming)}
+              {section('السابقة والمنتهية', over, true)}
+            </>
+          )}
         </ScrollView>
+      ) : bookings.isError ? (
+        <LoadError error={bookings.error} onRetry={bookings.refetch} />
+      ) : (
+        <Loading />
       )}
     </View>
   );
 }
 
-function BookingRow({ booking: b, hallName, muted }: { booking: Booking; hallName: string; muted?: boolean }) {
+function BookingRow({ booking: b, hall, muted }: { booking: Booking; hall: HallSummary | undefined; muted?: boolean }) {
   const colors = useColors();
   const styles = useStyles();
-  const remaining = useRemaining(b.status === 'tentative' ? b.expiresAt : null);
+  const holdLeft = useRemaining(b.status === 'tentative' ? b.expiresAt : null);
+  const answerLeft = useRemaining(b.status === 'review' ? b.respondBy : null);
+  const hallName = hall?.name ?? 'صالة';
   return (
     <Pressable
-      onPress={() => router.push(`/booking/${b.id}`)}
+      onPress={() => router.push({ pathname: '/booking/[id]', params: { id: b.id } })}
       accessibilityRole="button"
-      accessibilityLabel={`حجز ${hallName}`}
+      accessibilityLabel={`حجز ${hallName}، ${relDay(b.date)}`}
       style={({ pressed }) => [styles.row, { opacity: pressed ? 0.85 : 1 }]}
     >
       <DateLeaf date={b.date} tone={muted ? 'muted' : 'primary'} />
@@ -88,22 +118,31 @@ function BookingRow({ booking: b, hallName, muted }: { booking: Booking; hallNam
         <T v="h3" numberOfLines={1}>
           {hallName}
         </T>
-        <T v="small" color="ink2">
-          {b.eventType} · {relDay(b.date)}
+        <T v="small" color="ink2" numberOfLines={1}>
+          {[b.eventType, bookingSlotShort(b), relDay(b.date)].filter(Boolean).join(' · ')}
         </T>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <View style={styles.tags}>
           <StatusTag status={b.status} />
-          {remaining ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <RefundTag booking={b} />
+          {holdLeft ? (
+            <View style={styles.inline}>
               <ClockCountdown size={13} color={colors.amber} weight="bold" />
               <T v="caption" color="amber">
-                باقي {remaining}
+                باقي {holdLeft} للعربون
+              </T>
+            </View>
+          ) : null}
+          {answerLeft ? (
+            <View style={styles.inline}>
+              <BellRinging size={13} color={colors.brass} weight="fill" />
+              <T v="caption" color="brass">
+                مهلة الصالة {answerLeft}
               </T>
             </View>
           ) : null}
         </View>
       </View>
-      <CaretLeft size={16} color={colors.ink3} weight="bold" />
+      <PhotoView photo={hall?.photos[0]} style={[styles.photo, muted ? { opacity: 0.7 } : null]} />
     </Pressable>
   );
 }
@@ -118,5 +157,15 @@ const useStyles = makeStyles((colors) => ({
     borderWidth: 1,
     borderColor: colors.line,
     padding: space.md,
+  },
+  tags: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  inline: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  photo: {
+    width: 46,
+    height: 58,
+    borderTopLeftRadius: 23,
+    borderTopRightRadius: 23,
+    borderBottomLeftRadius: radius.sm,
+    borderBottomRightRadius: radius.sm,
   },
 }));

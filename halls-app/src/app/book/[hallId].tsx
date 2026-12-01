@@ -1,84 +1,165 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
-import { isWeekend } from '@/data/dates';
-import { EVENT_TYPES, hoursText, isLibyanMobile, money, num } from '@/data/format';
-import { useAct, useHall, useSession } from '@/data/hooks';
-import { DateLeaf, slotOf, slotText } from '@/features/booking';
-import { makeStyles, radius, space, useColors, useShadow } from '@/theme';
+import { fromISO, toISO, todayISO } from '@/data/dates';
+import { dayName, EVENT_TYPES, fmtRemaining, guestsText, hoursText, isLibyanMobile, money, num, weekdaysText } from '@/data/format';
+import { useAct, useCities, useHall, useSession } from '@/data/hooks';
+import { ApiError, messageOf, type Hall, type ISO, type SlotChoice } from '@/data/model';
+import { choiceFromParams, choiceLabel, hourRate, isPeriodChoice, isSpecialDay, openWindow, priceOf } from '@/data/slots';
+import { DateLeaf } from '@/features/booking';
+import { useOverlays } from '@/state/overlays';
+import { AccentScope, makeStyles, radius, space, useColors, useShadow } from '@/theme';
 import { Button } from '@/ui/Button';
-import { ClockCountdown, Info, Minus, Phone, Plus, User } from '@/ui/icons';
-import { Card, Chip, Divider, Field, Header, Note, Row } from '@/ui/kit';
+import { CalendarStar, CalendarX, ClockCountdown, Info, Minus, Phone, Plus, User } from '@/ui/icons';
+import { Card, Chip, Divider, Empty, Field, Header, Loading, LoadError, Note, Row } from '@/ui/kit';
 import { T } from '@/ui/T';
 
+const isDate = (v: string | undefined): v is ISO => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v) && toISO(fromISO(v)) === v;
+
+/** Is this still something the hall sells? A link can outlive a period, a price list or a change of booking mode. */
+function stillOffered(hall: Hall, choice: SlotChoice): boolean {
+  if (isPeriodChoice(choice)) return hall.bookingMode === 'periods' && hall.periods.some((p) => p.id === choice.periodId);
+  if (hall.bookingMode !== 'hourly') return false;
+  const [open, close] = openWindow(hall.hourly);
+  const whole = choice.from % 60 === 0 && choice.to % 60 === 0;
+  return whole && choice.from >= open && choice.to <= close && choice.to - choice.from >= hall.hourly.minHours * 60;
+}
+
+/** The form that turns a chosen time into a tentative booking. */
 export default function BookScreen() {
   const colors = useColors();
-  const styles = useStyles();
-  const shadow = useShadow();
-  const { hallId, date, slot } = useLocalSearchParams<{ hallId: string; date: string; slot: string }>();
-  const insets = useSafeAreaInsets();
-  const { user } = useSession();
-  const hall = useHall(hallId);
-  const create = useAct(api.createBooking);
+  const params = useLocalSearchParams<{ hallId: string; date?: string; periodId?: string; from?: string; to?: string }>();
+  const hall = useHall(params.hallId);
+  const date = isDate(params.date) && params.date >= todayISO() ? params.date : null;
+  const choice = choiceFromParams(params);
 
-  const [eventType, setEventType] = useState(EVENT_TYPES[0]);
-  const [guests, setGuests] = useState<number | null>(null);
-  const [name, setName] = useState(user?.name ?? '');
-  const [phone, setPhone] = useState(user?.phone ?? '');
-  const [notes, setNotes] = useState('');
-  const [touched, setTouched] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  if (!hall.data || !date) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
-  const h = hall.data;
-  const s = slotOf(h, slot);
-  const price = isWeekend(date) ? s.weekendPrice : s.price;
-  const step = h.capacity >= 500 ? 50 : 25;
-  const count = guests ?? Math.round((h.capacity * 0.6) / step) * step;
-
-  const nameErr = name.trim().length < 3 ? 'اكتب الاسم الثلاثي أو اسم العائلة.' : undefined;
-  const phoneErr = !isLibyanMobile(phone) ? 'اكتب رقم هاتف ليبي صحيح، مثل 0912345678.' : undefined;
-
-  const submit = async () => {
-    setTouched(true);
-    setError(null);
-    if (nameErr || phoneErr) return;
-    try {
-      const b = await create.mutateAsync([
-        { hallId: h.id, date, slotId: s.id, eventType, guests: count, customerName: name, customerPhone: phone, notes },
-      ]);
-      // Replace so "back" from the booking returns to the hall, not to this form.
-      router.replace({ pathname: '/booking/[id]', params: { id: b.id, fresh: '1' } });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذّر إتمام الحجز. حاول مرة أخرى.');
-    }
+  // Back to the hall's page, on the same date when there is one, to choose again.
+  const toHall = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace({ pathname: '/hall/[id]', params: date ? { id: params.hallId, date } : { id: params.hallId } });
   };
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding">
       <Header title="حجز مبدئي" />
+      {hall.isPending ? (
+        <Loading />
+      ) : !hall.data ? (
+        <LoadError error={hall.error} onRetry={hall.refetch} title="تعذّر فتح الصالة" />
+      ) : !date || !choice || !stillOffered(hall.data, choice) ? (
+        <AccentScope accent={hall.data.accent}>
+          <Empty
+            icon={CalendarX}
+            title="هذا الموعد لم يعد صالحاً"
+            text="ربما مضى التاريخ، أو غيّرت الصالة فتراتها وأوقاتها. ارجع إلى صفحة الصالة واختر الموعد من جديد."
+          >
+            <Button label="العودة إلى صفحة الصالة" onPress={toHall} />
+          </Empty>
+        </AccentScope>
+      ) : (
+        <AccentScope accent={hall.data.accent}>
+          <BookingForm hall={hall.data} date={date} choice={choice} toHall={toHall} />
+        </AccentScope>
+      )}
+    </KeyboardAvoidingView>
+  );
+}
+
+function BookingForm({ hall: h, date, choice, toHall }: { hall: Hall; date: ISO; choice: SlotChoice; toHall: () => void }) {
+  const styles = useStyles();
+  const shadow = useShadow();
+  const insets = useSafeAreaInsets();
+  const qc = useQueryClient();
+  const { user } = useSession();
+  const { memberOnly, toast } = useOverlays();
+  const cities = useCities();
+  const create = useAct(api.createBooking);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  const [eventType, setEventType] = useState(EVENT_TYPES[0]);
+  const [guests, setGuests] = useState<number | null>(null);
+  // Null until typed in, so the account's details fill the form even when they arrive after it opens.
+  const [nameDraft, setName] = useState<string | null>(null);
+  const [phoneDraft, setPhone] = useState<string | null>(null);
+  const [notes, setNotes] = useState('');
+  const [touched, setTouched] = useState(false);
+  const [refusal, setRefusal] = useState<{ code: string; message: string } | null>(null);
+
+  const name = nameDraft ?? user?.name ?? '';
+  const phone = phoneDraft ?? user?.phone ?? '';
+
+  const price = priceOf(h, date, choice);
+  const rest = Math.max(0, price - h.deposit);
+  const hourly = !isPeriodChoice(choice);
+  const hours = hourly ? (choice.to - choice.from) / 60 : 0;
+  // The same time on a day that is not one of the hall's special days, to say what the difference is.
+  const usual = isPeriodChoice(choice) ? (h.periods.find((p) => p.id === choice.periodId)?.price ?? price) : hours * h.hourly.price;
+  const special = isSpecialDay(h, date) && usual !== price;
+  const city = cities.data?.find((c) => c.id === h.cityId)?.name;
+
+  const cap = h.capacity > 0 ? h.capacity : 1000;
+  const step = cap >= 500 ? 50 : 25;
+  const count = guests ?? Math.max(step, Math.round((cap * 0.6) / step) * step);
+
+  const nameErr = name.trim().length < 3 ? 'اكتب اسم صاحب الحجز كاملاً.' : undefined;
+  const phoneErr = !isLibyanMobile(phone) ? 'اكتب رقم هاتف ليبي صحيح، مثل 0912345678.' : undefined;
+
+  const submit = async () => {
+    setTouched(true);
+    setRefusal(null);
+    if (nameErr || phoneErr) {
+      toast(nameErr ?? phoneErr ?? '');
+      return;
+    }
+    try {
+      const b = await create.mutateAsync([
+        { hallId: h.id, date, ...choice, eventType, guests: count, customerName: name.trim(), customerPhone: phone.trim(), notes: notes.trim() || undefined },
+      ]);
+      // Replace, so "back" from the booking returns to the hall and not to this form.
+      router.replace({ pathname: '/booking/[id]', params: { id: b.id, fresh: '1' } });
+    } catch (e) {
+      setRefusal({ code: e instanceof ApiError ? e.code : '', message: messageOf(e) });
+      // Someone else took the time: the hall's calendar on the way back must show it.
+      if (e instanceof ApiError && e.code === 'SLOT_TAKEN') void qc.invalidateQueries({ queryKey: ['avail', h.id] });
+      requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: true }));
+    }
+  };
+
+  return (
+    <>
       <ScrollView
-        contentContainerStyle={{ padding: space.xl, gap: space.xl, paddingBottom: 130 + insets.bottom }}
+        ref={scroll}
+        contentContainerStyle={{ padding: space.xl, paddingTop: space.sm, gap: space.xl, paddingBottom: 130 + insets.bottom }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Card style={styles.summary}>
-          <DateLeaf date={date} />
-          <View style={{ flex: 1, gap: 2 }}>
-            <T v="h2" numberOfLines={1}>
-              {h.name}
-            </T>
-            <T v="small" color="ink2">
-              {slotText(s)}
-            </T>
-            <T v="small" color="ink2">
-              {h.area}، مصراتة
-            </T>
-          </View>
-        </Card>
+        <View style={{ gap: space.md }}>
+          <Card style={styles.summary}>
+            <DateLeaf date={date} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <T v="h2" numberOfLines={1}>
+                {h.name}
+              </T>
+              <T v="small" color="ink2">
+                {choiceLabel(h, choice)}
+              </T>
+              <T v="small" color="ink2" numberOfLines={1}>
+                {[h.area, city].filter(Boolean).join('، ')}
+              </T>
+            </View>
+          </Card>
+          {special ? (
+            <Note
+              tone="brass"
+              icon={CalendarStar}
+              text={`${dayName(date)} من الأيام المميزة في هذه الصالة (${weekdaysText(h.specialDays)})، وله سعره الخاص: ${money(price)} بدل ${money(usual)}.`}
+            />
+          ) : null}
+        </View>
 
         <View style={{ gap: space.md }}>
           <T v="h2">نوع المناسبة</T>
@@ -93,20 +174,20 @@ export default function BookScreen() {
           <View style={{ flex: 1 }}>
             <T v="h2">عدد الضيوف</T>
             <T v="small" color="ink2">
-              تقريبي · الصالة تتسع لـ {num(h.capacity)}
+              {h.capacity > 0 ? `تقريبي · الصالة تتسع لـ ${num(h.capacity)}` : 'عدد تقريبي'}
             </T>
           </View>
           <View style={styles.stepper}>
             <Stepper icon="minus" disabled={count <= step} onPress={() => setGuests(Math.max(step, count - step))} />
-            <T v="h2" center style={{ minWidth: 56 }} accessibilityLabel={`${count} ضيف`}>
+            <T v="h2" center style={{ minWidth: 56 }} accessibilityLabel={guestsText(count)}>
               {num(count)}
             </T>
-            <Stepper icon="plus" disabled={count >= h.capacity} onPress={() => setGuests(Math.min(h.capacity, count + step))} />
+            <Stepper icon="plus" disabled={count >= cap} onPress={() => setGuests(Math.min(cap, count + step))} />
           </View>
         </View>
 
         <View style={{ gap: space.md }}>
-          <T v="h2">بيانات التواصل</T>
+          <T v="h2">الحجز باسم</T>
           <Field
             label="الاسم"
             icon={User}
@@ -114,6 +195,7 @@ export default function BookScreen() {
             onChangeText={setName}
             placeholder="اسم صاحب الحجز"
             autoComplete="name"
+            maxLength={80}
             error={touched ? nameErr : undefined}
           />
           <Field
@@ -124,8 +206,8 @@ export default function BookScreen() {
             placeholder="0912345678"
             keyboardType="phone-pad"
             autoComplete="tel"
-            maxLength={14}
-            hint="تتصل بك الصالة على هذا الرقم لتأكيد التفاصيل."
+            maxLength={16}
+            hint="تتصل بك الصالة على هذا الرقم لترتيب التفاصيل."
             error={touched ? phoneErr : undefined}
           />
           <Field
@@ -138,26 +220,38 @@ export default function BookScreen() {
           />
         </View>
 
-        <Card style={{ gap: 2 }}>
-          <Row label={`إيجار الصالة · ${isWeekend(date) ? 'نهاية الأسبوع' : 'وسط الأسبوع'}`} value={money(price)} />
-          <Row label="العربون (يُحوَّل لتأكيد الحجز)" value={money(h.deposit)} />
-          <Divider style={{ marginVertical: 6 }} />
-          <Row label="الباقي يُدفع للصالة" value={money(price - h.deposit)} strong />
-        </Card>
+        <View style={{ gap: space.md }}>
+          <T v="h2">المبلغ</T>
+          <Card style={{ gap: 2 }}>
+            <Row label={hourly ? `الإيجار · ${hoursText(hours)} × ${money(hourRate(h, date))}` : 'إيجار الصالة'} value={money(price)} />
+            <Row label="العربون، تحوّله بعد هذه الخطوة" value={money(h.deposit)} />
+            <Divider style={{ marginVertical: 6 }} />
+            <Row label="الباقي تسدّده للصالة" value={money(rest)} strong />
+          </Card>
+          <Note
+            icon={ClockCountdown}
+            tone="amber"
+            text={`لا يُدفع شيء داخل التطبيق. مهلة الحجز المبدئي ${fmtRemaining(h.holdHours * 3_600_000)}. حوّل العربون إلى حساب الصالة وأرسل الإيصال قبل انتهائها، وإلا أُلغي الحجز تلقائياً وعاد الموعد متاحاً لغيرك.`}
+          />
+        </View>
 
-        <Note
-          icon={ClockCountdown}
-          tone="amber"
-          text={`لا يُطلب منك دفع الآن. يُحفظ الموعد باسمك لمدة ${hoursText(h.holdHours)}، وإذا لم يصل العربون خلالها يُلغى الحجز تلقائياً.`}
-        />
-
-        {error ? <Note text={error} tone="red" icon={Info} /> : null}
+        {refusal ? (
+          <View style={{ gap: space.sm }}>
+            <Note text={refusal.message} tone="red" icon={Info} />
+            {refusal.code === 'SLOT_TAKEN' ? <Button label="اختر موعداً آخر" variant="soft" onPress={toHall} /> : null}
+            {refusal.code === 'TOO_MANY_HOLDS' ? <Button label="عرض حجوزاتي" variant="soft" onPress={() => router.push('/(tabs)/bookings')} /> : null}
+          </View>
+        ) : null}
       </ScrollView>
 
       <View style={[styles.bar, shadow.float, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
-        <Button label="تأكيد الحجز المبدئي" onPress={submit} loading={create.isPending} />
+        <Button
+          label="تأكيد الحجز المبدئي"
+          onPress={() => memberOnly(submit, 'سجّل دخولك ليُحفظ الموعد باسمك وتتابع حجزك.')}
+          loading={create.isPending}
+        />
       </View>
-    </KeyboardAvoidingView>
+    </>
   );
 }
 
@@ -169,7 +263,6 @@ function Stepper({ icon, onPress, disabled }: { icon: 'plus' | 'minus'; onPress:
     <Pressable
       onPress={onPress}
       disabled={disabled}
-      hitSlop={6}
       accessibilityRole="button"
       accessibilityLabel={icon === 'plus' ? 'زيادة العدد' : 'إنقاص العدد'}
       style={({ pressed }) => [styles.stepBtn, { opacity: disabled ? 0.35 : pressed ? 0.7 : 1 }]}
@@ -185,8 +278,8 @@ const useStyles = makeStyles((colors) => ({
   guests: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   stepBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: radius.md,
     backgroundColor: colors.surface,
     borderWidth: 1,

@@ -1,296 +1,461 @@
+import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useRef, useState, type ComponentRef } from 'react';
-import {
-  Linking,
-  Pressable,
-  ScrollView,
-  Share,
-  useWindowDimensions,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from 'react-native';
+import { Fragment, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { Linking, ScrollView, Share, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { APP } from '@/config';
-import { addMonths, isWeekend, monthStart, openingMonth, todayISO } from '@/data/dates';
-import { audienceLabel, fmtDate, fmtPhone, hoursText, intlPhone, money, num } from '@/data/format';
-import { useHall, useMonthAvailability } from '@/data/hooks';
-import type { DayAvailability, ISO, SlotState } from '@/data/types';
-import { slotText } from '@/features/booking';
-import { AMENITIES, HeartButton, PhotoView, Rating } from '@/features/hall';
+import { addMonths, monthStart, openingMonth, todayISO } from '@/data/dates';
+import { audienceLabel, fmtDate, fmtRange, money, num } from '@/data/format';
+import { useCities, useHall, useMonthAvailability, useOwnedHalls, useSession } from '@/data/hooks';
+import { ApiError, messageOf, type DayAvailability, type Hall, type ISO, type SlotChoice } from '@/data/model';
+import { choiceParams, endsFor, isPeriodChoice, isSpecialDay, priceOf } from '@/data/slots';
+import { AMENITIES, HeartButton, Rating } from '@/features/hall';
+import { HallContact } from '@/features/HallContact';
+import { Gallery } from '@/features/hallpage/Gallery';
+import { Prices } from '@/features/hallpage/Prices';
+import { Quote } from '@/features/hallpage/Quote';
+import { answerSpan, hasSpecialPrice, hoursSpan, worksAllDay } from '@/features/hallpage/words';
 import { CalendarLegend, MonthCalendar } from '@/features/MonthCalendar';
+import { SlotPicker } from '@/features/SlotPicker';
 import { useOverlays } from '@/state/overlays';
-import { makeStyles, radius, space, useColors, useShadow } from '@/theme';
+import { AccentScope, makeStyles, radius, space, useColors, useShadow } from '@/theme';
 import { Button } from '@/ui/Button';
-import { ArrowRight, Check, MapPin, NavigationArrow, Phone, ShareNetwork, WhatsappLogo } from '@/ui/icons';
-import { Divider, IconButton, Note, Tag } from '@/ui/kit';
+import { ArrowRight, ArrowsClockwise, EyeSlash, MapPin, NavigationArrow, ShareNetwork, Storefront, Warning } from '@/ui/icons';
+import { Divider, Empty, Header, IconButton, Loading, LoadError, Note, Tag } from '@/ui/kit';
 import { T } from '@/ui/T';
 
-const slotStateText: Record<SlotState, string> = {
-  free: 'متاحة',
-  tentative: 'حجز مبدئي',
-  booked: 'محجوزة',
-  blocked: 'غير متاحة',
-};
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+
+const isDate = (v: string | undefined): v is ISO => !!v && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v);
+
+/** The server answered, and the answer is that this hall cannot be shown (removed, hidden, or stopped). */
+const isRefusal = (e: unknown) => e instanceof ApiError && e.code !== 'NETWORK' && e.code !== 'NOT_CONFIGURED' && !e.code.startsWith('HTTP_5');
 
 export default function HallScreen() {
+  const params = useLocalSearchParams<{ id: string; date?: string }>();
+  const id = one(params.id);
+  const date = one(params.date);
+  const hall = useHall(id);
+
+  if (hall.data) {
+    return (
+      <AccentScope accent={hall.data.accent}>
+        <HallPage key={hall.data.id} hall={hall.data} initialDate={isDate(date) ? date : null} />
+      </AccentScope>
+    );
+  }
+  if (hall.error && isRefusal(hall.error)) {
+    return (
+      <Plain>
+        <Empty icon={Storefront} title="هذه الصالة غير متاحة" text={messageOf(hall.error)}>
+          <Button label="تصفّح الصالات" variant="soft" onPress={() => router.replace('/(tabs)')} />
+        </Empty>
+      </Plain>
+    );
+  }
+  if (hall.error) {
+    return (
+      <Plain>
+        <LoadError error={hall.error} onRetry={() => void hall.refetch()} title="تعذّر فتح صفحة الصالة" />
+      </Plain>
+    );
+  }
+  return (
+    <Plain>
+      <Loading />
+    </Plain>
+  );
+}
+
+/** The page before there is a hall to show: just a way back and one message. */
+function Plain({ children }: { children: ReactNode }) {
+  const colors = useColors();
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <Header />
+      <View style={{ flex: 1, justifyContent: 'center', paddingBottom: space.xxxl }}>{children}</View>
+    </View>
+  );
+}
+
+/** Why nothing can be chosen on this day, or null when something can. */
+function closedReason(day: DayAvailability): { tone: 'neutral' | 'amber'; text: string } | null {
+  switch (day.state) {
+    case 'past':
+      return { tone: 'neutral', text: 'هذا اليوم مضى. اختر يوماً قادماً من التقويم.' };
+    case 'blocked':
+      return { tone: 'neutral', text: 'الصالة لا تستقبل حجوزات في هذا اليوم. اختر يوماً آخر.' };
+    case 'booked':
+      return { tone: 'neutral', text: 'هذا اليوم محجوز بالكامل. اختر يوماً آخر.' };
+    case 'tentative':
+      return {
+        tone: 'amber',
+        text: 'هذا اليوم محجوز مبدئياً ولم يتأكد بعد. إن لم يُحوَّل عربونه خلال المهلة عاد متاحاً، فراجعه لاحقاً أو اختر يوماً آخر.',
+      };
+    default:
+      return null;
+  }
+}
+
+/** The choice, if it can still be booked on that day as far as the app knows. The server has the final say. */
+function standing(hall: Hall, day: DayAvailability | undefined, choice: SlotChoice | null): SlotChoice | null {
+  if (!day || closedReason(day)) return null;
+  if (hall.bookingMode === 'hourly') {
+    return choice && !isPeriodChoice(choice) && endsFor(hall, day, choice.from).includes(choice.to) ? choice : null;
+  }
+  const free = (periodId: string) => hall.periods.some((p) => p.id === periodId) && day.periods[periodId] === 'free';
+  if (choice && isPeriodChoice(choice) && free(choice.periodId)) return choice;
+  // A hall with a single period leaves nothing to choose: picking the day picks it.
+  return hall.periods.length === 1 && free(hall.periods[0].id) ? { periodId: hall.periods[0].id } : null;
+}
+
+function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }) {
   const colors = useColors();
   const styles = useStyles();
   const shadow = useShadow();
-  const { id, date: dateParam } = useLocalSearchParams<{ id: string; date?: string }>();
   const insets = useSafeAreaInsets();
   const { width: winW } = useWindowDimensions();
   const width = Math.min(winW, 520);
   const { memberOnly, toast } = useOverlays();
-  const hall = useHall(id);
+  const { user } = useSession();
+  const cities = useCities();
+  const owned = useOwnedHalls();
 
-  const [month, setMonth] = useState<ISO>(dateParam ?? openingMonth());
-  const [date, setDate] = useState<ISO | null>(dateParam ?? null);
-  const [slotId, setSlotId] = useState<string | null>(null);
-  const [photo, setPhoto] = useState(0);
+  const [month, setMonth] = useState<ISO>(() => (initialDate && initialDate >= todayISO() ? monthStart(initialDate) : openingMonth()));
+  const [date, setDate] = useState<ISO | null>(initialDate);
+  const [picked, setPicked] = useState<SlotChoice | null>(null);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const calendarY = useRef(0);
+  // Where the calendar and the day's times sit on the page, for the bar's "choose" button.
+  const anchors = useRef({ body: 0, section: 0, panel: 0 });
 
-  const avail = useMonthAvailability(id, month);
-  const days = useMemo(() => {
-    const map: Record<ISO, DayAvailability> = {};
-    for (const d of avail.data ?? []) map[d.date] = d;
-    return map;
-  }, [avail.data]);
+  const avail = useMonthAvailability(hall.id, month);
+  // The chosen day keeps its own answer, so paging the calendar away from it does not lose it.
+  const dayQuery = useMonthAvailability(hall.id, date ?? month);
+  const day = date ? dayQuery.data?.[date] : undefined;
+  const monthReady = !!avail.data?.[monthStart(month)];
 
-  if (!hall.data) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
-  const h = hall.data;
+  const city = cities.data?.find((c) => c.id === hall.cityId)?.name;
+  const place = city ? `${hall.area}، ${city}` : hall.area;
 
-  const day = date ? days[date] : undefined;
-  const freeSlots = h.slots.filter((s) => day?.slots[s.id] === 'free');
-  // Keep the chosen period if it is still free on the new date; otherwise fall back to the first free one.
-  const chosen = freeSlots.find((s) => s.id === slotId) ?? freeSlots[0] ?? null;
-  const priceOn = (s: (typeof h.slots)[number], d: ISO) => (isWeekend(d) ? s.weekendPrice : s.price);
-  const fromPrice = Math.min(...h.slots.map((s) => s.price));
+  // What the hall's own staff need to know when they open their page as a customer would.
+  const mine = user?.hallIds.includes(hall.id) ? owned.data?.find((h) => h.id === hall.id) : undefined;
+  const suspended = mine?.plan === 'suspended';
+  const staffView = !!user?.hallIds.includes(hall.id);
 
-  const onGalleryScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    // RTL scroll offsets are negative on web and mirrored on Android; the magnitude is what matters.
-    setPhoto(Math.round(Math.abs(e.nativeEvent.contentOffset.x) / width));
+  const closed = day ? closedReason(day) : null;
+  const choice = date ? standing(hall, day, picked) : null;
+  const special = !!date && !closed && hasSpecialPrice(hall) && isSpecialDay(hall, date);
+  // The bar has one line for the time: the period's name, or the hours.
+  const chosenPeriod = choice && isPeriodChoice(choice) ? hall.periods.find((p) => p.id === choice.periodId) : undefined;
+  const choiceShort = !choice ? '' : isPeriodChoice(choice) ? (chosenPeriod?.name ?? '') : fmtRange(choice.from, choice.to);
+  const hourly = hall.bookingMode === 'hourly';
+
+  const scrollTo = (y: number) => scroll.current?.scrollTo({ y: Math.max(y - insets.top - space.lg, 0), animated: true });
+  const toCalendar = () => scrollTo(anchors.current.body + anchors.current.section);
+  const toTimes = () => scrollTo(anchors.current.body + anchors.current.section + anchors.current.panel);
+
+  const pickDate = (d: ISO) => {
+    setDate(d);
+    setPicked(null);
   };
 
-  const share = () =>
-    Share.share({ message: `${h.name} — ${h.area}، مصراتة. شاهد الأيام المتاحة واحجز عبر تطبيق ${APP.name}.` }).catch(() => {});
+  const share = async () => {
+    const message = `${hall.name} — ${place}. شاهد الأيام المتاحة واحجز عبر تطبيق ${APP.name}.`;
+    try {
+      await Share.share({ message });
+    } catch (e) {
+      // Closing the share sheet is not a failure.
+      if ((e as { name?: string } | null)?.name === 'AbortError') return;
+      // No share sheet here (some browsers): the text is put on the clipboard instead.
+      const copied = await Clipboard.setStringAsync(message).catch(() => false);
+      toast(copied ? 'نُسخ النص. الصقه حيث تريد مشاركته.' : 'تعذّرت المشاركة على هذا الجهاز.');
+    }
+  };
+
+  const openMap = () =>
+    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${hall.name} ${hall.address} ${city ?? ''}`.trim())}`).catch(() =>
+      toast('تعذّر فتح الخرائط على هذا الجهاز.'),
+    );
 
   const book = () => {
-    if (!date || !chosen) {
-      scroll.current?.scrollTo({ y: calendarY.current - 90, animated: true });
-      if (date && !chosen) toast('هذا اليوم غير متاح. اختر يوماً آخر.');
-      return;
-    }
+    if (!date || !choice) return;
     memberOnly(
-      () => router.push({ pathname: '/book/[hallId]', params: { hallId: h.id, date, slot: chosen.id } }),
-      'الحجز يحتاج حساباً حتى تتابع حالة حجزك وتتواصل معك الصالة. التسجيل يأخذ أقل من دقيقة.',
+      () => router.push({ pathname: '/book/[hallId]', params: { hallId: hall.id, date, ...choiceParams(choice) } }),
+      'الحجز يحتاج حساباً حتى تتابع حالة حجزك وتصلك إجابة الصالة.',
     );
   };
+
+  const sections: { key: string; node: ReactNode }[] = [];
+  const add = (key: string, node: ReactNode) => sections.push({ key, node });
+
+  if (hall.about.trim()) {
+    add(
+      'about',
+      <Section title="عن الصالة">
+        <T v="body" color="ink2">
+          {hall.about.trim()}
+        </T>
+      </Section>,
+    );
+  }
+
+  if (hall.notes.trim()) {
+    add(
+      'notes',
+      <Section title="ملاحظات الصالة">
+        <T v="body" color="ink2">
+          {hall.notes.trim()}
+        </T>
+      </Section>,
+    );
+  }
+
+  if (hall.amenities.length > 0) {
+    add(
+      'amenities',
+      <Section title="المرافق">
+        <View style={styles.amenities}>
+          {hall.amenities.map((a) => {
+            const A = AMENITIES[a];
+            // An amenity this version of the app does not know yet is simply not listed.
+            if (!A) return null;
+            return (
+              <View key={a} style={styles.amenity}>
+                <A.icon size={20} color={colors.ink} />
+                <T v="small" style={{ flex: 1 }}>
+                  {A.label}
+                </T>
+              </View>
+            );
+          })}
+        </View>
+      </Section>,
+    );
+  }
+
+  add(
+    'prices',
+    <Section title="الأسعار">
+      <Prices hall={hall} />
+    </Section>,
+  );
+
+  add(
+    'calendar',
+    <View onLayout={(e) => (anchors.current.section = e.nativeEvent.layout.y)}>
+      <Section title="اختر موعدك">
+        {avail.error && !monthReady ? (
+          <View style={{ gap: space.sm }}>
+            <Note tone="red" icon={Warning} text={`تعذّر تحميل الأيام المتاحة. ${messageOf(avail.error)}`} />
+            <Button label="إعادة المحاولة" variant="soft" size="md" icon={ArrowsClockwise} onPress={() => void avail.refetch()} loading={avail.isFetching} />
+          </View>
+        ) : !avail.data ? (
+          <Loading label="جارٍ تحميل الأيام المتاحة" />
+        ) : (
+          // While the month on screen has not arrived yet its days are dimmed and cannot be picked.
+          <View style={{ opacity: monthReady ? 1 : 0.45 }}>
+            <MonthCalendar
+              month={month}
+              onMonth={(m) => (monthStart(m) <= monthStart(addMonths(todayISO(), 12)) ? setMonth(m) : toast('يمكن الحجز حتى سنة مقدماً.'))}
+              days={avail.data}
+              selected={date}
+              onSelect={monthReady ? pickDate : undefined}
+            />
+            <CalendarLegend partial={hourly || hall.periods.length > 1} />
+          </View>
+        )}
+      </Section>
+
+      <View onLayout={(e) => (anchors.current.panel = e.nativeEvent.layout.y)} style={{ marginTop: space.lg }}>
+        {date ? (
+          <View style={{ gap: space.md }}>
+            <View style={styles.dayHead}>
+              <T v="h3" style={{ flex: 1 }}>
+                {fmtDate(date)}
+              </T>
+              {special ? <Tag label="من الأيام الخاصة" tone="brass" /> : null}
+            </View>
+            {dayQuery.error && !day ? (
+              <View style={{ gap: space.sm }}>
+                <Note tone="red" icon={Warning} text={`تعذّر تحميل أوقات هذا اليوم. ${messageOf(dayQuery.error)}`} />
+                <Button
+                  label="إعادة المحاولة"
+                  variant="soft"
+                  size="md"
+                  icon={ArrowsClockwise}
+                  onPress={() => void dayQuery.refetch()}
+                  loading={dayQuery.isFetching}
+                />
+              </View>
+            ) : closed ? (
+              <Note tone={closed.tone} text={closed.text} />
+            ) : (
+              <SlotPicker hall={hall} date={date} day={day} value={choice} onChange={setPicked} />
+            )}
+            {choice ? <Quote hall={hall} date={date} choice={choice} /> : null}
+          </View>
+        ) : (
+          <T v="small" color="ink3">
+            اختر يوماً من التقويم لترى {hourly ? 'الساعات المتاحة' : 'الفترات المتاحة'} والسعر.
+          </T>
+        )}
+      </View>
+    </View>,
+  );
+
+  add(
+    'how',
+    <Section title="كيف يتم الحجز؟">
+      <View style={{ gap: space.md }}>
+        <Step n={1} title="حجز مبدئي" text={`يُحفظ لك الموعد ${hoursSpan(hall.holdHours)} دون دفع، ريثما تحوّل العربون.`} />
+        <Step
+          n={2}
+          title="تحويل العربون"
+          text={`تحوّل ${hall.deposit > 0 ? money(hall.deposit) : 'العربون'} إلى حساب الصالة بتحويل مصرفي، ثم ترسل الإيصال من التطبيق.`}
+        />
+        <Step
+          n={3}
+          title="ردّ الصالة"
+          text={
+            worksAllDay(hall)
+              ? `تردّ الصالة خلال ${answerSpan(hall.respondMinutes)} من إرسال الإيصال. إن لم تقبل الحجز أو لم تردّ، يُعاد إليك العربون.`
+              : `تردّ الصالة خلال ${answerSpan(hall.respondMinutes)} ضمن ساعات عملها. إن لم تقبل الحجز أو لم تردّ، يُعاد إليك العربون.`
+          }
+        />
+      </View>
+    </Section>,
+  );
+
+  add(
+    'address',
+    <Section title="العنوان">
+      <View style={{ gap: space.md }}>
+        <T v="body" color="ink2">
+          {city ? `${hall.address}، ${city}` : hall.address}
+        </T>
+        <Button label="فتح في الخرائط" variant="outline" size="md" full={false} icon={NavigationArrow} onPress={openMap} />
+      </View>
+    </Section>,
+  );
+
+  if (!suspended) {
+    add(
+      'contact',
+      <Section title="التواصل مع الصالة">
+        <HallContact hallId={hall.id} hasWhatsapp={hall.hasWhatsapp} />
+      </Section>,
+    );
+  }
+
+  if (hall.cancellation.trim()) {
+    add(
+      'cancellation',
+      <Section title="سياسة الإلغاء">
+        <T v="body" color="ink2">
+          {hall.cancellation.trim()}
+        </T>
+      </Section>,
+    );
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <ScrollView ref={scroll} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 + insets.bottom }}>
-        {/* Gallery */}
-        <View>
-          <ScrollView
-            horizontal
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            onScroll={onGalleryScroll}
-            scrollEventThrottle={32}
-            accessibilityLabel="صور الصالة"
-          >
-            {h.photos.map((p, i) => (
-              <PhotoView key={i} photo={p} style={{ width, height: width * 0.82 }} />
-            ))}
-          </ScrollView>
-          <View style={[styles.galleryTop, { top: insets.top + 8 }]}>
-            <IconButton icon={ArrowRight} label="رجوع" floating onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))} />
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <IconButton icon={ShareNetwork} label="مشاركة" floating onPress={share} />
-              <HeartButton hallId={h.id} size={40} />
-            </View>
+        <Gallery photos={hall.photos} width={width} name={hall.name} top={insets.top + 8}>
+          <IconButton icon={ArrowRight} label="رجوع" floating onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))} />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <IconButton icon={ShareNetwork} label="مشاركة" floating onPress={() => void share()} />
+            <HeartButton hallId={hall.id} size={40} />
           </View>
-          <View style={styles.counter}>
-            <T v="caption" color="white">
-              {photo + 1} / {h.photos.length}
-            </T>
-          </View>
-        </View>
+        </Gallery>
 
-        {/* Body sheet overlaps the photo */}
-        <View style={styles.body}>
+        {/* The body is a sheet that overlaps the foot of the photo. */}
+        <View style={styles.body} onLayout={(e) => (anchors.current.body = e.nativeEvent.layout.y)}>
+          {suspended ? (
+            <Note
+              tone="red"
+              icon={Warning}
+              text="أوقفت إدارة التطبيق هذه الصالة. لا يراها الزبائن ولا يستطيعون حجزها أو التواصل معها إلى أن يُرفع الإيقاف. تواصل مع إدارة التطبيق لمعرفة السبب."
+            />
+          ) : staffView && !hall.published ? (
+            <Note tone="amber" icon={EyeSlash} text="صفحة صالتك مخفية الآن ولا يراها الزبائن. هكذا ستظهر لهم عند إظهارها من إعدادات الصالة." />
+          ) : null}
+
           <View style={{ gap: 6 }}>
             <View style={styles.titleRow}>
               <T v="h1" style={{ flex: 1 }}>
-                {h.name}
+                {hall.name}
               </T>
-              <Rating value={h.rating} count={h.ratingCount} />
+              <Rating value={hall.rating} count={hall.ratingCount} />
             </View>
             <View style={styles.inline}>
               <MapPin size={15} color={colors.ink3} weight="bold" />
               <T v="small" color="ink2" style={{ flex: 1 }}>
-                {h.address}
+                {place}
               </T>
             </View>
-            <Tag label={audienceLabel[h.audience]} tone="primary" />
+            <View style={{ marginTop: 2 }}>
+              <Tag label={audienceLabel[hall.audience]} tone="primary" />
+            </View>
           </View>
 
           <View style={styles.facts}>
-            <Fact label="السعة" value={`${num(h.capacity)} ضيف`} />
+            <Fact label="السعة" value={`${num(hall.capacity)} ضيف`} />
             <View style={styles.factSep} />
-            <Fact label="يبدأ من" value={money(fromPrice)} />
+            <Fact label="يبدأ من" value={money(hall.fromPrice)} />
             <View style={styles.factSep} />
-            <Fact label="العربون" value={money(h.deposit)} />
+            <Fact label="العربون" value={hall.deposit > 0 ? money(hall.deposit) : 'لم يُحدَّد'} />
           </View>
 
-          <Section title="عن الصالة">
-            <T v="body" color="ink2">
-              {h.about}
-            </T>
-          </Section>
-
-          <Section title="المرافق">
-            <View style={styles.amenities}>
-              {h.amenities.map((a) => {
-                const A = AMENITIES[a];
-                return (
-                  <View key={a} style={styles.amenity}>
-                    <A.icon size={20} color={colors.ink} />
-                    <T v="small">{A.label}</T>
-                  </View>
-                );
-              })}
-            </View>
-          </Section>
-
-          <View onLayout={(e) => (calendarY.current = e.nativeEvent.layout.y + width * 0.82)}>
-            <Section title="الأيام المتاحة">
-              <MonthCalendar
-                month={month}
-                onMonth={(m) => (monthStart(m) <= monthStart(addMonths(todayISO(), 12)) ? setMonth(m) : toast('يمكن الحجز حتى سنة مقدماً'))}
-                days={days}
-                selected={date}
-                onSelect={(d) => {
-                  setDate(d);
-                  setSlotId(null);
-                }}
-              />
-              <CalendarLegend twoSlots={h.slots.length > 1} />
-
-              {date && day ? (
-                <View style={styles.dayPanel}>
-                  <T v="h3">{fmtDate(date)}</T>
-                  {h.slots.map((s) => {
-                    const st = day.slots[s.id];
-                    const free = st === 'free';
-                    const on = chosen?.id === s.id;
-                    return (
-                      <Pressable
-                        key={s.id}
-                        disabled={!free}
-                        onPress={() => setSlotId(s.id)}
-                        accessibilityRole="radio"
-                        accessibilityState={{ selected: on, disabled: !free }}
-                        style={[styles.slot, on ? styles.slotOn : null, !free ? { opacity: 0.6 } : null]}
-                      >
-                        <View style={[styles.radio, on ? { borderColor: colors.primary, backgroundColor: colors.primary } : null]}>
-                          {on ? <Check size={12} color={colors.white} weight="bold" /> : null}
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <T v="bodyM">{slotText(s)}</T>
-                          <T v="small" color={free ? 'green' : st === 'tentative' ? 'amber' : 'ink3'}>
-                            {slotStateText[st]}
-                          </T>
-                        </View>
-                        <T v="h3" color={free ? 'ink' : 'ink3'}>
-                          {money(priceOn(s, date))}
-                        </T>
-                      </Pressable>
-                    );
-                  })}
-                  {day.state === 'tentative' ? (
-                    <Note
-                      tone="amber"
-                      text={`هذا اليوم محجوز مبدئياً. إذا لم يُحوَّل العربون خلال مهلة ${hoursText(h.holdHours)} يصبح متاحاً من جديد.`}
-                    />
-                  ) : null}
-                </View>
-              ) : (
-                <T v="small" color="ink3" style={{ marginTop: space.md }}>
-                  اضغط على يوم لعرض الفترات والسعر.
-                </T>
-              )}
-            </Section>
-          </View>
-
-          <Section title="كيف يتم الحجز؟">
-            <View style={{ gap: space.md }}>
-              <Step n={1} title="حجز مبدئي" text={`يُحفظ لك الموعد لمدة ${hoursText(h.holdHours)} بدون دفع.`} />
-              <Step n={2} title="تحويل العربون" text={`حوّل ${money(h.deposit)} إلى حساب الصالة وارفع صورة الإيصال.`} />
-              <Step n={3} title="تأكيد الصالة" text="تراجع الصالة الإيصال ويصبح حجزك مؤكداً. الباقي يُدفع للصالة مباشرة." />
-            </View>
-          </Section>
-
-          <Section title="الموقع والتواصل">
-            <View style={{ gap: space.sm }}>
-              <T v="body" color="ink2">
-                {h.address}، مصراتة
-              </T>
-              <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
-                <Button
-                  label="الخرائط"
-                  variant="outline"
-                  size="md"
-                  full={false}
-                  icon={NavigationArrow}
-                  onPress={() => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${h.name} ${h.area} مصراتة`)}`)}
-                />
-                <Button label={fmtPhone(h.phone)} variant="outline" size="md" full={false} icon={Phone} onPress={() => Linking.openURL(`tel:+${intlPhone(h.phone)}`)} />
-                {h.whatsapp ? (
-                  <Button
-                    label="واتساب"
-                    variant="outline"
-                    size="md"
-                    full={false}
-                    icon={WhatsappLogo}
-                    onPress={() => Linking.openURL(`https://wa.me/${intlPhone(h.whatsapp!)}`)}
-                  />
-                ) : null}
-              </View>
-            </View>
-          </Section>
-
-          <Section title="سياسة الإلغاء" last>
-            <T v="body" color="ink2">
-              {h.cancellation}
-            </T>
-          </Section>
+          {sections.map((s, i) => (
+            <Fragment key={s.key}>
+              {i > 0 ? <Divider /> : null}
+              {s.node}
+            </Fragment>
+          ))}
         </View>
       </ScrollView>
 
       {/* Sticky action bar */}
       <View style={[styles.bar, shadow.float, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
-        <View style={{ flex: 1 }}>
-          {date && chosen ? (
-            <>
-              <T v="h2">{money(priceOn(chosen, date))}</T>
+        {suspended ? (
+          <T v="small" color="ink2" style={{ flex: 1, paddingVertical: space.sm }}>
+            الحجز متوقف ما دامت الصالة موقوفة.
+          </T>
+        ) : date && choice ? (
+          <>
+            <View style={{ flex: 1 }}>
+              <T v="h2">{money(priceOf(hall, date, choice))}</T>
               <T v="small" color="ink2" numberOfLines={1}>
-                {fmtDate(date)} · {chosen.label}
+                {fmtDate(date)} · {choiceShort}
               </T>
-            </>
-          ) : (
-            <>
+            </View>
+            <Button label="احجز مبدئياً" full={false} onPress={book} style={styles.barButton} />
+          </>
+        ) : date && !closed ? (
+          <>
+            <View style={{ flex: 1 }}>
               <T v="small" color="ink2">
-                يبدأ من
+                {fmtDate(date)}
               </T>
-              <T v="h2">{money(fromPrice)}</T>
-            </>
-          )}
-        </View>
-        <Button label={date && chosen ? 'احجز مبدئياً' : 'اختر التاريخ'} full={false} onPress={book} style={{ minWidth: 150 }} />
+              <T v="h3" numberOfLines={1}>
+                متاح للحجز
+              </T>
+            </View>
+            <Button label={hourly ? 'اختر الوقت' : 'اختر الفترة'} variant="soft" full={false} onPress={toTimes} style={styles.barButton} />
+          </>
+        ) : (
+          <>
+            <View style={{ flex: 1 }}>
+              <T v="small" color="ink2">
+                {date ? fmtDate(date) : 'يبدأ من'}
+              </T>
+              {date ? <T v="h3">{day ? 'غير متاح' : 'جارٍ التحميل'}</T> : <T v="h2">{money(hall.fromPrice)}</T>}
+            </View>
+            <Button label={date ? 'اختر يوماً آخر' : 'اختر التاريخ'} full={false} onPress={toCalendar} style={styles.barButton} />
+          </>
+        )}
       </View>
     </View>
   );
@@ -309,12 +474,11 @@ function Fact({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Section({ title, children, last }: { title: string; children: React.ReactNode; last?: boolean }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={{ gap: space.md }}>
       <T v="h2">{title}</T>
       {children}
-      {last ? null : <Divider style={{ marginTop: space.md }} />}
     </View>
   );
 }
@@ -339,23 +503,6 @@ function Step({ n, title, text }: { n: number; title: string; text: string }) {
 }
 
 const useStyles = makeStyles((colors) => ({
-  galleryTop: {
-    position: 'absolute',
-    start: space.lg,
-    end: space.lg,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  counter: {
-    position: 'absolute',
-    bottom: 40,
-    end: space.lg,
-    backgroundColor: 'rgba(31,26,23,0.62)',
-    paddingHorizontal: 10,
-    height: 26,
-    borderRadius: 13,
-    justifyContent: 'center',
-  },
   body: {
     marginTop: -26,
     backgroundColor: colors.bg,
@@ -378,35 +525,9 @@ const useStyles = makeStyles((colors) => ({
   },
   factSep: { width: 1, height: 30, backgroundColor: colors.line },
   amenities: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 14 },
-  amenity: { width: '50%', flexDirection: 'row', alignItems: 'center', gap: 10 },
-  dayPanel: {
-    marginTop: space.lg,
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.line,
-    padding: space.md,
-    gap: space.sm,
-  },
-  slot: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.md,
-    padding: 12,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.line,
-  },
-  slotOn: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  radio: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 2,
-    borderColor: colors.sandDeep,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  amenity: { width: '50%', flexDirection: 'row', alignItems: 'center', gap: 10, paddingEnd: space.sm },
+  dayHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  // The arch again, as the number of each step.
   stepNum: {
     width: 32,
     height: 38,
@@ -431,5 +552,7 @@ const useStyles = makeStyles((colors) => ({
     borderTopColor: colors.line,
     paddingHorizontal: space.xl,
     paddingTop: space.md,
+    minHeight: 78,
   },
+  barButton: { minWidth: 150 },
 }));
