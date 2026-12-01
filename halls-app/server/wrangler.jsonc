@@ -21,12 +21,14 @@
   ],
   // Photos and receipts. KV needs no payment method on the free plan (R2 does).
   "kv_namespaces": [{ "binding": "FILES", "id": "00000000000000000000000000000000" }],
-  // Lapsed holds and unanswered requests are closed every five minutes.
-  "triggers": { "crons": ["*/5 * * * *"] },
+  // Every minute: close lapsed holds and unanswered requests, and ring again
+  // for requests still waiting on a hall.
+  "triggers": { "crons": ["* * * * *"] },
   "vars": {
     "TIMEZONE": "Africa/Tripoli"
     // Set at deploy time, not here:
     //   GOOGLE_WEB_CLIENT_ID  Google "Web application" client id; enables Google sign-in
+    //   FCM_SERVICE_ACCOUNT   (secret) Firebase service-account JSON; enables phone notifications
     //   ADMIN_EMAILS       comma-separated e-mails that get the admin role
   },
   "observability": { "enabled": true }

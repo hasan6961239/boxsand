@@ -1,7 +1,7 @@
 // End-to-end checks of the API on a local Workers runtime (Miniflare) with a
 // real D1 database. Run with: npm test
 import { Miniflare } from 'miniflare';
-import { generateKeyPairSync, createSign } from 'node:crypto';
+import { generateKeyPairSync, createSign, createVerify } from 'node:crypto';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -22,6 +22,40 @@ function googleToken(claims, { key = privateKey, kid = 'test-key' } = {}) {
   return `${head}.${payload}.${sig}`;
 }
 
+/* ───────────── a stand-in for Firebase Cloud Messaging ───────────── */
+
+const fcmKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const FCM_ACCOUNT = JSON.stringify({
+  project_id: 'test-project',
+  client_email: 'push@test-project.iam.gserviceaccount.com',
+  private_key: fcmKeys.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+});
+const fcm = { tokenRequests: 0, badAuth: 0, sent: [] };
+
+async function fakeGoogleCloud(request) {
+  if (request.url === 'https://oauth2.googleapis.com/token') {
+    fcm.tokenRequests++;
+    const assertion = new URLSearchParams(await request.text()).get('assertion') ?? '';
+    const [head, payload, sig] = assertion.split('.');
+    const claims = JSON.parse(Buffer.from(payload ?? '', 'base64url').toString() || '{}');
+    const signed = createVerify('RSA-SHA256').update(`${head}.${payload}`).verify(fcmKeys.publicKey, Buffer.from(sig ?? '', 'base64url'));
+    const right = signed && claims.iss === 'push@test-project.iam.gserviceaccount.com' && claims.aud === 'https://oauth2.googleapis.com/token' && String(claims.scope).includes('firebase.messaging');
+    if (!right) {
+      fcm.badAuth++;
+      return new Response('unauthorized', { status: 401 });
+    }
+    return Response.json({ access_token: 'fake-access-token', expires_in: 3600 });
+  }
+  if (request.url === 'https://fcm.googleapis.com/v1/projects/test-project/messages:send') {
+    if (request.headers.get('authorization') !== 'Bearer fake-access-token') return new Response('no', { status: 401 });
+    const { message } = await request.json();
+    if (message.token === 'dead-token') return Response.json({ error: { status: 'NOT_FOUND' } }, { status: 404 });
+    fcm.sent.push(message);
+    return Response.json({ name: 'projects/test-project/messages/1' });
+  }
+  return null;
+}
+
 function runtime(bindings) {
   return new Miniflare({
     modules: true,
@@ -30,14 +64,14 @@ function runtime(bindings) {
     d1Databases: ['DB'],
     kvNamespaces: ['FILES'],
     bindings: { TIMEZONE: 'Africa/Tripoli', ...bindings },
-    outboundService(request) {
+    async outboundService(request) {
       if (request.url === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json({ keys: [jwk] });
-      return new Response('blocked in tests', { status: 502 });
+      return (await fakeGoogleCloud(request)) ?? new Response('blocked in tests', { status: 502 });
     },
   });
 }
 
-const mf = runtime({ DEV_LOGIN: 'true', ADMIN_EMAILS: 'admin@example.com', GOOGLE_WEB_CLIENT_ID: GOOGLE_AUD });
+const mf = runtime({ DEV_LOGIN: 'true', ADMIN_EMAILS: 'admin@example.com', GOOGLE_WEB_CLIENT_ID: GOOGLE_AUD, FCM_SERVICE_ACCOUNT: FCM_ACCOUNT });
 const db = await mf.getD1Database('DB');
 const migrations = join(here, '../migrations');
 const schema = readdirSync(migrations)
@@ -699,6 +733,65 @@ await check('a blocked account cannot come back in through the browser', async (
 });
 await check('the server says whether Google sign-in is available', async () => {
   eq((await good('GET', '/api/config')).googleReady, true, 'configured server');
+});
+
+console.log('\nPhone notifications and the ring');
+await check('nothing was pushed while no phone had registered for notifications', async () => {
+  eq(fcm.sent.length, 0, 'messages so far');
+});
+const ringOwner = await login('ring.owner@example.com', 'صاحب الرنّة');
+const ringCustomer = await login('ring.customer@example.com', 'زبون الرنّة');
+let ringHall;
+let ringBooking;
+await check('a receipt rings the hall’s phones on the loud channel; a dead phone is dropped', async () => {
+  ringHall = await good('POST', '/api/admin/halls', { token: admin, json: { name: 'صالة الرنّة' } });
+  ringHall = await good('PATCH', `/api/admin/halls/${ringHall.id}`, {
+    token: admin,
+    json: { deposit: 500, phone: '0910000009', workFrom: 0, workTo: 1440, periods: [{ name: 'يوم كامل', from: 840, to: 0, price: 4000, specialPrice: 5000 }], payments: [{ kind: 'bank', provider: 'مصرف', holder: 'الصالة', number: '1' }], published: true },
+  });
+  await good('POST', `/api/admin/halls/${ringHall.id}/members`, { token: admin, json: { userId: await idOf(ringOwner) } });
+  await good('POST', '/api/devices', { token: ringOwner, json: { installId: 'owner-install-1', platform: 'android', appVersion: '0.2.0', pushToken: 'owner-phone' } });
+  await good('POST', '/api/devices', { token: ringOwner, json: { installId: 'owner-install-2', platform: 'android', appVersion: '0.2.0', pushToken: 'dead-token' } });
+  await good('POST', '/api/devices', { token: ringCustomer, json: { installId: 'customer-install', platform: 'android', appVersion: '0.2.0', pushToken: 'customer-phone' } });
+  fcm.sent.length = 0;
+  ringBooking = await good('POST', '/api/bookings', { token: ringCustomer, json: { hallId: ringHall.id, date: MON, periodId: ringHall.periods[0].id, ...person } });
+  eq(fcm.sent.filter((m) => m.token === 'owner-phone' && m.data.kind === 'info').length, 1, 'quiet notice about the new hold');
+  await good('POST', `/api/bookings/${ringBooking.id}/receipt`, { token: ringCustomer, json: { reference: '4242' } });
+  const ring = fcm.sent.find((m) => m.data.kind === 'ring');
+  ok(ring, 'no ring was sent');
+  eq(ring.token, 'owner-phone', 'to whom');
+  eq(ring.android.notification.channel_id, 'ring', 'channel');
+  eq(ring.android.priority, 'HIGH', 'priority');
+  eq(ring.data.bookingId, ringBooking.id, 'booking id');
+  eq((await db.prepare("SELECT push_token FROM devices WHERE install_id = 'owner-install-2'").first()).push_token, null, 'dead phone forgotten');
+  eq(fcm.badAuth, 0, 'the server signed in to Google correctly');
+});
+await check('the ring repeats every minute while the request waits', async () => {
+  const worker = await mf.getWorker();
+  const before = fcm.sent.filter((m) => m.data.kind === 'ring').length;
+  await worker.scheduled({ cron: '* * * * *' });
+  await worker.scheduled({ cron: '* * * * *' });
+  eq(fcm.sent.filter((m) => m.data.kind === 'ring').length, before + 2, 'rings');
+  eq(fcm.tokenRequests, 1, 'the Google access token is reused, not fetched for every message');
+});
+await check('outside the hall’s working hours its phones stay quiet', async () => {
+  const nowMin = tripoli().getUTCHours() * 60 + tripoli().getUTCMinutes();
+  const from = nowMin <= 1260 ? nowMin + 120 : 60;
+  await good('PATCH', `/api/owner/halls/${ringHall.id}`, { token: ringOwner, json: { workFrom: from, workTo: Math.min(from + 60, 1440) } });
+  const before = fcm.sent.length;
+  await (await mf.getWorker()).scheduled({ cron: '* * * * *' });
+  eq(fcm.sent.length, before, 'messages');
+  await good('PATCH', `/api/owner/halls/${ringHall.id}`, { token: ringOwner, json: { workFrom: 0, workTo: 1440 } });
+});
+await check('once the hall answers, the customer’s phone is told and the ringing stops', async () => {
+  fcm.sent.length = 0;
+  await good('POST', `/api/owner/bookings/${ringBooking.id}/decision`, { token: ringOwner, json: { decision: 'confirm' } });
+  const told = fcm.sent.find((m) => m.token === 'customer-phone');
+  ok(told && told.notification.title === 'تم تأكيد حجزك', 'customer was not pushed');
+  eq(told.android.notification.channel_id, 'default', 'channel');
+  fcm.sent.length = 0;
+  await (await mf.getWorker()).scheduled({ cron: '* * * * *' });
+  eq(fcm.sent.length, 0, 'rings after the answer');
 });
 
 console.log('\nProduction configuration');

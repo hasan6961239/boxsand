@@ -1,6 +1,7 @@
 import { admin, body, type App } from './app';
 import { audit, bookingOut } from './bookings';
 import { loadHall, loadHalls, ownerHall } from './halls';
+import { sendPush } from './push';
 import { applyHallSettings } from './routes-owner';
 import { fail, int, isISO, localClock, str, uid } from './util';
 
@@ -194,6 +195,7 @@ export function adminRoutes(app: App) {
         .bind(uid(), userId, 'info', 'أصبحت مديراً لصالة', `تم ربط حسابك بـ ${hall.hall.name}. افتح «حسابي» لتجد لوحة إدارة الصالة.`, Date.now()),
       audit(c.env, me.id, 'hall.member.add', hall.hall.id, userId),
     ]);
+    await sendPush(c.env, [userId], { title: 'أصبحت مديراً لصالة', body: `تم ربط حسابك بـ ${hall.hall.name}.` });
     return c.json({ ok: true });
   });
 

@@ -1,5 +1,5 @@
 import { createApp } from './app';
-import { sweep } from './bookings';
+import { ringPending, sweep } from './bookings';
 import { adminRoutes } from './routes-admin';
 import { ownerRoutes } from './routes-owner';
 import { publicRoutes } from './routes-public';
@@ -12,8 +12,8 @@ adminRoutes(app);
 
 export default {
   fetch: app.fetch,
-  /** Every five minutes: unpaid holds lapse, requests the hall never answered are closed. */
+  /** Every minute: unpaid holds lapse, unanswered requests are closed, and waiting ones ring again. */
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(sweep(env));
+    ctx.waitUntil(sweep(env).then(() => ringPending(env)));
   },
 } satisfies ExportedHandler<Env>;

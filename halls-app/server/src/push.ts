@@ -1,0 +1,113 @@
+import type { Env } from './util';
+
+/**
+ * Phone notifications through Firebase Cloud Messaging (HTTP v1).
+ * Everything here is best-effort: a booking never fails because a push did.
+ * Without the FCM_SERVICE_ACCOUNT secret this module does nothing, and the
+ * in-app notices keep working on their own.
+ */
+
+type ServiceAccount = { client_email: string; private_key: string; project_id: string };
+
+export type Push = {
+  title: string;
+  body: string;
+  bookingId?: string | null;
+  /** A request the hall has to answer: delivered on the loud "ring" channel. */
+  ring?: boolean;
+};
+
+let cachedAccess: { token: string; expires: number; forKey: string } | null = null;
+
+const b64url = (data: ArrayBuffer | string) => {
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+
+function serviceAccount(env: Env): ServiceAccount | null {
+  if (!env.FCM_SERVICE_ACCOUNT) return null;
+  try {
+    const sa = JSON.parse(env.FCM_SERVICE_ACCOUNT) as ServiceAccount;
+    return sa.client_email && sa.private_key && sa.project_id ? sa : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A short-lived Google access token, signed for with the service account's key. */
+async function accessToken(sa: ServiceAccount): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  if (cachedAccess && cachedAccess.forKey === sa.client_email && cachedAccess.expires > now + 60) return cachedAccess.token;
+
+  const pem = sa.private_key.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, '');
+  const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${b64url(
+    JSON.stringify({
+      iss: sa.client_email,
+      scope: 'https://www.googleapis.com/auth/firebase.messaging',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: now,
+      exp: now + 3600,
+    }),
+  )}`;
+  const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
+
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${b64url(signature)}` }),
+  });
+  if (!res.ok) throw new Error(`FCM auth failed: ${res.status}`);
+  const data = (await res.json()) as { access_token: string; expires_in: number };
+  cachedAccess = { token: data.access_token, expires: now + data.expires_in, forKey: sa.client_email };
+  return data.access_token;
+}
+
+/** Sends one notification to every phone the given accounts are signed in on. */
+export async function sendPush(env: Env, userIds: (string | null)[], push: Push): Promise<number> {
+  const sa = serviceAccount(env);
+  const ids = [...new Set(userIds.filter((id): id is string => !!id))];
+  if (!sa || ids.length === 0) return 0;
+  try {
+    const rows = await env.DB
+      .prepare(`SELECT install_id, push_token FROM devices WHERE push_token IS NOT NULL AND user_id IN (${ids.map(() => '?').join(', ')}) LIMIT 20`)
+      .bind(...ids)
+      .all<{ install_id: string; push_token: string }>();
+    if (rows.results.length === 0) return 0;
+    const token = await accessToken(sa);
+    let sent = 0;
+    await Promise.all(
+      rows.results.map(async (device) => {
+        const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            message: {
+              token: device.push_token,
+              notification: { title: push.title, body: push.body },
+              data: { kind: push.ring ? 'ring' : 'info', bookingId: push.bookingId ?? '' },
+              android: {
+                priority: 'HIGH',
+                // A ring that arrives after its hour is up would only confuse.
+                ttl: push.ring ? '300s' : '86400s',
+                notification: { channel_id: push.ring ? 'ring' : 'default', sound: push.ring ? 'ring' : 'default' },
+              },
+            },
+          }),
+        });
+        if (res.ok) sent++;
+        // The app was uninstalled or its token rotated: stop sending to it.
+        else if (res.status === 404 || res.status === 410) {
+          await env.DB.prepare('UPDATE devices SET push_token = NULL WHERE install_id = ?').bind(device.install_id).run();
+        }
+      }),
+    );
+    return sent;
+  } catch (e) {
+    console.error('push failed', e);
+    return 0;
+  }
+}

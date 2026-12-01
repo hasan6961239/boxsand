@@ -11,6 +11,8 @@ export type Env = {
   GOOGLE_CLIENT_IDS?: string;
   /** Comma-separated e-mails that are given the admin role when they sign in. */
   ADMIN_EMAILS?: string;
+  /** Secret: the Firebase service-account JSON. Without it no phone notifications are sent. */
+  FCM_SERVICE_ACCOUNT?: string;
   /** 'true' only in local development and tests: enables sign-in without Google. */
   DEV_LOGIN?: string;
 };

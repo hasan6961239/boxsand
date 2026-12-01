@@ -1,4 +1,5 @@
 import { purgeAuthFlows, type User } from './auth';
+import { sendPush } from './push';
 import { LIVE, isSpecialDay, loadHall, openWindow, periodSpan, type HallBundle } from './halls';
 import { addDays, addWorkingMinutes, dayNumber, fail, int, isISO, localClock, phoneOf, str, uid, type Env, type ISO } from './util';
 
@@ -88,6 +89,7 @@ export async function noticeHall(env: Env, hallId: string, title: string, body: 
   const members = await env.DB.prepare('SELECT user_id FROM hall_members WHERE hall_id = ?').bind(hallId).all<{ user_id: string }>();
   if (members.results.length === 0) return;
   await env.DB.batch(members.results.map((m) => notice(env, m.user_id, title, body, bookingId, kind)));
+  await sendPush(env, members.results.map((m) => m.user_id), { title, body, bookingId, ring: kind === 'ring' });
 }
 
 export function audit(env: Env, actorId: string | null, action: string, target: string, detail = '') {
@@ -358,6 +360,7 @@ export async function decide(env: Env, actor: User, id: string, decision: unknow
   const extra = [audit(env, actor.id, `booking.${decision}`, id, note ?? '')];
   if (b.user_id) extra.push(notice(env, b.user_id, toCustomer[0], toCustomer[1], id));
   await env.DB.batch(extra);
+  await sendPush(env, [b.user_id], { title: toCustomer[0], body: toCustomer[1], bookingId: id });
   return getBooking(env, id);
 }
 
@@ -369,6 +372,7 @@ export async function markRefunded(env: Env, actor: User, id: string): Promise<B
   const extra = [audit(env, actor.id, 'booking.refunded', id)];
   if (b.user_id) extra.push(notice(env, b.user_id, 'أُرجع العربون', 'سجّلت الصالة أنها أرجعت لك العربون. تواصل معها إن لم يصلك.', id));
   await env.DB.batch(extra);
+  await sendPush(env, [b.user_id], { title: 'أُرجع العربون', body: 'سجّلت الصالة أنها أرجعت لك العربون.', bookingId: id });
   return getBooking(env, id);
 }
 
@@ -388,18 +392,19 @@ export async function rate(env: Env, user: User, id: string, starsRaw: unknown):
 }
 
 /**
- * Runs every few minutes: closes unpaid holds and requests the hall never
+ * Runs every minute: closes unpaid holds and requests the hall never
  * answered. Works in small batches because the free plan allows 50 queries per
- * run; whatever is left is picked up five minutes later. (Availability never
+ * run; whatever is left is picked up a minute later. (Availability never
  * depends on this: a lapsed hold stops counting the moment it lapses.)
  */
 export async function sweep(env: Env, now = Date.now()): Promise<{ expired: number; unanswered: number }> {
   const db = env.DB;
-  const lapsed = (await db.prepare("SELECT id, user_id, hall_id, date FROM bookings WHERE status = 'tentative' AND expires_at <= ? LIMIT 12").bind(now).all<BookingRow>()).results;
+  const lapsed = (await db.prepare("SELECT id, user_id, hall_id, date FROM bookings WHERE status = 'tentative' AND expires_at <= ? LIMIT 8").bind(now).all<BookingRow>()).results;
   for (const b of lapsed) {
     const res = await db.prepare("UPDATE bookings SET status = 'expired', closed_by = 'system' WHERE id = ? AND status = 'tentative'").bind(b.id).run();
     if (res.meta.changes === 1 && b.user_id) {
       await notice(env, b.user_id, 'انتهت مهلة الحجز المبدئي', `لم يصل العربون في الوقت المحدد، فأُتيح يوم ${b.date} للحجز من جديد.`, b.id).run();
+      await sendPush(env, [b.user_id], { title: 'انتهت مهلة الحجز المبدئي', body: `أُتيح يوم ${b.date} للحجز من جديد.`, bookingId: b.id });
     }
   }
   const silent = (await db.prepare("SELECT id, user_id, hall_id, date, customer_name FROM bookings WHERE status = 'review' AND respond_by <= ? LIMIT 5").bind(now).all<BookingRow>()).results;
@@ -412,8 +417,39 @@ export async function sweep(env: Env, now = Date.now()): Promise<{ expired: numb
     const extra = [audit(env, null, 'booking.unanswered', b.id, `hall ${b.hall_id}`)];
     if (b.user_id) extra.push(notice(env, b.user_id, 'أُلغي الحجز: لم تردّ الصالة', 'لم تردّ الصالة على طلبك خلال المهلة. سترجّع لك العربون، وتواصل معها إن تأخرت.', b.id));
     await db.batch(extra);
+    await sendPush(env, [b.user_id], { title: 'أُلغي الحجز: لم تردّ الصالة', body: 'سترجّع لك الصالة العربون.', bookingId: b.id });
     await noticeHall(env, b.hall_id, 'أُلغي حجز لعدم الرد', `لم يُردّ على حجز ${b.customer_name} ليوم ${b.date} خلال المهلة فأُلغي. يجب إرجاع العربون للزبون.`, b.id);
   }
   await purgeAuthFlows(env).run();
   return { expired: lapsed.length, unanswered: silent.length };
+}
+
+/**
+ * Runs every minute: rings the hall's phones again for each request still
+ * waiting for an answer. Only inside the hall's working hours, which is also
+ * the only time its one-hour clock is running.
+ */
+export async function ringPending(env: Env, now = Date.now()): Promise<number> {
+  const rows = await env.DB
+    .prepare(
+      `SELECT b.id, b.customer_name, b.date, h.work_from, h.work_to, m.user_id
+       FROM bookings b JOIN halls h ON h.id = b.hall_id JOIN hall_members m ON m.hall_id = b.hall_id
+       WHERE b.status = 'review' AND b.respond_by > ? ORDER BY b.respond_by LIMIT 40`,
+    )
+    .bind(now)
+    .all<{ id: string; customer_name: string; date: ISO; work_from: number; work_to: number; user_id: string }>();
+  const minutes = localClock(now, env.TIMEZONE).minutes;
+  const pending = new Map<string, { name: string; date: ISO; staff: string[] }>();
+  for (const r of rows.results) {
+    const open = r.work_to <= r.work_from || (minutes >= r.work_from && minutes < r.work_to);
+    if (!open) continue;
+    const entry = pending.get(r.id) ?? { name: r.customer_name, date: r.date, staff: [] };
+    entry.staff.push(r.user_id);
+    pending.set(r.id, entry);
+  }
+  let rung = 0;
+  for (const [id, p] of [...pending].slice(0, 6)) {
+    rung += await sendPush(env, p.staff, { title: 'حجز بانتظار ردّك', body: `${p.name} حوّل العربون لحجز يوم ${p.date}. اقبل أو ارفض.`, bookingId: id, ring: true });
+  }
+  return rung;
 }
