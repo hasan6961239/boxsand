@@ -33,7 +33,9 @@ npm run test:db           # اختبار قواعد قاعدة البيانات 
 
 ### بناء التطبيق
 
-- **أندرويد محلياً:** `npx expo prebuild -p android` ثم `cd android && ./gradlew assembleRelease`.
+- **أندرويد محلياً:** `npm run build:apk` (يحتاج `ANDROID_HOME`). الناتج APK فيه `arm64-v8a` و `armeabi-v7a`
+  للهواتف و `x86_64` لـ Windows Subsystem for Android والمحاكيات، والسكربت يتحقق من وجودها في الملف.
+  لا تبنِ `arm64` وحدها لتسريع البناء: تُثبَّت على أجهزة x86_64 ثم تنهار عند الفتح.
 - **iOS بدون جهاز Mac:** عبر خدمة EAS السحابية: `npx eas-cli build -p ios` ثم `npx eas-cli submit -p ios`.
   يلزم فقط حساب Apple Developer. نفس الخدمة تبني نسخة أندرويد الموقّعة للمتجر (`.aab`).
 

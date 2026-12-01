@@ -6,7 +6,7 @@ export const APP = {
   name: 'فرحنا',
   nameLatin: 'Farahna',
   tagline: 'صالات الأفراح في ليبيا',
-  version: '0.1.0',
+  version: '0.1.1',
   // TODO(before publishing): replace with the real support channels. Both stores
   // require a reachable support contact and a public privacy-policy URL.
   supportEmail: '',
