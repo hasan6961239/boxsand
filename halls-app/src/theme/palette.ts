@@ -26,6 +26,10 @@ const light = {
   onInk: '#FFFFFF',
   /** Text and icons on the white discs and tags that float over photos; those stay white in both themes. */
   fixedInk: '#1F1A17',
+  /** The lifted part of a control on a `sand` track. Lifted means whiter on paper, but lighter than the track at night. */
+  raised: '#FFFFFF',
+  /** Second line of text on a `primary` fill. */
+  onPrimaryMuted: '#F1D9DE',
 };
 
 export type Palette = typeof light;
@@ -56,6 +60,8 @@ const dark: Palette = {
   overlay: 'rgba(0,0,0,0.62)',
   onInk: '#171311',
   fixedInk: '#1F1A17',
+  raised: '#3A322C',
+  onPrimaryMuted: '#FFFFFF',
 };
 
 export type Scheme = 'light' | 'dark';

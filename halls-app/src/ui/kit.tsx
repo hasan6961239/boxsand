@@ -410,7 +410,7 @@ const useStyles = makeStyles((colors) => ({
   } as object,
   segmented: { flexDirection: 'row', backgroundColor: colors.sand, borderRadius: radius.md, padding: 4, gap: 4 },
   segment: { flex: 1, height: 38, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
-  segmentOn: { backgroundColor: colors.surface },
+  segmentOn: { backgroundColor: colors.raised },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
   toggle: { width: 52, height: 32, borderRadius: 16, padding: 3, justifyContent: 'center' },
   knob: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.white },

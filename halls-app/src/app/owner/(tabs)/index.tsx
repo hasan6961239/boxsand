@@ -71,7 +71,7 @@ export default function OwnerHome() {
               <T v="h2" color="white">
                 {review.length === 1 ? 'إيصال واحد بانتظار مراجعتك' : review.length === 2 ? 'إيصالان بانتظار مراجعتك' : `${review.length} إيصالات بانتظار مراجعتك`}
               </T>
-              <T v="small" style={{ color: '#F1D9DE' }}>
+              <T v="small" color="onPrimaryMuted">
                 زبائن حوّلوا العربون وينتظرون تأكيدك
               </T>
             </View>
