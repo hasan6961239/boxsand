@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { addMonths, openingMonth, todayISO, upcomingPeakDays } from '@/data/dates';
@@ -10,7 +10,7 @@ import type { Audience, ISO } from '@/data/types';
 import { HallArch, HallCard } from '@/features/hall';
 import { MonthCalendar } from '@/features/MonthCalendar';
 import { useOverlays } from '@/state/overlays';
-import { colors, fonts, radius, space } from '@/theme';
+import { fonts, makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Bell, CalendarBlank, CaretDown, CaretLeft, Check, MapPin } from '@/ui/icons';
 import { Chip, SectionTitle } from '@/ui/kit';
@@ -26,6 +26,8 @@ const AUDIENCES: { value: Audience | 'all'; label: string }[] = [
 ];
 
 export default function Home() {
+  const colors = useColors();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const { user, isMember } = useSession();
   const { toast } = useOverlays();
@@ -205,7 +207,7 @@ export default function Home() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.xl },
   city: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 44 },
   bell: {
@@ -271,4 +273,4 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.line,
   },
-});
+}));

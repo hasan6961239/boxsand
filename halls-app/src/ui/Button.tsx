@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
-import { colors, radius, type ColorName } from '@/theme';
+import { radius, useColors, type ColorName } from '@/theme';
 import type { Icon } from './icons';
 import { T } from './T';
 
@@ -23,13 +23,14 @@ type Props = {
   testID?: string;
 };
 
-const palette: Record<Variant, { bg: string; fg: ColorName; border?: string }> = {
-  primary: { bg: colors.primary, fg: 'white' },
-  dark: { bg: colors.ink, fg: 'white' },
-  outline: { bg: colors.surface, fg: 'ink', border: colors.line },
-  soft: { bg: colors.primarySoft, fg: 'primary' },
-  ghost: { bg: 'transparent', fg: 'ink' },
-  danger: { bg: colors.redSoft, fg: 'red' },
+const variants: Record<Variant, { bg?: ColorName; fg: ColorName; border?: ColorName }> = {
+  primary: { bg: 'primary', fg: 'white' },
+  // `ink` turns light in the dark theme, so what sits on it has to turn dark.
+  dark: { bg: 'ink', fg: 'onInk' },
+  outline: { bg: 'surface', fg: 'ink', border: 'line' },
+  soft: { bg: 'primarySoft', fg: 'primary' },
+  ghost: { fg: 'ink' },
+  danger: { bg: 'redSoft', fg: 'red' },
 };
 
 const heights: Record<Size, number> = { lg: 54, md: 46, sm: 38 };
@@ -47,7 +48,8 @@ export function Button({
   style,
   testID,
 }: Props) {
-  const p = palette[variant];
+  const colors = useColors();
+  const p = variants[variant];
   const off = disabled || loading;
   return (
     <Pressable
@@ -61,8 +63,8 @@ export function Button({
         styles.base,
         {
           height: heights[size],
-          backgroundColor: p.bg,
-          borderColor: p.border ?? 'transparent',
+          backgroundColor: p.bg ? colors[p.bg] : 'transparent',
+          borderColor: p.border ? colors[p.border] : 'transparent',
           borderWidth: p.border ? 1 : 0,
           paddingHorizontal: size === 'sm' ? 14 : 20,
           alignSelf: full ? 'stretch' : 'flex-start',

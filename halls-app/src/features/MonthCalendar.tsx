@@ -1,9 +1,9 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { addDays, addMonths, daysInMonth, monthStart, todayISO, weekColumn } from '@/data/dates';
 import { dayNum, fmtDate, fmtMonth, WEEK_HEADER } from '@/data/format';
 import type { DayAvailability, DayState, ISO } from '@/data/types';
-import { colors, fonts, radius, space } from '@/theme';
+import { fonts, makeStyles, radius, space, useColors, type Palette } from '@/theme';
 import { CaretLeft, CaretRight } from '@/ui/icons';
 import { IconButton } from '@/ui/kit';
 import { T } from '@/ui/T';
@@ -35,7 +35,7 @@ const stateLabel: Record<DayState, string> = {
 
 type Look = { bg: string; border: string; fg: string; strike?: boolean; dim?: boolean; bold?: boolean };
 
-function lookFor(state: DayState, mode: Mode): Look {
+function lookFor(state: DayState, mode: Mode, colors: Palette): Look {
   switch (state) {
     case 'free':
     case 'partial':
@@ -54,6 +54,8 @@ function lookFor(state: DayState, mode: Mode): Look {
 }
 
 export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode = 'customer', flagged, allowPast }: Props) {
+  const colors = useColors();
+  const styles = useStyles();
   const first = monthStart(month);
   const today = todayISO();
   const count = daysInMonth(first);
@@ -97,7 +99,7 @@ export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode =
           const info = days?.[date];
           const state: DayState = info?.state ?? (date < today ? 'past' : 'free');
           const isSel = selected === date;
-          const look = lookFor(state, mode);
+          const look = lookFor(state, mode, colors);
           const disabled = !onSelect || (state === 'past' && mode === 'customer');
           return (
             <View key={date} style={styles.cell}>
@@ -143,19 +145,21 @@ export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode =
 }
 
 export function CalendarLegend({ mode = 'customer', twoSlots }: { mode?: Mode; twoSlots?: boolean }) {
+  const colors = useColors();
+  const styles = useStyles();
   const items: { label: string; look: Look; dot?: boolean }[] =
     mode === 'owner'
       ? [
-          { label: 'متاح', look: lookFor('free', mode) },
-          { label: 'مبدئي', look: lookFor('tentative', mode) },
-          { label: 'مؤكد', look: lookFor('booked', mode) },
-          { label: 'مغلق', look: lookFor('blocked', mode) },
+          { label: 'متاح', look: lookFor('free', mode, colors) },
+          { label: 'مبدئي', look: lookFor('tentative', mode, colors) },
+          { label: 'مؤكد', look: lookFor('booked', mode, colors) },
+          { label: 'مغلق', look: lookFor('blocked', mode, colors) },
         ]
       : [
-          { label: 'متاح', look: lookFor('free', mode) },
-          ...(twoSlots ? [{ label: 'فترة واحدة', look: lookFor('partial', mode), dot: true }] : []),
-          { label: 'حجز مبدئي', look: lookFor('tentative', mode) },
-          { label: 'محجوز', look: lookFor('booked', mode) },
+          { label: 'متاح', look: lookFor('free', mode, colors) },
+          ...(twoSlots ? [{ label: 'فترة واحدة', look: lookFor('partial', mode, colors), dot: true }] : []),
+          { label: 'حجز مبدئي', look: lookFor('tentative', mode, colors) },
+          { label: 'محجوز', look: lookFor('booked', mode, colors) },
         ];
   return (
     <View style={styles.legend}>
@@ -173,7 +177,7 @@ export function CalendarLegend({ mode = 'customer', twoSlots }: { mode?: Mode; t
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: space.md },
   nav: { flexDirection: 'row', gap: 8 },
   week: { flexDirection: 'row', marginBottom: 4 },
@@ -200,4 +204,4 @@ const styles = StyleSheet.create({
   legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: space.md },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   swatch: { width: 18, height: 18, borderRadius: 6, borderWidth: 1, alignItems: 'center' },
-});
+}));

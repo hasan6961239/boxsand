@@ -8,7 +8,7 @@ import { audienceShort, fmtDate, money, num } from '@/data/format';
 import { useAct, useFavorites } from '@/data/hooks';
 import type { AmenityId, HallSummary, ISO, Photo } from '@/data/types';
 import { useOverlays } from '@/state/overlays';
-import { colors, radius, space } from '@/theme';
+import { makeStyles, radius, space, useColors } from '@/theme';
 import {
   Armchair,
   Baby,
@@ -46,6 +46,7 @@ export const AMENITIES: Record<AmenityId, { label: string; icon: Icon }> = {
 };
 
 export function PhotoView({ photo, style }: { photo: Photo; style?: StyleProp<ViewStyle> }) {
+  const colors = useColors();
   return (
     <View style={[{ backgroundColor: colors.sandDeep, overflow: 'hidden' }, style]}>
       <Image
@@ -73,8 +74,15 @@ export function useFavoriteToggle(hallId: string) {
   };
 }
 
-export function HeartButton({ hallId, size = 38 }: { hallId: string; size?: number }) {
+/**
+ * `floating` (the default) is the white disc used over photos. In a list the
+ * disc sits on the page instead, so there it takes the surface colour.
+ */
+export function HeartButton({ hallId, size = 38, floating = true }: { hallId: string; size?: number; floating?: boolean }) {
+  const colors = useColors();
+  const styles = useStyles();
   const { on, toggle } = useFavoriteToggle(hallId);
+  const idle = floating ? colors.fixedInk : colors.ink;
   return (
     <Pressable
       onPress={toggle}
@@ -84,15 +92,18 @@ export function HeartButton({ hallId, size = 38 }: { hallId: string; size?: numb
       accessibilityState={{ selected: on }}
       style={({ pressed }) => [
         styles.heart,
+        floating ? null : { backgroundColor: colors.surface },
         { width: size, height: size, borderRadius: size / 2, transform: [{ scale: pressed ? 0.9 : 1 }] },
       ]}
     >
-      <Heart size={size * 0.5} color={on ? colors.primary : colors.ink} weight={on ? 'fill' : 'bold'} />
+      <Heart size={size * 0.5} color={on ? colors.primary : idle} weight={on ? 'fill' : 'bold'} />
     </Pressable>
   );
 }
 
 export function Rating({ value, count }: { value: number; count?: number }) {
+  const colors = useColors();
+  const styles = useStyles();
   return (
     <View style={styles.rating}>
       <Star size={13} color={colors.brass} weight="fill" />
@@ -108,6 +119,8 @@ export function Rating({ value, count }: { value: number; count?: number }) {
 
 /** Full-width list card: the photo carries it, the text sits on the page. */
 export function HallCard({ hall, date }: { hall: HallSummary; date?: ISO }) {
+  const colors = useColors();
+  const styles = useStyles();
   const dateMode = !!date;
   const unavailable = dateMode && hall.freeOnDate === false;
   return (
@@ -121,7 +134,9 @@ export function HallCard({ hall, date }: { hall: HallSummary; date?: ISO }) {
         <PhotoView photo={hall.photos[0]} style={[styles.cardPhoto, unavailable ? { opacity: 0.55 } : null]} />
         <View style={styles.cardTopRow}>
           <View style={styles.photoTag}>
-            <T v="caption">{audienceShort[hall.audience]}</T>
+            <T v="caption" color="fixedInk">
+              {audienceShort[hall.audience]}
+            </T>
           </View>
           <HeartButton hallId={hall.id} />
         </View>
@@ -170,6 +185,7 @@ export function HallCard({ hall, date }: { hall: HallSummary; date?: ISO }) {
 
 /** Tall arch-topped card for the featured rail. */
 export function HallArch({ hall }: { hall: HallSummary }) {
+  const styles = useStyles();
   return (
     <Pressable
       onPress={() => router.push(`/hall/${hall.id}`)}
@@ -193,6 +209,7 @@ export function HallArch({ hall }: { hall: HallSummary }) {
 
 /** Compact row used in favourites and the owner hall switcher. */
 export function HallLine({ hall, right }: { hall: HallSummary; right?: React.ReactNode }) {
+  const styles = useStyles();
   return (
     <Pressable
       onPress={() => router.push(`/hall/${hall.id}`)}
@@ -219,7 +236,7 @@ export function HallLine({ hall, right }: { hall: HallSummary; right?: React.Rea
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   heart: { backgroundColor: 'rgba(255,255,255,0.94)', alignItems: 'center', justifyContent: 'center' },
   rating: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   cardPhoto: { width: '100%', aspectRatio: 1.55, borderRadius: radius.lg },
@@ -264,4 +281,4 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: radius.sm,
     borderBottomRightRadius: radius.sm,
   },
-});
+}));

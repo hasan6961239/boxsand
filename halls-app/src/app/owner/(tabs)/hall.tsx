@@ -1,16 +1,17 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
 import { audienceLabel, hoursText, isLibyanMobile } from '@/data/format';
 import { useAct, useAuth, useHall, useSession } from '@/data/hooks';
 import type { Hall, PaymentMethod } from '@/data/types';
+import { AppearanceRow } from '@/features/AppearanceRow';
 import { slotText } from '@/features/booking';
 import { PhotoView } from '@/features/hall';
 import { useOverlays } from '@/state/overlays';
-import { colors, radius, space } from '@/theme';
+import { makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Bank, Eye, Info, Plus, SignOut, Trash, Wallet } from '@/ui/icons';
 import { Card, Chip, Field, Note, Segmented, Toggle } from '@/ui/kit';
@@ -22,6 +23,7 @@ const HOLD_OPTIONS = [24, 48, 72];
 const digits = (v: string) => v.replace(/[^\d]/g, '');
 
 export default function OwnerHall() {
+  const colors = useColors();
   const { user } = useSession();
   const hall = useHall(user?.hallIds[0]);
   if (!hall.data) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
@@ -30,6 +32,8 @@ export default function OwnerHall() {
 }
 
 function HallForm({ hall }: { hall: Hall }) {
+  const colors = useColors();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const auth = useAuth();
   const save = useAct(api.updateHall);
@@ -189,8 +193,11 @@ function HallForm({ hall }: { hall: Hall }) {
 
         {error ? <Note text={error} tone="red" icon={Info} /> : null}
 
+        <Button label="حفظ التعديلات" onPress={submit} loading={save.isPending} />
+
+        {/* About the app rather than the hall, so it stays clear of the form's save button. */}
         <View style={{ gap: space.sm }}>
-          <Button label="حفظ التعديلات" onPress={submit} loading={save.isPending} />
+          <AppearanceRow style={styles.setting} />
           <Button
             label="تسجيل الخروج"
             variant="ghost"
@@ -271,7 +278,7 @@ function AddMethodSheet({ onClose, onAdd }: { onClose: () => void; onAdd: (m: Pa
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   method: {
     flexDirection: 'row',
@@ -283,6 +290,13 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
     padding: space.md,
   },
+  setting: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.line,
+    paddingHorizontal: space.lg,
+  },
   methodIcon: {
     width: 38,
     height: 38,
@@ -291,4 +305,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-});
+}));

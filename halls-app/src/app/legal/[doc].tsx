@@ -3,7 +3,7 @@ import { Linking, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { APP } from '@/config';
-import { colors, space } from '@/theme';
+import { space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Envelope, WhatsappLogo } from '@/ui/icons';
 import { Header, Note } from '@/ui/kit';
@@ -131,6 +131,7 @@ const DOCS: Record<string, Doc> = {
 };
 
 export default function LegalDoc() {
+  const colors = useColors();
   const { doc } = useLocalSearchParams<{ doc: string }>();
   const insets = useSafeAreaInsets();
   const d = DOCS[doc] ?? DOCS.help;

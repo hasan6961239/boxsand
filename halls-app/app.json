@@ -6,7 +6,7 @@
     "version": "0.1.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "backgroundColor": "#FAF7F2",
     "ios": {
       "supportsTablet": false,
@@ -61,7 +61,8 @@
           "cameraPermission": "يحتاج التطبيق إلى الكاميرا لتصوير إيصال التحويل.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-secure-store"
     ]
   }
 }

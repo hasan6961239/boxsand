@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors, radius, space } from '@/theme';
+import { makeStyles, radius, space, useColors } from '@/theme';
 import { X } from './icons';
 import { T } from './T';
 
@@ -17,6 +17,8 @@ type Props = {
 
 /** Bottom sheet used for pickers and short forms. */
 export function Sheet({ visible, onClose, title, children, footer }: Props) {
+  const colors = useColors();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
@@ -47,7 +49,7 @@ export function Sheet({ visible, onClose, title, children, footer }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   fill: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: colors.overlay },
   sheet: {
@@ -86,4 +88,4 @@ const styles = StyleSheet.create({
   },
   scroll: { flexGrow: 0 },
   footer: { paddingHorizontal: space.xl, paddingTop: space.md },
-});
+}));

@@ -11,7 +11,7 @@ import { slotOf, slotText, Ticket, useRemaining } from '@/features/booking';
 import { PhotoView } from '@/features/hall';
 import { ContactButtons } from '@/features/owner';
 import { useOverlays } from '@/state/overlays';
-import { colors, radius, space } from '@/theme';
+import { radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { ClockCountdown, Info, Receipt } from '@/ui/icons';
 import { Card, Divider, Field, Header, Note, Row } from '@/ui/kit';
@@ -21,6 +21,7 @@ import { T } from '@/ui/T';
 type Pending = { decision: 'reject' | 'cancel'; title: string; hint: string; action: string } | null;
 
 export default function OwnerBooking() {
+  const colors = useColors();
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const booking = useBooking(id);

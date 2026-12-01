@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { todayISO } from '@/data/dates';
@@ -8,7 +8,7 @@ import { relDay } from '@/data/format';
 import { useHalls, useMyBookings, useSession } from '@/data/hooks';
 import type { Booking } from '@/data/types';
 import { DateLeaf, StatusTag, useRemaining } from '@/features/booking';
-import { colors, radius, space } from '@/theme';
+import { makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { CaretLeft, ClockCountdown, Ticket } from '@/ui/icons';
 import { Empty, Segmented } from '@/ui/kit';
@@ -19,6 +19,7 @@ type Tab = 'upcoming' | 'past';
 const isLive = (b: Booking) => b.status === 'tentative' || b.status === 'review' || b.status === 'confirmed';
 
 export default function MyBookings() {
+  const colors = useColors();
   const insets = useSafeAreaInsets();
   const { isMember } = useSession();
   const bookings = useMyBookings();
@@ -72,6 +73,8 @@ export default function MyBookings() {
 }
 
 function BookingRow({ booking: b, hallName, muted }: { booking: Booking; hallName: string; muted?: boolean }) {
+  const colors = useColors();
+  const styles = useStyles();
   const remaining = useRemaining(b.status === 'tentative' ? b.expiresAt : null);
   return (
     <Pressable
@@ -105,7 +108,7 @@ function BookingRow({ booking: b, hallName, muted }: { booking: Booking; hallNam
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -116,4 +119,4 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
     padding: space.md,
   },
-});
+}));

@@ -1,12 +1,13 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Linking, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { APP, DEMO_MODE } from '@/config';
 import { fmtPhone } from '@/data/format';
 import { useAuth, useNotices, useSession } from '@/data/hooks';
-import { colors, fonts, radius, space } from '@/theme';
+import { AppearanceRow } from '@/features/AppearanceRow';
+import { fonts, makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import {
   Bell,
@@ -25,6 +26,8 @@ import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
 
 export default function Account() {
+  const colors = useColors();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const { user, isMember, isOwner } = useSession();
   const auth = useAuth();
@@ -98,6 +101,7 @@ export default function Account() {
 
       <View style={styles.group}>
         <Item icon={Bell} label="الإشعارات" badge={unread} onPress={() => router.push('/notices')} />
+        <AppearanceRow style={styles.itemBorder} />
         {!isOwner ? <Item icon={Storefront} label="أنا صاحب صالة" onPress={() => setOwnerInfo(true)} /> : null}
         <Item icon={Question} label="المساعدة والتواصل" onPress={() => router.push('/legal/help')} last />
       </View>
@@ -135,6 +139,8 @@ export default function Account() {
 }
 
 function Item({ icon: IconCmp, label, onPress, badge, last }: { icon: Icon; label: string; onPress: () => void; badge?: number; last?: boolean }) {
+  const colors = useColors();
+  const styles = useStyles();
   return (
     <Pressable
       onPress={onPress}
@@ -158,7 +164,7 @@ function Item({ icon: IconCmp, label, onPress, badge, last }: { icon: Icon; labe
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   profile: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   avatar: {
     width: 62,
@@ -206,4 +212,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-});
+}));

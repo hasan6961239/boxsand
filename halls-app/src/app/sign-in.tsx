@@ -4,7 +4,7 @@ import { KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native'
 
 import { DEMO_MODE } from '@/config';
 import { useAuth } from '@/data/hooks';
-import { colors, space } from '@/theme';
+import { space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Envelope, Eye, EyeSlash, Info, Lock, User } from '@/ui/icons';
 import { Field, Header, Note, Segmented } from '@/ui/kit';
@@ -15,6 +15,7 @@ type Mode = 'in' | 'up';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export default function SignIn() {
+  const colors = useColors();
   const auth = useAuth();
   const [mode, setMode] = useState<Mode>('in');
   const [name, setName] = useState('');

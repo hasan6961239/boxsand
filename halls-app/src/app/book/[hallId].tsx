@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
@@ -8,13 +8,16 @@ import { isWeekend } from '@/data/dates';
 import { EVENT_TYPES, hoursText, isLibyanMobile, money, num } from '@/data/format';
 import { useAct, useHall, useSession } from '@/data/hooks';
 import { DateLeaf, slotOf, slotText } from '@/features/booking';
-import { colors, radius, shadow, space } from '@/theme';
+import { makeStyles, radius, space, useColors, useShadow } from '@/theme';
 import { Button } from '@/ui/Button';
 import { ClockCountdown, Info, Minus, Phone, Plus, User } from '@/ui/icons';
 import { Card, Chip, Divider, Field, Header, Note, Row } from '@/ui/kit';
 import { T } from '@/ui/T';
 
 export default function BookScreen() {
+  const colors = useColors();
+  const styles = useStyles();
+  const shadow = useShadow();
   const { hallId, date, slot } = useLocalSearchParams<{ hallId: string; date: string; slot: string }>();
   const insets = useSafeAreaInsets();
   const { user } = useSession();
@@ -159,6 +162,8 @@ export default function BookScreen() {
 }
 
 function Stepper({ icon, onPress, disabled }: { icon: 'plus' | 'minus'; onPress: () => void; disabled?: boolean }) {
+  const colors = useColors();
+  const styles = useStyles();
   const I = icon === 'plus' ? Plus : Minus;
   return (
     <Pressable
@@ -174,7 +179,7 @@ function Stepper({ icon, onPress, disabled }: { icon: 'plus' | 'minus'; onPress:
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   summary: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   guests: { flexDirection: 'row', alignItems: 'center', gap: space.md },
@@ -200,4 +205,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.xl,
     paddingTop: space.md,
   },
-});
+}));

@@ -6,13 +6,14 @@ import { api } from '@/data/api';
 import { isLibyanMobile } from '@/data/format';
 import { useAct, useSession } from '@/data/hooks';
 import { useOverlays } from '@/state/overlays';
-import { colors, space } from '@/theme';
+import { space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Envelope, Phone, User } from '@/ui/icons';
 import { Field, Header } from '@/ui/kit';
 import { T } from '@/ui/T';
 
 export default function EditProfile() {
+  const colors = useColors();
   const { user } = useSession();
   const { toast } = useOverlays();
   const save = useAct(api.updateProfile);

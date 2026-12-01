@@ -2,10 +2,11 @@ import { Tabs } from 'expo-router/js-tabs';
 
 import { useMyBookings } from '@/data/hooks';
 import { TabBar, type TabMeta } from '@/features/TabBar';
-import { colors } from '@/theme';
+import { useColors } from '@/theme';
 import { Heart, House, Ticket, User } from '@/ui/icons';
 
 export default function CustomerTabs() {
+  const colors = useColors();
   const bookings = useMyBookings();
   // Holds still waiting for a deposit are the one thing worth a badge.
   const waiting = bookings.data?.filter((b) => b.status === 'tentative').length ?? 0;

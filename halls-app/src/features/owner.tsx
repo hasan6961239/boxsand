@@ -1,9 +1,9 @@
 import { router } from 'expo-router';
-import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import { Linking, Pressable, View } from 'react-native';
 
 import { fmtPhone, intlPhone, relDay } from '@/data/format';
 import type { Booking, Hall } from '@/data/types';
-import { colors, radius, space } from '@/theme';
+import { makeStyles, radius, space, useColors } from '@/theme';
 import { CaretLeft, ClockCountdown, Phone, Receipt, WhatsappLogo } from '@/ui/icons';
 import { IconButton } from '@/ui/kit';
 import { T } from '@/ui/T';
@@ -11,6 +11,8 @@ import { DateLeaf, slotOf, StatusTag, useRemaining } from './booking';
 
 /** A booking as the hall sees it: who, when, and what it is waiting for. */
 export function OwnerBookingRow({ booking: b, hall, compact }: { booking: Booking; hall: Hall; compact?: boolean }) {
+  const colors = useColors();
+  const styles = useStyles();
   const remaining = useRemaining(b.status === 'tentative' ? b.expiresAt : null);
   return (
     <Pressable
@@ -67,7 +69,7 @@ export function ContactButtons({ phone }: { phone: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -79,4 +81,4 @@ const styles = StyleSheet.create({
     padding: space.md,
   },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-});
+}));

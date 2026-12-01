@@ -1,11 +1,11 @@
 import { router } from 'expo-router';
 import { useEffect } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
 import { useAct, useNotices } from '@/data/hooks';
-import { colors, radius, space } from '@/theme';
+import { makeStyles, radius, space, useColors } from '@/theme';
 import { Bell } from '@/ui/icons';
 import { Empty, Header } from '@/ui/kit';
 import { T } from '@/ui/T';
@@ -19,6 +19,8 @@ function ago(at: number): string {
 }
 
 export default function Notices() {
+  const colors = useColors();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const notices = useNotices();
   const markRead = useAct(api.markNoticesRead);
@@ -69,7 +71,7 @@ export default function Notices() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   row: {
     flexDirection: 'row',
     gap: 10,
@@ -81,4 +83,4 @@ const styles = StyleSheet.create({
   },
   unread: { backgroundColor: colors.primarySoft, borderColor: colors.primarySoft },
   dot: { width: 8, height: 8, borderRadius: 4, marginTop: 9 },
-});
+}));

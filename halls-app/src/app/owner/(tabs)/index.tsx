@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { addDays, todayISO } from '@/data/dates';
@@ -7,7 +7,7 @@ import { fmtDate, num, relDay } from '@/data/format';
 import { useHall, useHallBookings, useSession } from '@/data/hooks';
 import { slotOf } from '@/features/booking';
 import { ContactButtons, OwnerBookingRow } from '@/features/owner';
-import { colors, fonts, radius, space } from '@/theme';
+import { fonts, makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { CalendarDots, CaretLeft, CheckCircle, Receipt, User } from '@/ui/icons';
 import { Card, SectionTitle } from '@/ui/kit';
@@ -16,6 +16,8 @@ import { T } from '@/ui/T';
 const WINDOW = 30;
 
 export default function OwnerHome() {
+  const colors = useColors();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const { user } = useSession();
   const hallId = user?.hallIds[0];
@@ -137,6 +139,7 @@ export default function OwnerHome() {
 }
 
 function Stat({ value, unit, label, wide }: { value: string; unit?: string; label: string; wide?: boolean }) {
+  const styles = useStyles();
   return (
     <View style={[styles.stat, wide ? { flexBasis: '100%' } : null]}>
       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
@@ -154,7 +157,7 @@ function Stat({ value, unit, label, wide }: { value: string; unit?: string; labe
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   head: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.xl },
   alert: {
     flexDirection: 'row',
@@ -191,4 +194,4 @@ const styles = StyleSheet.create({
     padding: space.lg,
   },
   statValue: { fontFamily: fonts.display, fontSize: 28, lineHeight: 40, color: colors.ink },
-});
+}));

@@ -1,6 +1,6 @@
 import { Platform, Text, type TextProps, type TextStyle } from 'react-native';
 
-import { colors, type, type ColorName, type TypeName } from '@/theme';
+import { type, useColors, type ColorName, type TypeName } from '@/theme';
 
 type Props = TextProps & {
   v?: TypeName;
@@ -14,6 +14,7 @@ const startAlign: TextStyle = Platform.OS === 'web' ? {} : { textAlign: 'left' }
 
 /** The single text primitive: every string in the app goes through it. */
 export function T({ v = 'body', color = 'ink', center, style, ...rest }: Props) {
+  const colors = useColors();
   return (
     <Text
       {...rest}

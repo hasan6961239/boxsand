@@ -1,11 +1,11 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuth, useMyBookings } from '@/data/hooks';
 import { todayISO } from '@/data/dates';
-import { colors, space } from '@/theme';
+import { makeStyles, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Check, Info, Warning } from '@/ui/icons';
 import { Header, Note } from '@/ui/kit';
@@ -19,6 +19,8 @@ const LOSES = [
 
 /** In-app account deletion: required by both stores wherever accounts can be created. */
 export default function DeleteAccount() {
+  const colors = useColors();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const auth = useAuth();
   const bookings = useMyBookings();
@@ -91,7 +93,7 @@ export default function DeleteAccount() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   line: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
   bullet: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.ink3, marginTop: 10 },
   check: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 44 },
@@ -104,4 +106,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-});
+}));

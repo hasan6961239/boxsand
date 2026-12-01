@@ -1,7 +1,7 @@
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Linking, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
@@ -12,7 +12,7 @@ import type { Booking, Hall } from '@/data/types';
 import { PaymentCard, Progress, slotOf, slotText, Ticket, useRemaining } from '@/features/booking';
 import { PhotoView } from '@/features/hall';
 import { useOverlays } from '@/state/overlays';
-import { colors, radius, space } from '@/theme';
+import { makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import {
   CheckCircle,
@@ -32,6 +32,7 @@ import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
 
 export default function BookingScreen() {
+  const colors = useColors();
   const { id, fresh } = useLocalSearchParams<{ id: string; fresh?: string }>();
   const insets = useSafeAreaInsets();
   const booking = useBooking(id);
@@ -184,6 +185,8 @@ export default function BookingScreen() {
 
 /** Step two of the journey: where to send the deposit, and proof that it was sent. */
 function PayDeposit({ booking, hall }: { booking: Booking; hall: Hall }) {
+  const colors = useColors();
+  const styles = useStyles();
   const remaining = useRemaining(booking.expiresAt);
   const submit = useAct(api.submitReceipt);
   const { toast } = useOverlays();
@@ -301,6 +304,7 @@ function ReceiptSummary({ booking, hall }: { booking: Booking; hall: Hall }) {
 
 /** Stars only: a verified rating without free text keeps the stores' user-content rules out of scope. */
 function RateBooking({ booking }: { booking: Booking }) {
+  const colors = useColors();
   const rate = useAct(api.rateBooking);
   const { toast } = useOverlays();
   const current = booking.rating ?? 0;
@@ -327,7 +331,7 @@ function RateBooking({ booking }: { booking: Booking }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   hold: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -359,4 +363,4 @@ const styles = StyleSheet.create({
     padding: 10,
   },
   thumb: { width: 56, height: 56, borderRadius: radius.sm },
-});
+}));

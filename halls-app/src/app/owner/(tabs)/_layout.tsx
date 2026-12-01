@@ -2,10 +2,11 @@ import { Tabs } from 'expo-router/js-tabs';
 
 import { useHallBookings, useSession } from '@/data/hooks';
 import { TabBar, type TabMeta } from '@/features/TabBar';
-import { colors } from '@/theme';
+import { useColors } from '@/theme';
 import { CalendarDots, Gear, House, ListChecks } from '@/ui/icons';
 
 export default function OwnerTabs() {
+  const colors = useColors();
   const { user } = useSession();
   const bookings = useHallBookings(user?.hallIds[0]);
   const toReview = bookings.data?.filter((b) => b.status === 'review').length ?? 0;

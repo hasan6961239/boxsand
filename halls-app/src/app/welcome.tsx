@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { APP, DEMO_MODE } from '@/config';
@@ -8,7 +8,7 @@ import { useAuth, useSession } from '@/data/hooks';
 import { HALLS } from '@/data/seed';
 import { BrandRow } from '@/features/Brand';
 import { PhotoView } from '@/features/hall';
-import { colors, radius, space } from '@/theme';
+import { makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { AppleLogo, Envelope, FacebookLogo, GoogleLogo, Storefront } from '@/ui/icons';
 import { T } from '@/ui/T';
@@ -16,6 +16,8 @@ import { T } from '@/ui/T';
 type Busy = 'apple' | 'google' | 'facebook' | 'guest' | 'owner' | null;
 
 export default function Welcome() {
+  const colors = useColors();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const auth = useAuth();
   const { isGuest } = useSession();
@@ -58,7 +60,7 @@ export default function Welcome() {
           <Button
             label="المتابعة عبر Apple"
             variant="dark"
-            leading={<AppleLogo size={21} color={colors.white} weight="fill" />}
+            leading={<AppleLogo size={21} color={colors.onInk} weight="fill" />}
             loading={busy === 'apple'}
             onPress={() => run('apple', () => auth.provider('apple'))}
           />
@@ -127,7 +129,7 @@ export default function Welcome() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   wrap: { paddingHorizontal: space.xl, gap: space.xl, flexGrow: 1 },
   arches: { flexDirection: 'row', gap: 10, justifyContent: 'center', alignItems: 'flex-start' },
   arch: {
@@ -155,4 +157,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-});
+}));

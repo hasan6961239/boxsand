@@ -6,7 +6,7 @@ import { fmtDateLong, hallsText, relDay } from '@/data/format';
 import { useHalls } from '@/data/hooks';
 import type { Audience } from '@/data/types';
 import { HallCard } from '@/features/hall';
-import { colors, space } from '@/theme';
+import { space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { CalendarX } from '@/ui/icons';
 import { Empty, Header } from '@/ui/kit';
@@ -14,6 +14,7 @@ import { T } from '@/ui/T';
 
 /** Halls for one chosen date: the free ones first, the taken ones after. */
 export default function Search() {
+  const colors = useColors();
   const { date, audience } = useLocalSearchParams<{ date: string; audience?: Audience | 'all' }>();
   const insets = useSafeAreaInsets();
   const halls = useHalls({ cityId: 'misrata', audience: audience ?? 'all', date });

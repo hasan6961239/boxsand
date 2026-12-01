@@ -4,13 +4,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useFavorites, useHalls, useSession } from '@/data/hooks';
 import { HallLine, HeartButton } from '@/features/hall';
-import { colors, space } from '@/theme';
+import { space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Heart } from '@/ui/icons';
 import { Divider, Empty } from '@/ui/kit';
 import { T } from '@/ui/T';
 
 export default function Favorites() {
+  const colors = useColors();
   const insets = useSafeAreaInsets();
   const { isMember } = useSession();
   const favs = useFavorites();
@@ -35,7 +36,7 @@ export default function Favorites() {
           {list.map((h, i) => (
             <View key={h.id} style={{ gap: space.lg }}>
               {i > 0 ? <Divider /> : null}
-              <HallLine hall={h} right={<HeartButton hallId={h.id} />} />
+              <HallLine hall={h} right={<HeartButton hallId={h.id} floating={false} />} />
             </View>
           ))}
         </ScrollView>

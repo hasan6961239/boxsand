@@ -13,13 +13,14 @@ import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import * as SystemUI from 'expo-system-ui';
+import { useEffect, type ReactNode } from 'react';
+import { Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { useSession } from '@/data/hooks';
 import { OverlayProvider } from '@/state/overlays';
-import { colors } from '@/theme';
+import { brand, makeStyles, ThemeProvider, useColors, useScheme, useThemePreference } from '@/theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -28,7 +29,6 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 if (Platform.OS === 'web' && typeof document !== 'undefined') {
   document.documentElement.dir = 'rtl';
   document.documentElement.lang = 'ar';
-  document.body.style.backgroundColor = colors.sandDeep;
 }
 
 const queryClient = new QueryClient({
@@ -36,6 +36,9 @@ const queryClient = new QueryClient({
 });
 
 function Shell() {
+  const colors = useColors();
+  const scheme = useScheme();
+  const theme = useThemePreference();
   const [fontsLoaded, fontError] = useFonts({
     Alexandria_500Medium,
     Alexandria_600SemiBold,
@@ -46,17 +49,20 @@ function Shell() {
   });
   const { ready } = useSession();
   // A font that fails to load must not strand the user on the splash screen.
-  const booted = (fontsLoaded || !!fontError) && ready;
+  // The stored appearance is waited for as well, so the first screen never
+  // shows in one theme and then flips to the other.
+  const booted = (fontsLoaded || !!fontError) && ready && theme.ready;
 
   useEffect(() => {
     if (booted) SplashScreen.hideAsync().catch(() => {});
   }, [booted]);
 
-  if (!booted) return <View style={{ flex: 1, backgroundColor: colors.primary }} />;
+  // Continues the splash screen, which looks the same in both themes.
+  if (!booted) return <View style={{ flex: 1, backgroundColor: brand.wine }} />;
 
   return (
     <OverlayProvider>
-      <StatusBar style="dark" />
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
         <Stack.Screen name="welcome" options={{ animation: 'fade' }} />
         <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
@@ -66,22 +72,46 @@ function Shell() {
   );
 }
 
-export default function RootLayout() {
+/** The page the app sits on, including the part of it that React does not draw. */
+function Frame({ children }: { children: ReactNode }) {
+  const colors = useColors();
+  const scheme = useScheme();
+  const styles = useStyles();
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      document.body.style.backgroundColor = colors.sandDeep;
+      // Scrollbars, autofill and whatever else the browser draws by itself.
+      document.documentElement.style.colorScheme = scheme;
+    } else {
+      // The native window shows between screens during transitions and behind the keyboard.
+      SystemUI.setBackgroundColorAsync(colors.bg).catch(() => {});
+    }
+  }, [colors, scheme]);
+
   return (
-    <SafeAreaProvider>
-      <QueryClientProvider client={queryClient}>
-        <View style={styles.page}>
-          <View style={styles.frame}>
-            <Shell />
-          </View>
-        </View>
-      </QueryClientProvider>
-    </SafeAreaProvider>
+    <View style={styles.page}>
+      <View style={styles.frame}>{children}</View>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
+export default function RootLayout() {
+  return (
+    <ThemeProvider>
+      <SafeAreaProvider>
+        <QueryClientProvider client={queryClient}>
+          <Frame>
+            <Shell />
+          </Frame>
+        </QueryClientProvider>
+      </SafeAreaProvider>
+    </ThemeProvider>
+  );
+}
+
+const useStyles = makeStyles((colors) => ({
   page: { flex: 1, backgroundColor: Platform.OS === 'web' ? colors.sandDeep : colors.bg, alignItems: 'center' },
   // On a wide browser window the app keeps a phone-sized column.
   frame: { flex: 1, width: '100%', maxWidth: 520, backgroundColor: colors.bg, overflow: 'hidden' },
-});
+}));

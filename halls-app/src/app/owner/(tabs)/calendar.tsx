@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
@@ -11,7 +11,7 @@ import { slotText } from '@/features/booking';
 import { CalendarLegend, MonthCalendar } from '@/features/MonthCalendar';
 import { OwnerBookingRow } from '@/features/owner';
 import { useOverlays } from '@/state/overlays';
-import { colors, radius, space } from '@/theme';
+import { makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Info, Phone, Prohibit, User } from '@/ui/icons';
 import { Field, Note, Segmented } from '@/ui/kit';
@@ -19,6 +19,8 @@ import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
 
 export default function OwnerCalendar() {
+  const colors = useColors();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const { user } = useSession();
   const hallId = user?.hallIds[0];
@@ -118,6 +120,7 @@ export default function OwnerCalendar() {
 
 /** For customers who booked by phone or in person, so the calendar stays the single source of truth. */
 function ManualBookingSheet({ hall, date, slot, onClose }: { hall: Hall; date: ISO; slot: Slot; onClose: () => void }) {
+  const styles = useStyles();
   const create = useAct(api.createManualBooking);
   const { toast } = useOverlays();
   const [name, setName] = useState('');
@@ -188,7 +191,7 @@ function ManualBookingSheet({ hall, date, slot, onClose }: { hall: Hall; date: I
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   slotHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   blocked: {
     flexDirection: 'row',
@@ -199,4 +202,4 @@ const styles = StyleSheet.create({
     padding: space.md,
   },
   sheetSummary: { backgroundColor: colors.sand, borderRadius: radius.md, padding: space.md },
-});
+}));

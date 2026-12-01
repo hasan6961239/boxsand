@@ -1,10 +1,10 @@
 import { router } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Animated, StyleSheet, View } from 'react-native';
+import { Animated, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useSession } from '@/data/hooks';
-import { colors, radius, shadow, space } from '@/theme';
+import { makeStyles, radius, space, useShadow } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
@@ -21,6 +21,8 @@ const OverlayCtx = createContext<Ctx>({ toast: () => {}, memberOnly: (a) => a() 
 export const useOverlays = () => useContext(OverlayCtx);
 
 export function OverlayProvider({ children }: { children: ReactNode }) {
+  const styles = useStyles();
+  const shadow = useShadow();
   const insets = useSafeAreaInsets();
   const { isMember } = useSession();
   const [toastText, setToastText] = useState<string | null>(null);
@@ -63,7 +65,7 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
           accessibilityLiveRegion="polite"
         >
           <View style={[styles.toast, shadow.float]}>
-            <T v="smallM" color="white" center>
+            <T v="smallM" color="onInk" center>
               {toastText}
             </T>
           </View>
@@ -88,7 +90,7 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   toastWrap: { position: 'absolute', start: 0, end: 0, alignItems: 'center', paddingHorizontal: space.xl },
   toast: { backgroundColor: colors.ink, borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 10 },
-});
+}));

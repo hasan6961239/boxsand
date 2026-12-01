@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { todayISO } from '@/data/dates';
 import { useHall, useHallBookings, useSession } from '@/data/hooks';
 import { OwnerBookingRow } from '@/features/owner';
-import { colors, space } from '@/theme';
+import { space, useColors } from '@/theme';
 import { ListChecks } from '@/ui/icons';
 import { Chip, Empty } from '@/ui/kit';
 import { T } from '@/ui/T';
@@ -20,6 +20,7 @@ const EMPTY: Record<Filter, { title: string; text: string }> = {
 };
 
 export default function OwnerBookings() {
+  const colors = useColors();
   const insets = useSafeAreaInsets();
   const { user } = useSession();
   const hallId = user?.hallIds[0];

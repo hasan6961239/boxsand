@@ -5,7 +5,6 @@ import {
   Pressable,
   ScrollView,
   Share,
-  StyleSheet,
   useWindowDimensions,
   View,
   type NativeScrollEvent,
@@ -22,7 +21,7 @@ import { slotText } from '@/features/booking';
 import { AMENITIES, HeartButton, PhotoView, Rating } from '@/features/hall';
 import { CalendarLegend, MonthCalendar } from '@/features/MonthCalendar';
 import { useOverlays } from '@/state/overlays';
-import { colors, radius, shadow, space } from '@/theme';
+import { makeStyles, radius, space, useColors, useShadow } from '@/theme';
 import { Button } from '@/ui/Button';
 import { ArrowRight, Check, MapPin, NavigationArrow, Phone, ShareNetwork, WhatsappLogo } from '@/ui/icons';
 import { Divider, IconButton, Note, Tag } from '@/ui/kit';
@@ -36,6 +35,9 @@ const slotStateText: Record<SlotState, string> = {
 };
 
 export default function HallScreen() {
+  const colors = useColors();
+  const styles = useStyles();
+  const shadow = useShadow();
   const { id, date: dateParam } = useLocalSearchParams<{ id: string; date?: string }>();
   const insets = useSafeAreaInsets();
   const { width: winW } = useWindowDimensions();
@@ -318,6 +320,7 @@ function Section({ title, children, last }: { title: string; children: React.Rea
 }
 
 function Step({ n, title, text }: { n: number; title: string; text: string }) {
+  const styles = useStyles();
   return (
     <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'flex-start' }}>
       <View style={styles.stepNum}>
@@ -335,7 +338,7 @@ function Step({ n, title, text }: { n: number; title: string; text: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   galleryTop: {
     position: 'absolute',
     start: space.lg,
@@ -429,4 +432,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.xl,
     paddingTop: space.md,
   },
-});
+}));

@@ -12,19 +12,22 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors, fonts, radius, space, type ColorName } from '@/theme';
+import { fonts, makeStyles, radius, space, useColors, useScheme, type ColorName } from '@/theme';
 import { ArrowRight, type Icon } from './icons';
 import { T } from './T';
 
 /* ───────────── Layout ───────────── */
 
-/** Round icon button; `floating` puts it on a white disc for use over photos. */
+/**
+ * Round icon button; `floating` puts it on a white disc for use over photos.
+ * The disc stays white in the dark theme, so its icon stays dark.
+ */
 export function IconButton({
   icon: IconCmp,
   onPress,
   label,
   floating,
-  tint = 'ink',
+  tint = floating ? 'fixedInk' : 'ink',
   weight = 'bold',
   size = 40,
 }: {
@@ -36,6 +39,7 @@ export function IconButton({
   weight?: 'regular' | 'bold' | 'fill';
   size?: number;
 }) {
+  const colors = useColors();
   return (
     <Pressable
       onPress={onPress}
@@ -61,6 +65,7 @@ export function IconButton({
 
 /** Stack-screen header with a back button on the leading (right, in RTL) side. */
 export function Header({ title, right, onBack }: { title?: string; right?: ReactNode; onBack?: () => void }) {
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   return (
     <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
@@ -78,14 +83,17 @@ export function Header({ title, right, onBack }: { title?: string; right?: React
 }
 
 export function Divider({ style }: { style?: StyleProp<ViewStyle> }) {
+  const colors = useColors();
   return <View style={[{ height: StyleSheet.hairlineWidth * 2, backgroundColor: colors.line }, style]} />;
 }
 
 export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const styles = useStyles();
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
 export function SectionTitle({ title, action, onAction }: { title: string; action?: string; onAction?: () => void }) {
+  const styles = useStyles();
   return (
     <View style={styles.sectionTitle}>
       <T v="h2">{title}</T>
@@ -113,6 +121,8 @@ export function Chip({
   onPress?: () => void;
   icon?: Icon;
 }) {
+  const colors = useColors();
+  const styles = useStyles();
   return (
     <Pressable
       onPress={onPress}
@@ -124,8 +134,8 @@ export function Chip({
         { opacity: pressed ? 0.75 : 1 },
       ]}
     >
-      {IconCmp ? <IconCmp size={15} color={selected ? colors.white : colors.ink2} weight="bold" /> : null}
-      <T v="smallM" color={selected ? 'white' : 'ink'}>
+      {IconCmp ? <IconCmp size={15} color={selected ? colors.onInk : colors.ink2} weight="bold" /> : null}
+      <T v="smallM" color={selected ? 'onInk' : 'ink'}>
         {label}
       </T>
     </Pressable>
@@ -134,19 +144,21 @@ export function Chip({
 
 type Tone = 'green' | 'amber' | 'red' | 'neutral' | 'primary' | 'brass';
 
-const tones: Record<Tone, { bg: string; fg: ColorName }> = {
-  green: { bg: colors.greenSoft, fg: 'green' },
-  amber: { bg: colors.amberSoft, fg: 'amber' },
-  red: { bg: colors.redSoft, fg: 'red' },
-  neutral: { bg: colors.sand, fg: 'ink2' },
-  primary: { bg: colors.primarySoft, fg: 'primary' },
-  brass: { bg: colors.brassSoft, fg: 'brass' },
+const tones: Record<Tone, { bg: ColorName; fg: ColorName }> = {
+  green: { bg: 'greenSoft', fg: 'green' },
+  amber: { bg: 'amberSoft', fg: 'amber' },
+  red: { bg: 'redSoft', fg: 'red' },
+  neutral: { bg: 'sand', fg: 'ink2' },
+  primary: { bg: 'primarySoft', fg: 'primary' },
+  brass: { bg: 'brassSoft', fg: 'brass' },
 };
 
 export function Tag({ label, tone = 'neutral', icon: IconCmp }: { label: string; tone?: Tone; icon?: Icon }) {
+  const colors = useColors();
+  const styles = useStyles();
   const t = tones[tone];
   return (
-    <View style={[styles.tag, { backgroundColor: t.bg }]}>
+    <View style={[styles.tag, { backgroundColor: colors[t.bg] }]}>
       {IconCmp ? <IconCmp size={13} color={colors[t.fg]} weight="bold" /> : null}
       <T v="caption" color={t.fg}>
         {label}
@@ -157,9 +169,11 @@ export function Tag({ label, tone = 'neutral', icon: IconCmp }: { label: string;
 
 /** Inline notice: explains a rule or a state without interrupting the flow. */
 export function Note({ text, tone = 'neutral', icon: IconCmp }: { text: string; tone?: Tone; icon?: Icon }) {
+  const colors = useColors();
+  const styles = useStyles();
   const t = tones[tone];
   return (
-    <View style={[styles.note, { backgroundColor: t.bg }]}>
+    <View style={[styles.note, { backgroundColor: colors[t.bg] }]}>
       {IconCmp ? <IconCmp size={18} color={colors[t.fg]} weight="bold" style={{ marginTop: 3 }} /> : null}
       <T v="small" color={tone === 'neutral' ? 'ink2' : t.fg} style={{ flex: 1 }}>
         {text}
@@ -179,6 +193,8 @@ export function Empty({
   text?: string;
   children?: ReactNode;
 }) {
+  const colors = useColors();
+  const styles = useStyles();
   return (
     <View style={styles.empty}>
       <View style={styles.emptyIcon}>
@@ -208,6 +224,9 @@ export function Field({
   style,
   ...input
 }: TextInputProps & { label: string; hint?: string; error?: string; icon?: Icon; trailing?: ReactNode }) {
+  const colors = useColors();
+  const scheme = useScheme();
+  const styles = useStyles();
   return (
     <View style={{ gap: 6 }}>
       <T v="smallM" color="ink2">
@@ -217,6 +236,8 @@ export function Field({
         {IconCmp ? <IconCmp size={19} color={colors.ink3} /> : null}
         <TextInput
           placeholderTextColor={colors.ink3}
+          // iOS draws the keyboard itself; it should match the theme chosen in the app.
+          keyboardAppearance={scheme}
           accessibilityLabel={label}
           {...input}
           style={[styles.input, input.multiline ? { height: 84, textAlignVertical: 'top', paddingTop: 12 } : null, style]}
@@ -245,6 +266,7 @@ export function Segmented<V extends string>({
   value: V;
   onChange: (v: V) => void;
 }) {
+  const styles = useStyles();
   return (
     <View style={styles.segmented}>
       {options.map((o) => {
@@ -269,6 +291,8 @@ export function Segmented<V extends string>({
 
 /** On/off switch drawn by hand so it looks the same on iOS, Android and web. */
 export function Toggle({ value, onChange, label }: { value: boolean; onChange: (v: boolean) => void; label: string }) {
+  const colors = useColors();
+  const styles = useStyles();
   return (
     <Pressable
       onPress={() => onChange(!value)}
@@ -285,6 +309,7 @@ export function Toggle({ value, onChange, label }: { value: boolean; onChange: (
 
 /** Label / value line used in summaries and receipts. */
 export function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  const styles = useStyles();
   return (
     <View style={styles.row}>
       <T v={strong ? 'bodyM' : 'small'} color={strong ? 'ink' : 'ink2'}>
@@ -295,7 +320,7 @@ export function Row({ label, value, strong }: { label: string; value: string; st
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -389,4 +414,4 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
   toggle: { width: 52, height: 32, borderRadius: 16, padding: 3, justifyContent: 'center' },
   knob: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.white },
-});
+}));

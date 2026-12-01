@@ -1,8 +1,8 @@
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors } from '@/theme';
+import { makeStyles, useColors } from '@/theme';
 import type { Icon } from '@/ui/icons';
 import { T } from '@/ui/T';
 
@@ -10,6 +10,8 @@ export type TabMeta = Record<string, { label: string; icon: Icon; badge?: number
 
 /** Bottom navigation shared by the customer and owner sides. */
 export function TabBar({ state, emitter, navigateToTab, meta }: BottomTabBarProps & { meta: TabMeta }) {
+  const colors = useColors();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   return (
     <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 8) }]}>
@@ -50,7 +52,7 @@ export function TabBar({ state, emitter, navigateToTab, meta }: BottomTabBarProp
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   bar: {
     flexDirection: 'row',
     backgroundColor: colors.surface,
@@ -72,4 +74,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-});
+}));

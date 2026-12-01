@@ -1,11 +1,11 @@
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { dayName, dayNum, fmtRemaining, fmtTime, monthName, statusLabel, statusTone } from '@/data/format';
 import type { Booking, BookingStatus, Hall, PaymentMethod, Slot } from '@/data/types';
 import { useOverlays } from '@/state/overlays';
-import { colors, fonts, radius, space } from '@/theme';
+import { fonts, makeStyles, radius, space, useColors } from '@/theme';
 import { Bank, Check, Copy, Wallet } from '@/ui/icons';
 import { Tag } from '@/ui/kit';
 import { T } from '@/ui/T';
@@ -31,6 +31,8 @@ export function useRemaining(expiresAt: number | null | undefined): string | nul
 
 /** Date block shown like a torn-off calendar leaf. */
 export function DateLeaf({ date, tone = 'primary' }: { date: string; tone?: 'primary' | 'muted' }) {
+  const colors = useColors();
+  const styles = useStyles();
   const muted = tone === 'muted';
   return (
     <View style={[styles.leaf, { backgroundColor: muted ? colors.sand : colors.primarySoft }]}>
@@ -52,6 +54,8 @@ export function DateLeaf({ date, tone = 'primary' }: { date: string; tone?: 'pri
  * The side notches are discs in the page colour laid over the card edge.
  */
 export function Ticket({ booking, hall }: { booking: Booking; hall: Hall }) {
+  const colors = useColors();
+  const styles = useStyles();
   const slot = slotOf(hall, booking.slotId);
   const confirmed = booking.status === 'confirmed';
   return (
@@ -102,6 +106,8 @@ export function Ticket({ booking, hall }: { booking: Booking; hall: Hall }) {
 
 /** Where to send the deposit, with one-tap copy of the account number. */
 export function PaymentCard({ method, selected, onSelect }: { method: PaymentMethod; selected?: boolean; onSelect?: () => void }) {
+  const colors = useColors();
+  const styles = useStyles();
   const { toast } = useOverlays();
   const IconCmp = method.kind === 'bank' ? Bank : Wallet;
   return (
@@ -153,6 +159,8 @@ const STEPS = ['حجز مبدئي', 'تحويل العربون', 'مراجعة �
 
 /** Where the booking stands on the road to confirmation. */
 export function Progress({ status }: { status: BookingStatus }) {
+  const colors = useColors();
+  const styles = useStyles();
   const reached = status === 'tentative' ? 1 : status === 'review' ? 2 : status === 'confirmed' ? 4 : 0;
   if (reached === 0) return null;
   return (
@@ -193,7 +201,7 @@ export function Progress({ status }: { status: BookingStatus }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((colors) => ({
   leaf: { width: 68, borderRadius: radius.md, paddingVertical: 8, alignItems: 'center' },
   leafNum: { fontFamily: fonts.display, fontSize: 26, lineHeight: 34 },
   ticket: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line },
@@ -267,4 +275,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-});
+}));
