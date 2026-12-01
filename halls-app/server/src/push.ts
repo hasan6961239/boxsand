@@ -72,13 +72,22 @@ export async function sendPush(env: Env, userIds: (string | null)[], push: Push)
   const ids = [...new Set(userIds.filter((id): id is string => !!id))];
   if (!sa || ids.length === 0) return 0;
   try {
+    // A phone hears about an account only while the session it registered with
+    // is alive. Signing out, a session running out, blocking the account and
+    // deleting it all silence the phone here, with nothing else to remember.
     const rows = await env.DB
-      .prepare(`SELECT install_id, push_token FROM devices WHERE push_token IS NOT NULL AND user_id IN (${ids.map(() => '?').join(', ')}) LIMIT 20`)
-      .bind(...ids)
+      .prepare(
+        `SELECT d.install_id, d.push_token FROM devices d
+         JOIN sessions s ON s.token_hash = d.session_hash AND s.user_id = d.user_id AND s.expires_at > ?
+         JOIN users u ON u.id = d.user_id AND u.blocked = 0
+         WHERE d.push_token IS NOT NULL AND d.user_id IN (${ids.map(() => '?').join(', ')}) LIMIT 20`,
+      )
+      .bind(Date.now(), ...ids)
       .all<{ install_id: string; push_token: string }>();
     if (rows.results.length === 0) return 0;
     const token = await accessToken(sa);
     let sent = 0;
+    const dead: string[] = [];
     await Promise.all(
       rows.results.map(async (device) => {
         const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
@@ -99,12 +108,13 @@ export async function sendPush(env: Env, userIds: (string | null)[], push: Push)
           }),
         });
         if (res.ok) sent++;
-        // The app was uninstalled or its token rotated: stop sending to it.
-        else if (res.status === 404 || res.status === 410) {
-          await env.DB.prepare('UPDATE devices SET push_token = NULL WHERE install_id = ?').bind(device.install_id).run();
-        }
+        else if (res.status === 404 || res.status === 410) dead.push(device.install_id);
       }),
     );
+    // The app was uninstalled or its token rotated: stop sending to it. (One query for all of them.)
+    if (dead.length) {
+      await env.DB.prepare(`UPDATE devices SET push_token = NULL WHERE install_id IN (${dead.map(() => '?').join(', ')})`).bind(...dead).run();
+    }
     return sent;
   } catch (e) {
     console.error('push failed', e);

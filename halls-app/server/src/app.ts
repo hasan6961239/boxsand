@@ -1,9 +1,10 @@
 import { Hono, type Context } from 'hono';
 
-import { userFromRequest, type User } from './auth';
+import { sessionFromRequest, type User } from './auth';
 import { ApiError, fail, type Env } from './util';
 
-export type Vars = { user: User | null };
+/** Who is calling, and the stored hash of the session token they called with. */
+export type Vars = { user: User | null; session: string | null };
 export type App = Hono<{ Bindings: Env; Variables: Vars }>;
 export type Ctx = Context<{ Bindings: Env; Variables: Vars }>;
 
@@ -29,7 +30,9 @@ export function createApp(): App {
   });
 
   app.use('/api/*', async (c, next) => {
-    c.set('user', await userFromRequest(c.req.raw, c.env));
+    const session = await sessionFromRequest(c.req.raw, c.env);
+    c.set('user', session?.user ?? null);
+    c.set('session', session?.hash ?? null);
     await next();
   });
 
@@ -65,18 +68,33 @@ export const body = async (c: Ctx): Promise<Record<string, unknown>> => {
 /* ───────────── files (KV) ───────────── */
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+// The app and the dashboard shrink photos to 1600 px first, which is a few hundred kilobytes.
+const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 
-/** Stores an uploaded image under `prefix/<random>` and returns its key. */
-export async function saveImage(c: Ctx, prefix: string): Promise<string> {
+export type Upload = { bytes: ArrayBuffer; type: string };
+
+/** Reads an uploaded image from the request, or refuses it. Nothing is stored yet. */
+export async function readImage(c: Ctx): Promise<Upload> {
   const type = (c.req.header('content-type') ?? '').split(';')[0].trim().toLowerCase();
   if (!IMAGE_TYPES.includes(type)) fail(415, 'BAD_IMAGE', 'الصورة يجب أن تكون JPG أو PNG أو WebP.');
+  const tooLarge = () => fail(413, 'TOO_LARGE', 'حجم الصورة أكبر من 3 ميغابايت.');
+  // An honest client says the size up front, so a huge file is refused before it is read.
+  if (Number(c.req.header('content-length')) > MAX_IMAGE_BYTES) tooLarge();
   const bytes = await c.req.arrayBuffer();
   if (bytes.byteLength === 0) fail(400, 'BAD_IMAGE', 'الصورة فارغة.');
-  if (bytes.byteLength > MAX_IMAGE_BYTES) fail(413, 'TOO_LARGE', 'حجم الصورة أكبر من 4 ميغابايت.');
-  const key = `${prefix}/${crypto.randomUUID()}`;
-  await c.env.FILES.put(key, bytes, { metadata: { type } });
-  return key;
+  if (bytes.byteLength > MAX_IMAGE_BYTES) tooLarge();
+  return { bytes, type };
+}
+
+/** Stores an image under `key`, replacing whatever was there. */
+export async function storeImage(env: Env, key: string, image: Upload): Promise<void> {
+  try {
+    await env.FILES.put(key, image.bytes, { metadata: { type: image.type } });
+  } catch (e) {
+    // Usually the day's storage quota is used up: say that it is the storage, not "unexpected error".
+    console.error('image store failed', e);
+    fail(503, 'STORAGE', 'تعذّر حفظ الصورة الآن بسبب ضغط على خدمة التخزين. حاول مرة أخرى لاحقاً.');
+  }
 }
 
 export async function serveImage(env: Env, key: string, cache: string): Promise<Response> {

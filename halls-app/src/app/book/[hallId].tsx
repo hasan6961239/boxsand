@@ -14,7 +14,7 @@ import { DateLeaf } from '@/features/booking';
 import { useOverlays } from '@/state/overlays';
 import { AccentScope, makeStyles, radius, space, useColors, useShadow } from '@/theme';
 import { Button } from '@/ui/Button';
-import { CalendarStar, CalendarX, ClockCountdown, Info, Minus, Phone, Plus, User } from '@/ui/icons';
+import { CalendarStar, CalendarX, ClockCountdown, Info, Minus, Phone, Plus, Storefront, User } from '@/ui/icons';
 import { Card, Chip, Divider, Empty, Field, Header, Loading, LoadError, Note, Row } from '@/ui/kit';
 import { T } from '@/ui/T';
 
@@ -49,7 +49,14 @@ export default function BookScreen() {
       {hall.isPending ? (
         <Loading />
       ) : !hall.data ? (
-        <LoadError error={hall.error} onRetry={hall.refetch} title="تعذّر فتح الصالة" />
+        hall.error instanceof ApiError && hall.error.code !== 'NETWORK' ? (
+          // The server answered and said no (the hall is hidden or stopped): trying again will not help.
+          <Empty icon={Storefront} title="هذه الصالة غير متاحة للحجز" text={messageOf(hall.error)}>
+            <Button label="تصفّح الصالات" variant="soft" onPress={() => router.replace('/(tabs)')} />
+          </Empty>
+        ) : (
+          <LoadError error={hall.error} onRetry={hall.refetch} title="تعذّر فتح الصالة" />
+        )
       ) : !date || !choice || !stillOffered(hall.data, choice) ? (
         <AccentScope accent={hall.data.accent}>
           <Empty

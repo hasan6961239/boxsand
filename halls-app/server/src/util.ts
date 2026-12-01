@@ -9,7 +9,10 @@ export type Env = {
   GOOGLE_WEB_CLIENT_ID?: string;
   /** Extra client ids (comma-separated) whose ID tokens are accepted, e.g. a native Android client. */
   GOOGLE_CLIENT_IDS?: string;
-  /** Comma-separated e-mails that are given the admin role when they sign in. */
+  /**
+   * Comma-separated e-mails that are given the admin role when they sign in.
+   * Taking an address off the list takes the role away at that account's next sign-in.
+   */
   ADMIN_EMAILS?: string;
   /** Secret: the Firebase service-account JSON. Without it no phone notifications are sent. */
   FCM_SERVICE_ACCOUNT?: string;
@@ -92,34 +95,34 @@ export function localClock(now: number, timeZone: string): { date: ISO; minutes:
 }
 
 /**
+ * Length in minutes of a hall's daily working window. An end that is not after
+ * the start falls on the next day (18:00 to 02:00 is eight hours), so equal
+ * times mean around the clock.
+ */
+export const workSpan = (workFrom: number, workTo: number): number => (workTo > workFrom ? workTo - workFrom : workTo - workFrom + 1440);
+
+/** Is the hall inside its working window at local time `minutes`? */
+export const isWorkingTime = (minutes: number, workFrom: number, workTo: number): boolean =>
+  (minutes - workFrom + 1440) % 1440 < workSpan(workFrom, workTo);
+
+/**
  * `now` plus `minutes` of the hall's working time. Time outside the daily
- * window [workFrom, workTo) does not count, so a request that arrives at 3 a.m.
- * starts its clock when the hall opens.
+ * window does not count, so a request that arrives at 3 a.m. starts its clock
+ * when the hall opens.
  */
 export function addWorkingMinutes(now: number, minutes: number, workFrom: number, workTo: number, timeZone: string): number {
-  // A window that is empty or wraps midnight is treated as "always open".
-  if (workTo <= workFrom) return now + minutes * 60_000;
-  const clock = localClock(now, timeZone);
-  let day = dayNumber(clock.date);
-  let m = clock.minutes;
-  let left = minutes;
-  for (let guard = 0; guard < 400; guard++) {
-    if (m < workFrom) m = workFrom;
-    if (m >= workTo) {
-      day += 1;
-      m = workFrom;
-      continue;
-    }
-    const room = workTo - m;
-    if (left <= room) {
-      m += left;
-      break;
-    }
-    left -= room;
-    day += 1;
-    m = workFrom;
+  const span = workSpan(workFrom, workTo);
+  if (span >= 1440 || minutes <= 0) return now + minutes * 60_000;
+  // Minutes since the window last opened. At or past its length, the hall is closed.
+  let since = (localClock(now, timeZone).minutes - workFrom + 1440) % 1440;
+  let wait = minutes;
+  if (since >= span) {
+    wait += 1440 - since; // until it opens again
+    since = 0;
   }
-  return (day + EPOCH_DAY) * 86_400_000 + m * 60_000 - clock.offsetMs;
+  // Every window used up on the way is followed by a closed stretch that does not count.
+  wait += (Math.ceil((since + minutes) / span) - 1) * (1440 - span);
+  return Math.floor(now / 60_000) * 60_000 + wait * 60_000;
 }
 
 /* ───────────── validation ───────────── */
@@ -140,6 +143,23 @@ export function phoneOf(v: unknown): string | null {
   const d = String(v ?? '').replace(/[\s\-()]/g, '');
   const m = /^(?:\+?218|0)?(9[1-5]\d{7})$/.exec(d);
   return m ? `0${m[1]}` : null;
+}
+
+/**
+ * Does this text carry a phone number? A hall's number is given out only by
+ * the app's own button, which records who asked for it; a number typed into a
+ * description would go around that.
+ */
+export function hasPhone(text: string): boolean {
+  const digits = text
+    // Arabic-Indic and Persian digits count like 0-9.
+    .replace(/[٠-٩۰-۹]/g, (d) => String(d.charCodeAt(0) & 15))
+    // "091-234 56 78" and "(091) 2345678" are the same number as "0912345678":
+    // spaces (also the invisible ones), dashes, dots, slashes and brackets between digits are dropped.
+    .replace(/(?<=\d)[\s​-‏‪-‮⁦-⁩\-‐-―_ـ.·•\/\\()[\]{}]+(?=\d)/g, '');
+  // Eight digits in a row is more than any price, capacity, year or time. A
+  // Libyan mobile (9X and seven more, with or without 0, +218 or 00218) is nine or more.
+  return /\d{8,}/.test(digits);
 }
 
 export const jsonArray = <T,>(s: string | null | undefined, fallback: T[]): T[] => {

@@ -1,205 +1,173 @@
 import { useMemo, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
-import { isWeekend, todayISO } from '@/data/dates';
-import { fmtDate, isLibyanMobile, money, relDay } from '@/data/format';
-import { useAct, useHall, useHallBookings, useMonthAvailability, useSession } from '@/data/hooks';
-import type { DayAvailability, Hall, ISO, Slot } from '@/data/types';
-import { slotText } from '@/features/booking';
+import { addMonths, monthEnd, monthStart, todayISO } from '@/data/dates';
+import { fmtDate, relDay } from '@/data/format';
+import { useAct, useBlocks, useHallBookings, useMonthAvailability, useOwnerHall } from '@/data/hooks';
+import { messageOf, type ISO, type Period } from '@/data/model';
+import { isSpecialDay } from '@/data/slots';
 import { CalendarLegend, MonthCalendar } from '@/features/MonthCalendar';
-import { OwnerBookingRow } from '@/features/owner';
+import { CloseSheet, type CloseTarget } from '@/features/ownerside/CloseSheet';
+import { DayHours } from '@/features/ownerside/DayHours';
+import { DayPeriods } from '@/features/ownerside/DayPeriods';
+import { daysFromBookings } from '@/features/ownerside/days';
+import { ManualBookingSheet, type ManualTarget } from '@/features/ownerside/ManualBookingSheet';
+import { isLive } from '@/features/ownerside/words';
 import { useOverlays } from '@/state/overlays';
-import { makeStyles, radius, space, useColors } from '@/theme';
-import { Button } from '@/ui/Button';
-import { Info, Phone, Prohibit, User } from '@/ui/icons';
-import { Field, Note, Segmented } from '@/ui/kit';
-import { Sheet } from '@/ui/Sheet';
+import { makeStyles, space, useColors } from '@/theme';
+import { Divider, Loading, LoadError, Tag } from '@/ui/kit';
 import { T } from '@/ui/T';
 
 export default function OwnerCalendar() {
   const colors = useColors();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-  const { user } = useSession();
-  const hallId = user?.hallIds[0];
-  const hall = useHall(hallId);
-  const bookings = useHallBookings(hallId);
   const { toast } = useOverlays();
+  const { hall, hallId } = useOwnerHall();
+  const bookings = useHallBookings(hallId);
+  const blocks = useBlocks(hallId);
   const block = useAct(api.setBlock);
 
-  const [month, setMonth] = useState<ISO>(todayISO());
-  const [date, setDate] = useState<ISO>(todayISO());
-  const [manual, setManual] = useState<Slot | null>(null);
+  const [month, setMonth] = useState<ISO>(() => monthStart(todayISO()));
+  const [date, setDate] = useState<ISO>(() => todayISO());
+  const [manual, setManual] = useState<ManualTarget | null>(null);
+  const [closing, setClosing] = useState<CloseTarget | null>(null);
+  const [reopening, setReopening] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   const avail = useMonthAvailability(hallId, month);
-  const days = useMemo(() => {
-    const map: Record<ISO, DayAvailability> = {};
-    for (const d of avail.data ?? []) map[d.date] = d;
-    return map;
-  }, [avail.data]);
+  // If the server will not give the hall's availability (it does not for a hall
+  // that is off for customers), the same picture is drawn from the hall's own
+  // bookings and closed days.
+  const standIn = useMemo(
+    () =>
+      hall && avail.isError && bookings.data && blocks.data
+        ? daysFromBookings(hall, bookings.data, blocks.data, monthStart(month), monthEnd(addMonths(month, 1)))
+        : undefined,
+    [hall, avail.isError, bookings.data, blocks.data, month],
+  );
+  const days = avail.isError ? standIn : avail.data;
   const flagged = useMemo(() => new Set((bookings.data ?? []).filter((b) => b.status === 'review').map((b) => b.date)), [bookings.data]);
 
-  if (!hall.data || !hallId) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
-  const h = hall.data;
-  const day = days[date];
-  const past = date < todayISO();
-  const live = (bookings.data ?? []).filter(
-    (b) => b.date === date && (b.status === 'tentative' || b.status === 'review' || b.status === 'confirmed'),
-  );
+  if (!hall) return null;
 
-  const toggleBlock = async (slotId: string, blocked: boolean) => {
+  const today = todayISO();
+  const past = date < today;
+  const day = days?.[date];
+  const dayBookings = (bookings.data ?? []).filter((b) => b.date === date && isLive(b)).sort((a, b) => a.from - b.from);
+  const dayBlocks = (blocks.data ?? []).filter((x) => x.date === date);
+  const failed = bookings.isError ? bookings : blocks.isError ? blocks : avail.isError && !standIn ? avail : null;
+  const loading = !days || !bookings.data || !blocks.data;
+
+  const refetchAll = () => Promise.all([avail.refetch(), bookings.refetch(), blocks.refetch()]);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await refetchAll().catch(() => {});
+    setRefreshing(false);
+  };
+
+  const goToMonth = (m: ISO) => {
+    setMonth(m);
+    // The day shown under the calendar always belongs to the month on screen.
+    if (date.slice(0, 7) !== m.slice(0, 7)) setDate(m.slice(0, 7) === today.slice(0, 7) ? today : monthStart(m));
+  };
+
+  const reopen = async (period: Period | null) => {
+    setReopening(period?.id ?? 'day');
     try {
-      await block.mutateAsync([hallId, date, slotId, blocked, blocked ? 'مغلق من الإدارة' : undefined]);
-      toast(blocked ? 'أُغلقت الفترة أمام الحجز' : 'فُتحت الفترة للحجز');
+      await block.mutateAsync([hall.id, date, period?.id ?? null, false]);
+      toast(period ? 'فُتحت الفترة للحجز' : 'فُتح اليوم للحجز');
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'تعذّر التعديل');
+      toast(messageOf(e));
+    } finally {
+      setReopening(null);
     }
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView contentContainerStyle={{ paddingTop: insets.top + space.md, padding: space.xl, paddingBottom: space.xxxl }} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={{ paddingTop: insets.top + space.md, paddingHorizontal: space.xl, paddingBottom: space.xxxl }}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primaryText} colors={[colors.primary]} />}
+      >
         <T v="h1" style={{ marginBottom: space.lg }}>
           التقويم
         </T>
-        <MonthCalendar month={month} onMonth={setMonth} days={days} selected={date} onSelect={setDate} mode="owner" flagged={flagged} allowPast />
-        <CalendarLegend mode="owner" />
 
-        <View style={{ marginTop: space.xl, gap: space.md }}>
-          <View>
-            <T v="h2">{fmtDate(date)}</T>
-            <T v="small" color="ink2">
-              {relDay(date)} · {isWeekend(date) ? 'سعر نهاية الأسبوع' : 'سعر وسط الأسبوع'}
-            </T>
-          </View>
-
-          {h.slots.map((s) => {
-            const state = day?.slots[s.id] ?? 'free';
-            const booking = live.find((b) => b.slotId === s.id);
-            const price = isWeekend(date) ? s.weekendPrice : s.price;
-            return (
-              <View key={s.id} style={{ gap: space.sm }}>
-                <View style={styles.slotHead}>
-                  <T v="bodyM">{slotText(s)}</T>
-                  <T v="smallM" color="ink2">
-                    {money(price)}
-                  </T>
-                </View>
-                {booking ? (
-                  <OwnerBookingRow booking={booking} hall={h} compact />
-                ) : state === 'blocked' ? (
-                  <View style={styles.blocked}>
-                    <Prohibit size={20} color={colors.ink2} weight="bold" />
-                    <T v="bodyM" color="ink2" style={{ flex: 1 }}>
-                      مغلقة أمام الحجز
-                    </T>
-                    {past ? null : <Button label="فتح" variant="outline" size="sm" full={false} onPress={() => toggleBlock(s.id, false)} />}
-                  </View>
-                ) : past ? (
-                  <T v="small" color="ink3">
-                    لم تُحجز
-                  </T>
-                ) : (
-                  <View style={{ flexDirection: 'row', gap: space.sm }}>
-                    <Button label="حجز يدوي" size="md" style={{ flex: 1 }} onPress={() => setManual(s)} />
-                    <Button label="إغلاق" variant="outline" size="md" icon={Prohibit} full={false} onPress={() => toggleBlock(s.id, true)} />
-                  </View>
-                )}
+        {failed ? (
+          <LoadError error={failed.error} onRetry={() => void refetchAll()} />
+        ) : loading ? (
+          <Loading />
+        ) : (
+          <>
+            <MonthCalendar month={month} onMonth={goToMonth} days={days} selected={date} onSelect={setDate} mode="owner" flagged={flagged} allowPast />
+            <View style={styles.legend}>
+              <CalendarLegend mode="owner" />
+              <View style={styles.legendItem}>
+                <View style={styles.flag} />
+                <T v="caption" color="ink2">
+                  طلب بانتظار ردّك
+                </T>
               </View>
-            );
-          })}
-        </View>
+            </View>
+
+            <Divider style={{ marginVertical: space.xl }} />
+
+            <View style={styles.dayHead}>
+              <View style={{ flex: 1 }}>
+                <T v="h2">{fmtDate(date)}</T>
+                <T v="small" color="ink2">
+                  {relDay(date)}
+                </T>
+              </View>
+              {isSpecialDay(hall, date) ? <Tag label="يوم بسعر خاص" tone="brass" /> : null}
+            </View>
+
+            {hall.bookingMode === 'hourly' ? (
+              <DayHours
+                hall={hall}
+                date={date}
+                day={day}
+                bookings={dayBookings}
+                blocks={dayBlocks}
+                past={past}
+                reopening={reopening !== null}
+                onAdd={() => setManual({ date, choice: null })}
+                onClose={() => setClosing({ date, period: null })}
+                onReopen={() => void reopen(null)}
+              />
+            ) : (
+              <DayPeriods
+                hall={hall}
+                date={date}
+                day={day}
+                bookings={dayBookings}
+                blocks={dayBlocks}
+                past={past}
+                reopening={reopening}
+                onAdd={(p) => setManual({ date, choice: { periodId: p.id } })}
+                onClose={(p) => setClosing({ date, period: p })}
+                onReopen={(p) => void reopen(p)}
+              />
+            )}
+          </>
+        )}
       </ScrollView>
 
-      {manual ? <ManualBookingSheet hall={h} date={date} slot={manual} onClose={() => setManual(null)} /> : null}
+      <ManualBookingSheet hall={hall} target={manual} days={days} onClose={() => setManual(null)} />
+      <CloseSheet hallId={hall.id} target={closing} onClose={() => setClosing(null)} />
     </View>
   );
 }
 
-/** For customers who booked by phone or in person, so the calendar stays the single source of truth. */
-function ManualBookingSheet({ hall, date, slot, onClose }: { hall: Hall; date: ISO; slot: Slot; onClose: () => void }) {
-  const styles = useStyles();
-  const create = useAct(api.createManualBooking);
-  const { toast } = useOverlays();
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [status, setStatus] = useState<'confirmed' | 'tentative'>('confirmed');
-  const [notes, setNotes] = useState('');
-  const [touched, setTouched] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const nameErr = name.trim().length < 3 ? 'اكتب اسم الزبون.' : undefined;
-  const phoneErr = !isLibyanMobile(phone) ? 'اكتب رقم هاتف ليبي صحيح.' : undefined;
-
-  const submit = async () => {
-    setTouched(true);
-    setError(null);
-    if (nameErr || phoneErr) return;
-    try {
-      await create.mutateAsync([hall.id, { date, slotId: slot.id, customerName: name, customerPhone: phone, status, notes }]);
-      toast('أُضيف الحجز إلى التقويم');
-      onClose();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذّر إضافة الحجز.');
-    }
-  };
-
-  return (
-    <Sheet
-      visible
-      onClose={onClose}
-      title="حجز يدوي"
-      footer={<Button label="إضافة إلى التقويم" onPress={submit} loading={create.isPending} />}
-    >
-      <View style={{ gap: space.lg, paddingBottom: space.sm }}>
-        <View style={styles.sheetSummary}>
-          <T v="bodyM">{fmtDate(date)}</T>
-          <T v="small" color="ink2">
-            {slotText(slot)}
-          </T>
-        </View>
-        <Field label="اسم الزبون" icon={User} value={name} onChangeText={setName} error={touched ? nameErr : undefined} />
-        <Field
-          label="رقم الهاتف"
-          icon={Phone}
-          value={phone}
-          onChangeText={setPhone}
-          placeholder="0912345678"
-          keyboardType="phone-pad"
-          maxLength={14}
-          error={touched ? phoneErr : undefined}
-        />
-        <View style={{ gap: 6 }}>
-          <T v="smallM" color="ink2">
-            حالة الحجز
-          </T>
-          <Segmented
-            value={status}
-            onChange={setStatus}
-            options={[
-              { value: 'confirmed', label: 'مؤكد (دفع العربون)' },
-              { value: 'tentative', label: 'مبدئي' },
-            ]}
-          />
-        </View>
-        <Field label="ملاحظات (اختياري)" value={notes} onChangeText={setNotes} multiline maxLength={300} />
-        {error ? <Note text={error} tone="red" icon={Info} /> : null}
-      </View>
-    </Sheet>
-  );
-}
-
 const useStyles = makeStyles((colors) => ({
-  slotHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  blocked: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.md,
-    backgroundColor: colors.sand,
-    borderRadius: radius.lg,
-    padding: space.md,
-  },
-  sheetSummary: { backgroundColor: colors.sand, borderRadius: radius.md, padding: space.md },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', columnGap: 14 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: space.md },
+  flag: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.red, marginHorizontal: 5 },
+  dayHead: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginBottom: space.lg },
 }));

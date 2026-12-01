@@ -30,7 +30,14 @@ export function BookingHall({ hall, hallId, bookingId, contact, directions }: Pr
   const { toast } = useOverlays();
   const cities = useCities();
   const city = hall ? cities.data?.find((c) => c.id === hall.cityId)?.name : undefined;
-  if (!hall && !contact) return null;
+  const gone = 'هذه الصالة غير معروضة في التطبيق حالياً، لذلك لا تظهر صفحتها.';
+  if (!hall && !contact) {
+    return (
+      <T v="small" color="ink3">
+        {gone}
+      </T>
+    );
+  }
 
   const openMap = () => {
     if (!hall) return;
@@ -65,7 +72,7 @@ export function BookingHall({ hall, hallId, bookingId, contact, directions }: Pr
         </Pressable>
       ) : (
         <T v="small" color="ink2">
-          هذه الصالة غير معروضة في التطبيق حالياً، لذلك لا تظهر صفحتها.
+          {gone}
         </T>
       )}
       {contact ? (

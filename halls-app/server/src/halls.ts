@@ -35,6 +35,8 @@ export type HallRow = {
   rating_sum: number;
   rating_count: number;
   created_at: number;
+  photo_uploads: number;
+  photo_uploads_day: string;
 };
 
 export type PeriodRow = {
@@ -66,6 +68,15 @@ export const periodSpan = (p: { start_min: number; end_min: number }) =>
 export const openWindow = (h: HallRow): [number, number] => [h.open_from, h.open_to > h.open_from ? h.open_to : h.open_to + 1440];
 
 export const isSpecialDay = (h: HallRow, date: ISO) => jsonArray<number>(h.special_days, [4, 5]).includes(weekday(date));
+
+/**
+ * The one rule for "customers may see this hall, book it and call it": its
+ * owner shows it, and the app's team has not switched it off. Its own staff
+ * and admins reach it either way.
+ */
+export const openToCustomers = (h: HallRow): boolean => !!h.published && h.plan !== 'suspended';
+/** The same rule for queries that list halls. */
+export const OPEN_TO_CUSTOMERS = "published = 1 AND plan != 'suspended'";
 
 /** SQL condition for "this booking still occupies its time". Binds one value: now. */
 export const LIVE = "(b.status IN ('review', 'confirmed') OR (b.status = 'tentative' AND b.expires_at > ?))";
@@ -134,7 +145,8 @@ export function publicHall(b: HallBundle) {
     holdHours: h.hold_hours,
     respondMinutes: h.respond_minutes,
     workFrom: h.work_from,
-    workTo: h.work_to,
+    // One spelling of midnight, so "from equals to" always reads as around the clock.
+    workTo: h.work_to % 1440,
     cancellation: h.cancellation,
     hasWhatsapp: !!h.whatsapp,
     rating: h.rating_count ? Math.round((h.rating_sum / h.rating_count) * 10) / 10 : 0,

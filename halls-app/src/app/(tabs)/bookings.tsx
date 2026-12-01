@@ -4,7 +4,7 @@ import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { todayISO } from '@/data/dates';
-import { relDay } from '@/data/format';
+import { fmtDate, relDay } from '@/data/format';
 import { useHalls, useMyBookings, useSession } from '@/data/hooks';
 import type { Booking, HallSummary } from '@/data/model';
 import { bookingSlotShort } from '@/data/slots';
@@ -106,11 +106,13 @@ function BookingRow({ booking: b, hall, muted }: { booking: Booking; hall: HallS
   const holdLeft = useRemaining(b.status === 'tentative' ? b.expiresAt : null);
   const answerLeft = useRemaining(b.status === 'review' ? b.respondBy : null);
   const hallName = hall?.name ?? 'صالة';
+  // How far off the day is only matters for a booking that is still on, or one that took place.
+  const when = b.status === 'tentative' || b.status === 'review' || b.status === 'confirmed' ? relDay(b.date) : '';
   return (
     <Pressable
       onPress={() => router.push({ pathname: '/booking/[id]', params: { id: b.id } })}
       accessibilityRole="button"
-      accessibilityLabel={`حجز ${hallName}، ${relDay(b.date)}`}
+      accessibilityLabel={`حجز ${hallName}، ${fmtDate(b.date)}`}
       style={({ pressed }) => [styles.row, { opacity: pressed ? 0.85 : 1 }]}
     >
       <DateLeaf date={b.date} tone={muted ? 'muted' : 'primary'} />
@@ -119,7 +121,7 @@ function BookingRow({ booking: b, hall, muted }: { booking: Booking; hall: HallS
           {hallName}
         </T>
         <T v="small" color="ink2" numberOfLines={1}>
-          {[b.eventType, bookingSlotShort(b), relDay(b.date)].filter(Boolean).join(' · ')}
+          {[b.eventType, bookingSlotShort(b), when].filter(Boolean).join(' · ')}
         </T>
         <View style={styles.tags}>
           <StatusTag status={b.status} />

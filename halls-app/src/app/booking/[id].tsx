@@ -19,7 +19,7 @@ import { ReceiptSent } from '@/features/bookingflow/ReceiptSent';
 import { useOverlays } from '@/state/overlays';
 import { AccentScope, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
-import { CheckCircle, Info, Ticket as TicketIcon } from '@/ui/icons';
+import { CheckCircle, Info, Ticket as TicketIcon, Warning } from '@/ui/icons';
 import { Card, Divider, Empty, Header, Loading, LoadError, Note, Row } from '@/ui/kit';
 import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
@@ -55,6 +55,8 @@ export default function BookingScreen() {
         <BookingBody
           booking={booking.data}
           hall={hall.data}
+          // Refused by the server (hidden, or stopped by the app), as opposed to a connection that dropped.
+          hallGone={hall.error instanceof ApiError && hall.error.code !== 'NETWORK'}
           fresh={fresh === '1'}
           onRefresh={() => Promise.all([booking.refetch(), hall.refetch()])}
         />
@@ -81,9 +83,9 @@ export default function BookingScreen() {
   );
 }
 
-type BodyProps = { booking: BookingDetail; hall: Hall | undefined; fresh: boolean; onRefresh: () => Promise<unknown> };
+type BodyProps = { booking: BookingDetail; hall: Hall | undefined; hallGone: boolean; fresh: boolean; onRefresh: () => Promise<unknown> };
 
-function BookingBody({ booking: b, hall, fresh, onRefresh }: BodyProps) {
+function BookingBody({ booking: b, hall, hallGone, fresh, onRefresh }: BodyProps) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { toast } = useOverlays();
@@ -134,6 +136,9 @@ function BookingBody({ booking: b, hall, fresh, onRefresh }: BodyProps) {
         <Ticket booking={b} hallName={hallName} />
         <Progress status={b.status} />
 
+        {b.status === 'tentative' && hallGone ? (
+          <Note tone="amber" icon={Warning} text="هذه الصالة غير متاحة في التطبيق حالياً، وقد لا يُقبل إيصالك. لا تحوّل العربون قبل أن تعود الصالة إلى التطبيق." />
+        ) : null}
         {b.status === 'tentative' ? <PayDeposit booking={b} onRefused={() => void onRefresh().catch(() => {})} onRebook={toHall} /> : null}
 
         {b.status === 'review' ? <AwaitingHall booking={b} hall={hall} onRefused={() => void onRefresh().catch(() => {})} /> : null}
@@ -158,7 +163,7 @@ function BookingBody({ booking: b, hall, fresh, onRefresh }: BodyProps) {
         {live ? (
           <Card style={{ gap: 2 }}>
             <Row label="إيجار الصالة" value={money(b.price)} />
-            <Row label={b.status === 'confirmed' ? 'العربون المدفوع' : b.status === 'review' ? 'العربون المُرسَل' : 'العربون، تحوّله الآن'} value={money(b.deposit)} />
+            <Row label={b.status === 'confirmed' ? 'العربون المدفوع' : b.status === 'review' ? 'العربون المُرسَل' : 'العربون'} value={money(b.deposit)} />
             <Divider style={{ marginVertical: 6 }} />
             <Row label={past ? 'الباقي، يُسدَّد للصالة' : 'الباقي تسدّده للصالة'} value={money(rest)} strong />
           </Card>

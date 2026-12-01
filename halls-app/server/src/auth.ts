@@ -8,6 +8,8 @@ export type User = {
   photo_url: string | null;
   provider: string;
   role: 'customer' | 'admin';
+  /** 1 when the admin role came from ADMIN_EMAILS, not from the dashboard. */
+  admin_by_env: number;
   blocked: number;
   created_at: number;
   last_seen_at: number;
@@ -92,29 +94,52 @@ export async function signIn(env: Env, provider: string, who: Identity): Promise
   return openSession(env, await findOrCreateUser(env, provider, who));
 }
 
+/** Is this address one of the admins named in the server's configuration? */
+export const listedAdmin = (env: Env, email: string | null): boolean =>
+  !!email && csv(env.ADMIN_EMAILS).some((e) => e.toLowerCase() === email.toLowerCase());
+
 async function findOrCreateUser(env: Env, provider: string, who: Identity): Promise<User> {
   const now = Date.now();
   const db = env.DB;
-  let user = await db.prepare('SELECT * FROM users WHERE provider = ? AND provider_sub = ?').bind(provider, who.sub).first<User>();
+  // The first admins are named in configuration; everyone else is promoted from
+  // the dashboard. Only the address the provider vouches for in THIS sign-in
+  // counts, never one stored at an earlier sign-in.
+  const listed = listedAdmin(env, who.email);
+  const user = await db.prepare('SELECT * FROM users WHERE provider = ? AND provider_sub = ?').bind(provider, who.sub).first<User>();
   if (!user) {
-    const id = uid();
-    await db
+    const made = await db
       .prepare(
-        'INSERT INTO users (id, email, name, photo_url, provider, provider_sub, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        `INSERT INTO users (id, email, name, photo_url, provider, provider_sub, role, admin_by_env, created_at, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
       )
-      .bind(id, who.email, who.name.slice(0, 80), who.picture, provider, who.sub, now, now)
-      .run();
-    user = (await db.prepare('SELECT * FROM users WHERE id = ?').bind(id).first<User>())!;
+      .bind(uid(), who.email, who.name.slice(0, 80), who.picture, provider, who.sub, listed ? 'admin' : 'customer', listed ? 1 : 0, now, now)
+      .first<User>();
+    return made!;
   }
   if (user.blocked) fail(403, 'BLOCKED', 'هذا الحساب موقوف. تواصل مع الدعم.');
 
-  // The first admins are named in configuration; everyone else is promoted from the dashboard.
-  const shouldBeAdmin = !!user.email && csv(env.ADMIN_EMAILS).map((e) => e.toLowerCase()).includes(user.email);
-  if (shouldBeAdmin && user.role !== 'admin') {
-    await db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").bind(user.id).run();
-    user.role = 'admin';
+  // An admin made by the list carries a mark, so taking the address off the
+  // list takes the role away here. Admins made by hand in the dashboard are left alone.
+  let role = user.role;
+  let byEnv = user.admin_by_env;
+  if (listed && role !== 'admin') {
+    role = 'admin';
+    byEnv = 1;
+  } else if (!listed && byEnv) {
+    role = 'customer';
+    byEnv = 0;
   }
-  return user;
+  // The address and the photo follow the provider. An address that another
+  // account already holds is not taken over: the stored one stays.
+  const fresh = await db
+    .prepare(
+      `UPDATE users SET role = ?1, admin_by_env = ?2, photo_url = COALESCE(?3, photo_url),
+              email = CASE WHEN ?4 IS NULL OR EXISTS (SELECT 1 FROM users o WHERE o.email = ?4 AND o.id != users.id) THEN email ELSE ?4 END
+       WHERE id = ?5 RETURNING *`,
+    )
+    .bind(role, byEnv, who.picture, who.email, user.id)
+    .first<User>();
+  return fresh!;
 }
 
 async function openSession(env: Env, user: User): Promise<{ token: string; user: User }> {
@@ -132,22 +157,33 @@ async function openSession(env: Env, user: User): Promise<{ token: string; user:
   return { token, user };
 }
 
-export async function userFromRequest(req: Request, env: Env): Promise<User | null> {
+/** The hash the sessions table keeps for the token a request carries, if it carries one. */
+async function bearerHash(req: Request): Promise<string | null> {
   const header = req.headers.get('authorization') ?? '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  if (!token) return null;
+  return token ? sha256(token) : null;
+}
+
+/** The live session a request belongs to: its account, and the stored hash of its token. */
+export async function sessionFromRequest(req: Request, env: Env): Promise<{ user: User; hash: string } | null> {
+  const hash = await bearerHash(req);
+  if (!hash) return null;
   const row = await env.DB
     .prepare('SELECT u.*, s.expires_at AS session_expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?')
-    .bind(await sha256(token))
+    .bind(hash)
     .first<User & { session_expires: number }>();
   if (!row || row.session_expires < Date.now() || row.blocked) return null;
-  return row;
+  return { user: row, hash };
 }
 
 export async function signOut(req: Request, env: Env): Promise<void> {
-  const header = req.headers.get('authorization') ?? '';
-  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(token)).run();
+  const hash = await bearerHash(req);
+  if (!hash) return;
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(hash),
+    // The phone that was signed in with this session no longer belongs to the account.
+    env.DB.prepare('UPDATE devices SET user_id = NULL, session_hash = NULL WHERE session_hash = ?').bind(hash),
+  ]);
 }
 
 export async function hallIdsOf(env: Env, userId: string): Promise<string[]> {
@@ -155,11 +191,16 @@ export async function hallIdsOf(env: Env, userId: string): Promise<string[]> {
   return rows.results.map((r) => r.hall_id);
 }
 
+/** Does this caller manage the hall: one of its members, or an admin? */
+export async function managesHall(env: Env, user: User | null, hallId: string): Promise<boolean> {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  return !!(await env.DB.prepare('SELECT 1 AS ok FROM hall_members WHERE hall_id = ? AND user_id = ?').bind(hallId, user.id).first());
+}
+
 /** A member of the hall, or an admin. Anything else is told the hall does not exist. */
 export async function requireHallAccess(env: Env, user: User, hallId: string): Promise<void> {
-  if (user.role === 'admin') return;
-  const row = await env.DB.prepare('SELECT 1 AS ok FROM hall_members WHERE hall_id = ? AND user_id = ?').bind(hallId, user.id).first();
-  if (!row) fail(404, 'NOT_FOUND', 'هذه الصالة غير موجودة أو لا تملك صلاحية إدارتها.');
+  if (!(await managesHall(env, user, hallId))) fail(404, 'NOT_FOUND', 'هذه الصالة غير موجودة أو لا تملك صلاحية إدارتها.');
 }
 
 export const publicUser = (u: User, hallIds: string[]) => ({
@@ -176,8 +217,12 @@ export const publicUser = (u: User, hallIds: string[]) => ({
 /* ───────────── Google sign-in through the browser ───────────── */
 
 const FLOW_MINUTES = 10;
-/** Where a finished sign-in may send the browser: the app's own link, or a path on this site. */
-const APP_RETURN = 'farahna://auth';
+/**
+ * The only two places a finished sign-in may send the browser: the app's own
+ * link, and the dashboard. Compared as whole strings on purpose: any rule that
+ * looks at the shape of an address has a spelling a browser reads as another site.
+ */
+const RETURN_TARGETS = ['farahna://auth', '/'];
 
 const randomToken = (bytes = 24) => {
   const raw = new Uint8Array(bytes);
@@ -198,8 +243,7 @@ async function sha256Url(text: string): Promise<string> {
 export async function startGoogleFlow(env: Env, origin: string, challenge: string, returnTo: string): Promise<string> {
   if (!env.GOOGLE_WEB_CLIENT_ID) throw new ApiError(503, 'GOOGLE_NOT_CONFIGURED', 'تسجيل الدخول عبر Google غير مفعّل بعد.');
   if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) fail(400, 'BAD_INPUT', 'طلب غير صالح.');
-  const sameSite = returnTo.startsWith('/') && !returnTo.startsWith('//') && !returnTo.includes('\\');
-  if (returnTo !== APP_RETURN && !sameSite) fail(400, 'BAD_RETURN', 'وجهة غير مسموح بها.');
+  if (!RETURN_TARGETS.includes(returnTo)) fail(400, 'BAD_RETURN', 'وجهة غير مسموح بها.');
   const id = randomToken();
   const nonce = randomToken();
   await env.DB.prepare('INSERT INTO auth_flows (id, nonce, challenge, return_to, created_at) VALUES (?, ?, ?, ?, ?)').bind(id, nonce, challenge, returnTo, Date.now()).run();
@@ -219,25 +263,28 @@ export async function startGoogleFlow(env: Env, origin: string, challenge: strin
 /** Step 2. Google posts the ID token here. Returns where to send the browser next. */
 export async function finishGoogleFlow(env: Env, state: string, idToken: string): Promise<string> {
   const flow = await env.DB.prepare('SELECT * FROM auth_flows WHERE id = ?').bind(state).first<{ id: string; nonce: string; return_to: string; grant_code: string | null; created_at: number }>();
-  if (!flow || flow.grant_code || flow.created_at < Date.now() - FLOW_MINUTES * 60_000) {
+  // The return target is checked again: the code may only ever travel to one of the two.
+  if (!flow || flow.grant_code || flow.created_at < Date.now() - FLOW_MINUTES * 60_000 || !RETURN_TARGETS.includes(flow.return_to)) {
     throw new ApiError(400, 'FLOW_EXPIRED', 'انتهت صلاحية محاولة الدخول. ارجع للتطبيق وحاول من جديد.');
   }
   const who = await verifyGoogleIdToken(idToken, env, flow.nonce);
   const user = await findOrCreateUser(env, 'google', who);
   const grant = randomToken();
   await env.DB.prepare('UPDATE auth_flows SET grant_code = ?, user_id = ? WHERE id = ? AND grant_code IS NULL').bind(grant, user.id, flow.id).run();
-  return `${flow.return_to}${flow.return_to.includes('?') ? '&' : '?'}code=${grant}`;
+  return `${flow.return_to}?code=${grant}`;
 }
 
 /** Step 3. The app trades the one-time code, plus the secret behind its challenge, for a session. */
 export async function exchangeGrant(env: Env, code: string, verifier: string): Promise<{ token: string; user: User }> {
   const bad = () => new ApiError(400, 'BAD_CODE', 'تعذّر إتمام تسجيل الدخول. حاول من جديد.');
-  if (!code || !verifier) throw bad();
-  const flow = await env.DB.prepare('SELECT * FROM auth_flows WHERE grant_code = ?').bind(code).first<{ id: string; challenge: string; user_id: string | null; created_at: number }>();
-  if (!flow) throw bad();
-  // Single use, whatever happens next.
-  await env.DB.prepare('DELETE FROM auth_flows WHERE id = ?').bind(flow.id).run();
-  if (!flow.user_id || flow.created_at < Date.now() - FLOW_MINUTES * 60_000) throw bad();
+  if (!code) throw bad();
+  // Single use, whatever happens next: finding the code is what burns it, so a
+  // try with a wrong or missing secret leaves nothing behind to try again with.
+  const flow = await env.DB
+    .prepare('DELETE FROM auth_flows WHERE grant_code = ? RETURNING challenge, user_id, created_at')
+    .bind(code)
+    .first<{ challenge: string; user_id: string | null; created_at: number }>();
+  if (!flow || !verifier || !flow.user_id || flow.created_at < Date.now() - FLOW_MINUTES * 60_000) throw bad();
   if ((await sha256Url(verifier)) !== flow.challenge) throw bad();
   const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(flow.user_id).first<User>();
   if (!user) throw bad();

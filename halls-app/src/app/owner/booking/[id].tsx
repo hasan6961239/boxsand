@@ -1,161 +1,213 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { api } from '@/data/api';
 import { todayISO } from '@/data/dates';
-import { fmtDateLong, fmtPhone, money } from '@/data/format';
-import { useAct, useBooking, useHall } from '@/data/hooks';
-import { slotOf, slotText, Ticket, useRemaining } from '@/features/booking';
-import { PhotoView } from '@/features/hall';
+import { fmtDateLong, fmtPhone, guestsText, money, relDay } from '@/data/format';
+import { useBooking } from '@/data/hooks';
+import { ApiError, type BookingDetail } from '@/data/model';
+import { bookingSlot } from '@/data/slots';
+import { closedByText, RefundTag, Ticket, useRemaining } from '@/features/booking';
 import { ContactButtons } from '@/features/owner';
-import { useOverlays } from '@/state/overlays';
-import { radius, space, useColors } from '@/theme';
+import { Banner } from '@/features/ownerside/Banner';
+import { DecisionSheet, type Decision } from '@/features/ownerside/DecisionSheet';
+import { ReceiptCard } from '@/features/ownerside/ReceiptCard';
+import { RefundSheet } from '@/features/ownerside/RefundSheet';
+import { momentText } from '@/features/ownerside/words';
+import { space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
-import { ClockCountdown, Info, Receipt } from '@/ui/icons';
-import { Card, Divider, Field, Header, Note, Row } from '@/ui/kit';
-import { Sheet } from '@/ui/Sheet';
+import { BellRinging, CheckCircle, ClockCountdown, HandCoins, ListChecks, XCircle } from '@/ui/icons';
+import { Card, Divider, Empty, Header, Loading, LoadError, Note, Row } from '@/ui/kit';
 import { T } from '@/ui/T';
 
-type Pending = { decision: 'reject' | 'cancel'; title: string; hint: string; action: string } | null;
+const toBookings = () => router.replace('/owner/bookings');
 
+/** One booking as the hall's staff see it: who, when, what was paid, and the answer the hall gives. */
 export default function OwnerBooking() {
   const colors = useColors();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const insets = useSafeAreaInsets();
   const booking = useBooking(id);
-  const hall = useHall(booking.data?.hallId);
-  const decide = useAct(api.decideBooking);
-  const { toast } = useOverlays();
-  const remaining = useRemaining(booking.data?.status === 'tentative' ? booking.data.expiresAt : null);
-  const [pending, setPending] = useState<Pending>(null);
-  const [note, setNote] = useState('');
-  const [error, setError] = useState<string | null>(null);
-
-  if (!booking.data || !hall.data) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
-  const b = booking.data;
-  const h = hall.data;
-  const method = h.payments.find((m) => m.id === b.receipt?.methodId);
-  const upcoming = b.date >= todayISO();
-
-  const run = async (decision: 'confirm' | 'reject' | 'cancel', text?: string) => {
-    setError(null);
-    try {
-      await decide.mutateAsync([b.id, decision, text]);
-      setPending(null);
-      setNote('');
-      toast(decision === 'confirm' ? 'تم تأكيد الحجز وإشعار الزبون' : decision === 'reject' ? 'رُفض الحجز وأُشعر الزبون' : 'أُلغي الحجز');
-      if (decision !== 'confirm') router.back();
-    } catch (e) {
-      setPending(null);
-      setError(e instanceof Error ? e.message : 'تعذّر تنفيذ الإجراء.');
-    }
-  };
+  const back = () => (router.canGoBack() ? router.back() : toBookings());
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <Header title="حجز" />
-      <ScrollView contentContainerStyle={{ padding: space.xl, paddingTop: space.sm, gap: space.xl, paddingBottom: space.xxxl + insets.bottom }} showsVerticalScrollIndicator={false}>
-        <Ticket booking={b} hall={h} />
+      <Header title="تفاصيل الحجز" onBack={back} />
+      {booking.data ? (
+        <Body booking={booking.data} onRefresh={() => booking.refetch()} />
+      ) : booking.isError ? (
+        booking.error instanceof ApiError && booking.error.code === 'NOT_FOUND' ? (
+          <Empty icon={ListChecks} title="لم نعثر على هذا الحجز" text="قد يكون الحجز لصالة أخرى، أو لم يعد موجوداً.">
+            <Button label="كل الحجوزات" variant="soft" onPress={toBookings} />
+          </Empty>
+        ) : (
+          <LoadError error={booking.error} onRetry={() => void booking.refetch()} />
+        )
+      ) : (
+        <Loading />
+      )}
+    </View>
+  );
+}
+
+function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: () => Promise<unknown> }) {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const answerLeft = useRemaining(b.status === 'review' ? b.respondBy : null);
+  const holdLeft = useRemaining(b.status === 'tentative' ? b.expiresAt : null);
+  const [decision, setDecision] = useState<Decision | null>(null);
+  const [refunding, setRefunding] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const manual = b.source === 'manual';
+  const upcoming = b.date >= todayISO();
+  const rest = Math.max(0, b.price - b.deposit);
+  const ended = closedByText(b);
+  // The system's own note only repeats what closedByText already says.
+  const reason = b.closedBy === 'hall' ? b.decisionNote : null;
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await onRefresh().catch(() => {});
+    setRefreshing(false);
+  };
+
+  return (
+    <>
+      <ScrollView
+        contentContainerStyle={{ padding: space.xl, paddingTop: space.sm, gap: space.xl, paddingBottom: space.xxxl + insets.bottom }}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primaryText} colors={[colors.primary]} />}
+      >
+        {/* The ticket's headline is the customer here: the hall's staff know which hall this is. */}
+        <Ticket booking={b} hallName={b.customerName} />
+
+        {b.status === 'review' ? (
+          <Banner
+            tone="red"
+            icon={BellRinging}
+            title={answerLeft ? `بانتظار ردّك · باقي ${answerLeft}` : 'بانتظار ردّك'}
+            text={`أرسل الزبون إيصال العربون وينتظر جوابك${b.respondBy ? ` قبل ${momentText(b.respondBy)}` : ''}. إن انتهت المهلة دون ردّ يُلغى الطلب تلقائياً، ويبقى العربون ديناً على الصالة حتى تُرجعه.`}
+          />
+        ) : null}
+
+        {b.status === 'tentative' ? (
+          <Note
+            tone="amber"
+            icon={ClockCountdown}
+            text={
+              manual
+                ? `حجز مبدئي أدخلته الصالة. يبقى الموعد محجوزاً${holdLeft ? ` ${holdLeft}` : ''}، ثم يُلغى تلقائياً إن لم تؤكده.`
+                : `لم يرسل الزبون إيصال العربون بعد. يبقى الموعد محجوزاً له${holdLeft ? ` ${holdLeft}` : ''}، ثم يُلغى الحجز تلقائياً.`
+            }
+          />
+        ) : null}
+
+        {b.status === 'confirmed' ? (
+          <Note
+            tone="green"
+            icon={CheckCircle}
+            text={upcoming ? `حجز مؤكد، والموعد محفوظ للزبون: ${fmtDateLong(b.date)} (${relDay(b.date)}).` : 'حجز مؤكد، وقد مضى موعد المناسبة.'}
+          />
+        ) : null}
+
+        {ended ? (
+          <View style={{ gap: space.md }}>
+            <Note tone={b.status === 'rejected' ? 'red' : 'neutral'} icon={b.status === 'expired' ? ClockCountdown : XCircle} text={`${ended}. عاد الموعد متاحاً للحجز.`} />
+            {reason ? (
+              <Card style={{ gap: 2 }}>
+                <T v="small" color="ink2">
+                  السبب الذي كتبته الصالة للزبون
+                </T>
+                <T v="body">{reason}</T>
+              </Card>
+            ) : null}
+          </View>
+        ) : null}
+
+        {b.refundDue ? (
+          <Banner
+            tone="amber"
+            icon={HandCoins}
+            title={`على الصالة إرجاع العربون: ${money(b.deposit)}`}
+            text="حوّل الزبون العربون ولم يتم الحجز، فالمبلغ دَين له على الصالة. أرجعه إليه ثم سجّل ذلك هنا ليصله إشعار."
+          >
+            <Button label="سجّلت إرجاع العربون" variant="dark" size="md" onPress={() => setRefunding(true)} />
+          </Banner>
+        ) : b.refundedAt ? (
+          <Card style={{ gap: 6 }}>
+            <RefundTag booking={b} />
+            <T v="h3">سجّلت الصالة أنها أرجعت العربون</T>
+            <T v="small" color="ink2">
+              {money(b.deposit)}، {momentText(b.refundedAt)}.
+            </T>
+          </Card>
+        ) : null}
 
         <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
           <View style={{ flex: 1 }}>
             <T v="caption" color="ink3">
-              {b.source === 'manual' ? 'زبون (حجز يدوي)' : 'زبون عبر التطبيق'}
+              {manual ? 'زبون أدخلت الصالة حجزه' : 'زبون حجز عبر التطبيق'}
             </T>
             <T v="h2" numberOfLines={1}>
               {b.customerName}
             </T>
-            <T v="small" color="ink2">
+            <T v="small" color="ink2" selectable>
               {fmtPhone(b.customerPhone)}
             </T>
           </View>
           <ContactButtons phone={b.customerPhone} />
         </Card>
 
-        {b.status === 'tentative' && remaining ? (
-          <Note tone="amber" icon={ClockCountdown} text={`لم يصل إيصال العربون بعد. تنتهي المهلة خلال ${remaining} ويُلغى الحجز تلقائياً.`} />
-        ) : null}
-
-        {b.receipt ? (
-          <View style={{ gap: space.md }}>
-            <T v="h2">إيصال العربون</T>
-            <Card style={{ gap: 2 }}>
-              <Row label="المبلغ المطلوب" value={money(b.deposit)} strong />
-              {method ? <Row label="حُوّل إلى" value={method.provider} /> : null}
-              {b.receipt.reference ? <Row label="رقم الحوالة" value={b.receipt.reference} /> : null}
-              {b.receipt.imageUri ? <PhotoView photo={b.receipt.imageUri} style={{ height: 220, borderRadius: radius.md, marginTop: 8 }} /> : null}
-            </Card>
-            {b.status === 'review' ? (
-              <Note icon={Receipt} tone="brass" text="طابق رقم الحوالة والمبلغ مع كشف حسابك قبل التأكيد. بعد التأكيد يُحجز اليوم نهائياً ويُشعَر الزبون." />
-            ) : null}
-          </View>
+        <ReceiptCard booking={b} />
+        {b.status === 'review' ? (
+          <T v="small" color="ink2">
+            طابق رقم الحوالة والمبلغ مع كشف حسابك قبل القبول.
+          </T>
         ) : null}
 
         <Card style={{ gap: 2 }}>
           <Row label="التاريخ" value={fmtDateLong(b.date)} />
-          <Row label="الفترة" value={slotText(slotOf(h, b.slotId))} />
-          <Row label="المناسبة" value={b.guests ? `${b.eventType} · ${b.guests} ضيف` : b.eventType} />
+          <Row label="الوقت" value={bookingSlot(b)} />
+          {b.eventType || b.guests ? <Row label="المناسبة" value={[b.eventType, b.guests ? guestsText(b.guests) : ''].filter(Boolean).join(' · ')} /> : null}
           <Divider style={{ marginVertical: 6 }} />
           <Row label="الإيجار" value={money(b.price)} />
           <Row label="العربون" value={money(b.deposit)} />
-          <Row label="الباقي عند الزبون" value={money(b.price - b.deposit)} strong />
+          <Row label="الباقي على الزبون" value={money(rest)} strong />
           {b.notes ? (
             <View style={{ paddingTop: 8 }}>
               <T v="small" color="ink2">
-                ملاحظات الزبون
+                {manual ? 'ملاحظات الصالة' : 'ملاحظات الزبون'}
               </T>
               <T v="body">{b.notes}</T>
             </View>
           ) : null}
+          <Divider style={{ marginVertical: 6 }} />
+          <Row label="أُنشئ الحجز" value={momentText(b.createdAt)} />
         </Card>
-
-        {b.decisionNote ? <Note text={`سبب مسجّل: ${b.decisionNote}`} /> : null}
-        {error ? <Note text={error} tone="red" icon={Info} /> : null}
 
         {b.status === 'review' ? (
           <View style={{ gap: space.sm }}>
-            <Button label="تأكيد استلام العربون" onPress={() => run('confirm')} loading={decide.isPending && !pending} />
-            <Button
-              label="رفض الإيصال"
-              variant="danger"
-              onPress={() => setPending({ decision: 'reject', title: 'رفض الإيصال', hint: 'يصل السبب إلى الزبون ويعود اليوم متاحاً للحجز.', action: 'رفض وإشعار الزبون' })}
-            />
+            <Button label="قبول وتأكيد الحجز" icon={CheckCircle} onPress={() => setDecision('confirm')} />
+            <Button label="رفض الطلب" variant="danger" onPress={() => setDecision('reject')} />
           </View>
         ) : null}
+
         {b.status === 'tentative' ? (
           <View style={{ gap: space.sm }}>
-            <Button label="تأكيد الحجز (استلمت العربون)" onPress={() => run('confirm')} loading={decide.isPending && !pending} />
-            <Button
-              label="إلغاء الحجز المبدئي"
-              variant="danger"
-              onPress={() => setPending({ decision: 'cancel', title: 'إلغاء الحجز المبدئي', hint: 'يعود اليوم متاحاً للحجز فوراً.', action: 'إلغاء الحجز' })}
-            />
+            <Button label="تأكيد الحجز" icon={CheckCircle} onPress={() => setDecision('confirm')} />
+            <T v="caption" color="ink3" center>
+              إن دفع الزبون العربون بطريقة أخرى، نقداً مثلاً.
+            </T>
+            <Button label="إلغاء الحجز المبدئي" variant="danger" onPress={() => setDecision('cancel')} />
           </View>
         ) : null}
-        {b.status === 'confirmed' && upcoming ? (
-          <Button
-            label="إلغاء الحجز"
-            variant="ghost"
-            onPress={() => setPending({ decision: 'cancel', title: 'إلغاء حجز مؤكد', hint: 'الزبون دفع العربون. اتفق معه على الاسترداد قبل الإلغاء.', action: 'إلغاء الحجز' })}
-          />
-        ) : null}
+
+        {b.status === 'confirmed' && upcoming ? <Button label="إلغاء الحجز" variant="danger" onPress={() => setDecision('cancel')} /> : null}
       </ScrollView>
 
-      <Sheet
-        visible={!!pending}
-        onClose={() => setPending(null)}
-        title={pending?.title}
-        footer={<Button label={pending?.action ?? ''} variant="danger" loading={decide.isPending} onPress={() => pending && run(pending.decision, note)} />}
-      >
-        <View style={{ gap: space.lg, paddingBottom: space.sm }}>
-          <T v="body" color="ink2">
-            {pending?.hint}
-          </T>
-          <Field label="السبب (يظهر للزبون)" value={note} onChangeText={setNote} placeholder="مثال: لم يصل المبلغ إلى الحساب" multiline maxLength={200} />
-        </View>
-      </Sheet>
-    </View>
+      <DecisionSheet booking={b} decision={decision} onClose={() => setDecision(null)} onRefused={() => void onRefresh().catch(() => {})} />
+      <RefundSheet booking={refunding ? b : null} onClose={() => setRefunding(false)} />
+    </>
   );
 }

@@ -1,140 +1,231 @@
 import { router } from 'expo-router';
-import { Pressable, ScrollView, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { addDays, todayISO } from '@/data/dates';
-import { fmtDate, num, relDay } from '@/data/format';
-import { useHall, useHallBookings, useSession } from '@/data/hooks';
-import { slotOf } from '@/features/booking';
-import { ContactButtons, OwnerBookingRow } from '@/features/owner';
+import { monthEnd, monthStart, todayISO } from '@/data/dates';
+import { monthName, num } from '@/data/format';
+import { useHallBookings, useNotices, useOwnerHall } from '@/data/hooks';
+import type { Booking } from '@/data/model';
+import { OwnerBookingRow } from '@/features/owner';
+import { Banner } from '@/features/ownerside/Banner';
+import { RefundDueRow, RequestCard, TodayEvent } from '@/features/ownerside/cards';
+import { HallSwitcher } from '@/features/ownerside/HallSwitcher';
+import { RefundSheet } from '@/features/ownerside/RefundSheet';
+import { requestsText } from '@/features/ownerside/words';
 import { fonts, makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
-import { CalendarDots, CaretLeft, CheckCircle, Receipt, User } from '@/ui/icons';
-import { Card, SectionTitle } from '@/ui/kit';
+import { Bell, CalendarDots, CaretDown, CheckCircle, EyeSlash, Prohibit, User } from '@/ui/icons';
+import { IconButton, Loading, LoadError, SectionTitle } from '@/ui/kit';
 import { T } from '@/ui/T';
 
-const WINDOW = 30;
+/** How many of a kind the dashboard lists before pointing to the full list. */
+const SHOWN = 4;
 
 export default function OwnerHome() {
   const colors = useColors();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-  const { user } = useSession();
-  const hallId = user?.hallIds[0];
-  const hall = useHall(hallId);
-  const bookings = useHallBookings(hallId);
+  const owner = useOwnerHall();
+  const bookings = useHallBookings(owner.hallId);
+  const notices = useNotices();
+  const [switching, setSwitching] = useState(false);
+  const [refund, setRefund] = useState<Booking | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
-  if (!hall.data || !bookings.data) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
-  const h = hall.data;
-  const all = bookings.data;
-  const today = todayISO();
-  // A rolling window says more than the calendar month, which is empty on the 30th.
-  const to = addDays(today, WINDOW - 1);
+  const h = owner.hall;
+  if (!h) return null;
 
-  const review = all.filter((b) => b.status === 'review');
-  const holds = all.filter((b) => b.status === 'tentative');
-  const upcoming = all.filter((b) => b.status === 'confirmed' && b.date >= today);
-  const thisMonth = all.filter((b) => b.status === 'confirmed' && b.date >= today && b.date <= to);
-  const revenue = thisMonth.reduce((s, b) => s + b.price, 0);
-  const next = upcoming[0];
+  const unread = notices.data?.filter((n) => !n.read).length ?? 0;
+  const several = owner.halls.length > 1;
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await Promise.all([bookings.refetch(), owner.refetch(), notices.refetch()]).catch(() => {});
+    setRefreshing(false);
+  };
+
+  const toBookings = () => router.push('/owner/bookings');
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: colors.bg }}
-      contentContainerStyle={{ paddingTop: insets.top + space.md, paddingBottom: space.xxxl }}
-      showsVerticalScrollIndicator={false}
-    >
-      <View style={styles.head}>
-        <View style={{ flex: 1 }}>
-          <T v="small" color="ink2">
-            لوحة الإدارة
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ScrollView
+        contentContainerStyle={{ paddingTop: insets.top + space.md, paddingBottom: space.xxxl }}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primaryText} colors={[colors.primary]} />}
+      >
+        <View style={styles.top}>
+          <T v="small" color="ink2" style={{ flex: 1 }}>
+            إدارة الصالة
           </T>
-          <T v="h1" numberOfLines={1}>
-            {h.name}
-          </T>
+          <Button label="واجهة الزبائن" variant="outline" size="md" full={false} icon={User} onPress={() => router.replace('/(tabs)')} />
+          <View>
+            <IconButton icon={Bell} label={unread ? `الإشعارات، ${unread} غير مقروءة` : 'الإشعارات'} onPress={() => router.push('/notices')} />
+            {unread ? <View style={styles.unread} /> : null}
+          </View>
         </View>
-        <Button label="واجهة الزبائن" variant="outline" size="sm" full={false} icon={User} onPress={() => router.replace('/(tabs)')} />
-      </View>
 
-      {/* What needs the owner right now */}
-      <View style={{ paddingHorizontal: space.xl, marginTop: space.lg }}>
-        {review.length > 0 ? (
+        {several ? (
           <Pressable
-            onPress={() => router.push('/owner/bookings')}
+            onPress={() => setSwitching(true)}
             accessibilityRole="button"
-            style={({ pressed }) => [styles.alert, { opacity: pressed ? 0.9 : 1 }]}
+            accessibilityLabel={`${h.name}، تبديل الصالة`}
+            style={({ pressed }) => [styles.name, { opacity: pressed ? 0.7 : 1 }]}
           >
-            <View style={styles.alertIcon}>
-              <Receipt size={24} color={colors.primary} weight="bold" />
+            <T v="h1" numberOfLines={1} style={{ flexShrink: 1 }}>
+              {h.name}
+            </T>
+            <View style={styles.caret}>
+              <CaretDown size={14} color={colors.ink} weight="bold" />
             </View>
-            <View style={{ flex: 1 }}>
-              <T v="h2" color="white">
-                {review.length === 1 ? 'إيصال واحد بانتظار مراجعتك' : review.length === 2 ? 'إيصالان بانتظار مراجعتك' : `${review.length} إيصالات بانتظار مراجعتك`}
-              </T>
-              <T v="small" color="onPrimaryMuted">
-                زبائن حوّلوا العربون وينتظرون تأكيدك
-              </T>
-            </View>
-            <CaretLeft size={18} color={colors.white} weight="bold" />
           </Pressable>
         ) : (
-          <View style={styles.calm}>
-            <CheckCircle size={22} color={colors.green} weight="fill" />
-            <T v="bodyM" color="green">
-              لا شيء ينتظر مراجعتك الآن
+          <View style={styles.name}>
+            <T v="h1" numberOfLines={1}>
+              {h.name}
             </T>
+          </View>
+        )}
+
+        {h.plan === 'suspended' ? (
+          <View style={styles.block}>
+            <Banner
+              tone="red"
+              icon={Prohibit}
+              title="الصالة موقوفة من إدارة التطبيق"
+              text="لا تظهر صالتك للزبائن الآن، ولا يستطيعون حجزها أو تحويل عربون لها أو طلب رقمها، إلى أن ترفع إدارة التطبيق الإيقاف. حجوزاتك السابقة باقية هنا. للاستفسار تواصل مع إدارة التطبيق."
+            />
+          </View>
+        ) : !h.published ? (
+          <View style={styles.block}>
+            <Banner tone="amber" icon={EyeSlash} title="الصالة غير ظاهرة للزبائن" text="لا يراها أحد في التطبيق ولا تُحجز منه إلى أن تُظهرها من إعدادات الصالة.">
+              <Button label="إعدادات الصالة" variant="outline" size="md" onPress={() => router.push('/owner/hall')} />
+            </Banner>
+          </View>
+        ) : null}
+
+        {bookings.data ? (
+          <Sections all={bookings.data} onRefund={setRefund} toBookings={toBookings} />
+        ) : bookings.isError ? (
+          <LoadError error={bookings.error} onRetry={() => void bookings.refetch()} title="تعذّر تحميل الحجوزات" />
+        ) : (
+          <Loading />
+        )}
+      </ScrollView>
+
+      <HallSwitcher visible={switching} onClose={() => setSwitching(false)} halls={owner.halls} currentId={h.id} onSelect={owner.select} />
+      <RefundSheet booking={refund} onClose={() => setRefund(null)} />
+    </View>
+  );
+}
+
+function Sections({ all, onRefund, toBookings }: { all: Booking[]; onRefund: (b: Booking) => void; toBookings: () => void }) {
+  const styles = useStyles();
+  const colors = useColors();
+  const today = todayISO();
+  const from = monthStart(today);
+  const to = monthEnd(today);
+
+  // The server sends the list in order of date and time; the most pressing answer comes first.
+  const waiting = all.filter((b) => b.status === 'review').sort((a, b) => (a.respondBy ?? 0) - (b.respondBy ?? 0));
+  const owed = all.filter((b) => b.refundDue);
+  const confirmed = all.filter((b) => b.status === 'confirmed');
+  const todays = confirmed.filter((b) => b.date === today);
+  const upcoming = confirmed.filter((b) => b.date > today);
+  const holds = all.filter((b) => b.status === 'tentative');
+  const thisMonth = confirmed.filter((b) => b.date >= from && b.date <= to);
+  const rent = thisMonth.reduce((sum, b) => sum + b.price, 0);
+
+  return (
+    <>
+      <View style={styles.section}>
+        {waiting.length > 0 ? (
+          <>
+            <SectionTitle
+              title={`بانتظار ردّك: ${requestsText(waiting.length)}`}
+              action={waiting.length > SHOWN ? 'عرض الكل' : undefined}
+              onAction={toBookings}
+            />
+            <View style={styles.list}>
+              {waiting.slice(0, SHOWN).map((b) => (
+                <RequestCard key={b.id} booking={b} />
+              ))}
+            </View>
+          </>
+        ) : (
+          <View style={styles.block}>
+            <View style={styles.calm}>
+              <CheckCircle size={22} color={colors.green} weight="fill" />
+              <T v="bodyM" color="green" style={{ flex: 1 }}>
+                لا طلبات بانتظار ردّك الآن
+              </T>
+            </View>
           </View>
         )}
       </View>
 
-      {/* Month at a glance */}
-      <View style={styles.stats}>
-        <Stat value={`${thisMonth.length}`} unit={`من ${WINDOW}`} label="ليالٍ مؤكدة في الثلاثين يوماً القادمة" />
-        <Stat value={`${holds.length}`} label="حجوزات مبدئية بانتظار العربون" />
-        <Stat value={num(revenue)} unit="د.ل" label="إيجارات مؤكدة في الثلاثين يوماً القادمة" wide />
-      </View>
-
-      {next ? (
-        <View style={{ marginTop: space.xxl }}>
-          <SectionTitle title="المناسبة القادمة" />
-          <View style={{ paddingHorizontal: space.xl }}>
-            <Card style={{ gap: space.md }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-                <View style={{ flex: 1 }}>
-                  <T v="caption" color="primaryText">
-                    {relDay(next.date)} · {fmtDate(next.date)}
-                  </T>
-                  <T v="h2" numberOfLines={1}>
-                    {next.customerName}
-                  </T>
-                  <T v="small" color="ink2">
-                    {next.eventType} · {slotOf(h, next.slotId).label}
-                    {next.guests ? ` · ${next.guests} ضيف` : ''}
-                  </T>
-                </View>
-                <ContactButtons phone={next.customerPhone} />
-              </View>
-              <Button label="عرض الحجز" variant="soft" size="md" onPress={() => router.push(`/owner/booking/${next.id}`)} />
-            </Card>
-          </View>
-        </View>
-      ) : null}
-
-      {upcoming.length > 1 ? (
-        <View style={{ marginTop: space.xxl }}>
-          <SectionTitle title="بعدها" action="التقويم" onAction={() => router.push('/owner/calendar')} />
-          <View style={{ paddingHorizontal: space.xl, gap: space.sm }}>
-            {upcoming.slice(1, 5).map((b) => (
-              <OwnerBookingRow key={b.id} booking={b} hall={h} />
+      {owed.length > 0 ? (
+        <View style={styles.section}>
+          <SectionTitle title="عربون عليك إرجاعه" action={owed.length > SHOWN ? 'عرض الكل' : undefined} onAction={toBookings} />
+          <View style={styles.list}>
+            <T v="small" color="ink2">
+              زبائن حوّلوا العربون ولم يتم حجزهم. يبقى المبلغ ديناً على الصالة حتى تُرجعه وتسجّل ذلك.
+            </T>
+            {owed.slice(0, SHOWN).map((b) => (
+              <RefundDueRow key={b.id} booking={b} onRecord={() => onRefund(b)} />
             ))}
           </View>
         </View>
       ) : null}
 
-      <View style={{ paddingHorizontal: space.xl, marginTop: space.xxl }}>
-        <Button label="إضافة حجز يدوي من التقويم" variant="outline" icon={CalendarDots} onPress={() => router.push('/owner/calendar')} />
+      {todays.length > 0 ? (
+        <View style={styles.section}>
+          <SectionTitle title="مناسبات اليوم" />
+          <View style={styles.list}>
+            {todays.map((b) => (
+              <TodayEvent key={b.id} booking={b} />
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      <View style={styles.section}>
+        <SectionTitle title="المناسبات القادمة" action={upcoming.length > SHOWN ? `عرض الكل (${upcoming.length})` : undefined} onAction={toBookings} />
+        <View style={styles.list}>
+          {upcoming.length > 0 ? (
+            upcoming.slice(0, SHOWN).map((b) => <OwnerBookingRow key={b.id} booking={b} />)
+          ) : (
+            <T v="small" color="ink2">
+              لا مناسبات مؤكدة قادمة بعد. الحجوزات التي تقبلها تظهر هنا.
+            </T>
+          )}
+        </View>
       </View>
-    </ScrollView>
+
+      {holds.length > 0 ? (
+        <View style={styles.section}>
+          <SectionTitle title="مبدئية بانتظار العربون" action={holds.length > SHOWN ? `عرض الكل (${holds.length})` : undefined} onAction={toBookings} />
+          <View style={styles.list}>
+            {holds.slice(0, SHOWN).map((b) => (
+              <OwnerBookingRow key={b.id} booking={b} />
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      <View style={styles.section}>
+        <SectionTitle title={`${monthName(today)} بالأرقام`} />
+        <View style={styles.stats}>
+          <Stat value={num(thisMonth.length)} label="مناسبات مؤكدة هذا الشهر" />
+          <Stat value={num(upcoming.length + todays.length)} label="مؤكدة من اليوم فصاعداً" />
+          <Stat value={num(rent)} unit="د.ل" label="إيجار المناسبات المؤكدة هذا الشهر" wide />
+        </View>
+      </View>
+
+      <View style={[styles.block, { marginTop: space.xxl }]}>
+        <Button label="إضافة حجز أخذته بالهاتف" variant="outline" icon={CalendarDots} onPress={() => router.push('/owner/calendar')} />
+      </View>
+    </>
   );
 }
 
@@ -158,23 +249,23 @@ function Stat({ value, unit, label, wide }: { value: string; unit?: string; labe
 }
 
 const useStyles = makeStyles((colors) => ({
-  head: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.xl },
-  alert: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.md,
-    backgroundColor: colors.primary,
-    borderRadius: radius.lg,
-    padding: space.lg,
+  top: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.xl },
+  name: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.xl, minHeight: 44, marginTop: space.xs },
+  caret: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.sand, alignItems: 'center', justifyContent: 'center' },
+  unread: {
+    position: 'absolute',
+    top: 1,
+    end: 1,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: colors.red,
+    borderWidth: 2,
+    borderColor: colors.bg,
   },
-  alertIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: colors.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  block: { paddingHorizontal: space.xl, marginTop: space.lg },
+  section: { marginTop: space.xxl },
+  list: { paddingHorizontal: space.xl, gap: space.sm },
   calm: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -183,7 +274,7 @@ const useStyles = makeStyles((colors) => ({
     borderRadius: radius.lg,
     padding: space.lg,
   },
-  stats: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, paddingHorizontal: space.xl, marginTop: space.md },
+  stats: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, paddingHorizontal: space.xl },
   stat: {
     flexGrow: 1,
     flexBasis: '45%',
