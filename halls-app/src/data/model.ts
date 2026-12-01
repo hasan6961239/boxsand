@@ -4,6 +4,8 @@
  * not after its start runs past midnight.
  */
 
+import type { AccentId } from '@/theme/accents';
+
 /** Calendar day as 'YYYY-MM-DD'. */
 export type ISO = string;
 
@@ -22,7 +24,8 @@ export type AmenityId =
   | 'access'
   | 'security';
 
-export type AccentId = 'wine' | 'emerald' | 'navy' | 'plum' | 'terracotta' | 'teal' | 'charcoal' | 'gold';
+/** The colour a hall chose for its own page. */
+export type { AccentId };
 
 /** How a hall sells its time: ready-made periods, or any stretch of hours. */
 export type BookingMode = 'periods' | 'hourly';
@@ -254,9 +257,9 @@ export type HallQuery = {
 };
 
 export type ServerConfig = {
-  googleWebClientId: string | null;
+  /** Google sign-in is set up on the server. */
   googleReady: boolean;
-  /** True only on a local development server. */
+  /** True only on a local development server: sign-in by e-mail alone, no Google. */
   devLogin: boolean;
 };
 
@@ -272,19 +275,28 @@ export class ApiError extends Error {
   }
 }
 
+/** What to show a person when something failed. Anything that is not ours gets a plain apology. */
+export const messageOf = (e: unknown): string => (e instanceof ApiError && e.message ? e.message : 'حدث خطأ غير متوقع. حاول مرة أخرى.');
+
 /** Everything the screens need from the server. */
 export interface Api {
   config(): Promise<ServerConfig>;
 
   // session
   getSession(): Promise<User | null>;
-  signInWithGoogle(idToken: string): Promise<User>;
+  /** Where to send the browser to start a Google sign-in (see data/auth.ts). */
+  googleStartUrl(challenge: string, returnTo: string): string;
+  /** Finishes a Google sign-in with the one-time code the browser came back with. */
+  signInWithGoogleCode(code: string, verifier: string): Promise<User>;
   signInDev(email: string, name?: string): Promise<User>;
   signOut(): Promise<void>;
   updateProfile(patch: { name?: string; phone?: string }): Promise<User>;
   deleteAccount(): Promise<void>;
-  /** Tells the server this install exists, so app opens can be counted. */
-  registerDevice(): Promise<void>;
+  /**
+   * Tells the server this install exists (so app opens can be counted) and,
+   * once the phone has one, where to send its notifications.
+   */
+  registerDevice(pushToken?: string | null): Promise<void>;
 
   // catalogue
   listCities(): Promise<City[]>;
@@ -320,6 +332,8 @@ export interface Api {
   updateHall(hallId: string, patch: HallSettings): Promise<OwnedHall>;
   addHallPhoto(hallId: string, imageUri: string): Promise<HallPhoto>;
   removeHallPhoto(hallId: string, photoId: string): Promise<void>;
+  /** The gallery in its new order; the first photo is the hall's cover. */
+  orderHallPhotos(hallId: string, photoIds: string[]): Promise<void>;
   listContacts(hallId: string): Promise<ContactEvent[]>;
 
   // notices

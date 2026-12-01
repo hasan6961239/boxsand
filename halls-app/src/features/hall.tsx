@@ -6,12 +6,13 @@ import { api } from '@/data/api';
 import { todayISO } from '@/data/dates';
 import { audienceShort, fmtDate, money, num } from '@/data/format';
 import { useAct, useFavorites } from '@/data/hooks';
-import type { AmenityId, HallSummary, ISO, Photo } from '@/data/types';
+import type { AmenityId, HallPhoto, HallSummary, ISO, PrivateImage } from '@/data/model';
 import { useOverlays } from '@/state/overlays';
 import { makeStyles, radius, space, useColors } from '@/theme';
 import {
   Armchair,
   Baby,
+  Buildings,
   CalendarCheck,
   Car,
   CookingPot,
@@ -45,16 +46,30 @@ export const AMENITIES: Record<AmenityId, { label: string; icon: Icon }> = {
   security: { label: 'حراسة', icon: ShieldCheck },
 };
 
-export function PhotoView({ photo, style }: { photo: Photo; style?: StyleProp<ViewStyle> }) {
+/**
+ * Anything the app shows as a picture: a hall photo from the server, a picked
+ * or private image (a URI, with headers when it needs the session), or a file
+ * bundled with the app.
+ */
+export type Picture = HallPhoto | PrivateImage | string | number | null | undefined;
+
+const sourceOf = (photo: Exclude<Picture, null | undefined>) => {
+  if (typeof photo === 'string') return { uri: photo };
+  if (typeof photo === 'number') return photo;
+  if ('url' in photo) return { uri: photo.url };
+  return photo;
+};
+
+/** A photo in a frame of the given shape. A hall with no photo yet gets a quiet placeholder, never a broken image. */
+export function PhotoView({ photo, style, contain }: { photo: Picture; style?: StyleProp<ViewStyle>; contain?: boolean }) {
   const colors = useColors();
   return (
-    <View style={[{ backgroundColor: colors.sandDeep, overflow: 'hidden' }, style]}>
-      <Image
-        source={typeof photo === 'string' ? { uri: photo } : photo}
-        style={StyleSheet.absoluteFill}
-        contentFit="cover"
-        transition={180}
-      />
+    <View style={[{ backgroundColor: colors.sandDeep, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }, style]}>
+      {photo === null || photo === undefined ? (
+        <Buildings size={34} color={colors.ink3} weight="regular" />
+      ) : (
+        <Image source={sourceOf(photo)} style={StyleSheet.absoluteFill} contentFit={contain ? 'contain' : 'cover'} transition={180} />
+      )}
     </View>
   );
 }
@@ -96,14 +111,23 @@ export function HeartButton({ hallId, size = 38, floating = true }: { hallId: st
         { width: size, height: size, borderRadius: size / 2, transform: [{ scale: pressed ? 0.9 : 1 }] },
       ]}
     >
-      <Heart size={size * 0.5} color={on ? colors.primary : idle} weight={on ? 'fill' : 'bold'} />
+      {/* On the white disc the fill tone reads in both themes; on the page it needs the text tone. */}
+      <Heart size={size * 0.5} color={on ? (floating ? colors.primary : colors.primaryText) : idle} weight={on ? 'fill' : 'bold'} />
     </Pressable>
   );
 }
 
+/** Stars from customers who held their event. A hall nobody has rated yet says so instead of showing a zero. */
 export function Rating({ value, count }: { value: number; count?: number }) {
   const colors = useColors();
   const styles = useStyles();
+  if (!value) {
+    return (
+      <T v="caption" color="ink3">
+        جديدة
+      </T>
+    );
+  }
   return (
     <View style={styles.rating}>
       <Star size={13} color={colors.brass} weight="fill" />
@@ -126,7 +150,8 @@ export function HallCard({ hall, date }: { hall: HallSummary; date?: ISO }) {
   return (
     <Pressable
       onPress={() => router.push({ pathname: '/hall/[id]', params: date ? { id: hall.id, date } : { id: hall.id } })}
-      accessibilityRole="button"
+      // A link, not a button: it navigates, and it may hold a button (the heart) of its own.
+      accessibilityRole="link"
       accessibilityLabel={`${hall.name}، ${hall.area}`}
       style={({ pressed }) => [{ opacity: pressed ? 0.9 : 1 }]}
     >
@@ -189,7 +214,7 @@ export function HallArch({ hall }: { hall: HallSummary }) {
   return (
     <Pressable
       onPress={() => router.push(`/hall/${hall.id}`)}
-      accessibilityRole="button"
+      accessibilityRole="link"
       accessibilityLabel={hall.name}
       style={({ pressed }) => [styles.arch, { opacity: pressed ? 0.9 : 1 }]}
     >
@@ -213,7 +238,7 @@ export function HallLine({ hall, right }: { hall: HallSummary; right?: React.Rea
   return (
     <Pressable
       onPress={() => router.push(`/hall/${hall.id}`)}
-      accessibilityRole="button"
+      accessibilityRole="link"
       accessibilityLabel={hall.name}
       style={({ pressed }) => [styles.line, { opacity: pressed ? 0.85 : 1 }]}
     >

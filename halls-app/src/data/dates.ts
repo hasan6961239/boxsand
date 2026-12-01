@@ -1,4 +1,4 @@
-import type { ISO } from './types';
+import type { ISO } from './model';
 
 const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
 
@@ -39,8 +39,11 @@ export const weekday = (s: ISO): number => fromISO(s).getDay();
 /** Column in a week that starts on Saturday, as the Libyan week does. */
 export const weekColumn = (s: ISO): number => (weekday(s) + 1) % 7;
 
-/** Thursday and Friday are the peak wedding nights and carry the weekend price. */
-export const isWeekend = (s: ISO): boolean => {
+/**
+ * Thursday and Friday, the busiest wedding nights. Only used to offer quick
+ * dates on the home screen; what a day costs is each hall's own setting.
+ */
+const isPeakDay = (s: ISO): boolean => {
   const w = weekday(s);
   return w === 4 || w === 5;
 };
@@ -57,7 +60,7 @@ export const eachDay = (from: ISO, to: ISO): ISO[] => {
 /** The next `count` Thursdays and Fridays starting from today. */
 export const upcomingPeakDays = (count: number, from: ISO = todayISO()): ISO[] => {
   const out: ISO[] = [];
-  for (let d = from; out.length < count; d = addDays(d, 1)) if (isWeekend(d)) out.push(d);
+  for (let d = from; out.length < count; d = addDays(d, 1)) if (isPeakDay(d)) out.push(d);
   return out;
 };
 

@@ -8,17 +8,19 @@ import {
   IBMPlexSansArabic_500Medium,
   IBMPlexSansArabic_600SemiBold,
 } from '@expo-google-fonts/ibm-plex-sans-arabic';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect, type ReactNode } from 'react';
-import { Platform, View } from 'react-native';
+import { AppState, Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { useSession } from '@/data/hooks';
+import { api } from '@/data/api';
+import { useOnboarding, useSession } from '@/data/hooks';
+import { RingHost } from '@/features/ring/RingHost';
 import { OverlayProvider } from '@/state/overlays';
 import { brand, makeStyles, ThemeProvider, useColors, useScheme, useThemePreference } from '@/theme';
 
@@ -32,8 +34,17 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
 }
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, staleTime: 15_000, refetchOnWindowFocus: false } },
+  defaultOptions: { queries: { retry: 1, staleTime: 15_000 } },
 });
+
+// "Focus" on a phone means the app is in front. Coming back to it refreshes
+// what is on screen, and nothing is fetched while it sits in the background.
+if (Platform.OS !== 'web') {
+  focusManager.setEventListener((setFocused) => {
+    const sub = AppState.addEventListener('change', (state) => setFocused(state === 'active'));
+    return () => sub.remove();
+  });
+}
 
 function Shell() {
   const colors = useColors();
@@ -48,14 +59,20 @@ function Shell() {
     IBMPlexSansArabic_600SemiBold,
   });
   const { ready } = useSession();
+  const onboarding = useOnboarding();
   // A font that fails to load must not strand the user on the splash screen.
   // The stored appearance is waited for as well, so the first screen never
   // shows in one theme and then flips to the other.
-  const booted = (fontsLoaded || !!fontError) && ready && theme.ready;
+  const booted = (fontsLoaded || !!fontError) && ready && onboarding.ready && theme.ready;
 
   useEffect(() => {
     if (booted) SplashScreen.hideAsync().catch(() => {});
   }, [booted]);
+
+  // Every launch is reported once, so the dashboard can count phones that use the app.
+  useEffect(() => {
+    api.registerDevice().catch(() => {});
+  }, []);
 
   // Continues the splash screen, which looks the same in both themes.
   if (!booted) return <View style={{ flex: 1, backgroundColor: brand.wine }} />;
@@ -67,7 +84,9 @@ function Shell() {
         <Stack.Screen name="welcome" options={{ animation: 'fade' }} />
         <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
         <Stack.Screen name="owner" options={{ animation: 'fade' }} />
+        <Stack.Screen name="auth" options={{ animation: 'fade' }} />
       </Stack>
+      <RingHost />
     </OverlayProvider>
   );
 }

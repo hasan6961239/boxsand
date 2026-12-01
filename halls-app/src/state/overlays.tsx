@@ -77,10 +77,10 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
         </T>
         <View style={{ gap: space.sm }}>
           <Button
-            label="تسجيل الدخول أو إنشاء حساب"
+            label="تسجيل الدخول"
             onPress={() => {
               setGate(null);
-              router.push('/welcome');
+              router.push('/sign-in');
             }}
           />
           <Button label="ليس الآن" variant="ghost" onPress={() => setGate(null)} />

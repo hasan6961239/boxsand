@@ -1,5 +1,5 @@
 import { daysBetween, fromISO, todayISO } from './dates';
-import type { Audience, BookingStatus, ISO } from './types';
+import type { Audience, BookingStatus, ISO } from './model';
 
 export const MONTHS = [
   'يناير',
@@ -78,12 +78,33 @@ export function relDay(s: ISO): string {
   return `قبل ${daysText(-n)}`;
 }
 
-/** "18:00" → "6 م" */
-export function fmtTime(hhmm: string): string {
-  const [h, m] = hhmm.split(':').map(Number);
+/**
+ * A time of day given as minutes from midnight: 1080 → "6 م", 1110 → "6:30 م".
+ * Values past midnight wrap, so 1500 (1 a.m. the next day) → "1 ص".
+ */
+export function fmtClock(minutes: number): string {
+  const t = ((Math.round(minutes) % 1440) + 1440) % 1440;
+  const h = Math.floor(t / 60);
+  const m = t % 60;
   const suffix = h < 12 ? 'ص' : 'م';
   const h12 = h % 12 === 0 ? 12 : h % 12;
   return m ? `${h12}:${m < 10 ? `0${m}` : m} ${suffix}` : `${h12} ${suffix}`;
+}
+
+/** "6 م – 12 ص" */
+export const fmtRange = (from: number, to: number) => `${fmtClock(from)} – ${fmtClock(to)}`;
+
+/** A moment in time as a clock reading on this phone: "6:05 م". */
+export const fmtClockAt = (at: number) => {
+  const d = new Date(at);
+  return fmtClock(d.getHours() * 60 + d.getMinutes());
+};
+
+/** "الخميس والجمعة" / "الخميس والجمعة والسبت" */
+export function weekdaysText(days: number[]): string {
+  // The Libyan week starts on Saturday.
+  const sorted = [...new Set(days)].filter((d) => d >= 0 && d <= 6).sort((a, b) => ((a + 1) % 7) - ((b + 1) % 7));
+  return sorted.map((d) => DAYS[d]).join(' و');
 }
 
 export const audienceLabel: Record<Audience, string> = {
@@ -100,7 +121,7 @@ export const audienceShort: Record<Audience, string> = {
 
 export const statusLabel: Record<BookingStatus, string> = {
   tentative: 'حجز مبدئي',
-  review: 'قيد المراجعة',
+  review: 'بانتظار ردّ الصالة',
   confirmed: 'مؤكد',
   rejected: 'مرفوض',
   cancelled: 'ملغي',

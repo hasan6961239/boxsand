@@ -2,8 +2,9 @@ import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
-import { dayName, dayNum, fmtRemaining, fmtTime, monthName, statusLabel, statusTone } from '@/data/format';
-import type { Booking, BookingStatus, Hall, PaymentMethod, Slot } from '@/data/types';
+import { dayName, dayNum, fmtRemaining, guestsText, monthName, statusLabel, statusTone } from '@/data/format';
+import type { Booking, BookingStatus, PaymentMethod } from '@/data/model';
+import { bookingSlot } from '@/data/slots';
 import { useOverlays } from '@/state/overlays';
 import { fonts, makeStyles, radius, space, useColors } from '@/theme';
 import { Bank, Check, Copy, Wallet } from '@/ui/icons';
@@ -14,19 +15,38 @@ export function StatusTag({ status }: { status: BookingStatus }) {
   return <Tag label={statusLabel[status]} tone={statusTone[status]} />;
 }
 
-export const slotText = (s: Slot) => `${s.label} · ${fmtTime(s.from)} – ${fmtTime(s.to)}`;
+/**
+ * The deposit's way back after a booking that did not go through: owed by the
+ * hall until the hall records that it returned it. Nothing for other bookings.
+ */
+export function RefundTag({ booking }: { booking: Pick<Booking, 'refundDue' | 'refundedAt'> }) {
+  if (booking.refundDue) return <Tag label="العربون بانتظار الإرجاع" tone="amber" />;
+  if (booking.refundedAt) return <Tag label="أُرجع العربون" tone="green" />;
+  return null;
+}
 
-export const slotOf = (hall: Hall, slotId: string): Slot => hall.slots.find((s) => s.id === slotId) ?? hall.slots[0];
+/** Who ended a booking that is no longer live, in the words each side reads. */
+export function closedByText(b: Pick<Booking, 'status' | 'closedBy'>): string | null {
+  if (b.status === 'expired') return 'انتهت مهلة تحويل العربون';
+  if (b.status === 'rejected') return 'رفضته الصالة';
+  if (b.status !== 'cancelled') return null;
+  if (b.closedBy === 'customer') return 'ألغاه الزبون';
+  if (b.closedBy === 'hall') return 'ألغته الصالة';
+  return 'أُلغي لأن الصالة لم تردّ خلال المهلة';
+}
 
-/** Re-renders every 30 s so a hold's remaining time stays current. */
-export function useRemaining(expiresAt: number | null | undefined): string | null {
+/**
+ * Time left until `until`, re-rendered every 15 s so it stays current.
+ * Null when there is nothing to count down to.
+ */
+export function useRemaining(until: number | null | undefined): string | null {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!expiresAt) return;
-    const t = setInterval(() => setNow(Date.now()), 30_000);
+    if (!until) return;
+    const t = setInterval(() => setNow(Date.now()), 15_000);
     return () => clearInterval(t);
-  }, [expiresAt]);
-  return expiresAt ? fmtRemaining(expiresAt - now) : null;
+  }, [until]);
+  return until ? fmtRemaining(until - now) : null;
 }
 
 /** Date block shown like a torn-off calendar leaf. */
@@ -53,10 +73,9 @@ export function DateLeaf({ date, tone = 'primary' }: { date: string; tone?: 'pri
  * The booking as a ticket: details above the perforation, code and status below.
  * The side notches are discs in the page colour laid over the card edge.
  */
-export function Ticket({ booking, hall }: { booking: Booking; hall: Hall }) {
+export function Ticket({ booking, hallName }: { booking: Booking; hallName: string }) {
   const colors = useColors();
   const styles = useStyles();
-  const slot = slotOf(hall, booking.slotId);
   const confirmed = booking.status === 'confirmed';
   return (
     <View style={styles.ticket}>
@@ -64,15 +83,16 @@ export function Ticket({ booking, hall }: { booking: Booking; hall: Hall }) {
         <DateLeaf date={booking.date} />
         <View style={{ flex: 1, gap: 2 }}>
           <T v="h1" numberOfLines={1}>
-            {hall.name}
+            {hallName}
           </T>
           <T v="small" color="ink2">
-            {slotText(slot)}
+            {bookingSlot(booking)}
           </T>
-          <T v="small" color="ink2">
-            {booking.eventType}
-            {booking.guests ? ` · ${booking.guests} ضيف` : ''}
-          </T>
+          {booking.eventType || booking.guests ? (
+            <T v="small" color="ink2">
+              {[booking.eventType, booking.guests ? guestsText(booking.guests) : ''].filter(Boolean).join(' · ')}
+            </T>
+          ) : null}
         </View>
       </View>
       <View style={styles.perforation}>
@@ -155,9 +175,9 @@ export function PaymentCard({ method, selected, onSelect }: { method: PaymentMet
   );
 }
 
-const STEPS = ['حجز مبدئي', 'تحويل العربون', 'مراجعة الصالة', 'مؤكد'];
+const STEPS = ['حجز مبدئي', 'تحويل العربون', 'ردّ الصالة', 'مؤكد'];
 
-/** Where the booking stands on the road to confirmation. */
+/** Where the booking stands on the road to confirmation. Nothing once it has left that road. */
 export function Progress({ status }: { status: BookingStatus }) {
   const colors = useColors();
   const styles = useStyles();

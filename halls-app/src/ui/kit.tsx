@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import type { ReactNode } from 'react';
 import {
+  ActivityIndicator,
   Platform,
   Pressable,
   StyleSheet,
@@ -13,7 +14,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fonts, makeStyles, radius, space, useColors, useScheme, type ColorName } from '@/theme';
-import { ArrowRight, type Icon } from './icons';
+import { messageOf } from '@/data/model';
+import { Button } from './Button';
+import { ArrowRight, ArrowsClockwise, WifiSlash, type Icon } from './icons';
 import { T } from './T';
 
 /* ───────────── Layout ───────────── */
@@ -213,6 +216,31 @@ export function Empty({
   );
 }
 
+/** Fills the space while a screen's data is on its way. */
+export function Loading({ label }: { label?: string }) {
+  const colors = useColors();
+  const styles = useStyles();
+  return (
+    <View style={styles.loading} accessibilityRole="progressbar" accessibilityLabel={label ?? 'جارٍ التحميل'}>
+      <ActivityIndicator color={colors.primaryText} size="large" />
+      {label ? (
+        <T v="small" color="ink2" center>
+          {label}
+        </T>
+      ) : null}
+    </View>
+  );
+}
+
+/** A screen whose data could not be fetched: says why, and offers another try. */
+export function LoadError({ error, onRetry, title = 'تعذّر تحميل البيانات' }: { error: unknown; onRetry?: () => void; title?: string }) {
+  return (
+    <Empty icon={WifiSlash} title={title} text={messageOf(error)}>
+      {onRetry ? <Button label="إعادة المحاولة" variant="soft" icon={ArrowsClockwise} onPress={onRetry} /> : null}
+    </Empty>
+  );
+}
+
 /* ───────────── Forms ───────────── */
 
 export function Field({
@@ -367,6 +395,7 @@ const useStyles = makeStyles((colors) => ({
     alignSelf: 'flex-start',
   },
   note: { flexDirection: 'row', gap: 10, padding: space.md, borderRadius: radius.md, alignItems: 'flex-start' },
+  loading: { flex: 1, minHeight: 220, alignItems: 'center', justifyContent: 'center', gap: space.md },
   empty: { alignItems: 'center', gap: 8, paddingHorizontal: space.xxl, paddingVertical: space.xxxl },
   emptyIcon: {
     width: 68,

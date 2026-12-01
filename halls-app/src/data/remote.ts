@@ -140,7 +140,8 @@ export const remoteApi: Api = {
     if (!me) await setToken(null);
     return me;
   },
-  signInWithGoogle: async (idToken) => openSession(await post('/api/auth/google', { idToken })),
+  googleStartUrl: (challenge, returnTo) => `${API_URL}/api/auth/google/start${query({ challenge, return: returnTo })}`,
+  signInWithGoogleCode: async (code, verifier) => openSession(await post('/api/auth/exchange', { code, verifier })),
   signInDev: async (email, name) => openSession(await post('/api/auth/dev', { email, name })),
   async signOut() {
     try {
@@ -155,8 +156,8 @@ export const remoteApi: Api = {
     await request('DELETE', '/api/me');
     await setToken(null);
   },
-  async registerDevice() {
-    await post('/api/devices', { installId: await installId(), platform: Platform.OS, appVersion: APP.version });
+  async registerDevice(pushToken) {
+    await post('/api/devices', { installId: await installId(), platform: Platform.OS, appVersion: APP.version, pushToken: pushToken ?? undefined });
   },
 
   listCities: () => get('/api/cities'),
@@ -188,7 +189,14 @@ export const remoteApi: Api = {
     const token = await getToken();
     const headers: Record<string, string> = {};
     if (token) headers.authorization = `Bearer ${token}`;
-    return { uri: `${API_URL}/api/bookings/${id}/receipt-image`, headers };
+    const uri = `${API_URL}/api/bookings/${id}/receipt-image`;
+    if (Platform.OS === 'web') {
+      // An <img> cannot send the session with its request, so the picture is fetched here and handed over as a local link.
+      const res = await fetch(uri, { headers });
+      if (!res.ok) throw new ApiError(`HTTP_${res.status}`, 'تعذّر تحميل صورة الإيصال.');
+      return { uri: URL.createObjectURL(await res.blob()), headers: {} };
+    }
+    return { uri, headers };
   },
   cancelBooking: (id) => post(`/api/bookings/${id}/cancel`),
   rateBooking: (id, stars) => post(`/api/bookings/${id}/rate`, { stars }),
@@ -208,6 +216,9 @@ export const remoteApi: Api = {
     absolute(await request<HallPhoto>('POST', `/api/owner/halls/${hallId}/photos`, { blob: await imageBlob(imageUri) })),
   async removeHallPhoto(hallId, photoId) {
     await request('DELETE', `/api/owner/halls/${hallId}/photos/${photoId}`);
+  },
+  async orderHallPhotos(hallId, photoIds) {
+    await request('PUT', `/api/owner/halls/${hallId}/photos/order`, { json: { order: photoIds } });
   },
   listContacts: (hallId) => get(`/api/owner/halls/${hallId}/contacts`),
 

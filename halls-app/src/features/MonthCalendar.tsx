@@ -2,7 +2,7 @@ import { Pressable, View } from 'react-native';
 
 import { addDays, addMonths, daysInMonth, monthStart, todayISO, weekColumn } from '@/data/dates';
 import { dayNum, fmtDate, fmtMonth, WEEK_HEADER } from '@/data/format';
-import type { DayAvailability, DayState, ISO } from '@/data/types';
+import type { DayAvailability, DayState, ISO } from '@/data/model';
 import { fonts, makeStyles, radius, space, useColors, type Palette } from '@/theme';
 import { CaretLeft, CaretRight } from '@/ui/icons';
 import { IconButton } from '@/ui/kit';
@@ -26,7 +26,7 @@ type Props = {
 
 const stateLabel: Record<DayState, string> = {
   free: 'متاح',
-  partial: 'فترة واحدة متاحة',
+  partial: 'متاح جزئياً',
   tentative: 'حجز مبدئي',
   booked: 'محجوز',
   blocked: 'غير متاح',
@@ -144,7 +144,8 @@ export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode =
   );
 }
 
-export function CalendarLegend({ mode = 'customer', twoSlots }: { mode?: Mode; twoSlots?: boolean }) {
+/** `partial` adds the dot that marks days with only some of their time left. */
+export function CalendarLegend({ mode = 'customer', partial }: { mode?: Mode; partial?: boolean }) {
   const colors = useColors();
   const styles = useStyles();
   const items: { label: string; look: Look; dot?: boolean }[] =
@@ -157,7 +158,7 @@ export function CalendarLegend({ mode = 'customer', twoSlots }: { mode?: Mode; t
         ]
       : [
           { label: 'متاح', look: lookFor('free', mode, colors) },
-          ...(twoSlots ? [{ label: 'فترة واحدة', look: lookFor('partial', mode, colors), dot: true }] : []),
+          ...(partial ? [{ label: 'متاح جزئياً', look: lookFor('partial', mode, colors), dot: true }] : []),
           { label: 'حجز مبدئي', look: lookFor('tentative', mode, colors) },
           { label: 'محجوز', look: lookFor('booked', mode, colors) },
         ];

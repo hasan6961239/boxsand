@@ -1,0 +1,124 @@
+/**
+ * What a hall sells and what it costs: ready-made periods, or any stretch of
+ * whole hours inside its opening window. Pure functions, mirrored on the
+ * server, which has the final say.
+ */
+import { weekday } from './dates';
+import { fmtRange } from './format';
+import type { Booking, DayAvailability, Hall, HourlyRules, ISO, Period, SlotChoice } from './model';
+
+const HOUR = 60;
+
+/** Does this date carry the hall's special price (by default Thursday and Friday)? */
+export const isSpecialDay = (hall: Pick<Hall, 'specialDays'>, date: ISO): boolean => hall.specialDays.includes(weekday(date));
+
+export const periodPrice = (hall: Pick<Hall, 'specialDays'>, p: Period, date: ISO): number =>
+  isSpecialDay(hall, date) ? p.specialPrice : p.price;
+
+export const hourRate = (hall: Pick<Hall, 'specialDays' | 'hourly'>, date: ISO): number =>
+  isSpecialDay(hall, date) ? hall.hourly.specialPrice : hall.hourly.price;
+
+/**
+ * The hourly opening window as [from, to) in minutes from the day's midnight.
+ * A hall that closes after midnight gets a `to` beyond 1440.
+ */
+export const openWindow = (r: HourlyRules): [number, number] => [r.openFrom, r.openTo > r.openFrom ? r.openTo : r.openTo + 1440];
+
+/** A period's length in minutes; one that ends at or before its start runs past midnight. */
+export const periodMinutes = (p: Pick<Period, 'from' | 'to'>): number => (p.to > p.from ? p.to - p.from : p.to + 1440 - p.from);
+
+export const isPeriodChoice = (c: SlotChoice): c is { periodId: string } => 'periodId' in c;
+
+/** The rent for this choice on this date, before the deposit is taken off. */
+export function priceOf(hall: Hall, date: ISO, choice: SlotChoice): number {
+  if (isPeriodChoice(choice)) {
+    const p = hall.periods.find((x) => x.id === choice.periodId);
+    return p ? periodPrice(hall, p, date) : 0;
+  }
+  return ((choice.to - choice.from) / HOUR) * hourRate(hall, date);
+}
+
+/** "مسائية · 6 م – 12 ص" */
+export const periodLabel = (p: Period): string => `${p.name} · ${fmtRange(p.from, p.to)}`;
+
+/** The chosen time in words: a period with its hours, or just the hours. */
+export function choiceLabel(hall: Hall, choice: SlotChoice): string {
+  if (isPeriodChoice(choice)) {
+    const p = hall.periods.find((x) => x.id === choice.periodId);
+    return p ? periodLabel(p) : '';
+  }
+  return fmtRange(choice.from, choice.to);
+}
+
+/** A booking's time as it was booked: "مسائية · 6 م – 12 ص", or "4 م – 9 م" for hours. */
+export const bookingSlot = (b: Pick<Booking, 'slotLabel' | 'from' | 'to'>): string =>
+  b.slotLabel ? `${b.slotLabel} · ${fmtRange(b.from, b.to)}` : fmtRange(b.from, b.to);
+
+/** The short form for a crowded row: the period's name, or the hours. */
+export const bookingSlotShort = (b: Pick<Booking, 'slotLabel' | 'from' | 'to'>): string => b.slotLabel || fmtRange(b.from, b.to);
+
+/** The same booking as a choice, e.g. to look its period up on the hall. */
+export const choiceOfBooking = (b: Pick<Booking, 'periodId' | 'from' | 'to'>): SlotChoice =>
+  b.periodId ? { periodId: b.periodId } : { from: b.from, to: b.to };
+
+/** The choice as route parameters, for handing it from the hall page to the booking form. */
+export const choiceParams = (c: SlotChoice): Record<string, string> =>
+  isPeriodChoice(c) ? { periodId: c.periodId } : { from: String(c.from), to: String(c.to) };
+
+/** Reads a choice back from route parameters. Null if they do not describe one. */
+export function choiceFromParams(p: { periodId?: string | string[]; from?: string | string[]; to?: string | string[] }): SlotChoice | null {
+  const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+  const periodId = one(p.periodId);
+  if (periodId) return { periodId };
+  const from = Number(one(p.from));
+  const to = Number(one(p.to));
+  return Number.isInteger(from) && Number.isInteger(to) && to > from && one(p.from) !== undefined ? { from, to } : null;
+}
+
+/* ───────────── hourly halls ───────────── */
+
+const isClear = (day: DayAvailability | undefined, from: number, to: number) => !day?.busy.some((b) => b.from < to && b.to > from);
+
+const dayClosed = (day: DayAvailability | undefined) => day?.state === 'blocked' || day?.state === 'past';
+
+/**
+ * Hours at which a booking of at least the hall's minimum length can start.
+ * `notBefore` drops hours that have already gone by when the date is today.
+ */
+export function freeStarts(hall: Pick<Hall, 'hourly'>, day: DayAvailability | undefined, notBefore = 0): number[] {
+  if (dayClosed(day)) return [];
+  const [open, close] = openWindow(hall.hourly);
+  const min = hall.hourly.minHours * HOUR;
+  const out: number[] = [];
+  for (let t = Math.ceil(open / HOUR) * HOUR; t + min <= close; t += HOUR) {
+    if (t >= notBefore && isClear(day, t, t + min)) out.push(t);
+  }
+  return out;
+}
+
+/** Every hour a booking that starts at `from` may end at, shortest first. Empty if `from` cannot be booked. */
+export function endsFor(hall: Pick<Hall, 'hourly'>, day: DayAvailability | undefined, from: number): number[] {
+  if (dayClosed(day)) return [];
+  const [open, close] = openWindow(hall.hourly);
+  if (from < open || from % HOUR !== 0) return [];
+  const out: number[] = [];
+  for (let t = from + hall.hourly.minHours * HOUR; t <= close; t += HOUR) {
+    if (!isClear(day, from, t)) break;
+    out.push(t);
+  }
+  return out;
+}
+
+export type HourCell = { from: number; state: 'free' | 'tentative' | 'booked' | 'closed' };
+
+/** The opening window hour by hour, for drawing the day as a strip. */
+export function hourCells(hall: Pick<Hall, 'hourly'>, day: DayAvailability | undefined): HourCell[] {
+  const [open, close] = openWindow(hall.hourly);
+  const closed = dayClosed(day);
+  const cells: HourCell[] = [];
+  for (let t = Math.ceil(open / HOUR) * HOUR; t + HOUR <= close; t += HOUR) {
+    const hit = day?.busy.find((b) => b.from < t + HOUR && b.to > t);
+    cells.push({ from: t, state: closed ? 'closed' : hit ? hit.state : 'free' });
+  }
+  return cells;
+}

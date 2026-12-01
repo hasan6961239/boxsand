@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { StyleSheet, useColorScheme } from 'react-native';
 
+import { withAccent, type AccentId } from './accents';
 import { palettes, shadows, type Palette, type Scheme } from './palette';
 
 export type ThemePreference = 'system' | Scheme;
@@ -12,12 +13,14 @@ const isPreference = (v: unknown): v is ThemePreference => v === 'system' || v =
 
 type Ctx = {
   scheme: Scheme;
+  /** The colours on screen: the scheme's palette, or that palette in a hall's colour. */
+  palette: Palette;
   preference: ThemePreference;
   setPreference: (p: ThemePreference) => void;
   ready: boolean;
 };
 
-const ThemeCtx = createContext<Ctx>({ scheme: 'light', preference: 'system', setPreference: () => {}, ready: true });
+const ThemeCtx = createContext<Ctx>({ scheme: 'light', palette: palettes.light, preference: 'system', setPreference: () => {}, ready: true });
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const system = useColorScheme();
@@ -46,13 +49,25 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const scheme: Scheme = preference === 'system' ? (system === 'dark' ? 'dark' : 'light') : preference;
-  const value = useMemo(() => ({ scheme, preference, setPreference, ready }), [scheme, preference, setPreference, ready]);
+  const value = useMemo(() => ({ scheme, palette: palettes[scheme], preference, setPreference, ready }), [scheme, preference, setPreference, ready]);
 
   return <ThemeCtx.Provider value={value}>{children}</ThemeCtx.Provider>;
 }
 
+/**
+ * Everything inside takes a hall's own colour in place of the app's: buttons,
+ * the selected day, links. Used on a hall's page, its booking screens and the
+ * hall's side of the app.
+ */
+export function AccentScope({ accent, children }: { accent: AccentId | undefined; children: ReactNode }) {
+  const parent = useContext(ThemeCtx);
+  const palette = withAccent(palettes[parent.scheme], parent.scheme, accent);
+  const value = useMemo(() => ({ ...parent, palette }), [parent, palette]);
+  return <ThemeCtx.Provider value={value}>{children}</ThemeCtx.Provider>;
+}
+
 /** The palette on screen right now. */
-export const useColors = (): Palette => palettes[useContext(ThemeCtx).scheme];
+export const useColors = (): Palette => useContext(ThemeCtx).palette;
 
 /** For the few things that take 'light' / 'dark' rather than a colour (status bar, keyboard). */
 export const useScheme = (): Scheme => useContext(ThemeCtx).scheme;

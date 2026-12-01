@@ -1,20 +1,57 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useSyncExternalStore } from 'react';
 
 import { api } from './api';
+import { finishGoogleSignIn, startGoogleSignIn } from './auth';
 import { addMonths, monthEnd, monthStart } from './dates';
-import type { Api, HallQuery, ISO, User } from './types';
+import type { HallQuery, ISO, User } from './model';
 
 const SESSION = ['session'] as const;
+const ONBOARDED = ['onboarded'] as const;
+const ONBOARDED_KEY = 'farahna.onboarded';
 
+/** How often screens that wait on the other side (a hall's answer, a new request) look again. */
+export const LIVE_MS = 20_000;
+
+/**
+ * Who is using the app. Nobody is signed in until they choose to: browsing
+ * needs no account, and `user` is then null.
+ */
 export function useSession() {
-  const q = useQuery({ queryKey: SESSION, queryFn: () => api.getSession(), staleTime: Infinity });
+  // A failed request (no connection at launch) must not sign anyone out, so
+  // the last known session is kept and the error is simply not thrown.
+  const q = useQuery({ queryKey: SESSION, queryFn: () => api.getSession(), staleTime: Infinity, retry: 1 });
   const user = q.data ?? null;
   return {
+    /** False only until the first answer (or failure) arrives. */
     ready: !q.isPending,
     user,
-    isMember: !!user && !user.isGuest,
-    isGuest: !!user?.isGuest,
+    isMember: !!user,
+    /** Manages at least one hall: the hall side of the app is available. */
     isOwner: !!user && user.hallIds.length > 0,
+    isAdmin: user?.role === 'admin',
+    /** The session could not be checked (usually: no connection). */
+    offline: q.isError,
+    refresh: () => q.refetch(),
+  };
+}
+
+/** Whether the welcome screen has been seen on this phone, so it shows only once. */
+export function useOnboarding() {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ONBOARDED,
+    queryFn: async () => (await AsyncStorage.getItem(ONBOARDED_KEY).catch(() => null)) === '1',
+    staleTime: Infinity,
+  });
+  return {
+    ready: !q.isPending,
+    seen: q.data === true,
+    markSeen: () => {
+      qc.setQueryData(ONBOARDED, true);
+      AsyncStorage.setItem(ONBOARDED_KEY, '1').catch(() => {});
+    },
   };
 }
 
@@ -26,36 +63,59 @@ export function useAct<A extends unknown[], R>(fn: (...args: A) => Promise<R>) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (args: A) => fn(...args),
-    onSuccess: () => qc.invalidateQueries(),
+    onSuccess: () => qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== SESSION[0] && q.queryKey[0] !== ONBOARDED[0] }),
   });
 }
 
-/** Sign-in / sign-out calls: they replace the session and drop cached data of the previous account. */
+/** Replaces the session and drops everything cached for the previous account. */
+function applySession(qc: QueryClient, user: User | null) {
+  qc.setQueryData(SESSION, user);
+  if (user) qc.setQueryData(ONBOARDED, true);
+  // Reset (not clear): mounted screens keep their subscriptions and refetch
+  // for the new account instead of showing the previous one's data.
+  void qc.resetQueries({ predicate: (q) => q.queryKey[0] !== SESSION[0] && q.queryKey[0] !== ONBOARDED[0] });
+  if (user) {
+    AsyncStorage.setItem(ONBOARDED_KEY, '1').catch(() => {});
+    // Ties this phone to the account, so its notifications find it.
+    api.registerDevice().catch(() => {});
+  }
+}
+
+/** Sign-in and sign-out. Each resolves with the new user (null when signed out or when the person backed out). */
 export function useAuth() {
   const qc = useQueryClient();
-  const apply = async (p: Promise<User | void>) => {
-    const u = await p;
-    qc.setQueryData(SESSION, u ?? null);
-    // Reset (not clear): mounted screens keep their subscriptions and refetch
-    // for the new account instead of showing the previous one's data.
-    void qc.resetQueries({ predicate: (q) => q.queryKey[0] !== SESSION[0] });
-    return u ?? null;
+  const enter = async (p: Promise<User | null>) => {
+    const user = await p;
+    if (user) applySession(qc, user);
+    return user;
   };
   return {
-    provider: (p: Parameters<Api['signInWithProvider']>[0]) => apply(api.signInWithProvider(p)),
-    email: (email: string, password: string) => apply(api.signInWithEmail(email, password)),
-    signUp: (name: string, email: string, password: string) => apply(api.signUpWithEmail(name, email, password)),
-    guest: () => apply(api.continueAsGuest()),
-    demoOwner: () => apply(api.signInDemoOwner()),
-    signOut: () => apply(api.signOut()),
-    deleteAccount: () => apply(api.deleteAccount()),
+    /** Opens Google in the browser. Null means the person closed it without finishing. */
+    google: () => enter(startGoogleSignIn()),
+    /** Finishes a Google sign-in from the code the app was reopened with. */
+    googleCode: (code: string) => enter(finishGoogleSignIn(code)),
+    /** Local development servers only (see ServerConfig.devLogin). */
+    dev: (email: string, name?: string) => enter(api.signInDev(email, name)),
+    signOut: async () => {
+      await api.signOut();
+      applySession(qc, null);
+    },
+    deleteAccount: async () => {
+      await api.deleteAccount();
+      applySession(qc, null);
+    },
+    /** After a profile edit, or when the server says the session has changed. */
+    refresh: () => qc.invalidateQueries({ queryKey: SESSION }),
   };
 }
 
+export const useConfig = () => useQuery({ queryKey: ['config'], queryFn: () => api.config(), staleTime: 5 * 60_000 });
+
+/* ───────────── catalogue ───────────── */
+
 export const useCities = () => useQuery({ queryKey: ['cities'], queryFn: () => api.listCities(), staleTime: Infinity });
 
-export const useHalls = (q: HallQuery) =>
-  useQuery({ queryKey: ['halls', q], queryFn: () => api.listHalls(q) });
+export const useHalls = (q: HallQuery, enabled = true) => useQuery({ queryKey: ['halls', q], queryFn: () => api.listHalls(q), enabled });
 
 export const useHall = (id: string | undefined) =>
   useQuery({ queryKey: ['hall', id], queryFn: () => api.getHall(id!), enabled: !!id });
@@ -66,26 +126,116 @@ export const useMonthAvailability = (hallId: string | undefined, month: ISO) => 
   const to = monthEnd(addMonths(month, 1));
   return useQuery({
     queryKey: ['avail', hallId, from],
-    queryFn: () => api.getAvailability(hallId!, from, to),
+    queryFn: async () => {
+      const days = await api.getAvailability(hallId!, from, to);
+      return Object.fromEntries(days.map((d) => [d.date, d]));
+    },
     enabled: !!hallId,
     placeholderData: (prev) => prev,
   });
 };
 
-export const useFreeCounts = (cityId: string, dates: ISO[]) =>
-  useQuery({ queryKey: ['counts', cityId, dates], queryFn: () => api.countFreeHalls(cityId, dates) });
+export const useFreeCounts = (cityId: string | undefined, dates: ISO[]) =>
+  useQuery({ queryKey: ['counts', cityId, dates], queryFn: () => api.countFreeHalls(cityId!, dates), enabled: !!cityId && dates.length > 0 });
 
-export const useFavorites = () => useQuery({ queryKey: ['favorites'], queryFn: () => api.listFavorites() });
+/** Ids of the halls this account saved. Empty for visitors. */
+export function useFavorites() {
+  const { isMember } = useSession();
+  return useQuery({ queryKey: ['favorites'], queryFn: () => api.listFavorites(), enabled: isMember });
+}
 
-export const useMyBookings = () => useQuery({ queryKey: ['myBookings'], queryFn: () => api.listMyBookings() });
+/* ───────────── the customer's bookings ───────────── */
 
+export function useMyBookings() {
+  const { isMember } = useSession();
+  return useQuery({ queryKey: ['myBookings'], queryFn: () => api.listMyBookings(), enabled: isMember });
+}
+
+/**
+ * One booking with where to send its deposit. While it waits on someone (an
+ * unpaid hold running out, a hall that has not answered) it is checked again
+ * every few seconds, so the answer shows without pulling to refresh.
+ */
 export const useBooking = (id: string | undefined) =>
-  useQuery({ queryKey: ['booking', id], queryFn: () => api.getBooking(id!), enabled: !!id });
+  useQuery({
+    queryKey: ['booking', id],
+    queryFn: () => api.getBooking(id!),
+    enabled: !!id,
+    refetchInterval: (q) => (q.state.data && (q.state.data.status === 'review' || q.state.data.status === 'tentative') ? LIVE_MS : false),
+  });
 
+/** The receipt photo of a booking, for its customer and for the hall. Private: it loads with the session. */
+export const useReceiptImage = (bookingId: string | undefined, enabled = true) =>
+  useQuery({ queryKey: ['receiptImage', bookingId], queryFn: () => api.receiptImage(bookingId!), enabled: !!bookingId && enabled, staleTime: Infinity });
+
+/* ───────────── hall staff ───────────── */
+
+export function useOwnedHalls() {
+  const { isOwner } = useSession();
+  return useQuery({ queryKey: ['ownedHalls'], queryFn: () => api.listOwnedHalls(), enabled: isOwner });
+}
+
+/** Requests arrive from customers at any moment, so the list keeps itself fresh. */
 export const useHallBookings = (hallId: string | undefined) =>
-  useQuery({ queryKey: ['hallBookings', hallId], queryFn: () => api.listHallBookings(hallId!), enabled: !!hallId });
+  useQuery({ queryKey: ['hallBookings', hallId], queryFn: () => api.listHallBookings(hallId!), enabled: !!hallId, refetchInterval: LIVE_MS });
 
 export const useBlocks = (hallId: string | undefined) =>
   useQuery({ queryKey: ['blocks', hallId], queryFn: () => api.listBlocks(hallId!), enabled: !!hallId });
 
-export const useNotices = () => useQuery({ queryKey: ['notices'], queryFn: () => api.listNotices() });
+/** Who opened the hall's number, newest first. */
+export const useContacts = (hallId: string | undefined) =>
+  useQuery({ queryKey: ['contacts', hallId], queryFn: () => api.listContacts(hallId!), enabled: !!hallId });
+
+// Which of its halls an account is looking at. Kept outside React so every
+// owner screen agrees, and remembered between launches.
+const ACTIVE_HALL_KEY = 'farahna.activeHall';
+let activeHallId: string | null = null;
+const hallListeners = new Set<() => void>();
+AsyncStorage.getItem(ACTIVE_HALL_KEY)
+  .then((v) => {
+    if (v && !activeHallId) {
+      activeHallId = v;
+      hallListeners.forEach((l) => l());
+    }
+  })
+  .catch(() => {});
+
+function selectHall(id: string) {
+  activeHallId = id;
+  hallListeners.forEach((l) => l());
+  AsyncStorage.setItem(ACTIVE_HALL_KEY, id).catch(() => {});
+}
+
+const subscribeHall = (l: () => void) => {
+  hallListeners.add(l);
+  return () => void hallListeners.delete(l);
+};
+
+/**
+ * The hall the owner side is showing. Most accounts manage one hall; those
+ * with several switch between them with `select`.
+ */
+export function useOwnerHall() {
+  const q = useOwnedHalls();
+  const chosen = useSyncExternalStore(subscribeHall, () => activeHallId, () => activeHallId);
+  const halls = q.data ?? [];
+  const hall = halls.find((h) => h.id === chosen) ?? halls[0];
+  return {
+    /** Undefined while loading, and for an account that manages no hall. */
+    hall,
+    hallId: hall?.id,
+    halls,
+    select: selectHall,
+    isPending: q.isPending,
+    error: q.error,
+    refetch: q.refetch,
+  };
+}
+
+/* ───────────── notices ───────────── */
+
+/** Everything the server told this account, newest first. Checked often: this is how a waiting request reaches an open app. */
+export function useNotices() {
+  const { isMember } = useSession();
+  return useQuery({ queryKey: ['notices'], queryFn: () => api.listNotices(), enabled: isMember, refetchInterval: LIVE_MS });
+}
