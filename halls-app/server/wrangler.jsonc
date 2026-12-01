@@ -26,7 +26,8 @@
   "vars": {
     "TIMEZONE": "Africa/Tripoli"
     // Set at deploy time, not here:
-    //   GOOGLE_CLIENT_IDS  comma-separated OAuth client ids accepted at sign-in
+    //   GOOGLE_CLIENT_IDS     comma-separated OAuth client ids accepted at sign-in
+    //   GOOGLE_WEB_CLIENT_ID  the web client id, for the dashboard's sign-in button
     //   ADMIN_EMAILS       comma-separated e-mails that get the admin role
   },
   "observability": { "enabled": true }

@@ -2,9 +2,18 @@ import { body, member, saveImage, serveImage, type App } from './app';
 import { hallIdsOf, publicUser, signIn, signOut, verifyGoogleIdToken } from './auth';
 import { bookingOut, cancelByCustomer, createBooking, getBooking, noticeHall, rate, submitReceipt } from './bookings';
 import { blocksFor, dayOf, hasFree, liveBookings, loadHall, loadHalls, LOOKAHEAD_DAYS, nextFree, paymentOut, publicHall } from './halls';
-import { addDays, fail, isISO, localClock, phoneOf, str, uid, type ISO } from './util';
+import { addDays, csv, fail, isISO, localClock, phoneOf, str, uid, type ISO } from './util';
 
 export function publicRoutes(app: App) {
+  /** What a client needs to know before it can offer sign-in. */
+  app.get('/api/config', (c) =>
+    c.json({
+      googleWebClientId: c.env.GOOGLE_WEB_CLIENT_ID ?? null,
+      googleReady: csv(c.env.GOOGLE_CLIENT_IDS).length > 0,
+      devLogin: c.env.DEV_LOGIN === 'true',
+    }),
+  );
+
   /* ───────────── catalogue (no account needed) ───────────── */
 
   app.get('/api/cities', async (c) => {

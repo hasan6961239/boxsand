@@ -307,13 +307,15 @@ await check('sending the receipt starts the hall’s one-hour clock and rings it
   ok(ring && ring.bookingId === bookingA.id, 'no ring notice for the hall');
 });
 await check('outside working hours the one-hour clock waits for the hall to open', async () => {
-  // Working window that starts two hours from now (kept inside the same day).
+  // A working window that opens two hours from now; late in the evening there is
+  // no room left today, so it opens at 01:00 tomorrow instead.
   const nowMin = tripoli().getUTCHours() * 60 + tripoli().getUTCMinutes();
-  const from = nowMin < 1200 ? nowMin + 120 : 60; // late at night: tomorrow 01:00
-  await good('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { workFrom: from, workTo: from + 180 } });
+  const fitsToday = nowMin <= 1260;
+  const from = fitsToday ? nowMin + 120 : 60;
+  await good('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { workFrom: from, workTo: Math.min(from + 180, 1440) } });
   const mine = (await good('GET', '/api/bookings', { token: B })).find((b) => b.date === MON);
   const sent = await good('POST', `/api/bookings/${mine.id}/receipt`, { token: B, json: { reference: '55' } });
-  const opensIn = nowMin < 1200 ? 120 : 1440 - nowMin + 60;
+  const opensIn = fitsToday ? 120 : 1440 - nowMin + 60;
   const expected = opensIn + 60;
   const actual = (sent.respondBy - Date.now()) / 60_000;
   ok(Math.abs(actual - expected) < 2, `clock ends in ${actual.toFixed(1)} min, expected about ${expected}`);

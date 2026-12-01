@@ -7,6 +7,8 @@ export type Env = {
   TIMEZONE: string;
   /** Comma-separated OAuth client ids accepted at Google sign-in. */
   GOOGLE_CLIENT_IDS?: string;
+  /** The "Web application" client id, used by the dashboard's sign-in button. Public, not a secret. */
+  GOOGLE_WEB_CLIENT_ID?: string;
   /** Comma-separated e-mails that are given the admin role when they sign in. */
   ADMIN_EMAILS?: string;
   /** 'true' only in local development and tests: enables sign-in without Google. */
