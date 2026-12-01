@@ -101,7 +101,7 @@ export default function OwnerHome() {
             <Card style={{ gap: space.md }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
                 <View style={{ flex: 1 }}>
-                  <T v="caption" color="primary">
+                  <T v="caption" color="primaryText">
                     {relDay(next.date)} · {fmtDate(next.date)}
                   </T>
                   <T v="h2" numberOfLines={1}>

@@ -258,7 +258,7 @@ function PayDeposit({ booking, hall }: { booking: Booking; hall: Hall }) {
             <View style={{ flex: 1 }}>
               <T v="bodyM">صورة الإيصال مرفقة</T>
               <Pressable onPress={pick} hitSlop={8} accessibilityRole="button">
-                <T v="small" color="primary">
+                <T v="small" color="primaryText">
                   تغيير الصورة
                 </T>
               </Pressable>
@@ -269,8 +269,8 @@ function PayDeposit({ booking, hall }: { booking: Booking; hall: Hall }) {
           </View>
         ) : (
           <Pressable onPress={pick} accessibilityRole="button" style={({ pressed }) => [styles.upload, { opacity: pressed ? 0.7 : 1 }]}>
-            <ImageIcon size={22} color={colors.primary} />
-            <T v="bodyM" color="primary">
+            <ImageIcon size={22} color={colors.primaryText} />
+            <T v="bodyM" color="primaryText">
               إرفاق صورة الإيصال
             </T>
           </Pressable>

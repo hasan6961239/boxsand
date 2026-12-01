@@ -33,7 +33,7 @@ export function TabBar({ state, emitter, navigateToTab, meta }: BottomTabBarProp
             style={styles.item}
           >
             <View style={[styles.pill, focused ? { backgroundColor: colors.primarySoft } : null]}>
-              <IconCmp size={23} color={focused ? colors.primary : colors.ink3} weight={focused ? 'fill' : 'regular'} />
+              <IconCmp size={23} color={focused ? colors.primaryText : colors.ink3} weight={focused ? 'fill' : 'regular'} />
               {m.badge ? (
                 <View style={styles.badge}>
                   <T v="caption" color="white" center style={{ fontSize: 10, lineHeight: 15 }}>
@@ -42,7 +42,7 @@ export function TabBar({ state, emitter, navigateToTab, meta }: BottomTabBarProp
                 </View>
               ) : null}
             </View>
-            <T v="caption" color={focused ? 'primary' : 'ink3'} center>
+            <T v="caption" color={focused ? 'primaryText' : 'ink3'} center>
               {m.label}
             </T>
           </Pressable>

@@ -55,7 +55,7 @@ export default function Home() {
         {/* City + notices */}
         <View style={styles.top}>
           <Pressable onPress={() => setCityOpen(true)} accessibilityRole="button" accessibilityLabel="تغيير المدينة" style={styles.city}>
-            <MapPin size={18} color={colors.primary} weight="fill" />
+            <MapPin size={18} color={colors.primaryText} weight="fill" />
             <T v="h3">مصراتة</T>
             <CaretDown size={14} color={colors.ink2} weight="bold" />
           </Pressable>
@@ -173,7 +173,7 @@ export default function Home() {
               <T v="bodyM" color={c.live ? 'ink' : 'ink3'}>
                 {c.name}
               </T>
-              {c.id === CITY ? <Check size={18} color={colors.primary} weight="bold" /> : !c.live ? <T v="caption" color="ink3">قريباً</T> : null}
+              {c.id === CITY ? <Check size={18} color={colors.primaryText} weight="bold" /> : !c.live ? <T v="caption" color="ink3">قريباً</T> : null}
             </Pressable>
           ))}
         </View>

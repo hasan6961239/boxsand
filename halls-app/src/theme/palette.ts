@@ -9,7 +9,10 @@ const light = {
   ink: '#1F1A17',
   ink2: '#5E5650',
   ink3: '#9B9087',
+  /** The brand colour as a FILL (buttons, selected tiles, borders). For text and icons use `primaryText`. */
   primary: '#8C2F45',
+  /** The brand colour as text or an icon on the page, a card, or `primarySoft`. */
+  primaryText: '#8C2F45',
   primaryDeep: '#6B1F33',
   primarySoft: '#F6E8EB',
   brass: '#B0812F',
@@ -45,7 +48,10 @@ const dark: Palette = {
   ink: '#F4EEE6',
   ink2: '#B9AEA4',
   ink3: '#857A70',
-  primary: '#C9506A',
+  // At night one value cannot do both jobs: a fill has to stay dark enough for
+  // white text, and text has to be light enough for a dark page.
+  primary: '#B03F5A',
+  primaryText: '#E58FA4',
   primaryDeep: '#A63A55',
   primarySoft: '#3A1F27',
   brass: '#D2A458',

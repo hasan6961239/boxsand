@@ -324,7 +324,7 @@ function Step({ n, title, text }: { n: number; title: string; text: string }) {
   return (
     <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'flex-start' }}>
       <View style={styles.stepNum}>
-        <T v="h3" color="primary" center>
+        <T v="h3" color="primaryText" center>
           {n}
         </T>
       </View>

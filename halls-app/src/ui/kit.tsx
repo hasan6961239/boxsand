@@ -99,7 +99,7 @@ export function SectionTitle({ title, action, onAction }: { title: string; actio
       <T v="h2">{title}</T>
       {action ? (
         <Pressable onPress={onAction} hitSlop={10} accessibilityRole="button">
-          <T v="smallM" color="primary">
+          <T v="smallM" color="primaryText">
             {action}
           </T>
         </Pressable>
@@ -149,7 +149,7 @@ const tones: Record<Tone, { bg: ColorName; fg: ColorName }> = {
   amber: { bg: 'amberSoft', fg: 'amber' },
   red: { bg: 'redSoft', fg: 'red' },
   neutral: { bg: 'sand', fg: 'ink2' },
-  primary: { bg: 'primarySoft', fg: 'primary' },
+  primary: { bg: 'primarySoft', fg: 'primaryText' },
   brass: { bg: 'brassSoft', fg: 'brass' },
 };
 
@@ -198,7 +198,7 @@ export function Empty({
   return (
     <View style={styles.empty}>
       <View style={styles.emptyIcon}>
-        <IconCmp size={30} color={colors.primary} weight="regular" />
+        <IconCmp size={30} color={colors.primaryText} weight="regular" />
       </View>
       <T v="h2" center>
         {title}

@@ -154,7 +154,7 @@ function HallForm({ hall }: { hall: Hall }) {
             return (
               <View key={m.id} style={styles.method}>
                 <View style={styles.methodIcon}>
-                  <I size={19} color={colors.primary} weight="bold" />
+                  <I size={19} color={colors.primaryText} weight="bold" />
                 </View>
                 <View style={{ flex: 1 }}>
                   <T v="bodyM" numberOfLines={1}>

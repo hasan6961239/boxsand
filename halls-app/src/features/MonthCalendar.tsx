@@ -44,7 +44,7 @@ function lookFor(state: DayState, mode: Mode, colors: Palette): Look {
       return { bg: colors.amberSoft, border: colors.amberSoft, fg: colors.amber, bold: true };
     case 'booked':
       return mode === 'owner'
-        ? { bg: colors.primarySoft, border: colors.primarySoft, fg: colors.primary, bold: true }
+        ? { bg: colors.primarySoft, border: colors.primarySoft, fg: colors.primaryText, bold: true }
         : { bg: colors.sand, border: colors.sand, fg: colors.ink3, strike: true };
     case 'blocked':
       return { bg: colors.sand, border: colors.sand, fg: colors.ink3, strike: true };
@@ -87,7 +87,7 @@ export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode =
 
       <View style={styles.week}>
         {WEEK_HEADER.map((d, i) => (
-          <T key={d} v="caption" color={i >= 5 ? 'primary' : 'ink3'} center style={styles.weekCell}>
+          <T key={d} v="caption" color={i >= 5 ? 'primaryText' : 'ink3'} center style={styles.weekCell}>
             {d}
           </T>
         ))}

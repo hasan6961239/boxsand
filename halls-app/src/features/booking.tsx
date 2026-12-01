@@ -36,13 +36,13 @@ export function DateLeaf({ date, tone = 'primary' }: { date: string; tone?: 'pri
   const muted = tone === 'muted';
   return (
     <View style={[styles.leaf, { backgroundColor: muted ? colors.sand : colors.primarySoft }]}>
-      <T v="caption" color={muted ? 'ink2' : 'primary'} center>
+      <T v="caption" color={muted ? 'ink2' : 'primaryText'} center>
         {dayName(date)}
       </T>
-      <T center style={[styles.leafNum, { color: muted ? colors.ink2 : colors.primary }]}>
+      <T center style={[styles.leafNum, { color: muted ? colors.ink2 : colors.primaryText }]}>
         {dayNum(date)}
       </T>
-      <T v="caption" color={muted ? 'ink2' : 'primary'} center>
+      <T v="caption" color={muted ? 'ink2' : 'primaryText'} center>
         {monthName(date)}
       </T>
     </View>
@@ -120,7 +120,7 @@ export function PaymentCard({ method, selected, onSelect }: { method: PaymentMet
     >
       <View style={styles.payHead}>
         <View style={styles.payIcon}>
-          <IconCmp size={19} color={colors.primary} weight="bold" />
+          <IconCmp size={19} color={colors.primaryText} weight="bold" />
         </View>
         <View style={{ flex: 1 }}>
           <T v="bodyM" numberOfLines={1}>
@@ -145,8 +145,8 @@ export function PaymentCard({ method, selected, onSelect }: { method: PaymentMet
           accessibilityLabel={`نسخ رقم ${method.provider}`}
           style={({ pressed }) => [styles.copy, { opacity: pressed ? 0.6 : 1 }]}
         >
-          <Copy size={15} color={colors.primary} weight="bold" />
-          <T v="caption" color="primary">
+          <Copy size={15} color={colors.primaryText} weight="bold" />
+          <T v="caption" color="primaryText">
             نسخ
           </T>
         </Pressable>

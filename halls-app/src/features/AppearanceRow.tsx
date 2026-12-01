@@ -60,7 +60,7 @@ export function AppearanceRow({ style }: { style?: StyleProp<ViewStyle> }) {
                 <T v="bodyM" style={{ flex: 1 }}>
                   {c.label}
                 </T>
-                {on ? <Check size={18} color={colors.primary} weight="bold" /> : null}
+                {on ? <Check size={18} color={colors.primaryText} weight="bold" /> : null}
               </Pressable>
             );
           })}

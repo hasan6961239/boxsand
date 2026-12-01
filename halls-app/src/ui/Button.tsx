@@ -28,7 +28,7 @@ const variants: Record<Variant, { bg?: ColorName; fg: ColorName; border?: ColorN
   // `ink` turns light in the dark theme, so what sits on it has to turn dark.
   dark: { bg: 'ink', fg: 'onInk' },
   outline: { bg: 'surface', fg: 'ink', border: 'line' },
-  soft: { bg: 'primarySoft', fg: 'primary' },
+  soft: { bg: 'primarySoft', fg: 'primaryText' },
   ghost: { fg: 'ink' },
   danger: { bg: 'redSoft', fg: 'red' },
 };
