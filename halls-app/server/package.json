@@ -1,0 +1,22 @@
+{
+  "name": "farahna-server",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build --silent && node test/api.test.mjs",
+    "deploy": "wrangler d1 migrations apply farahna --remote && wrangler deploy"
+  },
+  "dependencies": {
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "miniflare": "^4.20260730.0",
+    "typescript": "~6.0.3",
+    "wrangler": "^4.170.0"
+  }
+}

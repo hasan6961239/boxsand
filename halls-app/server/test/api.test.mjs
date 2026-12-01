@@ -1,0 +1,645 @@
+// End-to-end checks of the API on a local Workers runtime (Miniflare) with a
+// real D1 database. Run with: npm test
+import { Miniflare } from 'miniflare';
+import { generateKeyPairSync, createSign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const GOOGLE_AUD = 'test-client.apps.googleusercontent.com';
+
+/* ───────────── a stand-in for Google's key server ───────────── */
+
+const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'test-key', alg: 'RS256', use: 'sig' };
+const b64 = (v) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
+function googleToken(claims, { key = privateKey, kid = 'test-key' } = {}) {
+  const head = b64({ alg: 'RS256', kid, typ: 'JWT' });
+  const payload = b64({ iss: 'https://accounts.google.com', aud: GOOGLE_AUD, exp: Math.floor(Date.now() / 1000) + 600, email_verified: true, ...claims });
+  const sig = createSign('RSA-SHA256').update(`${head}.${payload}`).sign(key).toString('base64url');
+  return `${head}.${payload}.${sig}`;
+}
+
+function runtime(bindings) {
+  return new Miniflare({
+    modules: true,
+    scriptPath: join(here, '../dist/index.js'),
+    compatibilityDate: '2026-08-01',
+    d1Databases: ['DB'],
+    kvNamespaces: ['FILES'],
+    bindings: { TIMEZONE: 'Africa/Tripoli', ...bindings },
+    outboundService(request) {
+      if (request.url === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json({ keys: [jwk] });
+      return new Response('blocked in tests', { status: 502 });
+    },
+  });
+}
+
+const mf = runtime({ DEV_LOGIN: 'true', ADMIN_EMAILS: 'admin@example.com', GOOGLE_CLIENT_IDS: GOOGLE_AUD });
+const db = await mf.getD1Database('DB');
+const schema = readFileSync(join(here, '../migrations/0001_init.sql'), 'utf8')
+  .split('\n')
+  .filter((l) => !l.trim().startsWith('--'))
+  .join('\n');
+for (const stmt of schema.split(/;\s*\n/).map((s) => s.trim()).filter(Boolean)) await db.prepare(stmt).run();
+
+/* ───────────── helpers ───────────── */
+
+let passed = 0;
+const failures = [];
+async function check(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ok  ${name}`);
+  } catch (e) {
+    failures.push(name);
+    console.log(`FAIL  ${name}\n      ${e.message}`);
+  }
+}
+const eq = (actual, expected, what = 'value') => {
+  if (actual !== expected) throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+};
+const ok = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+
+async function call(m, method, path, { token, json, bytes, type } = {}) {
+  const headers = {};
+  if (token) headers.authorization = `Bearer ${token}`;
+  let body;
+  if (json !== undefined) {
+    headers['content-type'] = 'application/json';
+    body = JSON.stringify(json);
+  } else if (bytes) {
+    headers['content-type'] = type;
+    body = bytes;
+  }
+  const res = await m.dispatchFetch(`http://farahna.test${path}`, { method, headers, body });
+  const ct = res.headers.get('content-type') ?? '';
+  const data = ct.includes('json') ? await res.json() : await res.arrayBuffer();
+  return { status: res.status, data, headers: res.headers };
+}
+const api = (method, path, opts) => call(mf, method, path, opts);
+/** Calls that are expected to work. */
+async function good(method, path, opts) {
+  const r = await api(method, path, opts);
+  if (r.status !== 200) throw new Error(`${method} ${path} → ${r.status} ${JSON.stringify(r.data)}`);
+  return r.data;
+}
+/** Calls that must be refused with a given status and error code. */
+async function refused(method, path, opts, status, code) {
+  const r = await api(method, path, opts);
+  if (r.status !== status || (code && r.data?.error?.code !== code)) {
+    throw new Error(`${method} ${path}: expected ${status} ${code ?? ''}, got ${r.status} ${JSON.stringify(r.data)}`);
+  }
+}
+const login = async (email, name) => (await good('POST', '/api/auth/dev', { json: { email, name } })).token;
+
+// Dates in the halls' time zone (UTC+2, no daylight saving).
+const tripoli = () => new Date(Date.now() + 2 * 3_600_000);
+const iso = (d) => d.toISOString().slice(0, 10);
+const today = iso(tripoli());
+function nextDow(dow, afterDays = 2) {
+  const d = tripoli();
+  d.setUTCDate(d.getUTCDate() + afterDays);
+  while (d.getUTCDay() !== dow) d.setUTCDate(d.getUTCDate() + 1);
+  return iso(d);
+}
+const THU = nextDow(4);
+const MON = nextDow(1);
+const TUE = nextDow(2);
+const WED = nextDow(3);
+const SAT = nextDow(6, 9);
+const SUN = nextDow(0, 16);
+
+const admin = await login('admin@example.com', 'المشرف');
+const owner = await login('owner@example.com', 'صاحب الصالة');
+const otherOwner = await login('other@example.com', 'صاحب صالة أخرى');
+const A = await login('a@example.com', 'أحمد التجريبي');
+const B = await login('b@example.com', 'بشير التجريبي');
+const C = await login('c@example.com', 'جمال التجريبي');
+const idOf = async (token) => (await good('GET', '/api/me', { token })).id;
+
+const person = { customerName: 'اسم الزبون', customerPhone: '0912345678', eventType: 'عرس', guests: 300 };
+const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0xff, 0xd9]);
+
+let hall; // booked by periods
+let hall2; // booked by the hour
+let period;
+
+console.log('\nSetting up halls (admin)');
+await check('only an admin reaches the dashboard API', async () => {
+  await refused('GET', '/api/admin/overview', { token: A }, 403, 'FORBIDDEN');
+  await refused('GET', '/api/admin/users', {}, 401, 'AUTH');
+  await good('GET', '/api/admin/overview', { token: admin });
+});
+await check('an admin creates a hall; it starts hidden', async () => {
+  hall = await good('POST', '/api/admin/halls', { token: admin, json: { name: 'صالة الاختبار', area: 'وسط المدينة', audience: 'women', capacity: 400 } });
+  eq(hall.published, false, 'published');
+  eq((await good('GET', '/api/halls?city=misrata')).length, 0, 'public list');
+  await refused('GET', `/api/halls/${hall.id}`, { token: A }, 404, 'NOT_FOUND');
+});
+await check('a hall cannot be shown to customers before it can be booked and paid', async () => {
+  await refused('PATCH', `/api/admin/halls/${hall.id}`, { token: admin, json: { published: true, deposit: 1000, phone: '0910000001' } }, 400, 'NO_PAYMENT');
+});
+await check('the admin fills in periods, deposit and payment account, then publishes', async () => {
+  hall = await good('PATCH', `/api/admin/halls/${hall.id}`, {
+    token: admin,
+    json: {
+      deposit: 1000,
+      phone: '0910000001',
+      whatsapp: '0910000001',
+      holdHours: 48,
+      workFrom: 0,
+      workTo: 1440,
+      periods: [{ name: 'يوم كامل', from: 840, to: 0, price: 5500, specialPrice: 6500 }],
+      payments: [{ kind: 'bank', provider: 'مصرف الجمهورية', holder: 'صالة الاختبار', number: '000-123' }],
+      published: true,
+    },
+  });
+  eq(hall.published, true, 'published');
+  eq(hall.periods.length, 1, 'periods');
+  period = hall.periods[0];
+  eq(period.name, 'يوم كامل', 'the placeholder period was replaced');
+});
+await check('the admin makes an account the owner of the hall; that account now manages it', async () => {
+  eq((await good('GET', '/api/me', { token: owner })).hallIds.length, 0, 'before');
+  await good('POST', `/api/admin/halls/${hall.id}/members`, { token: admin, json: { userId: await idOf(owner) } });
+  eq((await good('GET', '/api/me', { token: owner })).hallIds[0], hall.id, 'after');
+  eq((await good('GET', '/api/owner/halls', { token: owner })).length, 1, 'owner halls');
+  ok((await good('GET', '/api/notices', { token: owner })).some((n) => n.title === 'أصبحت مديراً لصالة'), 'owner was not told');
+});
+await check('a second hall, sold by the hour', async () => {
+  hall2 = await good('POST', '/api/admin/halls', { token: admin, json: { name: 'صالة الساعات', area: 'الرملة', audience: 'men', capacity: 300 } });
+  hall2 = await good('PATCH', `/api/admin/halls/${hall2.id}`, {
+    token: admin,
+    json: {
+      bookingMode: 'hourly',
+      hourly: { openFrom: 600, openTo: 0, price: 500, specialPrice: 700, minHours: 3 },
+      deposit: 500,
+      phone: '0920000002',
+      payments: [{ kind: 'wallet', provider: 'سداد', holder: 'صالة الساعات', number: '0920000002' }],
+      published: true,
+    },
+  });
+  eq(hall2.bookingMode, 'hourly', 'mode');
+  await good('POST', `/api/admin/halls/${hall2.id}/members`, { token: admin, json: { userId: await idOf(otherOwner) } });
+});
+
+console.log('\nBrowsing without an account');
+await check('visitors see published halls, with no phone number in the data', async () => {
+  const list = await good('GET', '/api/halls?city=misrata');
+  eq(list.length, 2, 'halls');
+  ok(!('phone' in list[0]) && !('payments' in list[0]) && !('whatsapp' in list[0]), 'contact details leaked');
+  const one = await good('GET', `/api/halls/${hall.id}`);
+  ok(!('phone' in one), 'phone leaked on hall page');
+  eq(list.find((h) => h.id === hall.id).fromPrice, 5500, 'from price');
+  eq(list.find((h) => h.id === hall2.id).fromPrice, 1500, 'hourly from price = minimum hours');
+});
+await check('the audience filter keeps mixed halls and drops the others', async () => {
+  eq((await good('GET', '/api/halls?city=misrata&audience=women')).length, 1, 'women');
+});
+await check('visitors can read the calendar but cannot book', async () => {
+  const days = await good('GET', `/api/halls/${hall.id}/availability?from=${THU}&to=${THU}`);
+  eq(days[0].state, 'free', 'state');
+  await refused('POST', '/api/bookings', { json: { hallId: hall.id, date: THU, periodId: period.id, ...person } }, 401, 'AUTH');
+});
+await check('a visitor cannot open a hall number; it takes an account', async () => {
+  await refused('POST', `/api/halls/${hall.id}/contact`, { json: {} }, 401, 'AUTH');
+});
+
+console.log('\nBooking a period');
+let bookingA;
+await check('a customer places a tentative booking with a hold deadline', async () => {
+  bookingA = await good('POST', '/api/bookings', { token: A, json: { hallId: hall.id, date: THU, periodId: period.id, ...person } });
+  eq(bookingA.status, 'tentative', 'status');
+  ok(bookingA.expiresAt > Date.now() + 47 * 3_600_000, 'hold deadline');
+  eq(bookingA.slotLabel, 'يوم كامل', 'label');
+});
+await check('the price is worked out by the server: Thursday is a special-price day', async () => {
+  eq(bookingA.price, 6500, 'price');
+  eq(bookingA.deposit, 1000, 'deposit');
+});
+await check('an ordinary weekday gets the ordinary price', async () => {
+  const b = await good('POST', '/api/bookings', { token: B, json: { hallId: hall.id, date: MON, periodId: period.id, ...person } });
+  eq(b.price, 5500, 'price');
+});
+await check('the same slot cannot be booked twice', async () => {
+  await refused('POST', '/api/bookings', { token: B, json: { hallId: hall.id, date: THU, periodId: period.id, ...person } }, 409, 'SLOT_TAKEN');
+});
+await check('two requests for one slot at the same instant: exactly one wins', async () => {
+  const results = await Promise.all(
+    [B, C].map((token) => api('POST', '/api/bookings', { token, json: { hallId: hall.id, date: SUN, periodId: period.id, ...person } })),
+  );
+  eq(results.filter((r) => r.status === 200).length, 1, 'winners');
+  eq(results.filter((r) => r.status === 409).length, 1, 'losers');
+  const winner = results.find((r) => r.status === 200);
+  await good('POST', `/api/bookings/${winner.data.id}/cancel`, { token: winner.data.userId === (await idOf(B)) ? B : C });
+});
+await check('past dates, bad phone numbers and unknown periods are refused', async () => {
+  await refused('POST', '/api/bookings', { token: B, json: { hallId: hall.id, date: '2020-01-01', periodId: period.id, ...person } }, 400, 'PAST');
+  await refused('POST', '/api/bookings', { token: B, json: { hallId: hall.id, date: TUE, periodId: period.id, ...person, customerPhone: '12345' } }, 400, 'BAD_PHONE');
+  await refused('POST', '/api/bookings', { token: B, json: { hallId: hall.id, date: TUE, periodId: 'nope', ...person } }, 400, 'BAD_SLOT');
+});
+await check('one account cannot hold more than two unpaid dates', async () => {
+  await good('POST', '/api/bookings', { token: C, json: { hallId: hall.id, date: TUE, periodId: period.id, ...person } });
+  await good('POST', '/api/bookings', { token: C, json: { hallId: hall.id, date: WED, periodId: period.id, ...person } });
+  await refused('POST', '/api/bookings', { token: C, json: { hallId: hall.id, date: SAT, periodId: period.id, ...person } }, 409, 'TOO_MANY_HOLDS');
+});
+
+console.log('\nPrivacy');
+await check("a customer sees their own bookings and cannot open anyone else's", async () => {
+  eq((await good('GET', '/api/bookings', { token: A })).length, 1, "A's list");
+  await refused('GET', `/api/bookings/${bookingA.id}`, { token: B }, 404, 'NOT_FOUND');
+  await refused('POST', `/api/bookings/${bookingA.id}/cancel`, { token: B }, 404, 'NOT_FOUND');
+  await refused('POST', `/api/bookings/${bookingA.id}/receipt`, { token: B, json: { reference: '1' } }, 404, 'NOT_FOUND');
+});
+await check('the calendar shows a taken day as a state, with no customer data', async () => {
+  const [day] = await good('GET', `/api/halls/${hall.id}/availability?from=${THU}&to=${THU}`);
+  eq(day.state, 'tentative', 'state');
+  eq(Object.keys(day).sort().join(), 'busy,date,periods,state', 'fields');
+});
+await check('where to send the deposit is shown to the booking’s customer and the hall, on the booking only', async () => {
+  const mine = await good('GET', `/api/bookings/${bookingA.id}`, { token: A });
+  eq(mine.payments[0].number, '000-123', 'account number');
+  eq((await good('GET', `/api/bookings/${bookingA.id}`, { token: owner })).customerPhone, '0912345678', 'hall sees the customer');
+});
+
+console.log('\nRevealing the hall number');
+await check('revealing the number returns it, records who did, and tells the hall once a day', async () => {
+  const before = (await good('GET', '/api/notices', { token: owner })).length;
+  const first = await good('POST', `/api/halls/${hall.id}/contact`, { token: A, json: { kind: 'reveal' } });
+  eq(first.phone, '0910000001', 'phone');
+  await good('POST', `/api/halls/${hall.id}/contact`, { token: A, json: { kind: 'call' } });
+  const notices = await good('GET', '/api/notices', { token: owner });
+  eq(notices.length, before + 1, 'one notice, not two');
+  ok(notices[0].body.includes('أحمد التجريبي'), 'the notice names the customer');
+  const log = await good('GET', `/api/owner/halls/${hall.id}/contacts`, { token: owner });
+  eq(log.length, 2, 'both events are logged');
+  eq(log[0].name, 'أحمد التجريبي', 'who');
+  eq((await good('GET', '/api/admin/contacts', { token: admin })).length, 2, 'admin sees them too');
+  await refused('GET', `/api/owner/halls/${hall.id}/contacts`, { token: A }, 404, 'NOT_FOUND');
+});
+
+console.log('\nDeposit, ringing and the hall’s answer');
+await check('an empty receipt is refused', async () => {
+  await refused('POST', `/api/bookings/${bookingA.id}/receipt`, { token: A, json: { reference: '  ' } }, 400, 'EMPTY');
+});
+await check('a receipt photo can be attached by the customer and read by the hall, nobody else', async () => {
+  await refused('POST', `/api/bookings/${bookingA.id}/receipt-image`, { token: A, bytes: new Uint8Array([1, 2, 3]), type: 'application/pdf' }, 415, 'BAD_IMAGE');
+  const up = await good('POST', `/api/bookings/${bookingA.id}/receipt-image`, { token: A, bytes: jpeg, type: 'image/jpeg' });
+  ok(up.key.startsWith(`receipts/${bookingA.id}/`), 'key');
+  bookingA = await good('POST', `/api/bookings/${bookingA.id}/receipt`, { token: A, json: { reference: '884512', imageKey: up.key } });
+  const img = await api('GET', `/api/bookings/${bookingA.id}/receipt-image`, { token: owner });
+  eq(img.status, 200, 'hall reads image');
+  eq(new Uint8Array(img.data).length, jpeg.length, 'bytes');
+  eq((await api('GET', `/api/bookings/${bookingA.id}/receipt-image`, { token: B })).status, 404, 'stranger');
+  eq((await api('GET', `/files/${up.key}`)).status, 404, 'receipts are not on the public file route');
+});
+await check('sending the receipt starts the hall’s one-hour clock and rings its staff', async () => {
+  eq(bookingA.status, 'review', 'status');
+  eq(bookingA.expiresAt, null, 'the payment clock stopped');
+  const left = bookingA.respondBy - Date.now();
+  ok(left > 58 * 60_000 && left <= 60 * 60_000 + 1000, `respondBy is ${Math.round(left / 60000)} min away, expected 60`);
+  const ring = (await good('GET', '/api/notices', { token: owner })).find((n) => n.kind === 'ring');
+  ok(ring && ring.bookingId === bookingA.id, 'no ring notice for the hall');
+});
+await check('outside working hours the one-hour clock waits for the hall to open', async () => {
+  // Working window that starts two hours from now (kept inside the same day).
+  const nowMin = tripoli().getUTCHours() * 60 + tripoli().getUTCMinutes();
+  const from = nowMin < 1200 ? nowMin + 120 : 60; // late at night: tomorrow 01:00
+  await good('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { workFrom: from, workTo: from + 180 } });
+  const mine = (await good('GET', '/api/bookings', { token: B })).find((b) => b.date === MON);
+  const sent = await good('POST', `/api/bookings/${mine.id}/receipt`, { token: B, json: { reference: '55' } });
+  const opensIn = nowMin < 1200 ? 120 : 1440 - nowMin + 60;
+  const expected = opensIn + 60;
+  const actual = (sent.respondBy - Date.now()) / 60_000;
+  ok(Math.abs(actual - expected) < 2, `clock ends in ${actual.toFixed(1)} min, expected about ${expected}`);
+  await good('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { workFrom: 0, workTo: 1440 } });
+});
+await check('only the hall’s own staff can answer', async () => {
+  await refused('POST', `/api/owner/bookings/${bookingA.id}/decision`, { token: A, json: { decision: 'confirm' } }, 404, 'NOT_FOUND');
+  await refused('POST', `/api/owner/bookings/${bookingA.id}/decision`, { token: otherOwner, json: { decision: 'confirm' } }, 404, 'NOT_FOUND');
+  await refused('GET', `/api/owner/halls/${hall.id}/bookings`, { token: otherOwner }, 404, 'NOT_FOUND');
+});
+await check('the hall accepts: the day is booked and the customer is told', async () => {
+  const done = await good('POST', `/api/owner/bookings/${bookingA.id}/decision`, { token: owner, json: { decision: 'confirm' } });
+  eq(done.status, 'confirmed', 'status');
+  eq(done.respondBy, null, 'clock cleared');
+  eq((await good('GET', `/api/halls/${hall.id}/availability?from=${THU}&to=${THU}`))[0].state, 'booked', 'calendar');
+  ok((await good('GET', '/api/notices', { token: A })).some((n) => n.title === 'تم تأكيد حجزك'), 'customer was not told');
+});
+await check('a confirmed booking cannot be cancelled from the customer side', async () => {
+  await refused('POST', `/api/bookings/${bookingA.id}/cancel`, { token: A }, 409, 'CONFIRMED');
+});
+await check('the hall rejects a paid request: the deposit is flagged for return until the hall says it went back', async () => {
+  const mine = (await good('GET', '/api/bookings', { token: B })).find((b) => b.date === MON);
+  const rejected = await good('POST', `/api/owner/bookings/${mine.id}/decision`, { token: owner, json: { decision: 'reject', note: 'لم يصل المبلغ' } });
+  eq(rejected.status, 'rejected', 'status');
+  eq(rejected.refundDue, true, 'refund due');
+  eq((await good('GET', '/api/admin/overview', { token: admin })).refundsDue, 1, 'dashboard counts it');
+  eq((await good('GET', `/api/halls/${hall.id}/availability?from=${MON}&to=${MON}`))[0].state, 'free', 'the day is free again');
+  await refused('POST', `/api/owner/bookings/${mine.id}/refunded`, { token: A }, 404, 'NOT_FOUND');
+  const back = await good('POST', `/api/owner/bookings/${mine.id}/refunded`, { token: owner });
+  eq(back.refundDue, false, 'cleared');
+  ok(back.refundedAt > 0, 'refund time recorded');
+  ok((await good('GET', '/api/notices', { token: B })).some((n) => n.title === 'أُرجع العربون'), 'customer told about refund');
+});
+await check('a request the hall never answers is cancelled when its hour runs out, with the deposit owed back', async () => {
+  const mine = (await good('GET', '/api/bookings', { token: C })).find((b) => b.date === TUE);
+  await good('POST', `/api/bookings/${mine.id}/receipt`, { token: C, json: { reference: '777' } });
+  await db.prepare('UPDATE bookings SET respond_by = ? WHERE id = ?').bind(Date.now() - 1000, mine.id).run();
+  const worker = await mf.getWorker();
+  await worker.scheduled({ cron: '*/5 * * * *' });
+  const after = await good('GET', `/api/bookings/${mine.id}`, { token: C });
+  eq(after.status, 'cancelled', 'status');
+  eq(after.closedBy, 'system', 'closed by');
+  eq(after.refundDue, true, 'refund due');
+  ok((await good('GET', '/api/notices', { token: C })).some((n) => n.title.includes('لم تردّ الصالة')), 'customer was not told');
+  ok((await good('GET', '/api/notices', { token: owner })).some((n) => n.title === 'أُلغي حجز لعدم الرد'), 'hall was not told');
+  ok((await good('GET', '/api/admin/audit', { token: admin })).some((a) => a.action === 'booking.unanswered'), 'not in the audit log');
+});
+await check('a customer who cancels after paying is owed the deposit', async () => {
+  const b = await good('POST', '/api/bookings', { token: B, json: { hallId: hall.id, date: SAT, periodId: period.id, ...person } });
+  await good('POST', `/api/bookings/${b.id}/receipt`, { token: B, json: { reference: '90' } });
+  const gone = await good('POST', `/api/bookings/${b.id}/cancel`, { token: B });
+  eq(gone.refundDue, true, 'refund due');
+  await good('POST', `/api/owner/bookings/${b.id}/refunded`, { token: owner });
+});
+
+console.log('\nUnpaid holds');
+await check('a lapsed hold stops blocking at once, and the next customer can take the day', async () => {
+  const mine = (await good('GET', '/api/bookings', { token: C })).find((b) => b.date === WED);
+  await db.prepare('UPDATE bookings SET expires_at = ? WHERE id = ?').bind(Date.now() - 1000, mine.id).run();
+  eq((await good('GET', `/api/halls/${hall.id}/availability?from=${WED}&to=${WED}`))[0].state, 'free', 'calendar before any clean-up ran');
+  await refused('POST', `/api/bookings/${mine.id}/receipt`, { token: C, json: { reference: '1' } }, 409, 'EXPIRED');
+  const taken = await good('POST', '/api/bookings', { token: A, json: { hallId: hall.id, date: WED, periodId: period.id, ...person } });
+  eq(taken.status, 'tentative', 'new booking');
+  eq((await good('GET', `/api/bookings/${mine.id}`, { token: C })).status, 'expired', 'old booking');
+  await good('POST', `/api/bookings/${taken.id}/cancel`, { token: A });
+});
+
+console.log('\nHall owner tools');
+await check('a phone booking typed in by the hall takes the slot like any other', async () => {
+  const b = await good('POST', `/api/owner/halls/${hall.id}/bookings`, { token: owner, json: { date: SAT, periodId: period.id, customerName: 'زبون هاتفي', customerPhone: '0925551234', status: 'confirmed' } });
+  eq(b.status, 'confirmed', 'status');
+  eq(b.source, 'manual', 'source');
+  await refused('POST', '/api/bookings', { token: B, json: { hallId: hall.id, date: SAT, periodId: period.id, ...person } }, 409, 'SLOT_TAKEN');
+  await refused('POST', `/api/owner/halls/${hall.id}/bookings`, { token: A, json: { date: SUN, periodId: period.id, customerName: 'x y z', customerPhone: '0925551234' } }, 404, 'NOT_FOUND');
+});
+await check('a day with a live booking cannot be closed; a free day can, and then refuses bookings', async () => {
+  await refused('POST', `/api/owner/halls/${hall.id}/blocks`, { token: owner, json: { date: SAT, blocked: true } }, 409, 'HAS_BOOKING');
+  await good('POST', `/api/owner/halls/${hall.id}/blocks`, { token: owner, json: { date: SUN, blocked: true, reason: 'صيانة' } });
+  eq((await good('GET', `/api/halls/${hall.id}/availability?from=${SUN}&to=${SUN}`))[0].state, 'blocked', 'calendar');
+  await refused('POST', '/api/bookings', { token: B, json: { hallId: hall.id, date: SUN, periodId: period.id, ...person } }, 409, 'SLOT_TAKEN');
+  await good('POST', `/api/owner/halls/${hall.id}/blocks`, { token: owner, json: { date: SUN, blocked: false } });
+  eq((await good('GET', `/api/halls/${hall.id}/availability?from=${SUN}&to=${SUN}`))[0].state, 'free', 'reopened');
+});
+await check('the owner renames the period, changes its hours and prices, and adds a second one', async () => {
+  const saved = await good('PATCH', `/api/owner/halls/${hall.id}`, {
+    token: owner,
+    json: {
+      periods: [
+        { id: period.id, name: 'سهرة', from: 1080, to: 0, price: 6000, specialPrice: 7000 },
+        { name: 'نهاري', from: 720, to: 1020, price: 3000, specialPrice: 3500 },
+      ],
+    },
+  });
+  eq(saved.periods.length, 2, 'periods');
+  eq(saved.periods[0].name, 'سهرة', 'renamed');
+  eq(saved.periods[0].from, 1080, 'hours');
+  const day = (await good('GET', `/api/halls/${hall.id}/availability?from=${SUN}&to=${SUN}`))[0];
+  eq(day.state, 'free', 'both free');
+  eq(Object.keys(day.periods).length, 2, 'two period states');
+  eq((await good('GET', `/api/bookings/${bookingA.id}`, { token: A })).slotLabel, 'يوم كامل', 'an old booking keeps the name it was sold under');
+});
+await check('the owner chooses which weekdays carry the special price', async () => {
+  await good('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { specialDays: [6] } });
+  const day = await good('POST', `/api/owner/halls/${hall.id}/bookings`, { token: owner, json: { date: nextDow(6, 23), periodId: period.id, customerName: 'سبت خاص', customerPhone: '0925551234' } });
+  eq(day.price, 7000, 'Saturday is special now');
+  const thu = await good('POST', `/api/owner/halls/${hall.id}/bookings`, { token: owner, json: { date: nextDow(4, 23), periodId: period.id, customerName: 'خميس عادي', customerPhone: '0925551234' } });
+  eq(thu.price, 6000, 'Thursday is ordinary now');
+});
+await check('retiring the last period of a visible hall is refused; hiding the hall first is allowed', async () => {
+  await refused('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { periods: [] } }, 400, 'NO_PERIODS');
+});
+await check('an owner changes their own hall only, and cannot feature it or change its plan', async () => {
+  const saved = await good('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { deposit: 1200, accent: 'emerald', notes: 'الدخول من البوابة الشرقية', featured: true, plan: 'yearly', name: 'اسم مسروق' } });
+  eq(saved.deposit, 1200, 'deposit');
+  eq(saved.accent, 'emerald', 'accent');
+  eq(saved.featured, false, 'featured ignored');
+  eq(saved.plan, 'trial', 'plan ignored');
+  eq(saved.name, 'صالة الاختبار', 'name ignored');
+  await refused('PATCH', `/api/owner/halls/${hall.id}`, { token: otherOwner, json: { deposit: 1 } }, 404, 'NOT_FOUND');
+  await refused('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { accent: 'neon' } }, 400, 'BAD_INPUT');
+});
+await check('the owner adds a gallery photo; anyone can load it; the owner can remove it', async () => {
+  const photo = await good('POST', `/api/owner/halls/${hall.id}/photos`, { token: owner, bytes: jpeg, type: 'image/jpeg' });
+  const page = await good('GET', `/api/halls/${hall.id}`);
+  eq(page.photos[0].url, photo.url, 'on the public page');
+  const file = await api('GET', photo.url);
+  eq(file.status, 200, 'file status');
+  eq(file.headers.get('content-type'), 'image/jpeg', 'type');
+  await refused('POST', `/api/owner/halls/${hall.id}/photos`, { token: A, bytes: jpeg, type: 'image/jpeg' }, 404, 'NOT_FOUND');
+  await good('DELETE', `/api/owner/halls/${hall.id}/photos/${photo.id}`, { token: owner });
+  eq((await good('GET', `/api/halls/${hall.id}`)).photos.length, 0, 'removed');
+  eq((await api('GET', photo.url)).status, 404, 'file gone');
+});
+await check('a hidden hall disappears for customers but its owner can still open it', async () => {
+  await good('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { published: false } });
+  eq((await good('GET', '/api/halls?city=misrata')).length, 1, 'public list');
+  await refused('GET', `/api/halls/${hall.id}`, { token: A }, 404, 'NOT_FOUND');
+  await good('GET', `/api/halls/${hall.id}`, { token: owner });
+  await refused('POST', '/api/bookings', { token: B, json: { hallId: hall.id, date: SUN, periodId: period.id, ...person } }, 404, 'NOT_FOUND');
+  await good('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { published: true } });
+});
+
+console.log('\nBooking by the hour');
+let hourly;
+await check('a customer books a stretch of hours; the price is hours × rate', async () => {
+  hourly = await good('POST', '/api/bookings', { token: A, json: { hallId: hall2.id, date: THU, from: 1080, to: 1320, ...person } });
+  eq(hourly.price, 4 * 700, 'Thursday rate');
+  eq(hourly.from, 1080, 'from');
+  eq(hourly.to, 1320, 'to');
+  const mon = await good('POST', `/api/owner/halls/${hall2.id}/bookings`, { token: otherOwner, json: { date: MON, from: 600, to: 780, customerName: 'ثلاث ساعات', customerPhone: '0925551234' } });
+  eq(mon.price, 3 * 500, 'weekday rate');
+});
+await check('overlapping hours are refused; touching hours are fine', async () => {
+  await refused('POST', '/api/bookings', { token: B, json: { hallId: hall2.id, date: THU, from: 1200, to: 1380, ...person } }, 409, 'SLOT_TAKEN');
+  await refused('POST', '/api/bookings', { token: B, json: { hallId: hall2.id, date: THU, from: 960, to: 1140, ...person } }, 409, 'SLOT_TAKEN');
+  const before = await good('POST', '/api/bookings', { token: B, json: { hallId: hall2.id, date: THU, from: 840, to: 1080, ...person } });
+  eq(before.status, 'tentative', 'the stretch right before');
+});
+await check('too short, outside opening hours, or not on the hour: refused', async () => {
+  await refused('POST', '/api/bookings', { token: C, json: { hallId: hall2.id, date: THU, from: 1320, to: 1440, ...person } }, 400, 'TOO_SHORT');
+  await refused('POST', '/api/bookings', { token: C, json: { hallId: hall2.id, date: TUE, from: 480, to: 720, ...person } }, 400, 'BAD_HOURS');
+  await refused('POST', '/api/bookings', { token: C, json: { hallId: hall2.id, date: TUE, from: 630, to: 870, ...person } }, 400, 'BAD_HOURS');
+});
+await check('the hourly calendar lists the taken stretches and whether a bookable gap is left', async () => {
+  const [day] = await good('GET', `/api/halls/${hall2.id}/availability?from=${THU}&to=${THU}`);
+  eq(day.busy.length, 2, 'stretches');
+  eq(day.busy[0].from, 840, 'first from');
+  eq(day.busy[1].to, 1320, 'second to');
+  eq(day.state, 'partial', '10:00–14:00 is still bookable');
+  await good('POST', `/api/owner/halls/${hall2.id}/bookings`, { token: otherOwner, json: { date: THU, from: 600, to: 840, customerName: 'يملأ الصباح', customerPhone: '0925551234' } });
+  const [full] = await good('GET', `/api/halls/${hall2.id}/availability?from=${THU}&to=${THU}`);
+  ok(full.state === 'tentative' || full.state === 'booked', `only 2 hours are left, below the 3-hour minimum, yet state is ${full.state}`);
+});
+await check('the free-halls count per date matches the calendars', async () => {
+  const counts = await good('GET', `/api/free-counts?city=misrata&dates=${THU},${SUN}`);
+  eq(counts[THU], 0, 'Thursday: both taken');
+  eq(counts[SUN], 2, 'Sunday: both free');
+  const list = await good('GET', `/api/halls?city=misrata&date=${SUN}`);
+  ok(list.every((h) => h.freeOnDate === true), 'freeOnDate');
+});
+
+console.log('\nFavourites, devices, ratings');
+await check('favourites toggle per account', async () => {
+  eq((await good('POST', `/api/favorites/${hall.id}`, { token: A })).length, 1, 'added');
+  eq((await good('GET', '/api/favorites', { token: B })).length, 0, 'someone else');
+  eq((await good('POST', `/api/favorites/${hall.id}`, { token: A })).length, 0, 'removed');
+});
+await check('app installs are counted, signed in or not', async () => {
+  await good('POST', '/api/devices', { json: { installId: 'install-0001', platform: 'android', appVersion: '0.2.0' } });
+  await good('POST', '/api/devices', { json: { installId: 'install-0001', platform: 'android', appVersion: '0.2.0' } });
+  await good('POST', '/api/devices', { token: A, json: { installId: 'install-0002', platform: 'android', appVersion: '0.2.0' } });
+  const o = await good('GET', '/api/admin/overview', { token: admin });
+  eq(o.devices.total, 2, 'devices');
+  eq(o.devices.notSignedIn, 1, 'not signed in');
+});
+await check('a hall can be rated only after the event, and the average follows', async () => {
+  await refused('POST', `/api/bookings/${bookingA.id}/rate`, { token: A, json: { stars: 5 } }, 409, 'STATE');
+  await db.prepare("UPDATE bookings SET date = '2026-01-01' WHERE id = ?").bind(bookingA.id).run();
+  await good('POST', `/api/bookings/${bookingA.id}/rate`, { token: A, json: { stars: 3 } });
+  await good('POST', `/api/bookings/${bookingA.id}/rate`, { token: A, json: { stars: 5 } });
+  const page = await good('GET', `/api/halls/${hall.id}`);
+  eq(page.rating, 5, 'rating');
+  eq(page.ratingCount, 1, 'count');
+});
+
+console.log('\nDashboard');
+await check('the dashboard lists accounts with their e-mail and the halls they manage', async () => {
+  const { users } = await good('GET', '/api/admin/users', { token: admin });
+  eq(users.length, 6, 'accounts');
+  const o = users.find((u) => u.email === 'owner@example.com');
+  eq(o.halls, 'صالة الاختبار', 'owner halls');
+  eq((await good('GET', '/api/admin/users?q=b%40example', { token: admin })).users.length, 1, 'search');
+});
+await check('the dashboard lists every hall with its owners and booking figures', async () => {
+  const halls = await good('GET', '/api/admin/halls', { token: admin });
+  const h = halls.find((x) => x.id === hall.id);
+  eq(h.members[0].email, 'owner@example.com', 'owner');
+  ok(h.stats.confirmed >= 3, 'confirmed count');
+  eq(h.phone, '0910000001', 'admin sees the phone');
+});
+await check('the dashboard filters bookings by hall and status', async () => {
+  const all = await good('GET', `/api/admin/bookings?hall=${hall2.id}`, { token: admin });
+  ok(all.bookings.every((b) => b.hallName === 'صالة الساعات'), 'hall filter');
+  const confirmed = await good('GET', '/api/admin/bookings?status=confirmed', { token: admin });
+  ok(confirmed.bookings.length > 0 && confirmed.bookings.every((b) => b.status === 'confirmed'), 'status filter');
+});
+await check('the admin sets a hall’s plan and features it', async () => {
+  const saved = await good('PATCH', `/api/admin/halls/${hall.id}`, { token: admin, json: { featured: true, plan: 'monthly', planUntil: '2027-01-31', commissionPct: 5 } });
+  eq(saved.featured, true, 'featured');
+  eq(saved.plan, 'monthly', 'plan');
+});
+await check('a suspended hall drops out of what customers see', async () => {
+  await good('PATCH', `/api/admin/halls/${hall2.id}`, { token: admin, json: { plan: 'suspended' } });
+  eq((await good('GET', '/api/halls?city=misrata')).length, 1, 'public list');
+  await good('PATCH', `/api/admin/halls/${hall2.id}`, { token: admin, json: { plan: 'trial' } });
+});
+await check('a hall with bookings cannot be deleted; an empty one can', async () => {
+  await refused('DELETE', `/api/admin/halls/${hall.id}`, { token: admin }, 409, 'HAS_BOOKINGS');
+  const empty = await good('POST', '/api/admin/halls', { token: admin, json: { name: 'صالة فارغة' } });
+  await good('DELETE', `/api/admin/halls/${empty.id}`, { token: admin });
+});
+await check('removing an owner takes the hall away from that account', async () => {
+  await good('DELETE', `/api/admin/halls/${hall2.id}/members/${await idOf(otherOwner)}`, { token: admin });
+  eq((await good('GET', '/api/me', { token: otherOwner })).hallIds.length, 0, 'hall ids');
+  await refused('GET', `/api/owner/halls/${hall2.id}/bookings`, { token: otherOwner }, 404, 'NOT_FOUND');
+});
+await check('blocking an account signs it out everywhere; an admin cannot block or demote themselves', async () => {
+  const cId = await idOf(C);
+  await good('PATCH', `/api/admin/users/${cId}`, { token: admin, json: { blocked: true } });
+  eq(await good('GET', '/api/me', { token: C }), null, 'session gone');
+  await refused('POST', '/api/auth/dev', { json: { email: 'c@example.com' } }, 403, 'BLOCKED');
+  const me = await idOf(admin);
+  await refused('PATCH', `/api/admin/users/${me}`, { token: admin, json: { blocked: true } }, 409, 'SELF');
+  await refused('PATCH', `/api/admin/users/${me}`, { token: admin, json: { role: 'customer' } }, 409, 'SELF');
+  await refused('PATCH', `/api/admin/users/${cId}`, { token: A, json: { role: 'admin' } }, 403, 'FORBIDDEN');
+});
+
+console.log('\nAccounts');
+await check('profile edits validate the phone number', async () => {
+  await refused('PATCH', '/api/me', { token: A, json: { phone: '123' } }, 400, 'BAD_PHONE');
+  eq((await good('PATCH', '/api/me', { token: A, json: { name: 'أحمد', phone: '092-5550000' } })).phone, '0925550000', 'normalised');
+});
+await check('signing out ends the session', async () => {
+  const t = await login('temp@example.com');
+  await good('POST', '/api/auth/logout', { token: t });
+  eq(await good('GET', '/api/me', { token: t }), null, 'me');
+});
+await check('deleting an account removes personal data, frees held dates, keeps confirmed bookings detached', async () => {
+  const hold = await good('POST', '/api/bookings', { token: A, json: { hallId: hall.id, date: SUN, periodId: period.id, ...person } });
+  const aId = await idOf(A);
+  await good('DELETE', '/api/me', { token: A });
+  eq(await good('GET', '/api/me', { token: A }), null, 'session');
+  eq((await db.prepare('SELECT COUNT(*) AS n FROM users WHERE id = ?').bind(aId).first()).n, 0, 'user row');
+  eq((await db.prepare('SELECT COUNT(*) AS n FROM bookings WHERE user_id = ?').bind(aId).first()).n, 0, 'bookings still linked');
+  eq((await db.prepare('SELECT COUNT(*) AS n FROM bookings WHERE id = ?').bind(hold.id).first()).n, 0, 'unpaid hold removed');
+  const kept = await db.prepare('SELECT status, user_id FROM bookings WHERE id = ?').bind(bookingA.id).first();
+  eq(kept.status, 'confirmed', 'confirmed booking kept');
+  eq(kept.user_id, null, 'detached');
+  eq((await good('GET', `/api/halls/${hall.id}/availability?from=${SUN}&to=${SUN}`))[0].periods[period.id], 'free', 'held date freed');
+});
+
+console.log('\nGoogle sign-in');
+await check('a genuine Google token for our app signs the user in and creates the account', async () => {
+  const r = await good('POST', '/api/auth/google', { json: { idToken: googleToken({ sub: 'g-1', email: 'Real.User@gmail.com', name: 'مستخدم حقيقي' }) } });
+  eq(r.user.email, 'real.user@gmail.com', 'email');
+  eq(r.user.role, 'customer', 'role');
+  eq((await good('GET', '/api/me', { token: r.token })).name, 'مستخدم حقيقي', 'session works');
+  const again = await good('POST', '/api/auth/google', { json: { idToken: googleToken({ sub: 'g-1', email: 'real.user@gmail.com', name: 'مستخدم حقيقي' }) } });
+  eq(again.user.id, r.user.id, 'same account on the second sign-in');
+});
+await check('a token issued for another app is refused', async () => {
+  await refused('POST', '/api/auth/google', { json: { idToken: googleToken({ sub: 'g-2', email: 'x@gmail.com', aud: 'someone-else.apps.googleusercontent.com' }) } }, 401, 'BAD_TOKEN');
+});
+await check('expired, forged and tampered tokens are refused', async () => {
+  await refused('POST', '/api/auth/google', { json: { idToken: googleToken({ sub: 'g-3', exp: Math.floor(Date.now() / 1000) - 60 }) } }, 401, 'BAD_TOKEN');
+  const { privateKey: stranger } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  await refused('POST', '/api/auth/google', { json: { idToken: googleToken({ sub: 'g-4' }, { key: stranger }) } }, 401, 'BAD_TOKEN');
+  const real = googleToken({ sub: 'g-5', email: 'victim@gmail.com' }).split('.');
+  const swapped = `${real[0]}.${b64({ iss: 'https://accounts.google.com', aud: GOOGLE_AUD, exp: 9999999999, sub: 'admin', email: 'admin@example.com', email_verified: true })}.${real[2]}`;
+  await refused('POST', '/api/auth/google', { json: { idToken: swapped } }, 401, 'BAD_TOKEN');
+  await refused('POST', '/api/auth/google', { json: { idToken: 'not-a-token' } }, 401, 'BAD_TOKEN');
+});
+await check('an unverified Google e-mail never grants the admin role', async () => {
+  const r = await good('POST', '/api/auth/google', { json: { idToken: googleToken({ sub: 'g-6', email: 'admin@example.com', email_verified: false }) } });
+  eq(r.user.email, null, 'unverified e-mail is not stored');
+  eq(r.user.role, 'customer', 'role');
+});
+
+console.log('\nProduction configuration');
+const prod = runtime({});
+const prodDb = await prod.getD1Database('DB');
+for (const stmt of schema.split(/;\s*\n/).map((s) => s.trim()).filter(Boolean)) await prodDb.prepare(stmt).run();
+await check('the development sign-in does not exist unless switched on', async () => {
+  const r = await call(prod, 'POST', '/api/auth/dev', { json: { email: 'admin@example.com' } });
+  eq(r.status, 404, 'status');
+});
+await check('Google sign-in refuses everything until the client ids are configured', async () => {
+  const r = await call(prod, 'POST', '/api/auth/google', { json: { idToken: googleToken({ sub: 'g-9' }) } });
+  eq(r.status, 503, 'status');
+  eq(r.data.error.code, 'GOOGLE_NOT_CONFIGURED', 'code');
+});
+
+await mf.dispose();
+await prod.dispose();
+console.log(`\n${passed} passed, ${failures.length} failed`);
+if (failures.length) {
+  console.log('Failed:\n - ' + failures.join('\n - '));
+  process.exit(1);
+}

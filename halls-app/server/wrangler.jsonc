@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "farahna",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  // The developers' dashboard is served by the same Worker, next to the API.
+  "assets": {
+    "directory": "./admin",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/files/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "farahna",
+      // Filled in by `wrangler d1 create farahna` on first deploy.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Photos and receipts. KV needs no payment method on the free plan (R2 does).
+  "kv_namespaces": [{ "binding": "FILES", "id": "00000000000000000000000000000000" }],
+  // Lapsed holds and unanswered requests are closed every five minutes.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": {
+    "TIMEZONE": "Africa/Tripoli"
+    // Set at deploy time, not here:
+    //   GOOGLE_CLIENT_IDS  comma-separated OAuth client ids accepted at sign-in
+    //   ADMIN_EMAILS       comma-separated e-mails that get the admin role
+  },
+  "observability": { "enabled": true }
+}

@@ -1,0 +1,259 @@
+import { body, member, saveImage, type App, type Ctx } from './app';
+import { hallIdsOf, requireHallAccess, type User } from './auth';
+import { audit, bookingOut, createManualBooking, decide, getBooking, markRefunded } from './bookings';
+import { LIVE, loadHall, loadHalls, ownerHall, photoUrl, type HallBundle } from './halls';
+import { fail, int, isISO, phoneOf, str, uid, type Env } from './util';
+
+export const ACCENTS = ['wine', 'emerald', 'navy', 'plum', 'terracotta', 'teal', 'charcoal', 'gold'];
+export const AMENITIES = ['generator', 'ac', 'parking', 'kitchen', 'bridal', 'kosha', 'sound', 'prayer', 'kids', 'access', 'security'];
+const MAX_PHOTOS = 12;
+const MAX_PERIODS = 6;
+
+/** The hall in the URL, after checking the caller may manage it. */
+async function hallOf(c: Ctx): Promise<{ user: User; hall: HallBundle }> {
+  const user = member(c);
+  const id = c.req.param('id')!;
+  await requireHallAccess(c.env, user, id);
+  return { user, hall: await loadHall(c.env, id, true) };
+}
+
+/**
+ * Applies the settings a hall's own staff may change. Admin-only fields
+ * (featured, plan, city, name…) are handled separately in the admin routes.
+ */
+export async function applyHallSettings(env: Env, actor: User, b: HallBundle, input: Record<string, unknown>) {
+  const h = b.hall;
+  const db = env.DB;
+  const set: string[] = [];
+  const binds: unknown[] = [];
+  const put = (col: string, v: unknown) => (set.push(`${col} = ?`), binds.push(v));
+
+  if (input.about !== undefined) put('about', str(input.about, 800));
+  if (input.notes !== undefined) put('notes', str(input.notes, 400));
+  if (input.cancellation !== undefined) put('cancellation', str(input.cancellation, 400));
+  if (input.accent !== undefined) put('accent', ACCENTS.includes(input.accent as string) ? input.accent : fail(400, 'BAD_INPUT', 'لون غير معروف.'));
+  if (input.amenities !== undefined) {
+    const list = Array.isArray(input.amenities) ? input.amenities.filter((a) => AMENITIES.includes(a as string)) : [];
+    put('amenities', JSON.stringify([...new Set(list)]));
+  }
+  if (input.phone !== undefined) put('phone', phoneOf(input.phone) ?? fail(400, 'BAD_PHONE', 'رقم هاتف الصالة غير صحيح.'));
+  if (input.whatsapp !== undefined) {
+    const w = input.whatsapp ? phoneOf(input.whatsapp) : null;
+    if (input.whatsapp && !w) fail(400, 'BAD_PHONE', 'رقم الواتساب غير صحيح.');
+    put('whatsapp', w);
+  }
+  if (input.capacity !== undefined) put('capacity', int(input.capacity, 1, 100000));
+  if (input.deposit !== undefined) put('deposit', int(input.deposit, 1, 10_000_000));
+  if (input.holdHours !== undefined) put('hold_hours', int(input.holdHours, 1, 168));
+  if (input.workFrom !== undefined) put('work_from', int(input.workFrom, 0, 1439));
+  if (input.workTo !== undefined) put('work_to', int(input.workTo, 1, 1440));
+  if (input.specialDays !== undefined) {
+    const days = Array.isArray(input.specialDays) ? input.specialDays.filter((d) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6) : [];
+    put('special_days', JSON.stringify([...new Set(days)].sort()));
+  }
+  const mode = input.bookingMode === undefined ? h.booking_mode : input.bookingMode;
+  if (mode !== 'periods' && mode !== 'hourly') fail(400, 'BAD_INPUT', 'نظام حجز غير معروف.');
+  if (input.bookingMode !== undefined) put('booking_mode', mode);
+
+  const hourly = (input.hourly ?? {}) as Record<string, unknown>;
+  if (hourly.openFrom !== undefined) put('open_from', int(hourly.openFrom, 0, 1380));
+  if (hourly.openTo !== undefined) put('open_to', int(hourly.openTo, 0, 1440));
+  if (hourly.price !== undefined) put('hour_price', int(hourly.price, 0, 1_000_000));
+  if (hourly.specialPrice !== undefined) put('special_hour_price', int(hourly.specialPrice, 0, 1_000_000));
+  if (hourly.minHours !== undefined) put('min_hours', int(hourly.minHours, 1, 24));
+
+  const stmts: D1PreparedStatement[] = [];
+
+  // Periods: rows that are sent are kept or created; rows that are missing are retired.
+  let activePeriods = b.periods.filter((p) => p.active).length;
+  if (input.periods !== undefined) {
+    const list = Array.isArray(input.periods) ? (input.periods as Record<string, unknown>[]) : [];
+    if (list.length > MAX_PERIODS) fail(400, 'BAD_INPUT', `أقصى عدد للفترات ${MAX_PERIODS}.`);
+    const kept = new Set<string>();
+    list.forEach((p, i) => {
+      const name = str(p.name, 30);
+      if (!name) fail(400, 'BAD_INPUT', 'اكتب اسماً لكل فترة.');
+      const from = int(p.from, 0, 1439);
+      const to = int(p.to, 0, 1440);
+      const price = int(p.price, 1, 10_000_000);
+      const special = int(p.specialPrice ?? p.price, 1, 10_000_000);
+      const existing = b.periods.find((x) => x.id === p.id);
+      if (existing) {
+        kept.add(existing.id);
+        stmts.push(
+          db.prepare('UPDATE hall_periods SET name = ?, start_min = ?, end_min = ?, price = ?, special_price = ?, position = ?, active = 1 WHERE id = ?').bind(name, from, to % 1440, price, special, i, existing.id),
+        );
+      } else {
+        stmts.push(
+          db.prepare('INSERT INTO hall_periods (id, hall_id, name, start_min, end_min, price, special_price, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(uid(), h.id, name, from, to % 1440, price, special, i),
+        );
+      }
+    });
+    for (const p of b.periods) if (!kept.has(p.id)) stmts.push(db.prepare('UPDATE hall_periods SET active = 0 WHERE id = ?').bind(p.id));
+    activePeriods = list.length;
+  }
+
+  let paymentCount = b.payments.length;
+  if (input.payments !== undefined) {
+    const list = Array.isArray(input.payments) ? (input.payments as Record<string, unknown>[]).slice(0, 8) : [];
+    stmts.push(db.prepare('DELETE FROM hall_payment_methods WHERE hall_id = ?').bind(h.id));
+    list.forEach((p, i) => {
+      const kind = p.kind === 'wallet' ? 'wallet' : 'bank';
+      const provider = str(p.provider, 60);
+      const holder = str(p.holder, 60);
+      const number = str(p.number, 40);
+      if (!provider || !holder || !number) fail(400, 'BAD_INPUT', 'أكمل بيانات طريقة الدفع.');
+      stmts.push(
+        db.prepare('INSERT INTO hall_payment_methods (id, hall_id, kind, provider, holder, number, position) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(str(p.id, 60) || uid(), h.id, kind, provider, holder, number, i),
+      );
+    });
+    paymentCount = list.length;
+  }
+
+  // A hall customers can see must be bookable and payable.
+  const published = input.published === undefined ? !!h.published : !!input.published;
+  if (input.published !== undefined) put('published', published ? 1 : 0);
+  if (published) {
+    const hourPrice = hourly.price !== undefined ? Number(hourly.price) : h.hour_price;
+    if (mode === 'periods' && activePeriods === 0) fail(400, 'NO_PERIODS', 'أضف فترة واحدة على الأقل قبل إظهار الصالة للزبائن.');
+    if (mode === 'hourly' && hourPrice <= 0) fail(400, 'NO_PRICE', 'حدّد سعر الساعة قبل إظهار الصالة للزبائن.');
+    if (paymentCount === 0) fail(400, 'NO_PAYMENT', 'أضف طريقة دفع واحدة على الأقل حتى يستطيع الزبائن تحويل العربون.');
+    const deposit = input.deposit !== undefined ? Number(input.deposit) : h.deposit;
+    if (deposit <= 0) fail(400, 'NO_DEPOSIT', 'حدّد قيمة العربون قبل إظهار الصالة للزبائن.');
+  }
+
+  if (set.length) stmts.unshift(db.prepare(`UPDATE halls SET ${set.join(', ')} WHERE id = ?`).bind(...binds, h.id));
+  stmts.push(audit(env, actor.id, 'hall.update', h.id, Object.keys(input).join(',')));
+  await db.batch(stmts);
+}
+
+export function ownerRoutes(app: App) {
+  app.get('/api/owner/halls', async (c) => {
+    const u = member(c);
+    const ids = await hallIdsOf(c.env, u.id);
+    if (ids.length === 0) return c.json([]);
+    const halls = await loadHalls(c.env, `id IN (${ids.map(() => '?').join(', ')})`, ids, true);
+    return c.json(halls.map(ownerHall));
+  });
+
+  app.get('/api/owner/halls/:id', async (c) => c.json(ownerHall((await hallOf(c)).hall)));
+
+  app.patch('/api/owner/halls/:id', async (c) => {
+    const { user, hall } = await hallOf(c);
+    await applyHallSettings(c.env, user, hall, await body(c));
+    return c.json(ownerHall(await loadHall(c.env, hall.hall.id, true)));
+  });
+
+  app.get('/api/owner/halls/:id/bookings', async (c) => {
+    const { hall } = await hallOf(c);
+    const rows = await c.env.DB.prepare('SELECT * FROM bookings WHERE hall_id = ? ORDER BY date, start_min').bind(hall.hall.id).all();
+    return c.json(rows.results.map((r) => bookingOut(r as never)));
+  });
+
+  app.post('/api/owner/halls/:id/bookings', async (c) => {
+    const { user, hall } = await hallOf(c);
+    return c.json(bookingOut(await createManualBooking(c.env, user, hall.hall.id, await body(c))));
+  });
+
+  app.post('/api/owner/bookings/:id/decision', async (c) => {
+    const u = member(c);
+    const b = await getBooking(c.env, c.req.param('id'));
+    await requireHallAccess(c.env, u, b.hall_id);
+    const input = await body(c);
+    return c.json(bookingOut(await decide(c.env, u, b.id, input.decision, input.note)));
+  });
+
+  app.post('/api/owner/bookings/:id/refunded', async (c) => {
+    const u = member(c);
+    const b = await getBooking(c.env, c.req.param('id'));
+    await requireHallAccess(c.env, u, b.hall_id);
+    return c.json(bookingOut(await markRefunded(c.env, u, b.id)));
+  });
+
+  /* ───────────── closing days ───────────── */
+
+  app.get('/api/owner/halls/:id/blocks', async (c) => {
+    const { hall } = await hallOf(c);
+    const rows = await c.env.DB.prepare('SELECT id, date, period_id, reason FROM blocks WHERE hall_id = ? ORDER BY date').bind(hall.hall.id).all<{ id: string; date: string; period_id: string | null; reason: string | null }>();
+    return c.json(rows.results.map((r) => ({ id: r.id, date: r.date, periodId: r.period_id, reason: r.reason })));
+  });
+
+  app.post('/api/owner/halls/:id/blocks', async (c) => {
+    const { user, hall } = await hallOf(c);
+    const input = await body(c);
+    if (!isISO(input.date)) fail(400, 'BAD_DATE', 'تاريخ غير صالح.');
+    const date = input.date as string;
+    const periodId = input.periodId ? str(input.periodId, 60) : null;
+    const period = periodId ? hall.periods.find((p) => p.id === periodId) : null;
+    if (periodId && !period) fail(400, 'BAD_SLOT', 'هذه الفترة غير موجودة.');
+    const db = c.env.DB;
+    const hallId = hall.hall.id;
+    if (!input.blocked) {
+      // Opening one period of a day that was closed whole opens the day.
+      await db.prepare('DELETE FROM blocks WHERE hall_id = ? AND date = ? AND (? IS NULL OR period_id IS NULL OR period_id = ?)').bind(hallId, date, periodId, periodId).run();
+      return c.json({ ok: true });
+    }
+    const now = Date.now();
+    const busy = await db
+      .prepare(`SELECT 1 AS hit FROM bookings b WHERE b.hall_id = ? AND b.date = ? AND (? IS NULL OR b.period_id = ?) AND ${LIVE} LIMIT 1`)
+      .bind(hallId, date, periodId, periodId, now)
+      .first();
+    if (busy) fail(409, 'HAS_BOOKING', 'يوجد حجز نشط في هذا اليوم. ألغِ الحجز أولاً ثم أغلق اليوم.');
+    await db.batch([
+      db.prepare('DELETE FROM blocks WHERE hall_id = ? AND date = ? AND (? IS NULL OR period_id = ?)').bind(hallId, date, periodId, periodId),
+      db.prepare('INSERT INTO blocks (id, hall_id, date, period_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(uid(), hallId, date, periodId, str(input.reason, 100) || null, now),
+      audit(c.env, user.id, 'hall.block', hallId, `${date} ${period?.name ?? 'اليوم كله'}`),
+    ]);
+    return c.json({ ok: true });
+  });
+
+  /* ───────────── photos ───────────── */
+
+  app.post('/api/owner/halls/:id/photos', async (c) => {
+    const { user, hall } = await hallOf(c);
+    if (hall.photos.length >= MAX_PHOTOS) fail(409, 'TOO_MANY', `أقصى عدد للصور ${MAX_PHOTOS}. احذف صورة أولاً.`);
+    const key = await saveImage(c, `halls/${hall.hall.id}`);
+    const id = uid();
+    await c.env.DB.batch([
+      c.env.DB.prepare('INSERT INTO hall_photos (id, hall_id, file_key, position) VALUES (?, ?, ?, ?)').bind(id, hall.hall.id, key, (hall.photos.at(-1)?.position ?? -1) + 1),
+      audit(c.env, user.id, 'hall.photo.add', hall.hall.id),
+    ]);
+    return c.json({ id, url: photoUrl(key) });
+  });
+
+  app.delete('/api/owner/halls/:id/photos/:photo', async (c) => {
+    const { user, hall } = await hallOf(c);
+    const photo = hall.photos.find((p) => p.id === c.req.param('photo'));
+    if (!photo) fail(404, 'NOT_FOUND', 'الصورة غير موجودة.');
+    await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM hall_photos WHERE id = ?').bind(photo!.id),
+      audit(c.env, user.id, 'hall.photo.remove', hall.hall.id),
+    ]);
+    await c.env.FILES.delete(photo!.file_key);
+    return c.json({ ok: true });
+  });
+
+  /** New order of the gallery; the first photo is the hall's cover. */
+  app.put('/api/owner/halls/:id/photos/order', async (c) => {
+    const { hall } = await hallOf(c);
+    const order = (await body(c)).order;
+    if (!Array.isArray(order)) fail(400, 'BAD_INPUT', 'ترتيب غير صالح.');
+    const known = new Set(hall.photos.map((p) => p.id));
+    const stmts = (order as unknown[]).filter((id) => known.has(id as string)).map((id, i) => c.env.DB.prepare('UPDATE hall_photos SET position = ? WHERE id = ?').bind(i, id));
+    if (stmts.length) await c.env.DB.batch(stmts);
+    return c.json({ ok: true });
+  });
+
+  /** Who opened the hall's number, newest first. */
+  app.get('/api/owner/halls/:id/contacts', async (c) => {
+    const { hall } = await hallOf(c);
+    const rows = await c.env.DB
+      .prepare(
+        `SELECT e.id, e.kind, e.created_at, u.name, u.phone FROM contact_events e LEFT JOIN users u ON u.id = e.user_id
+         WHERE e.hall_id = ? ORDER BY e.created_at DESC LIMIT 100`,
+      )
+      .bind(hall.hall.id)
+      .all<{ id: string; kind: string; created_at: number; name: string | null; phone: string | null }>();
+    return c.json(rows.results.map((r) => ({ id: r.id, kind: r.kind, at: r.created_at, name: r.name ?? 'حساب محذوف', phone: r.phone })));
+  });
+}
