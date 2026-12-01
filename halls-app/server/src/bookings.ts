@@ -1,9 +1,14 @@
 import { purgeAuthFlows, type User } from './auth';
 import { sendPush } from './push';
-import { LIVE, isSpecialDay, loadHall, openWindow, periodSpan, type HallBundle } from './halls';
-import { addDays, addWorkingMinutes, dayNumber, fail, int, isISO, localClock, phoneOf, str, uid, type Env, type ISO } from './util';
+import { LIVE, isSpecialDay, loadHall, openToCustomers, openWindow, periodSpan, type HallBundle, type HallRow } from './halls';
+import { addDays, addWorkingMinutes, dayNumber, fail, int, isISO, isWorkingTime, localClock, phoneOf, str, uid, type Env, type ISO } from './util';
 
 export const MAX_ACTIVE_HOLDS = 2;
+/** New bookings one account may place in a day. Each one rings a hall and may store a photo. */
+const MAX_BOOKINGS_PER_DAY = 10;
+/** Times a booking's receipt photo may be uploaded, and times its receipt may be sent to the hall. */
+export const MAX_RECEIPT_UPLOADS = 5;
+const MAX_RECEIPT_SENDS = 5;
 const MAX_DAYS_AHEAD = 366;
 
 export type BookingRow = {
@@ -39,7 +44,12 @@ export type BookingRow = {
   refund_due: number;
   refunded_at: number | null;
   rating: number | null;
+  receipt_uploads: number;
+  receipt_sends: number;
 };
+
+/** Where a booking's receipt photo is kept: one object per booking, replaced on re-upload. */
+export const receiptKey = (bookingId: string) => `receipts/${bookingId}`;
 
 export const bookingOut = (b: BookingRow) => ({
   id: b.id,
