@@ -39,6 +39,36 @@ var Stale = (function () {
     return Math.round((now - d) / 86400000);
   }
 
+  /* رقم اليوم (أياماً منذ 1970) من أول عشرة حروف «YYYY-MM-DD»، بالحساب وحده. شارة «الراكدة» في القائمة
+     تُحسب لكل صنف مع كل تنقل، وdayDiff يبني كائني تاريخ لكل صنف: ربع ثانية مع مئة ألف كتاب. ما ليس
+     بهذا الشكل بالضبط (أو سنة غريبة): null، فيُحسب بـdayDiff كما كان */
+  function dayNum(s) {
+    if (s.length < 10 || s.charCodeAt(4) !== 45 || s.charCodeAt(7) !== 45) return null;
+    var i, c, y = 0, m, d;
+    for (i = 0; i < 10; i++) {
+      if (i === 4 || i === 7) continue;
+      c = s.charCodeAt(i);
+      if (c < 48 || c > 57) return null;
+    }
+    y = (s.charCodeAt(0) - 48) * 1000 + (s.charCodeAt(1) - 48) * 100 + (s.charCodeAt(2) - 48) * 10 + (s.charCodeAt(3) - 48);
+    m = (s.charCodeAt(5) - 48) * 10 + (s.charCodeAt(6) - 48);
+    d = (s.charCodeAt(8) - 48) * 10 + (s.charCodeAt(9) - 48);
+    if (y < 1970 || y > 2200 || m < 1 || m > 12 || d < 1) return null;
+    var leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    if (d > (m === 2 ? (leap ? 29 : 28) : (m === 4 || m === 6 || m === 9 || m === 11) ? 30 : 31)) return null;
+    if (m <= 2) y -= 1;
+    var era = Math.floor(y / 400), yoe = y - era * 400;
+    var doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1;
+    return era * 146097 + yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy - 719468;
+  }
+
+  /* = dayDiff(iso) واليوم رقمه tn (dayNum(App.today())، يُحسب مرة لكل الأصناف) */
+  function since(iso, tn) {
+    if (!iso) return null;
+    var n = tn === null ? null : dayNum(String(iso));
+    return n === null ? dayDiff(iso) : tn - n;
+  }
+
   /* تاريخ آخر بيع: محفوظ على الصنف. للبيانات القديمة التي سُجّلت قبل
      هذه الميزة نستنتجه من الفواتير مرة واحدة ونثبّته. */
   var backfilled = false;
@@ -67,31 +97,56 @@ var Stale = (function () {
     if (touched) App.save();
   }
 
-  /* كل صنف مع حالته. neverSold = دخل المخزون ولم يُبَع منه شيء قط. */
-  function rows() {
-    backfill();
+  /* هل الصنف راكد؟ r.test(الصنف، نوعه)، وإن كان: كميته وأيام ركوده وقيمته المجمّدة وحدّه في r. الإعدادات
+     واليوم تُقرأ مرة لكل الأصناف */
+  function staleTest() {
     var c = cfg();
-    var out = [];
-    App.allItems().forEach(function (x) {
-      var it = x.it;
+    var ign = c.ignore, minV = App.num(c.minValue);
+    var limB = daysFor("book"), limS = daysFor("stat");
+    var tn = dayNum(App.today());
+    var r = { qty: 0, idle: 0, never: false, frozen: 0, limit: 0, test: null };
+    r.test = function (it, type) {
       var qty = App.num(it.qty);
-      if (qty <= 0) return;                       // ما نفد ليس راكداً
-      if (c.ignore.indexOf(it.id) >= 0) return;   // استثناه صاحب المحل
+      if (qty <= 0) return false;                             // ما نفد ليس راكداً
+      if (ign.length && ign.indexOf(it.id) >= 0) return false;   // استثناه صاحب المحل
 
-      var sinceSale = dayDiff(it.lastSold);
-      var sinceAdd = dayDiff(it.created || it.updated);
       var never = !it.lastSold;
-      var idle = never ? sinceAdd : sinceSale;
-      if (idle === null) return;                  // بلا تاريخ يُعتمد عليه
+      var idle = never ? since(it.created || it.updated, tn) : since(it.lastSold, tn);
+      if (idle === null) return false;                        // بلا تاريخ يُعتمد عليه
 
-      var limit = daysFor(x.type);
-      if (idle < limit) return;
+      var limit = type === "book" ? limB : limS;
+      if (idle < limit) return false;
 
       var frozen = qty * App.num(it.cost);
-      if (App.num(c.minValue) > 0 && frozen < App.num(c.minValue)) return;
+      if (minV > 0 && frozen < minV) return false;
+      r.qty = qty; r.idle = idle; r.never = never; r.frozen = frozen; r.limit = limit;
+      return true;
+    };
+    return r;
+  }
 
+  /* كل صنف راكد: fn(نوعه، الصنف، كميته، أيام ركوده، لم يُبع قط؟، قيمته المجمّدة، حدّه). الشارة في القائمة
+     تعدّها فقط (counter) ولا تبني قائمتها */
+  function eachStale(fn) {
+    backfill();
+    var t = staleTest();
+    App.eachItem(function (it, type) {
+      if (t.test(it, type)) fn(type, it, t.qty, t.idle, t.never, t.frozen, t.limit);
+    });
+  }
+
+  /* لشارة القائمة (core.js: itemBadges): هل الصنف راكد؟ مع بقية الشارات في مرور واحد على الأصناف */
+  function counter() {
+    backfill();
+    return staleTest().test;
+  }
+
+  /* كل صنف مع حالته. neverSold = دخل المخزون ولم يُبَع منه شيء قط. */
+  function rows() {
+    var out = [];
+    eachStale(function (type, it, qty, idle, never, frozen, limit) {
       out.push({
-        type: x.type, it: it, name: App.itemName(it),
+        type: type, it: it, name: App.itemName(it),
         qty: qty, idle: idle, never: never,
         frozen: frozen, retail: qty * App.num(it.price),
         soldTotal: App.num(it.soldTotal),
@@ -114,8 +169,9 @@ var Stale = (function () {
   /* طرابلس: الصفحة بلا مبالغ — الترتيب الافتراضي بطول الركود لا بالمال */
   function x4() { return !!(App.isX4 && App.isX4()); }
 
-  function filtered() {
-    var all = rows();
+  /* all: الراكد كله إن كان محسوباً (الصفحة تحسبه مرة واحدة لقائمتها وأرقامها) */
+  function filtered(all) {
+    if (!all) all = rows();
     var list = all.filter(function (r) {
       if (view.kind === "book" && r.type !== "book") return false;
       if (view.kind === "stat" && r.type !== "stat") return false;
@@ -135,17 +191,23 @@ var Stale = (function () {
     });
   }
 
-  function count() { return rows().length; }
+  function count() {
+    var n = 0;
+    eachStale(function () { n++; });
+    return n;
+  }
   function frozenTotal() {
-    return rows().reduce(function (s, r) { return s + r.frozen; }, 0);
+    var s = 0;
+    eachStale(function (type, it, qty, idle, never, frozen) { s += frozen; });
+    return s;
   }
 
   /* ---------- الصفحة ---------- */
 
   function page() {
     var c = cfg();
-    var list = filtered();
     var all = rows();
+    var list = filtered(all);
     var frozen = all.reduce(function (s, r) { return s + r.frozen; }, 0);
     var retail = all.reduce(function (s, r) { return s + r.retail; }, 0);
     var never = all.filter(function (r) { return r.never; });
@@ -416,6 +478,6 @@ var Stale = (function () {
     page: page, setV: setV, more: more, settings: settings,
     ignore: ignore, clearIgnored: clearIgnored, act: act,
     exportXls: exportXls, print: print,
-    count: count, frozenTotal: frozenTotal, rows: rows
+    count: count, counter: counter, frozenTotal: frozenTotal, rows: rows
   };
 })();

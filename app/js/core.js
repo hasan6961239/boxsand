@@ -383,13 +383,18 @@ var App = (function () {
 
   /* ---------- الحفظ بالفرق (X4) ----------
      مع 61 ألف كتاب وسنة فواتير الملف 47 ميغا، وكل حفظ كان يرسله كله: ثانيتان ونصف حتى
-     «محفوظ». الآن تُرسل الأقسام والسجلات التي تغيّر نصها منذ آخر ما رآه البرنامج (snap:
-     نص كل سجل كما يكتبه JSON.stringify)، وترتيب السجلات إن تغيّر، والبرنامج يبني منها
-     الملف كله (ShopDb.X3Patch) ويكمل كما كان. النواة تعلن أنها تفهمه (X-X3-Patch)، وأي
-     رفض منها ({full:true}) يرجع للحفظ الكامل. السجلات: مصفوفة غير فارغة، كل عنصرها
-     كائن بمعرّف (نص أو عدد صحيح) لا يتكرر — كما يعرّفها البرنامج (X3ScanRecords) */
+     «محفوظ». الآن تُرسل الأقسام والسجلات التي تغيّرت منذ آخر ما رآه البرنامج (snap)، وترتيب
+     السجلات إن تغيّر، والبرنامج يبني منها النسخة الجديدة (ShopDb.X3Patch) ويكمل كما كان. النواة
+     تعلن أنها تفهمه (X-X3-Patch)، وأي رفض منها ({full:true}) يرجع للحفظ الكامل. السجلات: مصفوفة
+     غير فارغة، كل عنصرها كائن بمعرّف (نص أو عدد صحيح) لا يتكرر — كما يعرّفها البرنامج (X3ScanRecords).
+
+     snap كان نص كل سجل كما يكتبه JSON.stringify، وكل حفظ يكتب نصوص السجلات كلها من جديد ليقارنها:
+     مع مئة ألف كتاب وخمس سنين فواتير ثانية كاملة مع كل بيعة، و160 ميغا نصوصاً في الذاكرة. الآن لكل
+     سجل «ظل»: قيمه كما كانت (shOf)، والحفظ يقارن السجل بظله بلا كتابة نص (shSame)، ولا يُكتب إلا نص
+     ما تغيّر. والنص كله حين يُحتاج (تذكير البرنامج، الاختبار) يُكتب من الظل */
   var x3p = { on: false, verify: false, snap: null, rev: "", teach: 0 };
 
+  /* <snap> من هنا إلى </snap>: دوال بلا اعتماد على الشاشة، يختبرها tools/test-snap.js وحدها */
   function snapId(r) {
     if (!r || typeof r !== "object" || Array.isArray(r)) return null;
     var id = r.id;
@@ -398,29 +403,205 @@ var App = (function () {
     return null;
   }
 
-  function snapSec(v) {
-    if (Array.isArray(v) && v.length) {
-      var n = v.length, ids = new Array(n), txt = new Array(n), map = new Map(), i, id;
-      for (i = 0; i < n; i++) {
-        id = snapId(v[i]);
-        if (id === null || map.has(id)) return { t: JSON.stringify(v) };
-        map.set(id, i); ids[i] = id; txt[i] = JSON.stringify(v[i]);
-      }
-      return { ids: ids, txt: txt, map: map };
+  /* الظل: القيمة البسيطة هي نفسها (والنص هو نفسه في الذاكرة، لا نسخة)، والمصفوفة [SH_ARR، عناصرها]،
+     والكائن [SH_OBJ، مفتاح، قيمة، …] بترتيب مفاتيحه. ما لا يكتبه JSON.stringify هكذا بالضبط (دالة،
+     عنصر undefined، كائن ليس عادياً كالتاريخ) لا ظل له (SH_BAD): يُحفظ نص السجل نفسه ويُقارن به */
+  var SH_OBJ = { o: 1 }, SH_ARR = { a: 1 }, SH_BAD = { bad: 1 };
+
+  function shOf(v) {
+    if (v === null) return null;
+    var t = typeof v, out, i, x, k;
+    if (t === "string" || t === "boolean") return v;
+    if (t === "number") return isFinite(v) ? v : null;          // JSON يكتب NaN وما لا نهاية له null
+    if (t !== "object") return SH_BAD;
+    if (Array.isArray(v)) {
+      out = new Array(v.length + 1); out[0] = SH_ARR;
+      for (i = 0; i < v.length; i++) { x = shOf(v[i]); if (x === SH_BAD) return SH_BAD; out[i + 1] = x; }
+      return out;
     }
-    return { t: JSON.stringify(v) };
+    if (v.constructor !== Object) return SH_BAD;
+    out = [SH_OBJ];
+    for (k in v) {
+      x = v[k];
+      if (x === undefined) continue;                            // JSON لا يكتبه
+      if (k === "__proto__") return SH_BAD;
+      x = shOf(x);
+      if (x === SH_BAD) return SH_BAD;
+      out.push(k, x);
+    }
+    return out;
   }
 
-  /* الملف مقطّعاً: المفاتيح بترتيب JSON.stringify، ونص كل قسم أو كل سجل */
-  function snapOf(o) {
+  /* هل القيمة الآن كظلها؟ (أي: هل يكتبها JSON.stringify بالنص نفسه) — بلا كتابة نص ولا ذاكرة جديدة */
+  function shSame(v, sh) {
+    if (v === sh) return true;
+    if (v === null || typeof v !== "object") return typeof v === "number" && sh === null && !isFinite(v);
+    if (sh === null || typeof sh !== "object") return false;
+    var i, n, k, x, s;
+    if (Array.isArray(v)) {
+      n = v.length;
+      if (sh[0] !== SH_ARR || sh.length !== n + 1) return false;
+      for (i = 0; i < n; i++) { x = v[i]; s = sh[i + 1]; if (x !== s && !shSame(x, s)) return false; }
+      return true;
+    }
+    if (sh[0] !== SH_OBJ || v.constructor !== Object) return false;
+    i = 1; n = sh.length;
+    for (k in v) {
+      x = v[k];
+      if (x === undefined) continue;
+      if (i >= n || sh[i] !== k) return false;
+      s = sh[i + 1];
+      if (x !== s && !shSame(x, s)) return false;      // القيمة البسيطة التي لم تتغيّر: بلا نداء
+      i += 2;
+    }
+    return i === n;
+  }
+
+  /* القيمة من ظلها (لكتابة نصها) */
+  function unsh(sh) {
+    if (sh === null || typeof sh !== "object") return sh;
+    var i, out;
+    if (sh[0] === SH_ARR) {
+      out = new Array(sh.length - 1);
+      for (i = 1; i < sh.length; i++) out[i - 1] = unsh(sh[i]);
+      return out;
+    }
+    out = {};
+    for (i = 1; i < sh.length; i += 2) out[sh[i]] = unsh(sh[i + 1]);
+    return out;
+  }
+
+  /* ما يُحفظ عن السجل: ظله، أو نصه إن لم يكن له ظل */
+  function shEntry(r) { var s = shOf(r); return s === SH_BAD ? JSON.stringify(r) : s; }
+  function shText(e) { return typeof e === "string" ? e : JSON.stringify(unsh(e)); }
+  function recSame(r, e) { return typeof e === "string" ? JSON.stringify(r) === e : shSame(r, e); }
+  function secTexts(s) {
+    var out = new Array(s.sh.length), i;
+    for (i = 0; i < out.length; i++) out[i] = shText(s.sh[i]);
+    return out;
+  }
+
+  /* فهرس قسم السجلات: المعرّف ← موضعه. النسخ المتتالية من القسم تتشاركه (بيعة تضيف فاتورة أول القائمة:
+     الفهرس نفسه ومعه المعرّف الجديد) بدل بنائه من مئة ألف سجل مع كل حفظ: موضع المعرّف في نسخة =
+     map.m.get(id) + off، ويُتحقق منه من معرّفاتها هي؛ ما حُذف منها أو لم يدخلها بعد ‎-1. tip: آخر
+     قائمة معرّفات مُدّ لها، وغيرها تبني فهرسها هي (كما في البرنامج: ShopDb.X3Index) */
+  function secIndex(s, id) {
+    var mp = s.map, x;
+    if (!mp) {
+      var m = new Map(), ids = s.ids, i;
+      for (i = 0; i < ids.length; i++) m.set(ids[i], i);
+      mp = s.map = { m: m, tip: ids };
+      s.off = 0;
+    }
+    x = mp.m.get(id);
+    if (x === undefined) return -1;
+    x += s.off;
+    return x >= 0 && x < s.ids.length && s.ids[x] === id ? x : -1;
+  }
+
+  function secOwn(secs, k) { return Object.prototype.hasOwnProperty.call(secs, k) ? secs[k] : undefined; }
+
+  function secT(v, ps) {
+    var t = JSON.stringify(v);
+    return ps && ps.t === t ? ps : { t: t };
+  }
+
+  /* قسم واحد: نصه كله (t)، أو سجلاته: معرّفاتها (ids) وظل كل سجل (sh). ps: القسم نفسه في آخر ما رآه
+     البرنامج — ما لم يتغيّر منه يبقى هو نفسه (القسم كله، أو ظل السجل)، وما تغيّر يُذكر في d ليُكتب
+     الفرق منه مباشرة (snapPatch) */
+  function snapSec(v, ps) {
+    if (!Array.isArray(v) || !v.length) return secT(v, ps);
+    if (ps && ps.ids) return snapOver(v, ps) || secT(v, ps);
+    var n = v.length, ids = new Array(n), sh = new Array(n), m = new Map(), i, id;
+    for (i = 0; i < n; i++) {
+      id = snapId(v[i]);
+      if (id === null || m.has(id)) return secT(v, ps);
+      m.set(id, i); ids[i] = id; sh[i] = shEntry(v[i]);
+    }
+    return { ids: ids, sh: sh, map: { m: m, tip: ids }, off: 0, d: null };
+  }
+
+  function snapOver(v, ps) {
+    var n = v.length, pids = ps.ids, psh = ps.sh, sh = psh, put = null, i = 0, r;
+    /* الشائع: المعرّفات نفسها بترتيبها — موضعاً بموضع */
+    if (n === pids.length) {
+      for (; i < n; i++) {
+        r = v[i];
+        if (snapId(r) !== pids[i]) break;
+        if (recSame(r, psh[i])) continue;
+        if (sh === psh) { sh = psh.slice(); put = []; }
+        sh[i] = shEntry(r);
+        put.push(i);
+      }
+      if (i === n) return sh === psh ? ps : { ids: pids, sh: sh, map: ps.map, off: ps.off, d: { base: ps, put: put, runs: null } };
+    }
+    return snapMoved(v, ps);
+  }
+
+  /* تغيّر الترتيب: سجل جديد، أو محذوف، أو منقول. null: لم تعد مصفوفة سجلات */
+  function snapMoved(v, ps) {
+    var n = v.length, pids = ps.ids, psh = ps.sh, pn = pids.length;
+    var ids = new Array(n), sh = new Array(n), put = [], runs = [], used = new Uint8Array(pn);
+    var fresh = null, freshAt = [], e = 0, rs = -1, rl = 0, nruns = 0, before = 0, i, r, id, bi, x;
+    for (i = 0; i < n; i++) {
+      r = v[i];
+      id = snapId(r);
+      if (id === null) return null;
+      bi = e < pn && pids[e] === id ? e : secIndex(ps, id);
+      if (bi >= 0) {
+        if (used[bi]) return null;                 // معرّف مكرر
+        used[bi] = 1;
+        e = bi + 1;
+        id = pids[bi];
+        x = psh[bi];
+        if (!recSame(r, x)) { x = shEntry(r); put.push(i); }
+        if (rl && bi === rs + rl) rl++;
+        else { if (rl) { runs.push([rs, rl]); nruns++; } rs = bi; rl = 1; }
+      } else {
+        if (!fresh) fresh = new Set();
+        if (fresh.has(id)) return null;            // معرّف مكرر
+        fresh.add(id);
+        freshAt.push(i);
+        x = shEntry(r);
+        put.push(i);
+        if (rl) { runs.push([rs, rl]); nruns++; rl = 0; }
+        else if (!nruns) before++;
+        runs.push(id);
+      }
+      ids[i] = id; sh[i] = x;
+    }
+    if (rl) { runs.push([rs, rl]); nruns++; }
+    var s = { ids: ids, sh: sh, map: null, off: 0, d: { base: ps, put: put, runs: runs } };
+    /* الباقي من الأصل قطعة واحدة متصلة بترتيبها وحولها الجديد (بيعة: فاتورة جديدة أولاً): الفهرس نفسه
+       بإزاحة، ومعه الجديد — إن كان الأصل آخر ما مُدّ له، ولا معرّف جديد فيه من قبل (سجل حُذف ثم عاد) */
+    if (nruns === 1 && secIndex(ps, pids[rs]) === rs && ps.map.tip === pids) {
+      var m = ps.map.m, off = ps.off + before - rs, free = true;
+      for (i = 0; i < freshAt.length && free; i++) free = !m.has(ids[freshAt[i]]);
+      if (free) {
+        for (i = 0; i < freshAt.length; i++) m.set(ids[freshAt[i]], freshAt[i] - off);
+        ps.map.tip = ids;
+        s.map = ps.map; s.off = off;
+      }
+    }
+    return s;
+  }
+
+  /* الملف مقطّعاً: المفاتيح بترتيب JSON.stringify، ولكل قسم نصه أو سجلاته. prev: آخر ما رآه البرنامج */
+  function snapOf(o, prev) {
     var keys = [], secs = {}, ks = Object.keys(o), i, k, v;
     for (i = 0; i < ks.length; i++) {
       k = ks[i]; v = o[k];
       if (v === undefined || typeof v === "function" || typeof v === "symbol") continue;
       keys.push(k);
-      secs[k] = snapSec(v);
+      secs[k] = snapSec(v, prev ? secOwn(prev.secs, k) : undefined);
     }
     return { keys: keys, secs: secs };
+  }
+
+  /* ما عُرف من المقارنة يُستعمل مرة (snapPatch) ثم يُنسى: وإلا بقيت كل نسخة سابقة معلّقة بالتي بعدها */
+  function snapDone(n) {
+    for (var i = 0; i < n.keys.length; i++) { var s = n.secs[n.keys[i]]; if (s.d) s.d = null; }
+    return n;
   }
 
   /* = JSON.stringify(الملف) حرفياً، من قطعه */
@@ -428,53 +609,71 @@ var App = (function () {
     var out = new Array(n.keys.length), i, k, s;
     for (i = 0; i < n.keys.length; i++) {
       k = n.keys[i]; s = n.secs[k];
-      out[i] = JSON.stringify(k) + ":" + (s.t !== undefined ? s.t : "[" + s.txt.join(",") + "]");
+      out[i] = JSON.stringify(k) + ":" + (s.t !== undefined ? s.t : "[" + secTexts(s).join(",") + "]");
     }
     return "{" + out.join(",") + "}";
   }
 
   /* الترتيب الجديد: [من، كم] من ترتيب النسخة السابقة، أو معرّف سجل جديد */
-  function snapRuns(map, ids) {
+  function snapRuns(bs, ids) {
     var out = [], rs = -1, rl = 0, i, bi;
     for (i = 0; i < ids.length; i++) {
-      bi = map.get(ids[i]);
-      if (bi !== undefined && rl && bi === rs + rl) { rl++; continue; }
+      bi = secIndex(bs, ids[i]);
+      if (bi >= 0 && rl && bi === rs + rl) { rl++; continue; }
       if (rl) { out.push([rs, rl]); rl = 0; }
-      if (bi === undefined) out.push(ids[i]);
+      if (bi < 0) out.push(ids[i]);
       else { rs = bi; rl = 1; }
     }
     if (rl) out.push([rs, rl]);
     return out;
   }
 
+  /* قسم سجلات لم يُبنَ على bs (نسختان مستقلتان): بالمرور على السجلات كلها */
   function snapRecs(bs, ns) {
-    var put = [], same = ns.ids.length === bs.ids.length, map = bs.map, i, bi;
+    var put = [], same = ns.ids.length === bs.ids.length, i, bi, t;
     for (i = 0; i < ns.ids.length; i++) {
-      bi = map.get(ns.ids[i]);
-      if (bi === undefined) { put.push(ns.txt[i]); same = false; continue; }
+      bi = ns.ids === bs.ids ? i : secIndex(bs, ns.ids[i]);
+      if (bi < 0) { put.push(shText(ns.sh[i])); same = false; continue; }
       if (bi !== i) same = false;
-      if (bs.txt[bi] !== ns.txt[i]) put.push(ns.txt[i]);
+      if (bs.sh[bi] === ns.sh[i]) continue;
+      t = shText(ns.sh[i]);
+      if (shText(bs.sh[bi]) !== t) put.push(t);
     }
     if (same && !put.length) return null;
     var p = [];
     if (put.length) p.push('"put":[' + put.join(",") + "]");
-    if (!same) p.push('"order":' + JSON.stringify(snapRuns(map, ns.ids)));
+    if (!same) p.push('"order":' + JSON.stringify(snapRuns(bs, ns.ids)));
     return "{" + p.join(",") + "}";
   }
 
-  /* ما تغيّر من b إلى n (ShopDb.X3Patch يقرؤه) */
-  function snapPatch(b, n, verify) {
+  /* قسم سجلات بُني على bs (snapOver): ما تغيّر معروف، يُكتب نصه وحده */
+  function snapDiffed(ns, d) {
+    var p = [], put = d.put, t, i;
+    if (put.length) {
+      t = new Array(put.length);
+      for (i = 0; i < put.length; i++) t[i] = shText(ns.sh[put[i]]);
+      p.push('"put":[' + t.join(",") + "]");
+    }
+    if (d.runs) p.push('"order":' + JSON.stringify(d.runs));
+    return p.length ? "{" + p.join(",") + "}" : null;
+  }
+
+  /* ما تغيّر من b إلى n (ShopDb.X3Patch يقرؤه). full: نص الملف كله للمقارنة (في الاختبار) */
+  function snapPatch(b, n, full) {
     var out = [], i, k, ns, bs, part;
     for (i = 0; i < n.keys.length; i++) {
-      k = n.keys[i]; ns = n.secs[k]; bs = b.secs[k]; part = null;
+      k = n.keys[i]; ns = n.secs[k]; bs = secOwn(b.secs, k); part = null;
+      if (ns === bs) continue;
       if (ns.t !== undefined) { if (!bs || bs.t !== ns.t) part = '{"t":' + ns.t + "}"; }
-      else if (!bs || !bs.ids) part = '{"t":[' + ns.txt.join(",") + "]}";
-      else part = snapRecs(bs, ns);
+      else if (!bs || !bs.ids) part = '{"t":[' + secTexts(ns).join(",") + "]}";
+      else part = ns.d && ns.d.base === bs ? snapDiffed(ns, ns.d) : snapRecs(bs, ns);
       if (part) out.push(JSON.stringify(k) + ":" + part);
     }
+    snapDone(n);
     return '{"x3patch":1,"keys":' + JSON.stringify(n.keys) + ',"secs":{' + out.join(",") + "}" +
-      (verify ? ',"full":' + snapText(n) : "") + "}";
+      (full ? ',"full":' + (full === true ? snapText(n) : full) : "") + "}";
   }
+  /* </snap> */
 
   /* ما رآه البرنامج للتو (التحميل): قبل heal، فما يصلحه heal يُرسل مع أول حفظ */
   function x3Snap(o) {
@@ -483,13 +682,15 @@ var App = (function () {
     x3p.snap = snapOf(o); x3p.rev = x3.rev;
   }
 
-  /* نص الحفظ: فرقٌ إن عرفنا ما رآه البرنامج، وإلا الملف كله. snap: ما يصير معروفاً إن نجح */
+  /* نص الحفظ: فرقٌ إن عرفنا ما رآه البرنامج، وإلا الملف كله. snap: ما يصير معروفاً إن نجح. في
+     الاختبار (verify) يُرسل مع الفرق نص ما في الشاشة فعلاً، فيقارن به البرنامج ما بناه (X3CHECK) */
   function saveBody(full) {
     if (!x3p.on || !x3.rev) return { path: "/api/save", body: JSON.stringify(S), snap: null };
-    var n = snapOf(S);
-    if (!full && x3p.snap && x3p.rev === x3.rev)
-      return { path: "/api/x3/patch", body: snapPatch(x3p.snap, n, x3p.verify), snap: n };
-    return { path: "/api/save", body: snapText(n), snap: n };
+    var base = x3p.snap && x3p.rev === x3.rev ? x3p.snap : null;
+    var n = snapOf(S, base);
+    if (!full && base)
+      return { path: "/api/x3/patch", body: snapPatch(base, n, x3p.verify ? JSON.stringify(S) : ""), snap: n };
+    return { path: "/api/save", body: JSON.stringify(S), snap: snapDone(n) };
   }
 
   /* ---------- جهاز آخر غيّر شيئاً: ما تغيّر وحده (X4) ----------
@@ -499,18 +700,18 @@ var App = (function () {
   function x3Apply(p) {
     var snap = x3p.snap;
     if (!snap || !p || p.x3patch !== 1 || !Array.isArray(p.keys) || !p.secs || typeof p.secs !== "object") return null;
-    var next = {}, secs = {}, i, j, q, k, ps, bs, cur, put, ids, txt, arr, map, list, e, o, bad;
+    var next = {}, secs = {}, i, j, q, k, ps, bs, cur, put, ids, sh, arr, map, list, e, o, bad;
     function take(bi) {
       var id = bs.ids[bi];
       if (snapId(cur[bi]) !== id) return false;
       var x = put.get(id);
-      if (x) { arr.push(x); txt.push(JSON.stringify(x)); put.delete(id); }
-      else { arr.push(cur[bi]); txt.push(bs.txt[bi]); }
+      if (x) { arr.push(x); sh.push(shEntry(x)); put.delete(id); }
+      else { arr.push(cur[bi]); sh.push(bs.sh[bi]); }
       ids.push(id);
       return true;
     }
     for (i = 0; i < p.keys.length; i++) {
-      k = p.keys[i]; ps = p.secs[k]; bs = snap.secs[k];
+      k = p.keys[i]; ps = secOwn(p.secs, k); bs = secOwn(snap.secs, k);
       if (!ps) {
         if (!bs || !(k in S)) return null;
         /* لم يتغيّر عند البرنامج: ما في الذاكرة هو نفسه (السجلات بمعرّفاتها وترتيبها) */
@@ -527,20 +728,21 @@ var App = (function () {
       if (!bs || !bs.ids || !Array.isArray(cur) || cur.length !== bs.ids.length) return null;
       put = new Map(); list = Array.isArray(ps.put) ? ps.put : [];
       for (j = 0; j < list.length; j++) { e = snapId(list[j]); if (e === null) return null; put.set(e, list[j]); }
-      ids = []; txt = []; arr = []; bad = false;
+      ids = []; sh = []; arr = []; bad = false;
       if (!ps.order) { for (j = 0; j < bs.ids.length && !bad; j++) bad = !take(j); }
       else for (j = 0; j < ps.order.length && !bad; j++) {
         e = ps.order[j];
         if (Array.isArray(e)) { for (q = e[0]; q < e[0] + e[1] && !bad; q++) bad = q < 0 || q >= bs.ids.length || !take(q); }
-        else { o = put.get(e); if (!o) bad = true; else { arr.push(o); txt.push(JSON.stringify(o)); ids.push(e); put.delete(e); } }
+        else { o = put.get(e); if (!o) bad = true; else { arr.push(o); sh.push(shEntry(o)); ids.push(e); put.delete(e); } }
       }
       if (bad || put.size || !arr.length) return null;
-      map = bs.map;
-      if (ps.order) {
+      if (!ps.order) secs[k] = { ids: bs.ids, sh: sh, map: bs.map, off: bs.off, d: null };
+      else {
         map = new Map();
         for (j = 0; j < ids.length; j++) { if (map.has(ids[j])) return null; map.set(ids[j], j); }
+        secs[k] = { ids: ids, sh: sh, map: { m: map, tip: ids }, off: 0, d: null };
       }
-      next[k] = arr; secs[k] = { ids: ids, txt: txt, map: map };
+      next[k] = arr;
     }
     return { s: next, snap: { keys: p.keys.slice(), secs: secs } };
   }
@@ -621,6 +823,7 @@ var App = (function () {
     dirty = true;
     x3.edits++;
     if (!firstDirtyAt) firstDirtyAt = Date.now();
+    badgesSoon();
     if (saveTimer) clearTimeout(saveTimer);
     // لا يتأخر الحفظ أكثر من ثانيتين مهما تتابعت التعديلات
     if (!saving && Date.now() - firstDirtyAt > 2000) { saveNow(); return; }
@@ -646,7 +849,40 @@ var App = (function () {
     }
     saving = true;
     setState("saving");
+    badgesSoon();
+    /* مكتبة كبيرة (مئة ألف كتاب وسنين فواتير): معرفة ما تغيّر تمرّ على السجلات كلها، عشرات الملي ثانية.
+       تُؤجَّل هي والإرسال إلى ما بعد رسم الشاشة، فتظهر الفاتورة أولاً. «غير محفوظ» معلَّم من الآن (dirty):
+       إغلاق النافذة في تلك اللحظة يحفظ (beforeunload)، وإن وصل الحفظ مرتين فالبرنامج لا يطبّقه ثانيةً.
+       المكتبة الصغيرة كما كانت: الإرسال في لحظته */
+    if (snapMs > 20) {
+      return new Promise(function (done) {
+        afterPaint(function () {
+          var p;
+          try { p = sendSave(); }
+          catch (e) { saving = false; setState("error"); p = undefined; }
+          done(p);
+        });
+      });
+    }
+    return sendSave();
+  }
+
+  /* مدة آخر تقطيع للبيانات قبل الحفظ (saveBody) */
+  var snapMs = 0;
+
+  /* بعد أن تُرسم الشاشة. نافذة مخفية لا تُرسم: بعد 80 ms على كل حال */
+  function afterPaint(fn) {
+    var ran = false;
+    function run() { if (!ran) { ran = true; fn(); } }
+    try { requestAnimationFrame(function () { setTimeout(run, 0); }); } catch (e) { }
+    setTimeout(run, 80);
+  }
+
+  function sendSave() {
+    if (readOnly) { saving = false; return Promise.resolve(); }
+    var t0 = Date.now();
     var req = saveBody(false);
+    snapMs = Date.now() - t0;
     var mark = x3.edits;                  // ما عُدّل حتى هذا الحفظ
     return api(req.path, {
       method: "POST",
@@ -1501,6 +1737,13 @@ var App = (function () {
     return out;
   }
 
+  /* كل الأصناف بالترتيب نفسه، بلا قائمة جديدة: fn(الصنف، نوعه). ما يُحسب مع كل تنقل وكل حفظ (شارات
+     القائمة، fixStores) كان يبني قائمة بمئة ألف كائن في كل مرة */
+  function eachItem(fn) {
+    S.books.forEach(function (b) { fn(b, "book"); });
+    S.stationery.forEach(function (p) { fn(p, "stat"); });
+  }
+
   /* سعر البيع حسب نوع المعاملة: قطاعي أو جملة */
   function sellPrice(it, mode) {
     if (mode === "wholesale" && num(it.priceW) > 0) return num(it.priceW);
@@ -1535,7 +1778,7 @@ var App = (function () {
 
   function lowCount() {
     var n = 0;
-    allItems().forEach(function (x) { if (alertState(x.it) !== "ok") n++; });
+    eachItem(function (it) { if (alertState(it) !== "ok") n++; });
     return n;
   }
 
@@ -1552,13 +1795,13 @@ var App = (function () {
   /* البيع يُنقص qty. إن بيعت نسخة لم تبقَ على الرفوف فهي من المخزن،
      فيصير store = qty. يُستدعى قبل كل حفظ فيغطّي كل طرق الإنقاص. */
   function fixStores() {
-    allItems().forEach(function (x) {
+    eachItem(function (it) {
       /* تنبيه محذوف: دخلت كمية جديدة فوق ما كانت لحظة الحذف ⇦ يرجع التنبيه عادياً */
-      if (x.it.alertOff !== undefined && num(x.it.qty) > num(x.it.alertOff)) delete x.it.alertOff;
-      if (x.it.store === undefined) return;
-      var s = storeQty(x.it);
-      if (s !== x.it.store) {
-        if (s > 0) x.it.store = s; else delete x.it.store;
+      if (it.alertOff !== undefined && num(it.qty) > num(it.alertOff)) delete it.alertOff;
+      if (it.store === undefined) return;
+      var s = storeQty(it);
+      if (s !== it.store) {
+        if (s > 0) it.store = s; else delete it.store;
       }
     });
   }
@@ -1585,13 +1828,13 @@ var App = (function () {
   /* نفد أو قلّ على الرفوف وله نسخ في المخزن */
   function restockList() {
     var out = [];
-    allItems().forEach(function (x) {
-      var st = storeQty(x.it);
+    eachItem(function (it, type) {
+      var st = storeQty(it);
       if (!st) return;
-      var sh = shelfQty(x.it), mn = num(x.it.min);
+      var sh = shelfQty(it), mn = num(it.min);
       if (sh > mn) return;
       var want = Math.max(mn ? mn * 2 : 2, 1) - sh;
-      out.push({ type: x.type, it: x.it, shelf: sh, store: st, suggest: Math.max(1, Math.min(st, want)) });
+      out.push({ type: type, it: it, shelf: sh, store: st, suggest: Math.max(1, Math.min(st, want)) });
     });
     out.sort(function (a, b) { return a.shelf - b.shelf; });
     return out;
@@ -2765,8 +3008,40 @@ var App = (function () {
     }).catch(function () { });
   }
 
+  /* شارات القائمة التي تُعدّ من الأصناف كلها (التنبيهات، الراكدة، اللاصقات، «انقل للرفوف»): كانت أربعة
+     مرورات على كل الأصناف مع كل تنقل. الآن مرور واحد، ويبقى العدّ ما لم يُطلب حفظ ولم تُستبدل البيانات
+     ولم يتغيّر اليوم. وبعد كل حفظ يُطلب تُحدَّث الشارات (badgesSoon): شاشة رُسمت قبل أن يُطلب الحفظ لا
+     تبقى شارتها على القديم */
+  var badgeMemo = { s: null, edits: -1, day: "", n: null };
+  function itemBadges() {
+    var day = today();
+    if (badgeMemo.n && badgeMemo.s === S && badgeMemo.edits === x3.edits && badgeMemo.day === day) return badgeMemo.n;
+    var n = { low: 0, stale: 0, labels: 0, restock: 0 }, isStale = null, needs = null;
+    try { if (typeof Stale !== "undefined" && Stale.counter) isStale = Stale.counter(); } catch (e) { isStale = null; }
+    if (typeof Labels !== "undefined" && Labels.needsLabel) needs = Labels.needsLabel;
+    eachItem(function (it, type) {
+      if (alertState(it) !== "ok") n.low++;
+      var st = storeQty(it);
+      if (st && shelfQty(it) <= num(it.min)) n.restock++;
+      if (isStale) { try { if (isStale(it, type)) n.stale++; } catch (e) { isStale = null; n.stale = 0; } }
+      if (needs) { try { if (needs(it)) n.labels++; } catch (e) { needs = null; n.labels = 0; } }
+    });
+    badgeMemo = { s: S, edits: x3.edits, day: day, n: n };
+    return n;
+  }
+
+  var badgesTimer = null;
+  function badgesSoon() {
+    if (badgesTimer) return;
+    badgesTimer = setTimeout(function () {
+      badgesTimer = null;
+      try { if (document.getElementById("brandName")) refreshBadges(); } catch (e) { }
+    }, 0);
+  }
+
   function refreshBadges() {
-    var n = lowCount();
+    var counts = itemBadges();
+    var n = counts.low;
     document.querySelectorAll("[data-lowcount]").forEach(function (e) {
       if (n > 0) { e.hidden = false; e.textContent = n; } else e.hidden = true;
     });
@@ -2786,17 +3061,15 @@ var App = (function () {
     document.querySelectorAll("[data-reqcount]").forEach(function (e) {
       if (pend > 0) { e.hidden = false; e.textContent = pend; } else e.hidden = true;
     });
-    var staleN = 0;
-    try { staleN = (typeof Stale !== "undefined") ? Stale.count() : 0; } catch (e) { }
+    var staleN = counts.stale;
     document.querySelectorAll("[data-stalecount]").forEach(function (e) {
       if (staleN > 0) { e.hidden = false; e.textContent = staleN; } else e.hidden = true;
     });
-    var lblN = 0;
-    try { lblN = (typeof Labels !== "undefined") ? Labels.pendingCount() : 0; } catch (e) { }
+    var lblN = counts.labels;
     document.querySelectorAll("[data-lblcount]").forEach(function (e) {
       if (lblN > 0) { e.hidden = false; e.textContent = lblN; } else e.hidden = true;
     });
-    var rsN = restockList().length;
+    var rsN = counts.restock;
     document.querySelectorAll("[data-restockcount]").forEach(function (e) {
       if (rsN > 0) { e.hidden = false; e.textContent = rsN; } else e.hidden = true;
     });
@@ -3193,7 +3466,9 @@ var App = (function () {
     retryConnect: retryConnect,
     paintBlockBar: paintBlockBar, setProfitCode: setProfitCode, scanField: scanField,
     today: today, nowStamp: nowStamp, dateAr: dateAr, log: log,
-    listOf: listOf, itemName: itemName, findItem: findItem, allItems: allItems,
+    listOf: listOf, itemName: itemName, findItem: findItem, allItems: allItems, eachItem: eachItem,
+    /* يزيد مع كل حفظ يُطلب: ما حُسب من البيانات مرة يبقى صالحاً ما لم يزد (وما لم تُستبدل S نفسها) */
+    edits: function () { return x3.edits; },
     stockState: stockState, alertState: alertState, alertMuted: alertMuted, stockBadge: stockBadge, lowCount: lowCount, sellPrice: sellPrice,
     storeQty: storeQty, shelfQty: shelfQty, moveStock: moveStock, receiveStock: receiveStock, restockList: restockList,
     nextCode: nextCode, locChip: locChip, locPin: locPin,

@@ -119,6 +119,132 @@ namespace Qirtasiya.Data
             return sb.ToString();
         }
 
+        /* ما في القاعدة مقطّعاً (X3Doc) من سجلاتها مباشرة، بلا نص الملف كله: نص كل سجل هو ما قُرئ من القاعدة،
+           لا نسخة منه. هو نفسه ما يعطيه X3Scan(X3Export()) (X3Tests يقارن)، بلا 160 ميغا نصاً واحداً ثم نسخها
+           سجلاً سجلاً مع كل فتح للشاشة. null: القاعدة فارغة. like: نسخة في الذاكرة — ما لم يتغيّر يبقى نصها
+           هي. gen: رقم ما في القاعدة لحظتها (داخل القفل: لا حفظ بينهما) */
+        internal X3Doc X3ExportDoc(X3Doc like, out long gen)
+        {
+            lock (gate)
+            {
+                gen = X3Gen;
+                return X3ExportDocCore(db, like);
+            }
+        }
+
+        static X3Doc X3ExportDocCore(Sqlite c, X3Doc like)
+        {
+            Dictionary<string, string> single = new Dictionary<string, string>(StringComparer.Ordinal);
+            Dictionary<string, List<string>> recs = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            List<string> seen = new List<string>();
+            string keysJson = null, lastSeen = null, listColl = null;
+            List<string> list = null;
+            foreach (object[] r in c.Rows("SELECT coll, key, body FROM x3_docs ORDER BY coll, ord, id"))
+            {
+                string coll = (string)r[0], key = (string)r[1], body = (string)r[2];
+                if (coll == "$keys") { keysJson = body; continue; }
+                if (key.Length == 0) single[coll] = body;
+                else
+                {
+                    /* السجلات مرتبة بالقسم: قائمة القسم نفسها حتى يتغيّر */
+                    if (list == null || coll != listColl)
+                    {
+                        if (!recs.TryGetValue(coll, out list)) recs[coll] = list = new List<string>();
+                        listColl = coll;
+                    }
+                    list.Add(body);
+                }
+                if (lastSeen == null || coll != lastSeen)
+                {
+                    if (!seen.Contains(coll)) seen.Add(coll);
+                    lastSeen = coll;
+                }
+            }
+            if (keysJson == null && seen.Count == 0) return null;
+            List<string> order = new List<string>();
+            if (keysJson != null)
+                foreach (object k in (Json.Parse(keysJson) as List<object>) ?? new List<object>()) order.Add(Convert.ToString(k, CultureInfo.InvariantCulture));
+            foreach (string k in seen) if (!order.Contains(k)) order.Add(k);
+
+            X3Doc d = new X3Doc();
+            try
+            {
+                foreach (string k in order)
+                {
+                    string one;
+                    List<string> many;
+                    bool hasOne = single.TryGetValue(k, out one), hasMany = recs.TryGetValue(k, out many);
+                    if (!hasOne && !hasMany) continue;
+                    if (d.Secs.ContainsKey(k)) throw new FormatException("مفتاح مكرر.");
+                    X3Sec old = null;
+                    if (like != null) like.Secs.TryGetValue(k, out old);
+                    X3Sec sec;
+                    if (hasMany) sec = X3SecFromRows(many, old);
+                    else
+                    {
+                        int vs = SkipWs(one, 0), ve = SkipVal(one, vs);
+                        if (SkipWs(one, ve) != one.Length) throw new FormatException("نص بعد القيمة.");
+                        sec = X3ScanSec(one, vs, ve, old);
+                    }
+                    d.Keys.Add(k);
+                    d.Secs[k] = sec;
+                }
+                return d;
+            }
+            catch (FormatException) { }
+            catch (InvalidCastException) { }
+            /* ما لا يستقيم هكذا (سجل ليس كائناً كاملاً): كما كان، من النص كله */
+            return X3ScanOrNull(X3ExportCore(c), like);
+        }
+
+        /* قسم من سجلات القاعدة بترتيبها، كما يفحصه X3ScanRecords من نصها «[سجل،سجل]»: سجلات بمعرّفات لا تتكرر،
+           وإلا نصاً واحداً. سجل ليس كائناً كاملاً: FormatException (والمنادي يرجع للنص كله) */
+        static X3Sec X3SecFromRows(List<string> rows, X3Sec old)
+        {
+            bool hasOld = old != null && old.Ids != null;
+            List<string> ids = new List<string>(rows.Count), recs = new List<string>(rows.Count);
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            bool sameIds = hasOld, sameAll = hasOld, isRecs = true;
+            foreach (string b in rows)
+            {
+                if (b.Length == 0 || b[0] != '{') { isRecs = false; break; }
+                if (SkipVal(b, 0) != b.Length) throw new FormatException("سجل ليس كائناً واحداً.");
+                string id = X3TextId(b, 0, b.Length);
+                if (id == null || !seen.Add(id)) { isRecs = false; break; }
+                int at = ids.Count, j = -1;
+                if (hasOld)
+                {
+                    if (at < old.Ids.Count && string.Equals(old.Ids[at], id, StringComparison.Ordinal)) j = at;
+                    else { j = X3Index(old, id); sameIds = false; }
+                }
+                if (j >= 0 && string.Equals(old.Recs[j], b, StringComparison.Ordinal)) { ids.Add(old.Ids[j]); recs.Add(old.Recs[j]); }
+                else
+                {
+                    sameAll = false;
+                    ids.Add(j >= 0 ? old.Ids[j] : id);
+                    recs.Add(b);
+                }
+            }
+            X3Sec sec = new X3Sec();
+            if (!isRecs)
+            {
+                /* ليست سجلات بمعرّفات: نص المصفوفة كله، كما في الملف */
+                StringBuilder sb = new StringBuilder("[");
+                for (int i = 0; i < rows.Count; i++) { if (i > 0) sb.Append(','); sb.Append(rows[i]); }
+                string text = sb.Append(']').ToString();
+                Json.Parse(text);
+                return X3ScanSec(text, 0, text.Length, old);
+            }
+            if (sameIds && ids.Count == old.Ids.Count)
+            {
+                if (sameAll) return old;
+                sec.Ids = old.Ids; sec.Map = old.Map; sec.Off = old.Off;
+                sec.Recs = recs;
+            }
+            else { sec.Ids = ids; sec.Recs = recs; }
+            return sec;
+        }
+
         /* ---------- الفرق ---------- */
 
         /* مصفوفة سجلات: غير فارغة، وكل عنصر كائن بمعرّف نصي أو رقمي لا يتكرر */
@@ -153,13 +279,14 @@ namespace Qirtasiya.Data
             X3Doc n = null, b = null;
             try
             {
-                n = X3Scan(nowJson ?? "");
-                if (n != null) b = string.IsNullOrEmpty(baseJson) ? new X3Doc() : (X3Scan(baseJson) ?? new X3Doc());
+                /* الأصل أولاً: السجل الذي نصه كما فيه هو النص نفسه في الذاكرة، فلا يُقارن حرفاً حرفاً بعدها */
+                b = string.IsNullOrEmpty(baseJson) ? new X3Doc() : (X3Scan(baseJson) ?? new X3Doc());
+                n = X3Scan(nowJson ?? "", b);
             }
             catch (FormatException) { n = null; }
             catch (InvalidCastException) { n = null; }
             if (n == null || b == null) return X3DiffParsed(baseJson, nowJson);
-            return X3DiffText(b, n);
+            return X3DiffText(b, n, null);
         }
 
         /* الطريقة الأولى: الملفان كاملين كائنات. للاحتياط، ومرجعاً في الاختبار */
@@ -280,23 +407,99 @@ namespace Qirtasiya.Data
            الشاشة ترسل كل سجل لم يتغيّر بالنص نفسه، فيكفي مقارنة نص كل سجل بنظيره، ولا
            يُحلَّل إلا ما اختلف نصه، ثم يُقارن بقيمته (اختلاف كتابة رقم وحده ليس تغييراً).
            النتيجة هي نفسها بالضبط كـ X3DiffParsed (X3Tests يقارن بينهما). */
-        internal sealed class X3Sec
+        /* فهرس قسم سجلات: المعرّف ← موضعه. النسخ المتتالية من القسم نفسه تتشاركه (بيعة تضيف فاتورة في أول
+           القائمة: الفهرس نفسه ومعه المعرّف الجديد) بدل بنائه من مئة ألف سجل مع كل حفظ. موضع المعرّف في نسخة =
+           D[id] + إزاحتها (Off)، ويُتحقق منه من قائمتها هي (X3Index): معرّف حُذف منها أو لم يدخلها بعد لا يُحسب
+           فيها. Tip: آخر قائمة معرّفات مُدّ لها الفهرس؛ نسخة ليست الأخيرة لا تمدّه، تبني فهرسها هي */
+        internal sealed class X3Map
         {
-            public int Start, Len;
-            /* مصفوفة سجلات (كـ X3IsRecords): المعرّفات ومواضع السجلات، وإلا null */
-            public List<string> Ids;
-            public List<int> RStart, RLen;
-            /* المعرّف ← موضعه، يُبنى أول مرة يُحتاج (الحفظ بالفرق) */
-            public Dictionary<string, int> Map;
+            public readonly Dictionary<string, int> D;
+            public List<string> Tip;
+            public X3Map(int cap) { D = new Dictionary<string, int>(cap, StringComparer.Ordinal); }
         }
 
+        internal sealed class X3Sec
+        {
+            /* قسم ليس مصفوفة سجلات: نصه كله */
+            public string Text;
+            /* مصفوفة سجلات (كـ X3IsRecords): المعرّفات ونص كل سجل، وإلا null. لا تُعدَّل بعد بنائها: النسخة
+               التالية قائمة جديدة، والسجل الذي لم يتغيّر هو النص نفسه في الذاكرة */
+            public List<string> Ids, Recs;
+            public X3Map Map;
+            public int Off;
+        }
+
+        /* ما عُرف من الفرق نفسه عن قسم سجلات بُني منه: ما بقي من الأصل قطعة واحدة متصلة بترتيبها (بيعة: فاتورة
+           جديدة أولاً والباقي كما هو)، فيكفي النظر في ما أُرسل وحده بدل المرور على السجلات كلها */
+        internal sealed class X3Hint
+        {
+            public X3Sec Base, Now;
+            public List<int> Put;           // مواضع ما جاء نصه من الفرق في Now، تصاعدياً
+            public int From, Cnt, Before;   // الباقي من الأصل [From, From+Cnt)، وقبله في Now هذا العدد من الجديد
+        }
+
+        /* الملف مقطّعاً: مفاتيحه بالترتيب، وكل قسم نصه أو نصوص سجلاته. كان نصاً واحداً ومواضع فيه (81 مليون
+           حرف لمئة ألف كتاب وخمس سنين فواتير)، وكل حفظ يبني نصاً جديداً كله: ثلث ثانية و160 ميغا مع كل بيعة،
+           وخمس نسخ منه في الذاكرة. الآن النسخ تتشارك نص كل سجل لم يتغيّر، والحفظ لا يمسّ إلا ما تغيّر */
         internal sealed class X3Doc
         {
-            public string Src = "";
             public readonly List<string> Keys = new List<string>();
             public readonly Dictionary<string, X3Sec> Secs = new Dictionary<string, X3Sec>(StringComparer.Ordinal);
-            public object Parse(int start, int len) { return Json.Parse(Src.Substring(start, len)); }
-            public Dictionary<string, object> Rec(X3Sec s, int i) { return (Dictionary<string, object>)Parse(s.RStart[i], s.RLen[i]); }
+            /* من X3Patch إلى X3Diff الذي يليه فقط */
+            internal Dictionary<string, X3Hint> Hints;
+            internal int HintCount { get { return Hints == null ? 0 : Hints.Count; } }
+
+            public Dictionary<string, object> Rec(X3Sec s, int i) { return (Dictionary<string, object>)Json.Parse(s.Recs[i]); }
+
+            /* قيمة القسم كله */
+            public static object Value(X3Sec s)
+            {
+                if (s.Ids == null) return Json.Parse(s.Text);
+                List<object> l = new List<object>(s.Recs.Count);
+                foreach (string r in s.Recs) l.Add(Json.Parse(r));
+                return l;
+            }
+
+            public long Chars
+            {
+                get
+                {
+                    long n = 2;
+                    foreach (string k in Keys)
+                    {
+                        X3Sec s = Secs[k];
+                        n += k.Length + 4;
+                        if (s.Ids == null) { n += s.Text.Length; continue; }
+                        n += 2;
+                        foreach (string r in s.Recs) n += r.Length + 1;
+                    }
+                    return n;
+                }
+            }
+
+            /* قطع الملف بالترتيب كما تُكتب فيه (store.json يُكتب منها قطعةً قطعة، بلا نص واحد كبير) */
+            public void Write(Action<string> put)
+            {
+                put("{");
+                for (int k = 0; k < Keys.Count; k++)
+                {
+                    X3Sec s = Secs[Keys[k]];
+                    put((k > 0 ? "," : "") + Json.Write(Keys[k]) + ":");
+                    if (s.Ids == null) { put(s.Text); continue; }
+                    put("[");
+                    for (int i = 0; i < s.Recs.Count; i++) { if (i > 0) put(","); put(s.Recs[i]); }
+                    put("]");
+                }
+                put("}");
+            }
+
+            /* الملف نصاً واحداً (نادر: مقارنة في الاختبار، تذكير الشاشة) */
+            public string Text()
+            {
+                StringBuilder sb = new StringBuilder((int)Math.Min(int.MaxValue / 4, Chars + 16));
+                Write(delegate (string x) { sb.Append(x); });
+                return sb.ToString();
+            }
         }
 
         static int SkipWs(string s, int i)
@@ -385,25 +588,34 @@ namespace Qirtasiya.Data
             catch (FormatException) { return null; }
         }
 
-        /* الملف: مفاتيحه بالترتيب، ومكان كل قسم، وسجلاته إن كان مصفوفة سجلات. null: ليس كائناً */
-        /* للحفظ القادم: الملف مفحوصاً مرة (البرنامج يحفظه مع النص الذي رأته الشاشة). null: لا يُفهم هكذا */
-        internal static X3Doc X3ScanOrNull(string json)
+        /* الملف مفحوصاً: مفاتيحه بالترتيب، ونص كل قسم، وسجلاته إن كان مصفوفة سجلات. null: لا يُفهم هكذا.
+           like: نسخة سابقة منه في الذاكرة (ما رأته الشاشة قبل) — السجل الذي نصه كما فيها يبقى نصها هي، فلا
+           يصير في الذاكرة نسختان من مئة ألف كتاب لأن الشاشة أعادت التحميل، والقسم الذي لم يتغيّر هو نفسه */
+        internal static X3Doc X3ScanOrNull(string json) { return X3ScanOrNull(json, null); }
+
+        internal static X3Doc X3ScanOrNull(string json, X3Doc like)
         {
-            try { return X3Scan(json ?? ""); }
+            try { return X3Scan(json ?? "", like); }
             catch (FormatException) { return null; }
             catch (InvalidCastException) { return null; }
         }
 
-        /* الفرق بين ملفين مفحوصين من قبل */
+        /* الفرق بين ملفين مفحوصين من قبل (ومعه ما عُرف من الفرق الذي بُني منه n، مرة واحدة) */
         internal static List<X3Op> X3Diff(X3Doc b, X3Doc n)
         {
-            return X3DiffText(b, n);
+            Dictionary<string, X3Hint> hints = n.Hints;
+            n.Hints = null;
+            return X3DiffText(b, n, hints);
         }
 
-        static X3Doc X3Scan(string s)
+        /* كما هو بالمرور على السجلات كلها: المرجع في الاختبار (X3CHECK، X3Tests) */
+        internal static List<X3Op> X3DiffPlain(X3Doc b, X3Doc n) { return X3DiffText(b, n, null); }
+
+        static X3Doc X3Scan(string s) { return X3Scan(s, null); }
+
+        static X3Doc X3Scan(string s, X3Doc like)
         {
             X3Doc d = new X3Doc();
-            d.Src = s;
             int i = SkipWs(s, 0);
             if (i >= s.Length || s[i] != '{') return null;
             i = SkipWs(s, i + 1);
@@ -418,12 +630,10 @@ namespace Qirtasiya.Data
                 int vs = SkipWs(s, i + 1);
                 int ve = SkipVal(s, vs);
                 if (d.Secs.ContainsKey(key)) throw new FormatException("مفتاح مكرر.");
-                X3Sec sec = new X3Sec();
-                sec.Start = vs;
-                sec.Len = ve - vs;
-                if (s[vs] == '[') X3ScanRecords(s, sec);
+                X3Sec old = null;
+                if (like != null) like.Secs.TryGetValue(key, out old);
                 d.Keys.Add(key);
-                d.Secs[key] = sec;
+                d.Secs[key] = X3ScanSec(s, vs, ve, old);
                 i = SkipWs(s, ve);
                 if (i < s.Length && s[i] == ',') { i = SkipWs(s, i + 1); continue; }
                 if (i < s.Length && s[i] == '}') break;
@@ -433,40 +643,101 @@ namespace Qirtasiya.Data
             return d;
         }
 
-        /* مصفوفة سجلات كما يعرّفها X3IsRecords: غير فارغة، وكل عنصر كائن بمعرّف لا يتكرر */
-        static void X3ScanRecords(string s, X3Sec sec)
+        /* النص نفسه في الذاكرة إن كان كما في النسخة السابقة */
+        static string X3Share(string s, int start, int len, string old)
         {
-            int end = sec.Start + sec.Len - 1;
-            int i = SkipWs(s, sec.Start + 1);
-            if (i >= end) return;
-            List<string> ids = new List<string>();
-            List<int> st = new List<int>(), ln = new List<int>();
+            if (old != null && old.Length == len && string.CompareOrdinal(s, start, old, 0, len) == 0) return old;
+            return s.Substring(start, len);
+        }
+
+        /* قسم واحد من نصه الذي بين vs وve. كما في النسخة السابقة كله: هو قسمها نفسه (والمقارنة به فورية) */
+        static X3Sec X3ScanSec(string s, int vs, int ve, X3Sec old)
+        {
+            X3Sec sec = new X3Sec();
+            if (s[vs] != '[' || !X3ScanRecords(s, vs, ve, sec, old))
+            {
+                sec.Ids = null; sec.Recs = null;
+                sec.Text = X3Share(s, vs, ve - vs, old == null ? null : old.Text);
+                if (old != null && old.Ids == null && (object)old.Text == (object)sec.Text) return old;
+                return sec;
+            }
+            if (old != null && old.Ids == sec.Ids && old.Recs == sec.Recs) return old;
+            return sec;
+        }
+
+        /* موضع المعرّف في القسم، أو ‎-1 */
+        static int X3Index(X3Sec s, string id)
+        {
+            X3Map m = s.Map;
+            if (m == null)
+            {
+                m = new X3Map(s.Ids.Count);
+                for (int i = 0; i < s.Ids.Count; i++) m.D[s.Ids[i]] = i;
+                m.Tip = s.Ids;
+                s.Map = m;
+                s.Off = 0;
+            }
+            int v;
+            if (!m.D.TryGetValue(id, out v)) return -1;
+            v += s.Off;
+            return v >= 0 && v < s.Ids.Count && string.Equals(s.Ids[v], id, StringComparison.Ordinal) ? v : -1;
+        }
+
+        internal static int X3IndexForTest(X3Sec s, string id) { return X3Index(s, id); }
+
+        /* مصفوفة سجلات كما يعرّفها X3IsRecords: غير فارغة، وكل عنصر كائن بمعرّف لا يتكرر. false: ليست كذلك.
+           المصفوفة بين start (علامة «[») وendAfter (بعد «]») */
+        static bool X3ScanRecords(string s, int start, int endAfter, X3Sec sec, X3Sec old)
+        {
+            int end = endAfter - 1;
+            int i = SkipWs(s, start + 1);
+            if (i >= end) return false;
+            bool hasOld = old != null && old.Ids != null;
+            int cap = hasOld ? old.Ids.Count + 8 : 16;
+            List<string> ids = new List<string>(cap), recs = new List<string>(cap);
             HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            bool sameIds = hasOld, sameAll = hasOld;
             while (true)
             {
-                if (s[i] != '{') return;
+                if (s[i] != '{') return false;
                 int e = SkipVal(s, i);
                 string id = X3TextId(s, i, e);
-                if (id == null || !seen.Add(id)) return;
+                if (id == null || !seen.Add(id)) return false;
+                int at = ids.Count, j = -1;
+                if (hasOld)
+                {
+                    if (at < old.Ids.Count && string.Equals(old.Ids[at], id, StringComparison.Ordinal)) j = at;
+                    else { j = X3Index(old, id); sameIds = false; }
+                }
+                if (j >= 0)
+                {
+                    id = old.Ids[j];
+                    string r = X3Share(s, i, e - i, old.Recs[j]);
+                    if ((object)r != (object)old.Recs[j]) sameAll = false;
+                    recs.Add(r);
+                }
+                else
+                {
+                    sameAll = false;
+                    recs.Add(s.Substring(i, e - i));
+                }
                 ids.Add(id);
-                st.Add(i);
-                ln.Add(e - i);
                 i = SkipWs(s, e);
                 if (i == end) break;
                 if (i < end && s[i] == ',') { i = SkipWs(s, i + 1); continue; }
                 throw new FormatException("«,» أو «]» متوقعة.");
             }
-            sec.Ids = ids;
-            sec.RStart = st;
-            sec.RLen = ln;
+            if (sameIds && ids.Count == old.Ids.Count)
+            {
+                /* المعرّفات نفسها بترتيبها: قائمتها وفهرسها كما هما */
+                sec.Ids = old.Ids; sec.Map = old.Map; sec.Off = old.Off;
+                sec.Recs = sameAll ? old.Recs : recs;
+            }
+            else { sec.Ids = ids; sec.Recs = recs; }
+            return true;
         }
 
-        static bool SameText(string a, int aStart, int aLen, string b, int bStart, int bLen)
-        {
-            return aLen == bLen && string.CompareOrdinal(a, aStart, b, bStart, aLen) == 0;
-        }
-
-        static List<X3Op> X3DiffText(X3Doc b, X3Doc n)
+        static List<X3Op> X3DiffText(X3Doc b, X3Doc n, Dictionary<string, X3Hint> hints)
         {
             List<X3Op> ops = new List<X3Op>();
             List<object> bKeys = new List<object>(), nKeys = new List<object>();
@@ -478,53 +749,96 @@ namespace Qirtasiya.Data
             {
                 X3Sec ns = n.Secs[key], bs;
                 bool had = b.Secs.TryGetValue(key, out bs);
-                if (had && SameText(b.Src, bs.Start, bs.Len, n.Src, ns.Start, ns.Len)) continue;
+                if (had && bs == ns) continue;
                 bool bRec = had && bs.Ids != null, nRec = ns.Ids != null;
+                if (had && !bRec && !nRec && string.Equals(bs.Text, ns.Text, StringComparison.Ordinal)) continue;
                 if (!nRec)
                 {
-                    object nv = n.Parse(ns.Start, ns.Len);
-                    object bv = had ? b.Parse(bs.Start, bs.Len) : null;
+                    object nv = Json.Parse(ns.Text);
+                    object bv = had ? X3Doc.Value(bs) : null;
                     if (had && JsonEqual(bv, nv)) continue;
                     if (bRec) for (int i = 0; i < bs.Ids.Count; i++) ops.Add(Rec(key, b.Rec(bs, i), null));
                     ops.Add(Single(key, had && !bRec, bv, true, nv));
                     continue;
                 }
-                if (had && !bRec) ops.Add(Single(key, true, b.Parse(bs.Start, bs.Len), false, null));
-                RecordsDiffText(key, b, bRec ? bs : null, n, ns, ops);
+                if (had && !bRec) ops.Add(Single(key, true, Json.Parse(bs.Text), false, null));
+                X3Hint h = null;
+                if (hints != null && bRec && hints.TryGetValue(key, out h) && (h.Base != bs || h.Now != ns)) h = null;
+                RecordsDiffText(key, b, bRec ? bs : null, n, ns, ops, h);
             }
             foreach (string key in b.Keys)
             {
                 if (n.Secs.ContainsKey(key)) continue;
                 X3Sec bs = b.Secs[key];
                 if (bs.Ids != null) for (int i = 0; i < bs.Ids.Count; i++) ops.Add(Rec(key, b.Rec(bs, i), null));
-                else ops.Add(Single(key, true, b.Parse(bs.Start, bs.Len), false, null));
+                else ops.Add(Single(key, true, Json.Parse(bs.Text), false, null));
             }
             return ops;
         }
 
-        /* كـ RecordsDiff، والسجل الذي لم يتغيّر نصه لا يُحلَّل */
-        static void RecordsDiffText(string coll, X3Doc b, X3Sec bs, X3Doc n, X3Sec ns, List<X3Op> ops)
+        /* كـ RecordsDiff، والسجل الذي لم يتغيّر نصه لا يُحلَّل (والنص نفسه في الذاكرة لا يُقارن حرفاً حرفاً) */
+        static void RecordsDiffText(string coll, X3Doc b, X3Sec bs, X3Doc n, X3Sec ns, List<X3Op> ops, X3Hint h)
         {
-            List<string> bOrder = bs == null ? new List<string>() : bs.Ids;
-            Dictionary<string, int> bm = new Dictionary<string, int>(StringComparer.Ordinal);
-            for (int i = 0; i < bOrder.Count; i++) bm[bOrder[i]] = i;
-            List<string> nOrder = ns.Ids;
-            HashSet<string> nSet = new HashSet<string>(nOrder, StringComparer.Ordinal);
-            string[] nextOld = new string[nOrder.Count];
-            string after = null;
-            for (int i = nOrder.Count - 1; i >= 0; i--)
+            Dictionary<double, string> refNo = null;        // لإرجاعات هذا القسم الجديدة (ReturnRefIdText)
+            /* المعرّفات نفسها بترتيبها (القائمة نفسها): موضعاً بموضع، لا جديد ولا محذوف ولا ترتيب */
+            if (bs != null && bs.Ids == ns.Ids)
             {
-                nextOld[i] = after;
-                if (bm.ContainsKey(nOrder[i])) after = nOrder[i];
+                if (bs.Recs == ns.Recs) return;
+                for (int i = 0; i < ns.Recs.Count; i++)
+                {
+                    if (string.Equals(bs.Recs[i], ns.Recs[i], StringComparison.Ordinal)) continue;
+                    Dictionary<string, object> od = b.Rec(bs, i), nd = n.Rec(ns, i);
+                    if (!JsonEqual(od, nd)) ops.Add(Rec(coll, od, nd));
+                }
+                return;
+            }
+            /* من الفرق: الباقي من الأصل قطعة واحدة بترتيبها، فما تغيّر أو جدّ هو ما أُرسل، والمحذوف ما خرج عنها */
+            if (h != null)
+            {
+                int after = h.Before + h.Cnt;
+                foreach (int at in h.Put)
+                {
+                    if (at >= h.Before && at < after)
+                    {
+                        int bi = h.From + (at - h.Before);
+                        if (string.Equals(bs.Recs[bi], ns.Recs[at], StringComparison.Ordinal)) continue;
+                        Dictionary<string, object> od = b.Rec(bs, bi), nd = n.Rec(ns, at);
+                        if (!JsonEqual(od, nd)) ops.Add(Rec(coll, od, nd));
+                        continue;
+                    }
+                    Dictionary<string, object> d = n.Rec(ns, at);
+                    X3Op op = Rec(coll, null, d);
+                    op.Prev = at > 0 ? ns.Ids[at - 1] : null;
+                    op.Next = at < h.Before && h.Cnt > 0 ? bs.Ids[h.From] : null;
+                    if (coll == "invoices") op.RefId = ReturnRefIdText(d, ns, ref refNo);
+                    ops.Add(op);
+                }
+                for (int i = 0; i < h.From; i++) ops.Add(Rec(coll, b.Rec(bs, i), null));
+                for (int i = h.From + h.Cnt; i < bs.Ids.Count; i++) ops.Add(Rec(coll, b.Rec(bs, i), null));
+                return;
             }
 
+            List<string> nOrder = ns.Ids;
+            int nb = bs == null ? 0 : bs.Ids.Count;
+            /* موضع كل سجل في الأصل (‎-1: جديد)، والتالي لكل سجل: أقرب سجل موجود من قبل بعده */
+            int[] inB = new int[nOrder.Count];
+            string[] nextOld = new string[nOrder.Count];
+            string next = null;
+            for (int i = nOrder.Count - 1; i >= 0; i--)
+            {
+                nextOld[i] = next;
+                inB[i] = bs == null ? -1 : X3Index(bs, nOrder[i]);
+                if (inB[i] >= 0) next = nOrder[i];
+            }
+
+            bool[] kept = new bool[nb];
             for (int i = 0; i < nOrder.Count; i++)
             {
-                string id = nOrder[i];
-                int bi;
-                if (bm.TryGetValue(id, out bi))
+                int bi = inB[i];
+                if (bi >= 0)
                 {
-                    if (SameText(b.Src, bs.RStart[bi], bs.RLen[bi], n.Src, ns.RStart[i], ns.RLen[i])) continue;
+                    kept[bi] = true;
+                    if (string.Equals(bs.Recs[bi], ns.Recs[i], StringComparison.Ordinal)) continue;
                     Dictionary<string, object> od = b.Rec(bs, bi), nd = n.Rec(ns, i);
                     if (!JsonEqual(od, nd)) ops.Add(Rec(coll, od, nd));
                     continue;
@@ -533,16 +847,17 @@ namespace Qirtasiya.Data
                 X3Op op = Rec(coll, null, d);
                 op.Prev = i > 0 ? nOrder[i - 1] : null;
                 op.Next = nextOld[i];
-                if (coll == "invoices") op.RefId = ReturnRefIdText(d, n, ns);
+                if (coll == "invoices") op.RefId = ReturnRefIdText(d, ns, ref refNo);
                 ops.Add(op);
             }
-            foreach (string id in bOrder) if (!nSet.Contains(id)) ops.Add(Rec(coll, b.Rec(bs, bm[id]), null));
+            for (int i = 0; i < nb; i++) if (!kept[i]) ops.Add(Rec(coll, b.Rec(bs, i), null));
 
-            List<string> bCommon = bOrder.FindAll(delegate (string id) { return nSet.Contains(id); });
-            List<string> nCommon = nOrder.FindAll(delegate (string id) { return bm.ContainsKey(id); });
-            for (int i = 0; i < bCommon.Count; i++)
+            /* الموجود من قبل بترتيب آخر؟ مواضعه في الأصل بترتيب الجديد ليست تصاعدية */
+            int last = -1;
+            for (int i = 0; i < nOrder.Count; i++)
             {
-                if (bCommon[i] == nCommon[i]) continue;
+                if (inB[i] < 0) continue;
+                if (inB[i] > last) { last = inB[i]; continue; }
                 X3Op o = new X3Op();
                 o.Coll = coll; o.Key = ""; o.Order = nOrder;
                 o.HasBase = true; o.HasNow = true;
@@ -551,18 +866,39 @@ namespace Qirtasiya.Data
             }
         }
 
-        /* كـ ReturnRefId: من نص الفواتير، رقم كل فاتورة ونوعها فقط */
-        static string ReturnRefIdText(Dictionary<string, object> v, X3Doc n, X3Sec ns)
+        /* كـ ReturnRefId: من نص الفواتير، رقم كل فاتورة ونوعها فقط. byNo: «رقم الفاتورة ← معرّفها» لفواتير القسم
+           غير الإرجاع (أول واحدة بكل رقم)، يُبنى عند أول إرجاع جديد ويبقى لبقية إرجاعات الحفظ نفسه: أخذ ملف فيه
+           آلاف الإرجاعات كان يمرّ على الفواتير كلها لكل إرجاع (تسعون ألف فاتورة: أكثر من دقيقة ونصف) */
+        static string ReturnRefIdText(Dictionary<string, object> v, X3Sec ns, ref Dictionary<double, string> byNo)
         {
             if (Json.Str(v, "kind") != "return") return "";
             object rn;
             if (!v.TryGetValue("refNo", out rn) || rn == null) return "";
+            if (IsNum(rn))
+            {
+                if (byNo == null)
+                {
+                    byNo = new Dictionary<double, string>();
+                    for (int i = 0; i < ns.Ids.Count; i++)
+                    {
+                        string r = ns.Recs[i];
+                        string kind = X3TopRaw(r, 0, r.Length, "kind");
+                        if (kind != null && (Json.Parse(kind) as string) == "return") continue;
+                        string no = X3TopRaw(r, 0, r.Length, "no");
+                        object nv = no == null ? null : Json.Parse(no);
+                        if (nv != null && IsNum(nv) && !byNo.ContainsKey(Num(nv))) byNo[Num(nv)] = ns.Ids[i];
+                    }
+                }
+                string id;
+                return byNo.TryGetValue(Num(rn), out id) ? id : "";
+            }
+            /* رقم ليس عدداً (لا يكتبه البرنامج): بالمرور كما كان */
             for (int i = 0; i < ns.Ids.Count; i++)
             {
-                int s0 = ns.RStart[i], e0 = s0 + ns.RLen[i];
-                string kind = X3TopRaw(n.Src, s0, e0, "kind");
+                string r = ns.Recs[i];
+                string kind = X3TopRaw(r, 0, r.Length, "kind");
                 if (kind != null && (Json.Parse(kind) as string) == "return") continue;
-                string no = X3TopRaw(n.Src, s0, e0, "no");
+                string no = X3TopRaw(r, 0, r.Length, "no");
                 if (no != null && JsonEqual(Json.Parse(no), rn)) return ns.Ids[i];
             }
             return "";
@@ -591,8 +927,9 @@ namespace Qirtasiya.Data
            لكل قسم تغيّر: نصه كله {"t":قيمة}، أو لمصفوفة سجلات كانت سجلات:
              {"put":[السجلات التي تغيّر نصها أو جدّت],"order":[[من،كم] من ترتيب النسخة السابقة، أو معرّف سجل جديد]}
            (order حين يتغيّر الترتيب وحده: سجل جديد، سجل حُذف، أو نُقل). القسم الذي لم يُذكر كما كان.
-           يُبنى منه النص كله ومواضع أقسامه وسجلاته، فلا يُفحص الملف من جديد، والحفظ بعده كما هو
-           (X3DiffText). ما لا يُفهم أو لا يستقيم: null والسبب، والشاشة ترسل الملف كله */
+           تُبنى منه النسخة الجديدة مقطّعةً (X3Doc): القسم الذي لم يتغيّر هو نفسه، والسجل الذي لم يتغيّر
+           نصه نفسه في الذاكرة — لا نص كامل يُبنى (كان 81 مليون حرف مع كل بيعة لمكتبة كبيرة)، والحفظ بعده
+           كما هو (X3DiffText). ما لا يُفهم أو لا يستقيم: null والسبب، والشاشة ترسل الملف كله */
         internal static X3Doc X3Patch(X3Doc b, string p, out string err, out string full)
         {
             err = null;
@@ -681,32 +1018,17 @@ namespace Qirtasiya.Data
             }
 
             X3Doc n = new X3Doc();
-            List<X3Sec> scanLater = new List<X3Sec>();
-            StringBuilder sb = new StringBuilder(b.Src.Length + p.Length + 64);
-            sb.Append('{');
-            for (int ki = 0; ki < keys.Count; ki++)
+            Dictionary<string, X3Hint> hints = null;
+            foreach (string key in keys)
             {
-                string key = keys[ki];
-                if (ki > 0) sb.Append(',');
-                sb.Append(p, keyAt[ki][0], keyAt[ki][1] - keyAt[ki][0]);
-                sb.Append(':');
-                X3Sec bs, ns = new X3Sec();
+                X3Sec bs, ns;
                 bool had = b.Secs.TryGetValue(key, out bs);
-                ns.Start = sb.Length;
                 int[] ps;
                 if (!secs.TryGetValue(key, out ps))
                 {
+                    /* لم يُذكر: كما كان، وهو القسم نفسه في الذاكرة */
                     if (!had) { err = "قسم جديد بلا نص: " + key; return null; }
-                    sb.Append(b.Src, bs.Start, bs.Len);
-                    if (bs.Ids != null)
-                    {
-                        int shift = ns.Start - bs.Start;
-                        ns.Ids = bs.Ids;
-                        ns.Map = bs.Map;
-                        ns.RLen = bs.RLen;
-                        ns.RStart = new List<int>(bs.RStart.Count);
-                        foreach (int r in bs.RStart) ns.RStart.Add(r + shift);
-                    }
+                    ns = bs;
                 }
                 else
                 {
@@ -723,112 +1045,143 @@ namespace Qirtasiya.Data
                     {
                         if (put != null || order != null) { err = "قسم غير مفهوم: " + key; return null; }
                         Json.Parse(p.Substring(t[0], t[1] - t[0]));         // قيمة سليمة كلها، لا أقواسها فقط
-                        sb.Append(p, t[0], t[1] - t[0]);
-                        if (p[t[0]] == '[') scanLater.Add(ns);
+                        ns = X3ScanSec(p, t[0], t[1], had ? bs : null);
                     }
                     else
                     {
                         if (!had || bs.Ids == null) { err = "سجلات بلا أصل: " + key; return null; }
-                        if (!X3PatchRecords(b, bs, p, put, order, sb, ns, ref err)) { err = key + ": " + err; return null; }
+                        X3Hint h;
+                        ns = X3PatchRecords(bs, p, put, order, out h, ref err);
+                        if (ns == null) { err = key + ": " + err; return null; }
+                        if (h != null)
+                        {
+                            if (hints == null) hints = new Dictionary<string, X3Hint>(StringComparer.Ordinal);
+                            hints[key] = h;
+                        }
                     }
                 }
-                ns.Len = sb.Length - ns.Start;
                 n.Keys.Add(key);
                 n.Secs[key] = ns;
             }
-            sb.Append('}');
-            n.Src = sb.ToString();
-            foreach (X3Sec s in scanLater) X3ScanRecords(n.Src, s);
+            n.Hints = hints;
             return n;
         }
 
-        /* سجلات قسم من سجلات النسخة السابقة وما أُرسل: put بمعرّفاتها، والترتيب من order أو كما كان */
-        static bool X3PatchRecords(X3Doc b, X3Sec bs, string p, int[] put, int[] order, StringBuilder sb, X3Sec ns, ref string err)
+        /* سجلات قسم من سجلات النسخة السابقة وما أُرسل: put بمعرّفاتها، والترتيب من order أو كما كان. قائمة
+           جديدة فيها نصوص النسخة السابقة نفسها (لا تُنسخ) إلا ما أُرسل. null: لا يستقيم، والسبب في err */
+        static X3Sec X3PatchRecords(X3Sec bs, string p, int[] put, int[] order, out X3Hint hint, ref string err)
         {
-            Dictionary<string, int> bm = bs.Map;
-            if (bm == null)
-            {
-                bm = new Dictionary<string, int>(bs.Ids.Count, StringComparer.Ordinal);
-                for (int i = 0; i < bs.Ids.Count; i++) bm[bs.Ids[i]] = i;
-                bs.Map = bm;
-            }
+            hint = null;
+            int nb = bs.Ids.Count;
             X3Sec ps = null;
             Dictionary<string, int> pm = new Dictionary<string, int>(StringComparer.Ordinal);
             if (put != null)
             {
+                if (p[put[0]] != '[') { err = "put ليست مصفوفة"; return null; }
                 ps = new X3Sec();
-                ps.Start = put[0];
-                ps.Len = put[1] - put[0];
-                if (p[put[0]] != '[') { err = "put ليست مصفوفة"; return false; }
-                X3ScanRecords(p, ps);
-                if (ps.Ids == null) { err = "سجلات put غير مفهومة"; return false; }
+                if (!X3ScanRecords(p, put[0], put[1], ps, null)) { err = "سجلات put غير مفهومة"; return null; }
                 for (int i = 0; i < ps.Ids.Count; i++) pm[ps.Ids[i]] = i;
             }
+            if (put == null && order == null) return bs;
 
-            /* الترتيب الجديد: موضع السجل في النسخة السابقة، أو ‎-1-i للسجل الجديد رقم i في put */
-            List<int> seq = new List<int>(bs.Ids.Count + pm.Count);
-            List<string> ids = new List<string>(bs.Ids.Count + pm.Count);
-            bool[] usedB = new bool[bs.Ids.Count];
-            bool[] usedP = new bool[ps == null ? 0 : ps.Ids.Count];
+            X3Sec ns = new X3Sec();
             if (order == null)
             {
-                foreach (string id in pm.Keys) if (!bm.ContainsKey(id)) { err = "سجل جديد بلا مكان"; return false; }
-                for (int i = 0; i < bs.Ids.Count; i++) { seq.Add(i); ids.Add(bs.Ids[i]); }
-            }
-            else
-            {
-                foreach (int[] it in X3Items(p, order[0], order[1]))
+                /* المعرّفات نفسها بترتيبها: قائمتها وفهرسها كما هما، والنصوص قائمة جديدة فيها ما أُرسل */
+                List<string> same = new List<string>(bs.Recs);
+                for (int i = 0; i < ps.Ids.Count; i++)
                 {
-                    object v = Json.Parse(p.Substring(it[0], it[1] - it[0]));
-                    string nid = v as string;
-                    if (nid != null)
-                    {
-                        int pi;
-                        if (bm.ContainsKey(nid) || !pm.TryGetValue(nid, out pi) || usedP[pi]) { err = "سجل جديد غير مفهوم"; return false; }
-                        usedP[pi] = true;
-                        seq.Add(-1 - pi);
-                        ids.Add(nid);
-                        continue;
-                    }
-                    List<object> run = v as List<object>;
-                    if (run == null || run.Count != 2 || !(run[0] is long) || !(run[1] is long)) { err = "ترتيب غير مفهوم"; return false; }
-                    long from = (long)run[0], cnt = (long)run[1];
-                    if (from < 0 || cnt < 1 || from + cnt > bs.Ids.Count) { err = "ترتيب خارج النسخة السابقة"; return false; }
-                    for (int i = (int)from; i < from + cnt; i++)
-                    {
-                        if (usedB[i]) { err = "سجل مكرر في الترتيب"; return false; }
-                        usedB[i] = true;
-                        seq.Add(i);
-                        ids.Add(bs.Ids[i]);
-                    }
+                    int bi = X3Index(bs, ps.Ids[i]);
+                    if (bi < 0) { err = "سجل جديد بلا مكان"; return null; }
+                    same[bi] = ps.Recs[i];
                 }
-                foreach (KeyValuePair<string, int> e in pm)
-                {
-                    int bi;
-                    if (bm.TryGetValue(e.Key, out bi) ? !usedB[bi] : !usedP[e.Value]) { err = "سجل أُرسل وليس في الترتيب"; return false; }
-                }
+                ns.Ids = bs.Ids; ns.Recs = same; ns.Map = bs.Map; ns.Off = bs.Off;
+                return ns;
             }
-            if (ids.Count == 0) { err = "قائمة فارغة"; return false; }
 
-            ns.Ids = ids;
-            ns.RStart = new List<int>(ids.Count);
-            ns.RLen = new List<int>(ids.Count);
-            sb.Append('[');
-            for (int i = 0; i < seq.Count; i++)
+            int np = ps == null ? 0 : ps.Ids.Count;
+            List<string> ids = new List<string>(nb + np), recs = new List<string>(nb + np);
+            bool[] usedB = new bool[nb], usedP = new bool[np];
+            int[] where = new int[nb];              // موضع سجل الأصل في القائمة الجديدة
+            List<int> fresh = new List<int>();      // مواضع السجلات الجديدة فيها
+            /* هل الباقي من الأصل قطعة واحدة متصلة بترتيبها (وحولها الجديد)؟ */
+            int runFrom = -1, runEnd = -1, before = 0;
+            bool ends = true, closed = false;
+            foreach (int[] it in X3Items(p, order[0], order[1]))
             {
-                if (i > 0) sb.Append(',');
-                int at = sb.Length, k = seq[i], pi;
-                if (k < 0) pi = -1 - k;
-                else if (!pm.TryGetValue(ids[i], out pi)) pi = -1;
-                if (pi >= 0) sb.Append(p, ps.RStart[pi], ps.RLen[pi]);
-                else sb.Append(b.Src, bs.RStart[k], bs.RLen[k]);
-                ns.RStart.Add(at);
-                ns.RLen.Add(sb.Length - at);
+                object v = Json.Parse(p.Substring(it[0], it[1] - it[0]));
+                string nid = v as string;
+                if (nid != null)
+                {
+                    int pi;
+                    if (X3Index(bs, nid) >= 0 || !pm.TryGetValue(nid, out pi) || usedP[pi]) { err = "سجل جديد غير مفهوم"; return null; }
+                    usedP[pi] = true;
+                    fresh.Add(ids.Count);
+                    ids.Add(ps.Ids[pi]);
+                    recs.Add(ps.Recs[pi]);
+                    if (runFrom < 0) before++; else closed = true;
+                    continue;
+                }
+                List<object> run = v as List<object>;
+                if (run == null || run.Count != 2 || !(run[0] is long) || !(run[1] is long)) { err = "ترتيب غير مفهوم"; return null; }
+                long from = (long)run[0], cnt = (long)run[1];
+                if (from < 0 || cnt < 1 || from + cnt > nb) { err = "ترتيب خارج النسخة السابقة"; return null; }
+                if (runFrom < 0) { runFrom = (int)from; runEnd = (int)(from + cnt); }
+                else if (!closed && from == runEnd) runEnd = (int)(from + cnt);
+                else ends = false;
+                for (int i = (int)from; i < from + cnt; i++)
+                {
+                    if (usedB[i]) { err = "سجل مكرر في الترتيب"; return null; }
+                    usedB[i] = true;
+                    where[i] = ids.Count;
+                    ids.Add(bs.Ids[i]);
+                    recs.Add(bs.Recs[i]);
+                }
             }
+            List<int> at = new List<int>(fresh);
+            foreach (KeyValuePair<string, int> e in pm)
+            {
+                int bi = X3Index(bs, e.Key);
+                if (bi >= 0 ? !usedB[bi] : !usedP[e.Value]) { err = "سجل أُرسل وليس في الترتيب"; return null; }
+                if (bi < 0) continue;
+                recs[where[bi]] = ps.Recs[e.Value];
+                at.Add(where[bi]);
+            }
+            if (ids.Count == 0) { err = "قائمة فارغة"; return null; }
+            ns.Ids = ids;
+            ns.Recs = recs;
+            if (!ends) return ns;
+
+            if (runFrom < 0) { runFrom = 0; runEnd = 0; }
+            at.Sort();
+            hint = new X3Hint();
+            hint.Base = bs; hint.Now = ns; hint.Put = at;
+            hint.From = runFrom; hint.Cnt = runEnd - runFrom; hint.Before = before;
+            /* الفهرس نفسه للنسخة الجديدة: مواضع ما بقي تزيح كلها بالمقدار نفسه، والجديد يُضاف له. إن كان
+               الأصل آخر ما مُدّ له الفهرس، ولا معرّف جديد فيه من قبل (سجل حُذف ثم عاد): وإلا تبني فهرسها هي */
+            if (hint.Cnt > 0 && X3Index(bs, bs.Ids[runFrom]) == runFrom && bs.Map.Tip == bs.Ids)
+            {
+                X3Map m = bs.Map;
+                bool free = true;
+                foreach (int i in fresh) if (m.D.ContainsKey(ids[i])) { free = false; break; }
+                if (free)
+                {
+                    int off = bs.Off + before - runFrom;
+                    foreach (int i in fresh) m.D[ids[i]] = i - off;
+                    m.Tip = ids;
+                    ns.Map = m;
+                    ns.Off = off;
+                }
+            }
+            return ns;
+        }
+
+        static void X3SecText(StringBuilder sb, X3Sec s)
+        {
+            if (s.Ids == null) { sb.Append(s.Text); return; }
+            sb.Append('[');
+            for (int i = 0; i < s.Recs.Count; i++) { if (i > 0) sb.Append(','); sb.Append(s.Recs[i]); }
             sb.Append(']');
-            /* الترتيب نفسه والمعرّفات نفسها: الفهرس كما هو للحفظ القادم */
-            if (order == null) ns.Map = bm;
-            return true;
         }
 
         /* الاتجاه الآخر: ما تغيّر من b (ما رأته الشاشة) إلى n (ما في القاعدة الآن) بالشكل نفسه، تطبّقه
@@ -844,37 +1197,35 @@ namespace Qirtasiya.Data
             {
                 X3Sec ns = n.Secs[key], bs;
                 bool had = b.Secs.TryGetValue(key, out bs);
-                if (had && SameText(b.Src, bs.Start, bs.Len, n.Src, ns.Start, ns.Len)) continue;
+                if (had && bs == ns) continue;
+                if (had && bs.Ids == null && ns.Ids == null && string.Equals(bs.Text, ns.Text, StringComparison.Ordinal)) continue;
                 int mark = sb.Length;
                 sb.Append(first ? "" : ",").Append(Json.Write(key)).Append(':');
                 if (ns.Ids == null || !had || bs.Ids == null)
                 {
-                    sb.Append("{\"t\":").Append(n.Src, ns.Start, ns.Len).Append('}');
+                    sb.Append("{\"t\":");
+                    X3SecText(sb, ns);
+                    sb.Append('}');
                     first = false;
                     continue;
                 }
-                Dictionary<string, int> bm = bs.Map;
-                if (bm == null)
-                {
-                    bm = new Dictionary<string, int>(bs.Ids.Count, StringComparer.Ordinal);
-                    for (int i = 0; i < bs.Ids.Count; i++) bm[bs.Ids[i]] = i;
-                    bs.Map = bm;
-                }
-                bool same = ns.Ids.Count == bs.Ids.Count;
+                bool sameList = ns.Ids == bs.Ids, same = ns.Ids.Count == bs.Ids.Count;
+                int[] inB = sameList ? null : new int[ns.Ids.Count];
                 List<int> put = new List<int>();
                 for (int i = 0; i < ns.Ids.Count; i++)
                 {
-                    int bi;
-                    if (!bm.TryGetValue(ns.Ids[i], out bi)) { put.Add(i); same = false; continue; }
+                    int bi = sameList ? i : X3Index(bs, ns.Ids[i]);
+                    if (inB != null) inB[i] = bi;
+                    if (bi < 0) { put.Add(i); same = false; continue; }
                     if (bi != i) same = false;
-                    if (!SameText(b.Src, bs.RStart[bi], bs.RLen[bi], n.Src, ns.RStart[i], ns.RLen[i])) put.Add(i);
+                    if (!string.Equals(bs.Recs[bi], ns.Recs[i], StringComparison.Ordinal)) put.Add(i);
                 }
                 if (same && put.Count == 0) { sb.Length = mark; continue; }
                 sb.Append('{');
                 if (put.Count > 0)
                 {
                     sb.Append("\"put\":[");
-                    for (int j = 0; j < put.Count; j++) { if (j > 0) sb.Append(','); sb.Append(n.Src, ns.RStart[put[j]], ns.RLen[put[j]]); }
+                    for (int j = 0; j < put.Count; j++) { if (j > 0) sb.Append(','); sb.Append(ns.Recs[put[j]]); }
                     sb.Append(']');
                 }
                 if (!same)
@@ -883,11 +1234,10 @@ namespace Qirtasiya.Data
                     int rs = -1, rl = 0, items = 0;
                     for (int i = 0; i < ns.Ids.Count; i++)
                     {
-                        int bi;
-                        bool inB = bm.TryGetValue(ns.Ids[i], out bi);
-                        if (inB && rl > 0 && bi == rs + rl) { rl++; continue; }
+                        int bi = inB[i];
+                        if (bi >= 0 && rl > 0 && bi == rs + rl) { rl++; continue; }
                         if (rl > 0) { sb.Append(items++ > 0 ? "," : "").Append('[').Append(rs).Append(',').Append(rl).Append(']'); rl = 0; }
-                        if (!inB) sb.Append(items++ > 0 ? "," : "").Append(Json.Write(ns.Ids[i]));
+                        if (bi < 0) sb.Append(items++ > 0 ? "," : "").Append(Json.Write(ns.Ids[i]));
                         else { rs = bi; rl = 1; }
                     }
                     if (rl > 0) sb.Append(items++ > 0 ? "," : "").Append('[').Append(rs).Append(',').Append(rl).Append(']');

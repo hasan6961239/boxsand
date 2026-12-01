@@ -298,6 +298,36 @@ var Sales = (function () {
     }).join("");
   }
 
+  /* «الأكثر مبيعاً»: أكثر 12 صنفاً بيعاً في الفواتير كلها. كان يُحسب مع كل رسم لصفحة البيع (مع خمس سنين
+     فواتير: ربع ثانية بعد كل بيعة). الآن يُحسب مرة ويبقى ما لم يُحفظ شيء ولم تُستبدل البيانات. ومع آلاف
+     الفواتير (5000 فأكثر) بيعة أو اثنتان لا تغيّران القائمة، وحسابها من عشرات الآلاف يؤخّر ظهور الفاتورة:
+     تُحدَّث كل 25 فاتورة أو عشر دقائق، وأول اليوم، وعند كل تحميل */
+  var topMemo = { s: null, inv: null, n: -1, edits: -1, at: 0, day: "", list: null };
+  function topSold() {
+    var s = S(), inv = s.invoices, e = App.edits(), tm = topMemo;
+    if (tm.list && tm.s === s && tm.inv === inv) {
+      if (tm.n === inv.length && tm.edits === e) return tm.list;
+      if (inv.length >= 5000 && Math.abs(inv.length - tm.n) < 25 && Date.now() - tm.at < 600000 && tm.day === App.today())
+        return tm.list.filter(function (x) { return App.findItem(x.type, x.it.id) === x.it; });   // صنف حُذف في الأثناء لا يُعرض
+    }
+    var cb = Object.create(null), cs = Object.create(null);
+    inv.forEach(function (v) {
+      if (v.kind === "return") return;
+      v.items.forEach(function (l) {
+        var m = l.type === "book" ? cb : l.type === "stat" ? cs : null;
+        if (m) m[l.id] = (m[l.id] || 0) + App.num(l.qty);
+      });
+    });
+    var sold = [];
+    App.eachItem(function (it, type) {
+      var n = (type === "book" ? cb : cs)[it.id] || 0;
+      if (n > 0) sold.push({ x: { it: it, type: type }, n: n });
+    });
+    var list = sold.sort(function (a, b) { return b.n - a.n; }).slice(0, 12).map(function (r) { return r.x; });
+    topMemo = { s: s, inv: inv, n: inv.length, edits: e, at: Date.now(), day: App.today(), list: list };
+    return list;
+  }
+
   function quickPicks() {
     var picked = (S().meta.quickPicks || []).map(function (k) {
       var p = String(k).split(":");
@@ -308,19 +338,7 @@ var Sales = (function () {
     var auto = false;
     if (!picked.length) {
       auto = true;
-      var counts = {};
-      S().invoices.forEach(function (inv) {
-        if (inv.kind === "return") return;
-        inv.items.forEach(function (l) {
-          var k = l.type + ":" + l.id;
-          counts[k] = (counts[k] || 0) + App.num(l.qty);
-        });
-      });
-      picked = App.allItems().map(function (x) { return { x: x, n: counts[x.type + ":" + x.it.id] || 0 }; })
-        .filter(function (r) { return r.n > 0; })
-        .sort(function (a, b) { return b.n - a.n; })
-        .slice(0, 12)
-        .map(function (r) { return r.x; });
+      picked = topSold();
     }
 
     var head = '<div class="row" style="margin:2px 2px 12px">' +
@@ -694,7 +712,7 @@ var Sales = (function () {
   function finish() {
     if (!cart.length) return;                // لا فاتورة فارغة أبداً
     var t = total();
-    var beforeQty = (typeof Notify !== "undefined") ? Notify.snapshotQty() : {};
+    var beforeQty = (typeof Notify !== "undefined") ? Notify.snapshotQty(cart) : {};
     S().counters.invoice++;
     /* كل سطر لكتاب له مؤلف مدفوع يُختم بحصته وقت البيع (طرابلس) */
     var items = cart.map(function (l) {
@@ -808,7 +826,7 @@ var Sales = (function () {
     var cust = (m === "credit" && o.cust) ? People.customer(o.cust) : null;
     if (m === "credit" && !cust) m = "cash";          // زبون حُذف من هنا ⇦ يُسجَّل نقداً
     var date = /^\d{4}-\d{2}-\d{2}$/.test(String(o.date || "")) && String(o.date) <= App.today() ? String(o.date) : App.today();
-    var beforeQty = (typeof Notify !== "undefined") ? Notify.snapshotQty() : {};
+    var beforeQty = (typeof Notify !== "undefined") ? Notify.snapshotQty(lines) : {};
 
     S().counters.invoice++;
     var inv = {

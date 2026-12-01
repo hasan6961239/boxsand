@@ -1528,22 +1528,30 @@ namespace Qirtasiya
         /* للقياس (tools/bench/bench-x3.js) ولجهاز بطيء: مدة كل مرحلة من الحفظ في log.txt */
         static readonly bool X3Timing = Environment.GetEnvironmentVariable("QIRTASIYA_X3_TIMING") == "1";
 
-        /* Doc: النص مفحوصاً (يُفحص مرة واحدة، والحفظ القادم يقارن به). Used: آخر مرة قالت نافذة
-           إنها عليها (حفظ، أو النبض كل 5 ثوانٍ) */
-        sealed class X3Seen { public string Rev = "", Json = ""; public long Gen; public ShopDb.X3Doc Doc; public DateTime Used; }
+        /* Doc: الملف مقطّعاً (ShopDb.X3Doc)، والحفظ القادم يقارن به. Json: النص نفسه حين لا يُفهم مقطّعاً
+           (نادر)، وإلا null. Used: آخر مرة قالت نافذة إنها عليها (حفظ، أو النبض كل 5 ثوانٍ) */
+        sealed class X3Seen
+        {
+            public string Rev = "", Json; public long Gen; public ShopDb.X3Doc Doc; public DateTime Used;
+            /* آخر حفظ طُبّق من هذه النسخة: بصمة ما أُرسل، وما رُدّ به (X3SaveUi: لا يُطبَّق مرتين) */
+            public string Sent, Reply;
+        }
         static readonly List<X3Seen> X3Revs = new List<X3Seen>();
 
-        /* ما رأته الشاشة: آخر 5 نسخ تحميلاً وحفظاً، وكل نسخة الملف كله في الذاكرة (16 ميغا لعشرين
-           ألف كتاب، و50 مع سنة فواتير). gen = ‎-1: تعيد التحميل. نسخة نسيها البرنامج تُحفظ كأنها
-           الملف كله فتمسح ما تغيّر بعدها (ملف أُخذ من خارج، جهاز ثانٍ)، فالأقدم استعمالاً يُنسى
-           أولاً: نسخة النافذة المالكة تُذكر مع كل نبض، فلا تُنسى ولو حُمّل الملف مرات كثيرة غيرها
-           (نوافذ أخرى، اختبار). والنص نفسه لا يُحفظ مرتين */
+        /* ما رأته الشاشة: آخر 5 نسخ تحميلاً وحفظاً. كانت كل نسخة نص الملف كله (160 ميغا في الذاكرة لمئة
+           ألف كتاب وخمس سنين فواتير، وخمس منها بعد خمس بيعات). الآن مقطّعة، والنسخ تتشارك نص كل سجل لم
+           يتغيّر: نسخة واحدة في الذاكرة مهما تتابع البيع. gen = ‎-1: تعيد التحميل. نسخة نسيها البرنامج
+           تُحفظ كأنها الملف كله فتمسح ما تغيّر بعدها (ملف أُخذ من خارج، جهاز ثانٍ)، فالأقدم استعمالاً
+           يُنسى أولاً: نسخة النافذة المالكة تُذكر مع كل نبض، فلا تُنسى ولو حُمّل الملف مرات كثيرة غيرها
+           (نوافذ أخرى، اختبار). والنص الذي لم يُفهم مقطّعاً لا يُحفظ مرتين */
         static string X3Remember(string json, long gen, bool owner, ShopDb.X3Doc doc)
         {
             X3Seen x = new X3Seen();
             x.Rev = NewToken().Substring(0, 12);
-            foreach (X3Seen o in X3Revs)
-                if (o.Json.Length == json.Length && string.Equals(o.Json, json, StringComparison.Ordinal)) { json = o.Json; if (doc == null) doc = o.Doc; break; }
+            if (doc != null) json = null;
+            else
+                foreach (X3Seen o in X3Revs)
+                    if (o.Json != null && o.Json.Length == json.Length && string.Equals(o.Json, json, StringComparison.Ordinal)) { json = o.Json; break; }
             x.Json = json;
             x.Doc = doc;
             x.Gen = gen;
@@ -1575,6 +1583,27 @@ namespace Qirtasiya
             foreach (X3Seen x in X3Revs) if (x.Rev == rev) return x;
             return null;
         }
+
+        /* أحدث نسخة مقطّعة في الذاكرة: ما يُفحص بعدها يأخذ منها نص كل سجل لم يتغيّر (ShopDb.X3ScanOrNull) */
+        static ShopDb.X3Doc X3LikeDoc()
+        {
+            X3Seen best = null;
+            foreach (X3Seen x in X3Revs) if (x.Doc != null && (best == null || x.Used >= best.Used)) best = x;
+            return best == null ? null : best.Doc;
+        }
+
+        static ShopDb.X3Doc X3SeenDoc(X3Seen x)
+        {
+            if (x.Doc == null && x.Json != null)
+            {
+                x.Doc = ShopDb.X3ScanOrNull(x.Json, X3LikeDoc());
+                if (x.Doc != null) x.Json = null;
+            }
+            return x.Doc;
+        }
+
+        /* نص النسخة كله (نادر: مقارنة بلا تقطيع) */
+        static string X3SeenText(X3Seen x) { return x.Json ?? x.Doc.Text(); }
 
         static string Md5Hex(byte[] b)
         {
@@ -1648,12 +1677,94 @@ namespace Qirtasiya
             lock (IoLock)
             {
                 X3PendDrop();
-                string json = d.Replica ? d.X3ExportWithPending() : d.X3Export();
+                if (!d.Replica)
+                {
+                    /* جهاز المحل: ما في القاعدة مقطّعاً (بلا نص الملف كله ولا مصفوفة بحجمه)، ويبقى لأول تحميل بعده */
+                    long gen;
+                    ShopDb.X3Doc doc = X3DbDoc(d, null, out gen);
+                    if (doc != null) X3PutMirror(doc);
+                    return;
+                }
+                string json = d.X3ExportWithPending();
                 if (json == "null") return;
                 byte[] b = Encoding.UTF8.GetBytes(json);
                 string h = Md5Hex(b);
                 if (h == X3LastMirror && File.Exists(StoreFile)) return;
                 WriteStoreFile(b);
+                X3LastMirror = h;
+                X3Mark(h);
+                X3NoteFile();
+            }
+        }
+
+        /* آخر ما قُرئ من القاعدة مقطّعاً ورقمه: المرآة عند التشغيل تقرؤه، وأول تحميل للشاشة بعدها يأخذه كما هو
+           بدل قراءة القاعدة كلها مرة ثانية (X3Load). ومن يقرأ بعده يأخذ منه نص كل سجل لم يتغيّر */
+        sealed class X3WarmDoc { public ShopDb.X3Doc Doc; public long Gen; }
+        static volatile X3WarmDoc X3Warm;
+
+        static ShopDb.X3Doc X3DbDoc(ShopDb d, ShopDb.X3Doc like, out long gen)
+        {
+            X3WarmDoc w = X3Warm;
+            ShopDb.X3Doc doc = d.X3ExportDoc(like ?? (w == null ? null : w.Doc), out gen);
+            if (doc != null)
+            {
+                X3WarmDoc n = new X3WarmDoc();
+                n.Doc = doc; n.Gen = gen;
+                X3Warm = n;
+            }
+            return doc;
+        }
+
+        /* الملف من قطعه بايتات UTF-8، دفعةً دفعة (64 ك.ب): للبصمة، وللقرص، وللشاشة — بلا نص واحد ولا مصفوفة
+           بحجم الملف (90 ميغا لمكتبة كبيرة) */
+        static void X3DocBytes(ShopDb.X3Doc doc, Action<byte[], int> sink)
+        {
+            byte[] buf = new byte[1 << 16];
+            int used = 0;
+            Encoding utf8 = new UTF8Encoding(false);
+            doc.Write(delegate (string x)
+            {
+                if (x.Length * 3 > buf.Length - used)
+                {
+                    if (used > 0) { sink(buf, used); used = 0; }
+                    if (x.Length * 3 > buf.Length)
+                    {
+                        byte[] big = utf8.GetBytes(x);
+                        sink(big, big.Length);
+                        return;
+                    }
+                }
+                used += utf8.GetBytes(x, 0, x.Length, buf, used);
+            });
+            if (used > 0) sink(buf, used);
+        }
+
+        static string X3DocHash(ShopDb.X3Doc doc)
+        {
+            using (MD5 md5 = MD5.Create())
+            {
+                X3DocBytes(doc, delegate (byte[] b, int n) { md5.TransformBlock(b, 0, n, null, 0); });
+                md5.TransformFinalBlock(new byte[0], 0, 0);
+                StringBuilder sb = new StringBuilder();
+                foreach (byte x in md5.Hash) sb.Append(x.ToString("x2", CultureInfo.InvariantCulture));
+                return sb.ToString();
+            }
+        }
+
+        /* المرآة من القطع: تُكتب إن اختلفت بصمتها عن آخر ما كُتب */
+        static void X3PutMirror(ShopDb.X3Doc doc)
+        {
+            lock (IoLock)
+            {
+                string h = X3DocHash(doc);
+                if (h == X3LastMirror && File.Exists(StoreFile)) return;
+                string tmp = StoreFile + ".tmp";
+                using (FileStream fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
+                {
+                    X3DocBytes(doc, delegate (byte[] b, int n) { fs.Write(b, 0, n); });
+                    fs.Flush(true);
+                }
+                ReplaceStoreFile(tmp);
                 X3LastMirror = h;
                 X3Mark(h);
                 X3NoteFile();
@@ -1678,28 +1789,39 @@ namespace Qirtasiya
             }
         }
 
-        /* بعد حفظ بالفرق: store.json في الخلفية بعد لحظة، والحفظات المتتابعة تُكتب مرة. text: ما
+        /* بعد حفظ بالفرق: store.json في الخلفية بعد لحظة، والحفظات المتتابعة تُكتب مرة. doc: ما
            حفظته الشاشة وهو ما في القاعدة عند gen، أو null: من القاعدة. الانقطاع قبل الكتابة لا يضيّع
            شيئاً: القاعدة فيها كل شيء، وعند التشغيل تُكتب المرآة منها (X3Startup). النسخة الاحتياطية،
            وإغلاق النافذة، والخروج تكتبها أولاً (X3FlushMirror) */
         static readonly object X3PendLock = new object();
         static bool X3Pend;
-        static string X3PendText;
+        static ShopDb.X3Doc X3PendDoc;
         static long X3PendGen;
         static DateTime X3PendSince;
         static System.Threading.Timer X3PendTimer;
 
-        static void X3MirrorLater(string text, long gen)
+        /* مرآة كبيرة (مكتبة بعشرات آلاف الكتب وسنين فواتير: 90 ميغا) كانت تُكتب بعد كل بيعة بلحظة: 180 ميغا
+           على القرص مع كل بيعة (الملف ونسخة ما قبله) — قرص مشغول طول اليوم، وعمره يقصر. المرآة ليست ما يحفظ
+           البيع (القاعدة تحفظه في لحظته)، فالكبيرة تُكتب حين يهدأ البيع عشر دقائق، ولا تتأخر أكثر من ساعة،
+           وقبل النسخة الاحتياطية وعند إغلاق النافذة والخروج كما كانت. الصغيرة (كل ما عندنا اليوم) كما كانت */
+        static readonly long X3BigMirror = EnvInt("QIRTASIYA_MIRROR_BIG_KB", 8192) * 1024L;
+        static readonly int X3BigQuietMs = EnvInt("QIRTASIYA_MIRROR_QUIET_MS", 600000);
+        static readonly int X3BigMaxMs = EnvInt("QIRTASIYA_MIRROR_MAX_MS", 3600000);
+        static bool X3MirrorIsBig { get { return X3FileLen > X3BigMirror; } }
+
+        static void X3MirrorLater(ShopDb.X3Doc doc, long gen)
         {
             lock (X3PendLock)
             {
                 DateTime now = DateTime.UtcNow;
                 if (!X3Pend) X3PendSince = now;
                 X3Pend = true;
-                X3PendText = text;
+                X3PendDoc = doc;
                 X3PendGen = gen;
-                /* 300 ms بعد آخر حفظ، ولا تتأخر أكثر من 3 ثوانٍ مهما تتابع البيع */
-                int wait = Math.Max(0, Math.Min(300, 3000 - (int)(now - X3PendSince).TotalMilliseconds));
+                /* 300 ms بعد آخر حفظ، ولا تتأخر أكثر من 3 ثوانٍ مهما تتابع البيع (والكبيرة: عشر دقائق وساعة) */
+                bool big = X3MirrorIsBig;
+                long quiet = big ? X3BigQuietMs : 300, max = big ? X3BigMaxMs : 3000;
+                int wait = (int)Math.Max(0, Math.Min(quiet, max - (long)(now - X3PendSince).TotalMilliseconds));
                 if (X3PendTimer == null) X3PendTimer = new System.Threading.Timer(delegate { X3FlushMirror(); }, null, wait, Timeout.Infinite);
                 else X3PendTimer.Change(wait, Timeout.Infinite);
             }
@@ -1709,37 +1831,61 @@ namespace Qirtasiya
         {
             lock (IoLock)
             {
-                string text;
+                ShopDb.X3Doc doc;
                 long gen;
                 lock (X3PendLock)
                 {
                     if (!X3Pend) return;
                     X3Pend = false;
-                    text = X3PendText;
+                    doc = X3PendDoc;
                     gen = X3PendGen;
-                    X3PendText = null;
+                    X3PendDoc = null;
                 }
                 ShopDb d = Db;
                 if (d == null || !X3On) return;
                 try
                 {
-                    if (text != null && !d.Replica) X3MirrorUi(d, Encoding.UTF8.GetBytes(text), gen);
+                    if (doc != null && !d.Replica) X3MirrorDoc(d, doc, gen);
                     else X3MirrorNow();
                 }
                 catch (Exception ex) { Log("مرآة store.json: " + ex.Message); }
             }
         }
 
+        /* المرآة مما حفظته الشاشة (مقطّعاً) وهو ما في القاعدة عند gen: يُكتب قطعةً قطعة، بلا نص واحد ولا
+           مصفوفة بحجم الملف في الذاكرة. تغيّرت القاعدة بعده: حفظ أحدث ينتظر دوره فيكتبها هو، وإلا من القاعدة */
+        static void X3MirrorDoc(ShopDb d, ShopDb.X3Doc doc, long gen)
+        {
+            lock (IoLock)
+            {
+                X3TakeOutside(d);
+                if (d.X3Gen != gen)
+                {
+                    lock (X3PendLock) { if (X3Pend) return; }
+                    X3WriteMirror(d);
+                    return;
+                }
+                X3PutMirror(doc);
+            }
+        }
+
         /* كُتبت المرآة الآن (أحدث ما في القاعدة): المؤجلة لا حاجة لها */
         static void X3PendDrop()
         {
-            lock (X3PendLock) { X3Pend = false; X3PendText = null; }
+            lock (X3PendLock) { X3Pend = false; X3PendDoc = null; }
         }
 
         /* تغيّرت بيانات 3.x من غير الشاشة (جهاز ثانٍ، السجل): المرآة في الخلفية */
         static void X3MirrorSoon()
         {
             if (X3InSave) return;      // حفظ الشاشة يكتب مرآته بنفسه قبل أن يرد
+            /* الكبيرة لا تُكتب مع كل تغيير يصل (كل أمر من التلفون كان يكتب 90 ميغا): مع المؤجلة */
+            if (X3MirrorIsBig)
+            {
+                ShopDb db = Db;
+                if (db != null) X3MirrorLater(null, db.X3Gen);
+                return;
+            }
             if (Interlocked.Exchange(ref X3MirrorQueued, 1) == 1) return;
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -1817,17 +1963,34 @@ namespace Qirtasiya
             }
         }
 
-        /* /api/load: ما في القاعدة، ورقم ما رأته الشاشة */
-        static string X3Load(bool owner, out string rev, out long gen)
+        /* /api/load: ما في القاعدة، ورقم ما رأته الشاشة. على جهاز المحل يرجع مقطّعاً (doc) ويُرسل قطعةً قطعة:
+           من الذاكرة إن كانت فيها نسخة على رقم القاعدة نفسه (حفظ الشاشة الأخير، تحميل سابق، مرآة التشغيل)، وإلا
+           من سجلات القاعدة مباشرة. كان كل تحميل يبني نص الملف كله (160 ميغا لمكتبة كبيرة) ثم يفحصه ثم يرمّزه:
+           ثانيتان ونصف ونصف جيغا من الذاكرة مع كل فتح للشاشة */
+        static string X3Load(bool owner, out string rev, out long gen, out ShopDb.X3Doc doc)
         {
             ShopDb d = Db;
+            doc = null;
             try { X3TakeOutside(d); }
             catch (Exception ex) { Log("store.json من خارج البرنامج: " + ex.Message); }
             lock (X3Gate)
             {
                 gen = d.X3Gen;
+                if (!d.Replica)
+                {
+                    foreach (X3Seen x in X3Revs) if (x.Gen == gen && x.Doc != null) { doc = x.Doc; break; }
+                    X3WarmDoc w = X3Warm;
+                    if (doc == null && w != null && w.Gen == gen) doc = w.Doc;
+                    if (doc == null) doc = X3DbDoc(d, X3LikeDoc(), out gen);
+                    if (doc != null)
+                    {
+                        rev = X3Remember(null, gen, owner, doc);
+                        return null;
+                    }
+                }
                 string json = d.Replica ? d.X3ExportWithPending() : d.X3Export();
-                rev = X3Remember(json, gen, owner, null);
+                /* يُقطَّع هنا مرة (والسجل الذي في الذاكرة من قبل يبقى هو نفسه)، والنص كله لا يبقى بعد إرساله */
+                rev = X3Remember(json, gen, owner, ShopDb.X3ScanOrNull(json, X3LikeDoc()));
                 return json;
             }
         }
@@ -1847,7 +2010,7 @@ namespace Qirtasiya
                 X3Seen seen = X3Find(rev);
                 if (seen == null) return null;
                 seen.Used = DateTime.UtcNow;
-                ShopDb.X3Doc bd = seen.Doc ?? (seen.Doc = ShopDb.X3ScanOrNull(seen.Json));
+                ShopDb.X3Doc bd = X3SeenDoc(seen);
                 if (bd == null) return null;
                 gen = d.X3Gen;
                 X3Seen cur = null;
@@ -1855,7 +2018,7 @@ namespace Qirtasiya
                 ShopDb.X3Doc nd;
                 if (cur != null)
                 {
-                    nd = cur.Doc ?? (cur.Doc = ShopDb.X3ScanOrNull(cur.Json));
+                    nd = X3SeenDoc(cur);
                     if (nd == null) return null;
                     cur.Used = DateTime.UtcNow;
                     nrev = cur.Rev;
@@ -1863,7 +2026,7 @@ namespace Qirtasiya
                 else
                 {
                     string json = d.Replica ? d.X3ExportWithPending() : d.X3Export();
-                    nd = ShopDb.X3ScanOrNull(json);
+                    nd = ShopDb.X3ScanOrNull(json, bd);
                     if (nd == null) return null;
                     nrev = X3Remember(json, gen, true, nd);
                 }
@@ -1873,9 +2036,9 @@ namespace Qirtasiya
 
         /* /api/save: ما غيّرته الشاشة منذ ما رأته (rev) فوق ما في القاعدة. reload: تغيّر
            ما لم ترسله (جهاز ثانٍ، رقم فاتورة أُخذ) فتعيد التحميل */
-        /* patch: ما أرسلته الشاشة فرقٌ عن النسخة rev (/api/x3/patch، ShopDb.X3Patch): يُبنى منه
-           الملف كله ثم يُحفظ كأنها أرسلته كله. نسخة لا يعرفها البرنامج، أو فرق لا يُفهم:
-           {"full":true} فترسل الملف كله */
+        /* patch: ما أرسلته الشاشة فرقٌ عن النسخة rev (/api/x3/patch، ShopDb.X3Patch): تُبنى منه النسخة
+           الجديدة مقطّعةً فوق السابقة (ما لم يتغيّر هو نفسه في الذاكرة) ثم يُحفظ كأنها أرسلت الملف كله.
+           نسخة لا يعرفها البرنامج، أو فرق لا يُفهم: {"full":true} فترسل الملف كله */
         static string X3SaveUi(byte[] body, string rev, bool patch) { return X3SaveUi(body, rev, patch, false); }
 
         /* canTeach: الشاشة عندها نص ما رأته (X-X3-Base). نسخة نسيها البرنامج (أُعيد تشغيله والنافذة
@@ -1905,12 +2068,21 @@ namespace Qirtasiya
                     Log("حفظ من 3.x بنسخة لم تعد معروفة: الشاشة تذكّر البرنامج بما رأته ثم تعيد الحفظ");
                     return "{\"ok\":false,\"forgot\":true}";
                 }
+                /* الحفظ نفسه وصل مرتين على النسخة نفسها: النافذة أُغلقت والحفظ في الطريق فأرسلته ثانيةً (حفظ
+                   الإغلاق)، أو ردّ لم يصل فأُعيد. كان يُطبَّق مرتين: الفرق (5 ← 4) فوق ما صار 4 يعطي 3، والفاتورة
+                   تأخذ رقماً آخر. الآن يُردّ بما رُدّ به أول مرة ولا يُمسّ شيء */
+                string sent = seen == null ? null : (patch ? "p:" : "f:") + Md5Hex(body);
+                if (seen != null && seen.Reply != null && seen.Sent == sent)
+                {
+                    Log("حفظ من 3.x وصل مرتين (النص نفسه على النسخة نفسها): لم يُطبَّق ثانيةً");
+                    return seen.Reply;
+                }
                 ShopDb.X3Doc nowDoc = null, baseDoc = null;
                 string full = null;
                 if (patch)
                 {
                     if (seen == null) return "{\"ok\":false,\"full\":true}";
-                    baseDoc = seen.Doc ?? (seen.Doc = ShopDb.X3ScanOrNull(seen.Json));
+                    baseDoc = X3SeenDoc(seen);
                     if (baseDoc == null) return "{\"ok\":false,\"full\":true}";
                     string why;
                     nowDoc = ShopDb.X3Patch(baseDoc, now, out why, out full);
@@ -1919,27 +2091,31 @@ namespace Qirtasiya
                         Log("حفظ بالفرق لم يُفهم (" + why + "): الشاشة ترسل الملف كله");
                         return "{\"ok\":false,\"full\":true}";
                     }
-                    now = nowDoc.Src;
-                    if (lap != null) lap.Append("، بناء ").Append(sw.ElapsedMilliseconds).Append(" (").Append(now.Length / 1000).Append(" ك)");
+                    /* النص كله لا يُبنى: يكفي المقطّع (X3CHECK في الاختبار يبنيه ليقارن) */
+                    now = null;
+                    if (lap != null) lap.Append("، بناء ").Append(sw.ElapsedMilliseconds);
                 }
                 long gen0 = d.X3Gen;
                 bool reload = seen == null || seen.Gen != gen0;
-                string baseJson = seen != null ? seen.Json : (d.Replica ? d.X3ExportWithPending() : d.X3Export());
-                /* الفرق من النص: ما رأته الشاشة مفحوص من حفظها السابق، وما أرسلته الآن يُفحص مرة
+                string baseJson = null;
+                /* الفرق من النص: ما رأته الشاشة مقطّع من حفظها السابق، وما أرسلته الآن يُقطَّع مرة
                    ويبقى للحفظ القادم (فحص 20 ميغا مرتين مع كل حفظ كان ربع ثانية) */
                 if (!patch)
                 {
-                    nowDoc = ShopDb.X3ScanOrNull(now);
-                    if (nowDoc != null)
-                    {
-                        if (seen == null) baseDoc = ShopDb.X3ScanOrNull(baseJson);
-                        else baseDoc = seen.Doc ?? (seen.Doc = ShopDb.X3ScanOrNull(seen.Json));
-                    }
+                    if (seen == null) baseJson = d.Replica ? d.X3ExportWithPending() : d.X3Export();
+                    else baseDoc = X3SeenDoc(seen);
+                    if (seen == null) baseDoc = ShopDb.X3ScanOrNull(baseJson, X3LikeDoc());
+                    nowDoc = ShopDb.X3ScanOrNull(now, baseDoc ?? X3LikeDoc());
+                    if (nowDoc == null) baseDoc = null;
+                    if (baseDoc == null && seen != null) baseJson = X3SeenText(seen);
                 }
-                if (X3Check && full != null && !ShopDb.JsonEqual(Json.Parse(full), Json.Parse(now)))
+                if (X3Check && full != null && !ShopDb.JsonEqual(Json.Parse(full), Json.Parse(nowDoc.Text())))
                     Log("X3CHECK: الملف المبني من الفرق لا يطابق ما في الشاشة");
                 if (lap != null) lap.Append("، فحص ").Append(sw.ElapsedMilliseconds);
+                /* في الاختبار: الفرق المختصر (ما عُرف من فرق الشاشة) = الفرق بالمرور على السجلات كلها */
+                string plain = X3Check && nowDoc != null && baseDoc != null ? ShopDb.X3OpsJson(ShopDb.X3DiffPlain(baseDoc, nowDoc)) : null;
                 List<X3Op> delta = nowDoc != null && baseDoc != null ? ShopDb.X3Diff(baseDoc, nowDoc) : ShopDb.X3Diff(baseJson, now);
+                if (plain != null && plain != ShopDb.X3OpsJson(delta)) Log("X3CHECK: الفرق المختصر لا يطابق الفرق الكامل");
                 if (lap != null) lap.Append("، فرق ").Append(sw.ElapsedMilliseconds).Append(" (").Append(delta.Count).Append(" تغيير)");
                 /* رقم الجيل بعد ما كتبه هذا الحفظ وحده: أي زيادة بعده (جهاز ثانٍ طُبّق أثناء الحفظ) تعني
                    أن القاعدة فيها ما لم تره الشاشة، فتعيد التحميل ولا يُذكر ما أرسلته بالرقم الجديد */
@@ -1997,7 +2173,7 @@ namespace Qirtasiya
                     if (r.Merged || gAfter != gen0 + (r.Changes > 0 ? 1 : 0)) reload = true;
                     if (X3Check && !reload)
                     {
-                        List<X3Op> diff = ShopDb.X3Diff(d.X3Export(), now);
+                        List<X3Op> diff = ShopDb.X3Diff(d.X3Export(), now ?? nowDoc.Text());
                         if (d.X3Gen != gAfter) diff.Clear();        // جهاز ثانٍ طُبّق أثناء المقارنة: ليس خللاً
                         if (diff.Count > 0)
                         {
@@ -2010,15 +2186,18 @@ namespace Qirtasiya
                 if (lap != null) lap.Append("، قاعدة ").Append(sw.ElapsedMilliseconds);
                 long gen1 = d.X3Gen;
                 if (gen1 != gAfter) reload = true;     // تغيّرت القاعدة بعد ما كتبه هذا الحفظ (جهاز ثانٍ)
-                /* بالفرق: store.json بعد الرد بلحظة (X3MirrorLater)، فلا تنتظر البيعة كتابة 47 ميغا */
-                if (patch) X3MirrorLater(!reload && !d.Replica ? now : null, gen1);
+                /* بالفرق: store.json بعد الرد بلحظة (X3MirrorLater)، فلا تنتظر البيعة كتابة 47 ميغا. حفظ لم يغيّر
+                   شيئاً لا مرآة له: هي كما كُتبت */
+                if (patch) { if (delta.Count > 0 || reload) X3MirrorLater(!reload && !d.Replica ? nowDoc : null, gen1); }
                 else if (!reload && !d.Replica) X3MirrorUi(d, body, gen1);
                 else X3MirrorNow();
                 if (lap != null) { lap.Append("، مرآة ").Append(sw.ElapsedMilliseconds).Append(" ms"); Log(lap.ToString()); }
                 long gen = d.X3Gen;
                 if (gen != gen1) reload = true;     // أُخذ ملف من خارج أثناء الحفظ
                 string nrev = X3Remember(now, reload ? -1 : gen, true, nowDoc);
-                return "{\"ok\":true,\"rev\":" + JsonStr(nrev) + ",\"gen\":" + gen.ToString(CultureInfo.InvariantCulture) + (reload ? ",\"reload\":true" : "") + "}";
+                string reply = "{\"ok\":true,\"rev\":" + JsonStr(nrev) + ",\"gen\":" + gen.ToString(CultureInfo.InvariantCulture) + (reload ? ",\"reload\":true" : "") + "}";
+                if (seen != null) { seen.Sent = sent; seen.Reply = reply; }
+                return reply;
             }
         }
 
@@ -2031,10 +2210,10 @@ namespace Qirtasiya
             catch (ArgumentException) { return "{\"ok\":false}"; }
             string lead = json.TrimStart();
             if (lead.Length == 0 || lead[0] != '{') return "{\"ok\":false}";
-            ShopDb.X3Doc doc = ShopDb.X3ScanOrNull(json);
-            if (doc == null) return "{\"ok\":false}";
             lock (X3Gate)
             {
+                ShopDb.X3Doc doc = ShopDb.X3ScanOrNull(json, X3LikeDoc());
+                if (doc == null) return "{\"ok\":false}";
                 return "{\"ok\":true,\"rev\":" + JsonStr(X3Remember(json, -1, true, doc)) + "}";
             }
         }
@@ -2550,10 +2729,6 @@ namespace Qirtasiya
         {
             lock (IoLock)
             {
-                // ثلاثة أجيال بدل واحد: جيل واحد لا يكفي إن تكرر حفظ فاسد
-                string prev2 = StoreFile + ".prev2";
-                try { if (File.Exists(PrevFile)) File.Copy(PrevFile, prev2, true); }
-                catch { }
                 string tmp = StoreFile + ".tmp";
                 /* WriteAllBytes يترك البيانات في ذاكرة ويندوز المؤقتة؛ انقطاع
                    الكهرباء بعد الاستبدال وقبل تفريغها يترك ملفاً من الأصفار.
@@ -2563,6 +2738,24 @@ namespace Qirtasiya
                     fs.Write(body, 0, body.Length);
                     fs.Flush(true);
                 }
+                ReplaceStoreFile(tmp);
+            }
+        }
+
+        /* الملف المؤقت (كُتب كله وفُرّغ على القرص) يحلّ محل store.json، وما قبله يبقى store.previous.json */
+        static void ReplaceStoreFile(string tmp)
+        {
+            lock (IoLock)
+            {
+                // ثلاثة أجيال بدل واحد: جيل واحد لا يكفي إن تكرر حفظ فاسد
+                /* مرآة قاعدة كبيرة: الجيل الثالث نسخ 90 ميغا مع كل كتابة، والقاعدة هي الأصل ولها نسخها: جيلان */
+                string prev2 = StoreFile + ".prev2";
+                try
+                {
+                    if (X3On && X3MirrorIsBig) { if (File.Exists(prev2)) File.Delete(prev2); }
+                    else if (File.Exists(PrevFile)) File.Copy(PrevFile, prev2, true);
+                }
+                catch { }
                 if (File.Exists(StoreFile)) File.Replace(tmp, StoreFile, PrevFile, true);
                 else File.Move(tmp, StoreFile);
             }
@@ -3302,10 +3495,12 @@ namespace Qirtasiya
                 {
                     string rev;
                     long gen;
-                    byte[] x = Encoding.UTF8.GetBytes(X3Load(IsOwner(lines), out rev, out gen));
+                    ShopDb.X3Doc ldoc;
+                    string ltext = X3Load(IsOwner(lines), out rev, out gen, out ldoc);
                     /* X-X3-Patch: هذا البرنامج يفهم الحفظ بالفرق (2: ومعه الملف كله للمقارنة، في الاختبار) */
-                    Send(s, 200, "OK", "application/json; charset=utf-8", x,
-                        "X-X3-Rev: " + rev + "\r\nX-X3-Gen: " + gen.ToString(CultureInfo.InvariantCulture) + "\r\nX-X3-Patch: " + (X3Check ? "2" : "1") + "\r\n");
+                    string lhead = "X-X3-Rev: " + rev + "\r\nX-X3-Gen: " + gen.ToString(CultureInfo.InvariantCulture) + "\r\nX-X3-Patch: " + (X3Check ? "2" : "1") + "\r\n";
+                    if (ldoc != null) SendDoc(s, ldoc, lhead);
+                    else Send(s, 200, "OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(ltext), lhead);
                     return;
                 }
                 byte[] data;
@@ -3750,6 +3945,30 @@ namespace Qirtasiya
             byte[] h = Encoding.ASCII.GetBytes(head.ToString());
             s.Write(h, 0, h.Length);
             if (body.Length > 0) s.Write(body, 0, body.Length);
+            s.Flush();
+        }
+
+        /* ملف 3.x من قطعه إلى الشاشة: طوله أولاً (مرور بلا ترميز)، ثم بايتاته دفعةً دفعة */
+        static void SendDoc(Stream s, ShopDb.X3Doc doc, string extraHeaders)
+        {
+            Encoding utf8 = new UTF8Encoding(false);
+            long len = 0;
+            doc.Write(delegate (string x) { len += utf8.GetByteCount(x); });
+            if (ReqLogged < 25)
+            {
+                ReqLogged++;
+                Log("رد 200 — " + len.ToString(CultureInfo.InvariantCulture) + " بايت — application/json; charset=utf-8");
+            }
+            StringBuilder head = new StringBuilder();
+            head.Append("HTTP/1.1 200 OK\r\n");
+            head.Append("Content-Type: application/json; charset=utf-8\r\n");
+            head.Append("Content-Length: ").Append(len.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+            head.Append("Cache-Control: no-store\r\n");
+            if (extraHeaders != null) head.Append(extraHeaders);
+            head.Append("Connection: close\r\n\r\n");
+            byte[] h = Encoding.ASCII.GetBytes(head.ToString());
+            s.Write(h, 0, h.Length);
+            X3DocBytes(doc, delegate (byte[] b, int n) { s.Write(b, 0, n); });
             s.Flush();
         }
 

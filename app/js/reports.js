@@ -103,7 +103,8 @@ var Rep = (function () {
     var realSales = todayInv.filter(function (v) { return v.kind !== "return"; });
     var monthInv = sales(monthStart(), t);
 
-    var invValue = App.allItems().reduce(function (s, x) { return s + App.num(x.it.qty) * App.num(x.it.cost); }, 0);
+    var invValue = 0;
+    App.eachItem(function (it) { invValue += App.num(it.qty) * App.num(it.cost); });
     var debts = sum(S().customers, function (c) { return c.balance; });
     var low = App.lowCount();
 

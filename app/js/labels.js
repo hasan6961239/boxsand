@@ -63,7 +63,15 @@ var Labels = (function () {
   function hasPrinted(it) {
     /* باركود ISBN مطبوع على الغلاف: 13 رقماً يبدأ بـ978/979، أو 10 أرقام.
        أكواد المنظومة نفسها (K0001) ليست كذلك. */
-    var b = String(it.barcode || "").replace(/[\s-]/g, "");
+    var raw = it.barcode;
+    if (!raw) return false;
+    /* الشائع بلا تعبير نمطي (يُسأل عن كل صنف مع كل تنقل، لشارة اللاصقات): أرقام فقط */
+    if (typeof raw === "string") {
+      var n = raw.length, i, c;
+      for (i = 0; i < n; i++) { c = raw.charCodeAt(i); if (c < 48 || c > 57) break; }
+      if (i === n) return n === 13 || n === 10;
+    }
+    var b = String(raw).replace(/[\s-]/g, "");
     return /^(97[89]\d{10}|\d{13}|\d{10})$/.test(b);
   }
 
@@ -342,13 +350,13 @@ var Labels = (function () {
 
   function needsLabel(it) {
     if (!it) return false;
-    if (hasPrinted(it)) return false;          // باركود الناشر يكفي
-    return !it.labelPrinted;
+    if (it.labelPrinted) return false;
+    return !hasPrinted(it);                    // باركود الناشر يكفي
   }
 
   function pendingCount() {
     var n = 0;
-    App.allItems().forEach(function (x) { if (needsLabel(x.it)) n++; });
+    App.eachItem(function (it) { if (needsLabel(it)) n++; });
     return n;
   }
 
@@ -405,19 +413,24 @@ var Labels = (function () {
     App.rerender();
   }
 
+  /* الأحدث إضافةً أولاً. localeCompare لمئة ألف صنف كان خُمس ثانية مع كل فتح للصفحة وكل حرف في البحث؛
+     وتواريخ المنظومة («YYYY-MM-DD» ومعها « HH:MM» أحياناً، أو لا تاريخ) تُقارن حرفاً بحرف بالترتيب نفسه.
+     تاريخ بشكل آخر في أي صنف: المقارنة كما كانت */
+  var PLAIN_DATE = /^(\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?)?$/;
+
   function candidates() {
-    var out = [];
-    App.allItems().forEach(function (x) {
-      var it = x.it;
+    var out = [], plain = true;
+    App.eachItem(function (it, type) {
       var printed = hasPrinted(it);
       if (view.kind === "need" && !needsLabel(it)) return;
       if (view.kind === "printed" && !printed) return;
       if (view.kind === "done" && !it.labelPrinted) return;
-      out.push({ type: x.type, it: it, name: App.itemName(it), printed: printed });
+      var c = String(it.created || "");
+      if (plain && !PLAIN_DATE.test(c)) plain = false;
+      out.push({ type: type, it: it, name: App.itemName(it), printed: printed, c: c });
     });
-    out.sort(function (a, b) {
-      return String(b.it.created || "").localeCompare(String(a.it.created || ""));
-    });
+    if (plain) out.sort(function (a, b) { return a.c < b.c ? 1 : a.c > b.c ? -1 : 0; });
+    else out.sort(function (a, b) { return b.c.localeCompare(a.c); });
     out = App.rank(out, view.q, function (r) {
       return [r.name, codeOf(r.it), r.it.author];
     });

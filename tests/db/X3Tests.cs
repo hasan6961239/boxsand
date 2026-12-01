@@ -201,6 +201,7 @@ static class X3Tests
         Empty(dir);
         SameDiff();
         PatchSame();
+        ExportDoc(dir);
         Codes(dir);
         try { Directory.Delete(dir, true); } catch { }
     }
@@ -287,6 +288,52 @@ static class X3Tests
     }
 
     /* القيم نفسها بنص آخر: 15 ← 15.0، ومسافات بعد الفواصل في بعض السجلات */
+    /* بيعة كما تحفظها الشاشة: فاتورة جديدة أول القائمة، وكمية كتاب، والعدّاد. وأحياناً سجل النشاط: جديد
+       أوله ويسقط آخره (له حد) */
+    static void Sale(Random r, Dictionary<string, object> s)
+    {
+        List<object> inv = s.ContainsKey("invoices") ? s["invoices"] as List<object> : null;
+        List<object> books = s.ContainsKey("books") ? s["books"] as List<object> : null;
+        if (inv == null || books == null || books.Count == 0 || D(books[0]) == null) return;
+        foreach (object o in inv) if (D(o) == null || !D(o).ContainsKey("id")) return;
+        Dictionary<string, object> b = D(books[r.Next(books.Count)]);
+        if (b == null || !b.ContainsKey("id")) return;
+        long no = 1000 + (++fresh);
+        inv.Insert(0, P("{\"id\":\"s" + fresh + "\",\"no\":" + no + ",\"kind\":\"sale\",\"items\":[{\"type\":\"book\",\"id\":" + Json.Write(b["id"]) + ",\"qty\":1}],\"total\":7.5}"));
+        b["qty"] = (b.ContainsKey("qty") && b["qty"] is long ? (long)b["qty"] : 5L) - 1;
+        if (s.ContainsKey("counters") && D(s["counters"]) != null) D(s["counters"])["invoice"] = no;
+        if (r.Next(2) == 0)
+        {
+            List<object> log = s.ContainsKey("log") ? s["log"] as List<object> : null;
+            if (log == null) s["log"] = log = new List<object>();
+            log.Insert(0, P("{\"id\":\"l" + (++fresh) + "\",\"t\":\"بيع\",\"no\":" + no + "}"));
+            while (log.Count > 6) log.RemoveAt(log.Count - 1);
+        }
+    }
+
+    /* ما لم يتغيّر بين النسختين هو نفسه في الذاكرة: نص القسم، ونص السجل */
+    static string Shared(ShopDb.X3Doc a, ShopDb.X3Doc b)
+    {
+        foreach (string k in b.Keys)
+        {
+            ShopDb.X3Sec x, y = b.Secs[k];
+            if (!a.Secs.TryGetValue(k, out x)) continue;
+            if (x.Ids == null || y.Ids == null)
+            {
+                if (x.Ids == null && y.Ids == null && x.Text == y.Text && !object.ReferenceEquals(x.Text, y.Text)) return k + ": نص القسم نُسخ";
+                continue;
+            }
+            Dictionary<string, string> old = new Dictionary<string, string>();
+            for (int i = 0; i < x.Ids.Count; i++) old[x.Ids[i]] = x.Recs[i];
+            for (int i = 0; i < y.Ids.Count; i++)
+            {
+                string t;
+                if (old.TryGetValue(y.Ids[i], out t) && t == y.Recs[i] && !object.ReferenceEquals(t, y.Recs[i])) return k + ": نص السجل " + y.Ids[i] + " نُسخ";
+            }
+        }
+        return null;
+    }
+
     static string Reformat(Random r, string t)
     {
         StringBuilder sb = new StringBuilder();
@@ -431,7 +478,7 @@ static class X3Tests
         return "{\"x3patch\":1,\"keys\":" + Json.Write(keys) + ",\"secs\":{" + string.Join(",", parts.ToArray()) + "}}";
     }
 
-    /* المواضع كما يفحصها X3Scan من النص نفسه */
+    /* القطع كما يفحصها X3Scan من النص نفسه: الأقسام، والسجلات بمعرّفاتها ونصوصها، والفهرس */
     static string SamePlaces(ShopDb.X3Doc a, ShopDb.X3Doc b)
     {
         if (a == null || b == null) return "لا يُفحص";
@@ -439,21 +486,47 @@ static class X3Tests
         foreach (string k in a.Keys)
         {
             ShopDb.X3Sec x = a.Secs[k], y = b.Secs[k];
-            if (x.Start != y.Start || x.Len != y.Len) return k + ": موضع القسم";
             if ((x.Ids == null) != (y.Ids == null)) return k + ": سجلات أم لا";
-            if (x.Ids == null) continue;
-            if (x.Ids.Count != y.Ids.Count) return k + ": العدد";
+            if (x.Ids == null) { if (x.Text != y.Text) return k + ": نص القسم"; continue; }
+            if (x.Text != null || y.Text != null) return k + ": نص وسجلات معاً";
+            if (x.Ids.Count != y.Ids.Count || x.Recs.Count != x.Ids.Count || y.Recs.Count != y.Ids.Count) return k + ": العدد";
             for (int i = 0; i < x.Ids.Count; i++)
-                if (x.Ids[i] != y.Ids[i] || x.RStart[i] != y.RStart[i] || x.RLen[i] != y.RLen[i]) return k + ": السجل " + i;
-            if (x.Map != null) foreach (KeyValuePair<string, int> e in x.Map) if (x.Ids[e.Value] != e.Key) return k + ": الفهرس";
+                if (x.Ids[i] != y.Ids[i] || x.Recs[i] != y.Recs[i]) return k + ": السجل " + i;
+            /* الفهرس (قد تتشاركه نسخ متتالية): كل معرّف في القسم موضعه، وما ليس فيه ‎-1 */
+            for (int i = 0; i < x.Ids.Count; i++)
+                if (ShopDb.X3IndexForTest(x, x.Ids[i]) != i) return k + ": الفهرس عند " + i;
+            if (ShopDb.X3IndexForTest(x, "لا-يوجد-" + k) != -1) return k + ": الفهرس يجد ما ليس فيه";
         }
+        return null;
+    }
+
+    /* ما في القسم بعد حفظات كثيرة ما زال يُعرف من فهرسه، وما حُذف منه لا (نسخ قديمة تتشارك الفهرس) */
+    static string MapsHold(List<ShopDb.X3Doc> chain)
+    {
+        HashSet<string> all = new HashSet<string>();
+        foreach (ShopDb.X3Doc d in chain) foreach (string k in d.Keys) if (d.Secs[k].Ids != null) foreach (string id in d.Secs[k].Ids) all.Add(k + "\n" + id);
+        foreach (ShopDb.X3Doc d in chain)
+            foreach (string k in d.Keys)
+            {
+                ShopDb.X3Sec x = d.Secs[k];
+                if (x.Ids == null) continue;
+                for (int i = 0; i < x.Ids.Count; i++) if (ShopDb.X3IndexForTest(x, x.Ids[i]) != i) return k + ": نسخة قديمة فقدت " + x.Ids[i];
+                HashSet<string> mine = new HashSet<string>(x.Ids);
+                foreach (string e in all)
+                {
+                    int cut = e.IndexOf('\n');
+                    if (e.Substring(0, cut) != k) continue;
+                    string id = e.Substring(cut + 1);
+                    if (!mine.Contains(id) && ShopDb.X3IndexForTest(x, id) != -1) return k + ": نسخة تجد ما ليس فيها " + id;
+                }
+            }
         return null;
     }
 
     static void PatchSame()
     {
         Random r = new Random(20261106);
-        int rounds = 0, good = 0, small = 0, backSmall = 0;
+        int rounds = 0, good = 0, small = 0, backSmall = 0, hinted = 0;
         string first = null;
         for (int chain = 0; chain < 200; chain++)
         {
@@ -464,36 +537,62 @@ static class X3Tests
             ShopDb.X3Doc bd = ShopDb.X3ScanOrNull(bt);
             Snap sb = SnapOf(P(bt));                            // ما رأته الشاشة بعد التحميل
             Dictionary<string, object> n = P(bt);
-            for (int step = 0; step < 4; step++)
+            List<ShopDb.X3Doc> docs = new List<ShopDb.X3Doc>();
+            docs.Add(bd);
+            int steps = chain % 10 == 0 ? 30 : 4;               // سلاسل طويلة: الفهرس المشترك بين نسخ كثيرة
+            for (int step = 0; step < steps; step++)
             {
                 for (int i = r.Next(0, 5); i > 0; i--) Mutate(r, n);
+                if (r.Next(3) == 0) Sale(r, n);                 // بيعة: فاتورة جديدة أولاً وكمية كتاب (الشائع)
                 string nt = Json.Write(n);
                 Snap sn = SnapOf(n);
                 string patch = PatchOf(sb, sn), err, full;
                 ShopDb.X3Doc pd = ShopDb.X3Patch(bd, patch, out err, out full);
                 rounds++;
+                if (pd != null && pd.HintCount > 0) hinted++;
+                /* الفرق بثلاث طرق: مما عُرف من فرق الشاشة (المختصر)، وبالمرور على السجلات كلها، ومن النصين */
+                string want = pd == null ? null : ShopDb.X3OpsJson(ShopDb.X3Diff(bt, nt));
                 string why = pd == null ? "رُفض: " + err
-                    : !ShopDb.JsonEqual(Json.Parse(pd.Src), Json.Parse(nt)) ? "القيم"
-                    : ShopDb.X3OpsJson(ShopDb.X3Diff(bd, pd)) != ShopDb.X3OpsJson(ShopDb.X3Diff(bt, nt)) ? "الفرق"
-                    : SamePlaces(pd, ShopDb.X3ScanOrNull(pd.Src));
+                    : !ShopDb.JsonEqual(Json.Parse(pd.Text()), Json.Parse(nt)) ? "القيم"
+                    : ShopDb.X3OpsJson(ShopDb.X3DiffPlain(bd, pd)) != want ? "الفرق"
+                    : ShopDb.X3OpsJson(ShopDb.X3Diff(bd, pd)) != want ? "الفرق المختصر"
+                    : pd.HintCount != 0 ? "ما عُرف من الفرق بقي بعد استعماله"
+                    : SamePlaces(pd, ShopDb.X3ScanOrNull(pd.Text()));
+                /* ما لم يتغيّر هو نفسه في الذاكرة: القسم نفسه، ونص السجل نفسه */
+                if (why == null) why = Shared(bd, pd);
                 /* والعكس: ما يرسله البرنامج للشاشة (X3PatchFrom) يعطي الملف نفسه */
                 if (why == null)
                 {
                     string back = ShopDb.X3PatchFrom(bd, pd), e2, f2;
                     ShopDb.X3Doc bk = ShopDb.X3Patch(bd, back, out e2, out f2);
                     if (bk == null) why = "العكس رُفض: " + e2;
-                    else if (!ShopDb.JsonEqual(Json.Parse(bk.Src), Json.Parse(pd.Src)) || SamePlaces(bk, ShopDb.X3ScanOrNull(bk.Src)) != null) why = "العكس لا يطابق";
+                    else if (!ShopDb.JsonEqual(Json.Parse(bk.Text()), Json.Parse(pd.Text())) || SamePlaces(bk, ShopDb.X3ScanOrNull(bk.Text())) != null) why = "العكس لا يطابق";
                     else if (!(Json.Parse(back) is Dictionary<string, object>)) why = "العكس ليس JSON";
                     else if (back.Length * 4 < nt.Length) backSmall++;
+                    /* والنص نفسه مفحوصاً من جديد على ما في الذاكرة (تحميل بعد حفظ): لا فرق، وما لم يتغيّر مشترك */
+                    if (why == null)
+                    {
+                        ShopDb.X3Doc again = ShopDb.X3ScanOrNull(nt, pd);
+                        if (again == null || ShopDb.X3Diff(pd, again).Count != 0 || ShopDb.X3Diff(again, pd).Count != 0) why = "إعادة الفحص تعطي فرقاً";
+                        else if (SamePlaces(again, ShopDb.X3ScanOrNull(nt)) != null) why = "إعادة الفحص: القطع";
+                    }
                 }
                 if (why == null) good++;
                 else if (first == null) first = "سلسلة " + chain + " خطوة " + step + ": " + why + " — " + (patch.Length > 400 ? patch.Substring(0, 400) : patch);
                 if (patch.Length * 4 < nt.Length) small++;
                 if (pd == null) break;
-                bd = pd; bt = pd.Src; sb = sn;                  // الحفظ القادم على ما بناه هذا
+                bd = pd; bt = pd.Text(); sb = sn;               // الحفظ القادم على ما بناه هذا
+                docs.Add(pd);
+            }
+            if (first == null)
+            {
+                string held = MapsHold(docs);
+                if (held != null) first = "سلسلة " + chain + ": " + held;
+                if (held != null) good = -1;
             }
         }
         ok(good == rounds && small > rounds / 2, "الحفظ بالفرق = الملف كله في " + rounds + " حفظاً متتالياً عشوائياً (" + small + " منها أصغر من ربع الملف)", first);
+        ok(hinted > rounds / 10, "والفرق المختصر (بيعة: فاتورة جديدة أولاً والباقي كما هو) جُرّب في " + hinted + " منها وطابق", hinted);
         ok(backSmall > rounds / 2, "وما يرسله البرنامج للشاشة بعد تغيير من جهاز آخر يعطي الملف نفسه (" + backSmall + " منها أصغر من ربع الملف)", backSmall);
 
         /* فرق لا يستقيم يُرفض (والشاشة ترسل الملف كله) */
@@ -530,8 +629,52 @@ static class X3Tests
         ok(refused == bad.Length, "وفرق لا يستقيم يُرفض (" + refused + " من " + bad.Length + ")", took);
         string e0, f0;
         ShopDb.X3Doc same0 = ShopDb.X3Patch(b0, "{\"x3patch\":1,\"keys\":" + keys0 + ",\"secs\":{},\"full\":" + bt0 + "}", out e0, out f0);
-        ok(same0 != null && same0.Src == bt0 && f0 == bt0 && ShopDb.X3Diff(b0, same0).Count == 0,
+        ok(same0 != null && same0.Text() == bt0 && f0 == bt0 && ShopDb.X3Diff(b0, same0).Count == 0,
             "وفرق بلا تغيير: الملف نفسه حرفياً، ومعه الملف كله للمقارنة في الاختبار", e0);
+    }
+
+    /* ---------- ما في القاعدة مقطّعاً ----------
+       الشاشة تُحمَّل من سجلات القاعدة مباشرة (X3ExportDoc) بلا نص الملف كله: يجب أن يكون هو نفسه ما يُفحص من
+       النص (X3Scan(X3Export()))، بعد حفظات عشوائية من كل نوع، ومع نسخة سابقة في الذاكرة (ما لم يتغيّر مشترك) */
+    static void ExportDoc(string dir)
+    {
+        ShopDb db = ShopDb.Open(Path.Combine(dir, "x3-exportdoc.db"), null);
+        long g0;
+        ok(db.X3ExportDoc(null, out g0) == null && db.X3Export() == "null", "قاعدة فارغة: لا شيء مقطّعاً، كما في النص");
+        Random r = new Random(20261201);
+        Dictionary<string, object> s = Big(r);
+        db.X3Adopt(Json.Write(s), 1);
+        int rounds = 0, good = 0, shared = 0;
+        string first = null;
+        ShopDb.X3Doc prev = null;
+        for (int step = 0; step < 120; step++)
+        {
+            long gen;
+            string text = db.X3Export();
+            ShopDb.X3Doc a = db.X3ExportDoc(null, out gen), b = db.X3ExportDoc(prev, out gen), want = ShopDb.X3ScanOrNull(text);
+            rounds++;
+            string why = a == null || b == null || want == null ? "لا يُقطَّع"
+                : a.Text() != text ? "النص من القطع ≠ التصدير"
+                : SamePlaces(a, want) ?? SamePlaces(b, want);
+            if (why == null && gen != db.X3Gen) why = "الرقم";
+            if (why == null && prev != null)
+            {
+                why = Shared(prev, b);
+                foreach (string k in b.Keys) { ShopDb.X3Sec o; if (prev.Secs.TryGetValue(k, out o) && object.ReferenceEquals(o, b.Secs[k])) shared++; }
+            }
+            if (why == null) good++;
+            else if (first == null) first = "خطوة " + step + ": " + why;
+            prev = b;
+            /* حفظ عشوائي كما تحفظ الشاشة */
+            Dictionary<string, object> n = P(text);
+            for (int i = r.Next(1, 4); i > 0; i--) Mutate(r, n);
+            if (r.Next(2) == 0) Sale(r, n);
+            try { db.X3Save(text, Json.Write(n), 1); }
+            catch (ShopException) { }
+        }
+        ok(good == rounds, "ما في القاعدة مقطّعاً من سجلاتها = ما يُفحص من نصها، بعد " + rounds + " حفظاً عشوائياً", first);
+        ok(shared > rounds, "والقسم الذي لم يتغيّر بين تحميلين هو نفسه في الذاكرة (" + shared + " مرة)", shared);
+        db.Dispose();
     }
 
     /* ---------- رموز الأصناف ----------

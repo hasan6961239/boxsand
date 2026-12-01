@@ -106,9 +106,18 @@ var Notify = (function () {
     return it.loc ? "المكان: " + it.loc : "";
   }
 
-  function snapshotQty() {
+  /* كميات الأصناف قبل البيع، ليُعرف بعده ما عبر حد التنبيه. lines: أصناف الفاتورة وحدها (هي ما يُسأل
+     عنه بعدها) — كانت كميات كل الأصناف تُنسخ مع كل بيعة. بدونها: كل الأصناف كما كان */
+  function snapshotQty(lines) {
     var m = {};
-    App.allItems().forEach(function (x) { m[x.type + ":" + x.it.id] = App.num(x.it.qty); });
+    if (lines) {
+      lines.forEach(function (l) {
+        var it = App.findItem(l.type, l.id);
+        if (it) m[l.type + ":" + l.id] = App.num(it.qty);
+      });
+      return m;
+    }
+    App.eachItem(function (it, type) { m[type + ":" + it.id] = App.num(it.qty); });
     return m;
   }
 
