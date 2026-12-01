@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Builds the installable test APK: android/app/build/outputs/apk/release/app-release.apk
 #
+#   EXPO_PUBLIC_API_URL=https://<the deployed server> npm run build:apk
+#
 # Which CPU architectures go in:
 #   arm64-v8a, armeabi-v7a  phones (64-bit and older 32-bit ones)
 #   x86_64                  Windows Subsystem for Android and emulators
@@ -18,6 +20,18 @@
 # Needs ANDROID_HOME pointing at an SDK with the NDK and CMake installed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# The server's address is compiled into the app. Without it every screen would
+# only say that the server is not configured.
+if [ -z "${EXPO_PUBLIC_API_URL:-}" ]; then
+  echo "ERROR: set EXPO_PUBLIC_API_URL to the server's address, e.g." >&2
+  echo "  EXPO_PUBLIC_API_URL=https://farahna.example.workers.dev npm run build:apk" >&2
+  exit 1
+fi
+case "$EXPO_PUBLIC_API_URL" in
+  https://*) ;;
+  *) echo "ERROR: EXPO_PUBLIC_API_URL must start with https:// (got: $EXPO_PUBLIC_API_URL)" >&2; exit 1 ;;
+esac
 
 ABIS="${ABIS:-armeabi-v7a arm64-v8a x86_64}"
 for required in arm64-v8a x86_64; do
