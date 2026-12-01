@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react';
 import { api } from './api';
 import { finishGoogleSignIn, startGoogleSignIn } from './auth';
 import { addMonths, monthEnd, monthStart } from './dates';
-import type { HallQuery, ISO, User } from './model';
+import type { Booking, HallQuery, ISO, User } from './model';
 
 const SESSION = ['session'] as const;
 const ONBOARDED = ['onboarded'] as const;
@@ -164,9 +164,18 @@ export const useBooking = (id: string | undefined) =>
     refetchInterval: (q) => (q.state.data && (q.state.data.status === 'review' || q.state.data.status === 'tentative') ? LIVE_MS : false),
   });
 
-/** The receipt photo of a booking, for its customer and for the hall. Private: it loads with the session. */
-export const useReceiptImage = (bookingId: string | undefined, enabled = true) =>
-  useQuery({ queryKey: ['receiptImage', bookingId], queryFn: () => api.receiptImage(bookingId!), enabled: !!bookingId && enabled, staleTime: Infinity });
+/**
+ * The receipt photo of a booking, for its customer and for the hall. Private:
+ * it loads with the session. Idle (no data) for a booking with no photo.
+ */
+export const useReceiptImage = (booking: Pick<Booking, 'id' | 'receipt'> | undefined) =>
+  useQuery({
+    // A corrected receipt has a new `at`, so its photo is fetched afresh.
+    queryKey: ['receiptImage', booking?.id, booking?.receipt?.at],
+    queryFn: () => api.receiptImage(booking!.id, booking!.receipt!.at),
+    enabled: !!booking?.receipt?.hasImage,
+    staleTime: Infinity,
+  });
 
 /* ───────────── hall staff ───────────── */
 

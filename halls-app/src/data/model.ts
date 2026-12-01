@@ -316,7 +316,8 @@ export interface Api {
   listMyBookings(): Promise<Booking[]>;
   getBooking(id: string): Promise<BookingDetail>;
   submitReceipt(id: string, receipt: { reference?: string; imageUri?: string; methodId?: string }): Promise<Booking>;
-  receiptImage(id: string): Promise<PrivateImage>;
+  /** The receipt photo. `version` (the receipt's `at`) keeps a replaced photo from being served out of a cache. */
+  receiptImage(id: string, version?: number): Promise<PrivateImage>;
   cancelBooking(id: string): Promise<Booking>;
   rateBooking(id: string, stars: number): Promise<Booking>;
 

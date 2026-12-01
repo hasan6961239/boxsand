@@ -3,6 +3,7 @@
  * This file is the only place that knows about URLs, headers and tokens.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Crypto from 'expo-crypto';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
@@ -119,7 +120,8 @@ async function imageBlob(uri: string): Promise<Blob> {
 async function installId(): Promise<string> {
   let id = await AsyncStorage.getItem(INSTALL_KEY);
   if (!id) {
-    id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 8)}`;
+    // Unguessable: the server treats it as this install's name.
+    id = Crypto.randomUUID();
     await AsyncStorage.setItem(INSTALL_KEY, id);
   }
   return id;
@@ -185,11 +187,11 @@ export const remoteApi: Api = {
     }
     return post(`/api/bookings/${id}/receipt`, { reference: receipt.reference, methodId: receipt.methodId, imageKey });
   },
-  async receiptImage(id) {
+  async receiptImage(id, version) {
     const token = await getToken();
     const headers: Record<string, string> = {};
     if (token) headers.authorization = `Bearer ${token}`;
-    const uri = `${API_URL}/api/bookings/${id}/receipt-image`;
+    const uri = `${API_URL}/api/bookings/${id}/receipt-image${query({ v: version ? String(version) : undefined })}`;
     if (Platform.OS === 'web') {
       // An <img> cannot send the session with its request, so the picture is fetched here and handed over as a local link.
       const res = await fetch(uri, { headers });
