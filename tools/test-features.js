@@ -130,7 +130,10 @@ const check = (name, ok, got) => {
     await pg.evaluate(() => Expenses.exportXls());
     const file = await dl;
     const xtxt = file ? fs.readFileSync(await file.path(), 'utf8') : '';
-    check('«تصدير Excel» ينزّل جدول المصروفات (البنود والمبالغ)', /المصروفات/.test(xtxt) && /كهرباء/.test(xtxt) && /رواتب/.test(xtxt) && /إيجار/.test(xtxt), xtxt.slice(0, 200));
+    /* الجدول لهذا الشهر وحده: الإيجار فيه إن حلّ يومه (الخامس) فقط. كان الفحص يطلبه دائماً فيسقط في الأيام 1–4 من كل شهر */
+    const rentNow = await pg.evaluate(() => { const m = App.today().slice(0, 7); return App.S.expenses.some(e => !e.del && e.cat === 'إيجار' && String(e.date).slice(0, 7) === m); });
+    check('«تصدير Excel» ينزّل جدول مصروفات هذا الشهر (البنود والمبالغ' + (rentNow ? '، ومعها إيجار الشهر' : '؛ إيجار الشهر لم يحلّ يومه فليس فيه') + ')',
+      /المصروفات/.test(xtxt) && /كهرباء/.test(xtxt) && /رواتب/.test(xtxt) && /إيجار/.test(xtxt) === rentNow && rentNow === (wantN === 3), { rentNow, wantN, head: xtxt.slice(0, 200) });
     await pg.close();
 
     console.log('\n== تغيير أسعار جماعي ==');
