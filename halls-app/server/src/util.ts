@@ -5,10 +5,10 @@ export type Env = {
   FILES: KVNamespace;
   ASSETS: Fetcher;
   TIMEZONE: string;
-  /** Comma-separated OAuth client ids accepted at Google sign-in. */
-  GOOGLE_CLIENT_IDS?: string;
-  /** The "Web application" client id, used by the dashboard's sign-in button. Public, not a secret. */
+  /** The Google "Web application" OAuth client id. Public, not a secret. Enables Google sign-in. */
   GOOGLE_WEB_CLIENT_ID?: string;
+  /** Extra client ids (comma-separated) whose ID tokens are accepted, e.g. a native Android client. */
+  GOOGLE_CLIENT_IDS?: string;
   /** Comma-separated e-mails that are given the admin role when they sign in. */
   ADMIN_EMAILS?: string;
   /** 'true' only in local development and tests: enables sign-in without Google. */

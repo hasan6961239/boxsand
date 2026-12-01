@@ -29,6 +29,9 @@ async function googleJwks(): Promise<Jwk[]> {
   return body.keys;
 }
 
+/** Client ids whose tokens we accept: the web client, plus any native ones added later. */
+export const googleAudiences = (env: Env) => [...new Set([...(env.GOOGLE_WEB_CLIENT_ID ? [env.GOOGLE_WEB_CLIENT_ID] : []), ...csv(env.GOOGLE_CLIENT_IDS)])];
+
 const b64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
 export type Identity = { sub: string; email: string | null; name: string; picture: string | null };
@@ -38,7 +41,7 @@ export type Identity = { sub: string; email: string | null; name: string; pictur
  * expiry, and that it was issued for one of OUR client ids. Without the
  * audience check, a token issued to any other app would sign its user in here.
  */
-export async function verifyGoogleIdToken(idToken: string, env: Env): Promise<Identity> {
+export async function verifyGoogleIdToken(idToken: string, env: Env, expectedNonce?: string): Promise<Identity> {
   const bad = () => new ApiError(401, 'BAD_TOKEN', 'تعذّر التحقق من حساب Google. حاول مرة أخرى.');
   const parts = idToken.split('.');
   if (parts.length !== 3) throw bad();
@@ -52,7 +55,7 @@ export async function verifyGoogleIdToken(idToken: string, env: Env): Promise<Id
   }
   if (header.alg !== 'RS256' || !header.kid) throw bad();
 
-  const audiences = csv(env.GOOGLE_CLIENT_IDS);
+  const audiences = googleAudiences(env);
   if (audiences.length === 0) throw new ApiError(503, 'GOOGLE_NOT_CONFIGURED', 'تسجيل الدخول عبر Google غير مفعّل بعد.');
 
   let jwk = (await googleJwks()).find((k) => k.kid === header.kid);
@@ -71,6 +74,8 @@ export async function verifyGoogleIdToken(idToken: string, env: Env): Promise<Id
   if (typeof claims.aud !== 'string' || !audiences.includes(claims.aud)) throw bad();
   if (typeof claims.exp !== 'number' || claims.exp * 1000 < Date.now()) throw bad();
   if (typeof claims.sub !== 'string' || !claims.sub) throw bad();
+  // In the browser flow the token must be the answer to OUR request, not one replayed from elsewhere.
+  if (expectedNonce !== undefined && claims.nonce !== expectedNonce) throw bad();
   const verified = claims.email_verified === true || claims.email_verified === 'true';
   return {
     sub: claims.sub,
@@ -84,6 +89,10 @@ export async function verifyGoogleIdToken(idToken: string, env: Env): Promise<Id
 
 /** Finds or creates the account for an identity and opens a session for it. */
 export async function signIn(env: Env, provider: string, who: Identity): Promise<{ token: string; user: User }> {
+  return openSession(env, await findOrCreateUser(env, provider, who));
+}
+
+async function findOrCreateUser(env: Env, provider: string, who: Identity): Promise<User> {
   const now = Date.now();
   const db = env.DB;
   let user = await db.prepare('SELECT * FROM users WHERE provider = ? AND provider_sub = ?').bind(provider, who.sub).first<User>();
@@ -105,7 +114,13 @@ export async function signIn(env: Env, provider: string, who: Identity): Promise
     await db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").bind(user.id).run();
     user.role = 'admin';
   }
+  return user;
+}
 
+async function openSession(env: Env, user: User): Promise<{ token: string; user: User }> {
+  if (user.blocked) fail(403, 'BLOCKED', 'هذا الحساب موقوف. تواصل مع الدعم.');
+  const now = Date.now();
+  const db = env.DB;
   // The client keeps the token; the database keeps only its hash.
   const raw = new Uint8Array(32);
   crypto.getRandomValues(raw);
@@ -157,3 +172,76 @@ export const publicUser = (u: User, hallIds: string[]) => ({
   role: u.role,
   hallIds,
 });
+
+/* ───────────── Google sign-in through the browser ───────────── */
+
+const FLOW_MINUTES = 10;
+/** Where a finished sign-in may send the browser: the app's own link, or a path on this site. */
+const APP_RETURN = 'farahna://auth';
+
+const randomToken = (bytes = 24) => {
+  const raw = new Uint8Array(bytes);
+  crypto.getRandomValues(raw);
+  return btoa(String.fromCharCode(...raw)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+
+async function sha256Url(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/**
+ * Step 1. The app opens this in a browser. `challenge` is the SHA-256 of a
+ * secret the app keeps; only whoever holds that secret can finish the sign-in,
+ * so another app that grabs the return link gains nothing.
+ */
+export async function startGoogleFlow(env: Env, origin: string, challenge: string, returnTo: string): Promise<string> {
+  if (!env.GOOGLE_WEB_CLIENT_ID) throw new ApiError(503, 'GOOGLE_NOT_CONFIGURED', 'تسجيل الدخول عبر Google غير مفعّل بعد.');
+  if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) fail(400, 'BAD_INPUT', 'طلب غير صالح.');
+  const sameSite = returnTo.startsWith('/') && !returnTo.startsWith('//') && !returnTo.includes('\\');
+  if (returnTo !== APP_RETURN && !sameSite) fail(400, 'BAD_RETURN', 'وجهة غير مسموح بها.');
+  const id = randomToken();
+  const nonce = randomToken();
+  await env.DB.prepare('INSERT INTO auth_flows (id, nonce, challenge, return_to, created_at) VALUES (?, ?, ?, ?, ?)').bind(id, nonce, challenge, returnTo, Date.now()).run();
+  const q = new URLSearchParams({
+    client_id: env.GOOGLE_WEB_CLIENT_ID,
+    redirect_uri: `${origin}/api/auth/google/callback`,
+    response_type: 'id_token',
+    response_mode: 'form_post',
+    scope: 'openid email profile',
+    state: id,
+    nonce,
+    prompt: 'select_account',
+  });
+  return `https://accounts.google.com/o/oauth2/v2/auth?${q}`;
+}
+
+/** Step 2. Google posts the ID token here. Returns where to send the browser next. */
+export async function finishGoogleFlow(env: Env, state: string, idToken: string): Promise<string> {
+  const flow = await env.DB.prepare('SELECT * FROM auth_flows WHERE id = ?').bind(state).first<{ id: string; nonce: string; return_to: string; grant_code: string | null; created_at: number }>();
+  if (!flow || flow.grant_code || flow.created_at < Date.now() - FLOW_MINUTES * 60_000) {
+    throw new ApiError(400, 'FLOW_EXPIRED', 'انتهت صلاحية محاولة الدخول. ارجع للتطبيق وحاول من جديد.');
+  }
+  const who = await verifyGoogleIdToken(idToken, env, flow.nonce);
+  const user = await findOrCreateUser(env, 'google', who);
+  const grant = randomToken();
+  await env.DB.prepare('UPDATE auth_flows SET grant_code = ?, user_id = ? WHERE id = ? AND grant_code IS NULL').bind(grant, user.id, flow.id).run();
+  return `${flow.return_to}${flow.return_to.includes('?') ? '&' : '?'}code=${grant}`;
+}
+
+/** Step 3. The app trades the one-time code, plus the secret behind its challenge, for a session. */
+export async function exchangeGrant(env: Env, code: string, verifier: string): Promise<{ token: string; user: User }> {
+  const bad = () => new ApiError(400, 'BAD_CODE', 'تعذّر إتمام تسجيل الدخول. حاول من جديد.');
+  if (!code || !verifier) throw bad();
+  const flow = await env.DB.prepare('SELECT * FROM auth_flows WHERE grant_code = ?').bind(code).first<{ id: string; challenge: string; user_id: string | null; created_at: number }>();
+  if (!flow) throw bad();
+  // Single use, whatever happens next.
+  await env.DB.prepare('DELETE FROM auth_flows WHERE id = ?').bind(flow.id).run();
+  if (!flow.user_id || flow.created_at < Date.now() - FLOW_MINUTES * 60_000) throw bad();
+  if ((await sha256Url(verifier)) !== flow.challenge) throw bad();
+  const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(flow.user_id).first<User>();
+  if (!user) throw bad();
+  return openSession(env, user);
+}
+
+export const purgeAuthFlows = (env: Env) => env.DB.prepare('DELETE FROM auth_flows WHERE created_at < ?').bind(Date.now() - 2 * FLOW_MINUTES * 60_000);

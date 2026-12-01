@@ -2,7 +2,8 @@
 // real D1 database. Run with: npm test
 import { Miniflare } from 'miniflare';
 import { generateKeyPairSync, createSign } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -36,13 +37,21 @@ function runtime(bindings) {
   });
 }
 
-const mf = runtime({ DEV_LOGIN: 'true', ADMIN_EMAILS: 'admin@example.com', GOOGLE_CLIENT_IDS: GOOGLE_AUD });
+const mf = runtime({ DEV_LOGIN: 'true', ADMIN_EMAILS: 'admin@example.com', GOOGLE_WEB_CLIENT_ID: GOOGLE_AUD });
 const db = await mf.getD1Database('DB');
-const schema = readFileSync(join(here, '../migrations/0001_init.sql'), 'utf8')
-  .split('\n')
-  .filter((l) => !l.trim().startsWith('--'))
-  .join('\n');
-for (const stmt of schema.split(/;\s*\n/).map((s) => s.trim()).filter(Boolean)) await db.prepare(stmt).run();
+const migrations = join(here, '../migrations');
+const schema = readdirSync(migrations)
+  .sort()
+  .flatMap((file) =>
+    readFileSync(join(migrations, file), 'utf8')
+      .split('\n')
+      .filter((l) => !l.trim().startsWith('--'))
+      .join('\n')
+      .split(/;\s*\n/)
+      .map((stmt) => stmt.trim())
+      .filter(Boolean),
+  );
+for (const stmt of schema) await db.prepare(stmt).run();
 
 /* ───────────── helpers ───────────── */
 
@@ -65,7 +74,7 @@ const ok = (cond, what) => {
   if (!cond) throw new Error(what);
 };
 
-async function call(m, method, path, { token, json, bytes, type } = {}) {
+async function call(m, method, path, { token, json, bytes, type, form } = {}) {
   const headers = {};
   if (token) headers.authorization = `Bearer ${token}`;
   let body;
@@ -75,8 +84,11 @@ async function call(m, method, path, { token, json, bytes, type } = {}) {
   } else if (bytes) {
     headers['content-type'] = type;
     body = bytes;
+  } else if (form) {
+    headers['content-type'] = 'application/x-www-form-urlencoded';
+    body = new URLSearchParams(form).toString();
   }
-  const res = await m.dispatchFetch(`http://farahna.test${path}`, { method, headers, body });
+  const res = await m.dispatchFetch(`http://farahna.test${path}`, { method, headers, body, redirect: 'manual' });
   const ct = res.headers.get('content-type') ?? '';
   const data = ct.includes('json') ? await res.json() : await res.arrayBuffer();
   return { status: res.status, data, headers: res.headers };
@@ -624,18 +636,87 @@ await check('an unverified Google e-mail never grants the admin role', async () 
   eq(r.user.role, 'customer', 'role');
 });
 
+console.log('\nGoogle sign-in through the browser');
+const challengeOf = (verifier) => createHash('sha256').update(verifier).digest('base64url');
+const VERIFIER = 'the-app-keeps-this-secret-to-itself-0123456789';
+/** Runs steps 1 and 2 and returns the address the browser is finally sent to. */
+async function browserFlow({ returnTo = 'farahna://auth', verifier = VERIFIER, claims = {}, tamperNonce = false } = {}) {
+  const start = await api('GET', `/api/auth/google/start?challenge=${challengeOf(verifier)}&return=${encodeURIComponent(returnTo)}`);
+  if (start.status !== 302) return { start };
+  const google = new URL(start.headers.get('location'));
+  const nonce = tamperNonce ? 'someone-elses-nonce' : google.searchParams.get('nonce');
+  const back = await api('POST', '/api/auth/google/callback', {
+    form: { state: google.searchParams.get('state'), id_token: googleToken({ sub: 'g-browser', email: 'browser.user@gmail.com', name: 'داخل من المتصفح', nonce, ...claims }) },
+  });
+  return { start, google, back, location: back.headers.get('location') };
+}
+await check('the app is sent to Google with our client id, our callback, and a one-time state and nonce', async () => {
+  const { start, google } = await browserFlow();
+  eq(start.status, 302, 'status');
+  eq(google.origin + google.pathname, 'https://accounts.google.com/o/oauth2/v2/auth', 'where');
+  eq(google.searchParams.get('client_id'), GOOGLE_AUD, 'client id');
+  eq(google.searchParams.get('redirect_uri'), 'http://farahna.test/api/auth/google/callback', 'callback');
+  eq(google.searchParams.get('response_type'), 'id_token', 'response type');
+  ok(google.searchParams.get('state').length > 20 && google.searchParams.get('nonce').length > 20, 'state and nonce');
+});
+await check('after Google answers, the app gets a one-time code and trades it for a session', async () => {
+  const { back, location } = await browserFlow();
+  eq(back.status, 303, 'status');
+  ok(location.startsWith('farahna://auth?code='), `sent to ${location}`);
+  const code = new URL(location).searchParams.get('code');
+  const r = await good('POST', '/api/auth/exchange', { json: { code, verifier: VERIFIER } });
+  eq(r.user.email, 'browser.user@gmail.com', 'email');
+  eq((await good('GET', '/api/me', { token: r.token })).name, 'داخل من المتصفح', 'session works');
+  await refused('POST', '/api/auth/exchange', { json: { code, verifier: VERIFIER } }, 400, 'BAD_CODE');
+});
+await check('a stolen code is useless without the secret of the app that started the sign-in, and is burned', async () => {
+  const { location } = await browserFlow();
+  const code = new URL(location).searchParams.get('code');
+  await refused('POST', '/api/auth/exchange', { json: { code, verifier: 'a-guess-by-another-app' } }, 400, 'BAD_CODE');
+  await refused('POST', '/api/auth/exchange', { json: { code, verifier: VERIFIER } }, 400, 'BAD_CODE');
+});
+await check('a Google token that is not the answer to this sign-in is refused', async () => {
+  const { back, location } = await browserFlow({ tamperNonce: true });
+  eq(back.status, 400, 'status');
+  eq(location, null, 'no redirect');
+  const other = await api('POST', '/api/auth/google/callback', { form: { state: 'made-up-state', id_token: googleToken({ sub: 'g-x' }) } });
+  eq(other.status, 400, 'unknown state');
+});
+await check('the browser can only be sent back to the app or to this site', async () => {
+  for (const bad of ['https://evil.example/steal', '//evil.example', 'otherapp://auth', 'farahna://auth.evil']) {
+    const { start } = await browserFlow({ returnTo: bad });
+    eq(start.status, 400, `return=${bad}`);
+  }
+  const { location } = await browserFlow({ returnTo: '/' });
+  ok(location.startsWith('/?code='), `dashboard return was ${location}`);
+});
+await check('a blocked account cannot come back in through the browser', async () => {
+  const { location } = await browserFlow({ claims: { sub: 'g-blocked', email: 'blocked@gmail.com' } });
+  const r = await good('POST', '/api/auth/exchange', { json: { code: new URL(location).searchParams.get('code'), verifier: VERIFIER } });
+  await good('PATCH', `/api/admin/users/${r.user.id}`, { token: admin, json: { blocked: true } });
+  const again = await browserFlow({ claims: { sub: 'g-blocked', email: 'blocked@gmail.com' } });
+  eq(again.back.status, 400, 'refused at the callback');
+});
+await check('the server says whether Google sign-in is available', async () => {
+  eq((await good('GET', '/api/config')).googleReady, true, 'configured server');
+});
+
 console.log('\nProduction configuration');
 const prod = runtime({});
 const prodDb = await prod.getD1Database('DB');
-for (const stmt of schema.split(/;\s*\n/).map((s) => s.trim()).filter(Boolean)) await prodDb.prepare(stmt).run();
+for (const stmt of schema) await prodDb.prepare(stmt).run();
 await check('the development sign-in does not exist unless switched on', async () => {
   const r = await call(prod, 'POST', '/api/auth/dev', { json: { email: 'admin@example.com' } });
   eq(r.status, 404, 'status');
 });
-await check('Google sign-in refuses everything until the client ids are configured', async () => {
+await check('Google sign-in refuses everything until the client id is configured', async () => {
   const r = await call(prod, 'POST', '/api/auth/google', { json: { idToken: googleToken({ sub: 'g-9' }) } });
   eq(r.status, 503, 'status');
   eq(r.data.error.code, 'GOOGLE_NOT_CONFIGURED', 'code');
+  eq((await call(prod, 'GET', `/api/auth/google/start?challenge=${challengeOf(VERIFIER)}&return=farahna://auth`)).status, 503, 'browser flow');
+  const cfg = (await call(prod, 'GET', '/api/config')).data;
+  eq(cfg.googleReady, false, 'googleReady');
+  eq(cfg.devLogin, false, 'devLogin');
 });
 
 await mf.dispose();

@@ -166,6 +166,27 @@ async function signOut() {
   renderLogin();
 }
 
+const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+/** Sends the browser to Google; the secret kept here proves it is the same browser that comes back. */
+async function startGoogle() {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  sessionStorage.setItem('farahna.verifier', verifier);
+  const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+  location.href = `/api/auth/google/start?challenge=${challenge}&return=${encodeURIComponent('/')}`;
+}
+
+/** Back from Google with a one-time code in the address bar. */
+async function finishGoogle() {
+  const code = new URLSearchParams(location.search).get('code');
+  if (!code) return;
+  history.replaceState(null, '', location.pathname + location.hash);
+  const verifier = sessionStorage.getItem('farahna.verifier');
+  sessionStorage.removeItem('farahna.verifier');
+  const r = await run(() => api('POST', '/api/auth/exchange', { code, verifier }));
+  if (r) setSession(r.token);
+}
+
 function renderLogin(message) {
   const box = h('div', { class: 'card' }, MARK(), h('h1', {}, 'لوحة المطورين'), h('p', { class: 'muted' }, 'للمشرفين على تطبيق فرحنا فقط.'));
   if (message) box.append(h('p', { class: 'tag red', style: 'justify-self:center' }, message));
@@ -177,17 +198,8 @@ function renderLogin(message) {
     boot();
   };
 
-  if (store.config?.googleWebClientId) {
-    const slot = h('div', { style: 'display:flex;justify-content:center;min-height:44px' });
-    box.append(slot);
-    const s = document.createElement('script');
-    s.src = 'https://accounts.google.com/gsi/client';
-    s.onload = () => {
-      google.accounts.id.initialize({ client_id: store.config.googleWebClientId, callback: (r) => finish('/api/auth/google', { idToken: r.credential }) });
-      google.accounts.id.renderButton(slot, { theme: 'outline', size: 'large', shape: 'pill', locale: 'ar', text: 'signin_with' });
-    };
-    s.onerror = () => slot.append(h('span', { class: 'muted small' }, 'تعذّر تحميل زر Google.'));
-    document.head.append(s);
+  if (store.config?.googleReady) {
+    box.append(h('button', { class: 'btn primary', onclick: startGoogle }, 'الدخول عبر Google'));
   } else if (!store.config?.devLogin) {
     box.append(h('p', { class: 'muted small' }, 'تسجيل الدخول عبر Google لم يُفعَّل على الخادم بعد.'));
   }
@@ -659,6 +671,7 @@ async function audit() {
 async function boot() {
   app.replaceChildren(loading());
   store.config = (await run(() => api('GET', '/api/config'))) ?? {};
+  await finishGoogle();
   store.me = store.token ? await run(() => api('GET', '/api/me')) : null;
   if (!store.me) {
     setSession(null);

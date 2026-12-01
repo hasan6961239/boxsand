@@ -1,4 +1,4 @@
-import type { User } from './auth';
+import { purgeAuthFlows, type User } from './auth';
 import { LIVE, isSpecialDay, loadHall, openWindow, periodSpan, type HallBundle } from './halls';
 import { addDays, addWorkingMinutes, dayNumber, fail, int, isISO, localClock, phoneOf, str, uid, type Env, type ISO } from './util';
 
@@ -414,5 +414,6 @@ export async function sweep(env: Env, now = Date.now()): Promise<{ expired: numb
     await db.batch(extra);
     await noticeHall(env, b.hall_id, 'أُلغي حجز لعدم الرد', `لم يُردّ على حجز ${b.customer_name} ليوم ${b.date} خلال المهلة فأُلغي. يجب إرجاع العربون للزبون.`, b.id);
   }
+  await purgeAuthFlows(env).run();
   return { expired: lapsed.length, unanswered: silent.length };
 }

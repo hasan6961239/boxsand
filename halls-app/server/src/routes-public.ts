@@ -1,15 +1,14 @@
 import { body, member, saveImage, serveImage, type App } from './app';
-import { hallIdsOf, publicUser, signIn, signOut, verifyGoogleIdToken } from './auth';
+import { exchangeGrant, finishGoogleFlow, hallIdsOf, publicUser, signIn, signOut, startGoogleFlow, verifyGoogleIdToken } from './auth';
 import { bookingOut, cancelByCustomer, createBooking, getBooking, noticeHall, rate, submitReceipt } from './bookings';
 import { blocksFor, dayOf, hasFree, liveBookings, loadHall, loadHalls, LOOKAHEAD_DAYS, nextFree, paymentOut, publicHall } from './halls';
-import { addDays, csv, fail, isISO, localClock, phoneOf, str, uid, type ISO } from './util';
+import { addDays, ApiError, fail, isISO, localClock, phoneOf, str, uid, type ISO } from './util';
 
 export function publicRoutes(app: App) {
   /** What a client needs to know before it can offer sign-in. */
   app.get('/api/config', (c) =>
     c.json({
-      googleWebClientId: c.env.GOOGLE_WEB_CLIENT_ID ?? null,
-      googleReady: csv(c.env.GOOGLE_CLIENT_IDS).length > 0,
+      googleReady: !!c.env.GOOGLE_WEB_CLIENT_ID,
       devLogin: c.env.DEV_LOGIN === 'true',
     }),
   );
@@ -122,6 +121,35 @@ export function publicRoutes(app: App) {
     const b = await body(c);
     const who = await verifyGoogleIdToken(str(b.idToken, 4000), c.env);
     const { token, user } = await signIn(c.env, 'google', who);
+    return c.json({ token, user: publicUser(user, await hallIdsOf(c.env, user.id)) });
+  });
+
+  /*
+   * Sign-in through the browser, in three steps (see auth.ts). It needs no
+   * Google software on the phone and no client secret on the server.
+   */
+  app.get('/api/auth/google/start', async (c) => {
+    const url = await startGoogleFlow(c.env, new URL(c.req.url).origin, str(c.req.query('challenge'), 64), str(c.req.query('return'), 200) || '/');
+    return c.redirect(url, 302);
+  });
+
+  app.post('/api/auth/google/callback', async (c) => {
+    const form = await c.req.parseBody();
+    try {
+      return c.redirect(await finishGoogleFlow(c.env, str(form.state, 80), str(form.id_token, 4000)), 303);
+    } catch (e) {
+      // This response is read by a person in a browser, not by the app.
+      const message = e instanceof ApiError ? e.message : 'تعذّر إتمام تسجيل الدخول. ارجع للتطبيق وحاول من جديد.';
+      return c.html(
+        `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>فرحنا</title><body style="font-family:system-ui,sans-serif;background:#FAF7F2;color:#1F1A17;padding:40px 20px;text-align:center;line-height:1.9"><h1 style="font-size:20px">لم يكتمل تسجيل الدخول</h1><p>${message}</p></body></html>`,
+        400,
+      );
+    }
+  });
+
+  app.post('/api/auth/exchange', async (c) => {
+    const b = await body(c);
+    const { token, user } = await exchangeGrant(c.env, str(b.code, 80), str(b.verifier, 200));
     return c.json({ token, user: publicUser(user, await hallIdsOf(c.env, user.id)) });
   });
 
