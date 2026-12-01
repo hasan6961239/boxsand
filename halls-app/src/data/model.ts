@@ -1,0 +1,328 @@
+/**
+ * The app's view of the data, as the server sends it.
+ * Times of day are minutes from midnight (840 = 2 p.m.); a slot whose end is
+ * not after its start runs past midnight.
+ */
+
+/** Calendar day as 'YYYY-MM-DD'. */
+export type ISO = string;
+
+export type Audience = 'women' | 'men' | 'both';
+
+export type AmenityId =
+  | 'generator'
+  | 'ac'
+  | 'parking'
+  | 'kitchen'
+  | 'bridal'
+  | 'kosha'
+  | 'sound'
+  | 'prayer'
+  | 'kids'
+  | 'access'
+  | 'security';
+
+export type AccentId = 'wine' | 'emerald' | 'navy' | 'plum' | 'terracotta' | 'teal' | 'charcoal' | 'gold';
+
+/** How a hall sells its time: ready-made periods, or any stretch of hours. */
+export type BookingMode = 'periods' | 'hourly';
+
+export type Period = {
+  id: string;
+  name: string;
+  from: number;
+  to: number;
+  price: number;
+  /** Price on the hall's special days (by default Thursday and Friday). */
+  specialPrice: number;
+};
+
+export type HourlyRules = {
+  openFrom: number;
+  openTo: number;
+  price: number;
+  specialPrice: number;
+  minHours: number;
+};
+
+export type PaymentMethod = {
+  id: string;
+  kind: 'bank' | 'wallet';
+  /** Bank name, or wallet service name (سداد، موبي كاش…). */
+  provider: string;
+  holder: string;
+  number: string;
+};
+
+export type HallPhoto = { id: string; url: string };
+
+export type Hall = {
+  id: string;
+  cityId: string;
+  name: string;
+  area: string;
+  address: string;
+  audience: Audience;
+  capacity: number;
+  about: string;
+  /** Short notes from the hall shown on its page. */
+  notes: string;
+  accent: AccentId;
+  amenities: AmenityId[];
+  photos: HallPhoto[];
+  bookingMode: BookingMode;
+  periods: Period[];
+  hourly: HourlyRules;
+  /** Weekdays (0 = Sunday) that carry the special price. */
+  specialDays: number[];
+  deposit: number;
+  /** How long an unpaid tentative booking keeps its time. */
+  holdHours: number;
+  /** Working minutes the hall has to answer once a receipt is sent. */
+  respondMinutes: number;
+  workFrom: number;
+  workTo: number;
+  cancellation: string;
+  hasWhatsapp: boolean;
+  rating: number;
+  ratingCount: number;
+  published: boolean;
+  featured: boolean;
+  fromPrice: number;
+};
+
+export type HallSummary = Hall & {
+  /** First date that can still be booked, if any in the look-ahead window. */
+  nextFree: ISO | null;
+  /** Only present when the query asked about a specific date. */
+  freeOnDate?: boolean;
+};
+
+/** A hall as its own staff see it: contact details and where deposits go. */
+export type OwnedHall = Hall & {
+  phone: string;
+  whatsapp: string | null;
+  payments: PaymentMethod[];
+  plan: 'trial' | 'monthly' | 'yearly' | 'commission' | 'suspended';
+  planUntil: ISO | null;
+};
+
+export type BookingStatus =
+  /** Time is held; the customer has not sent the deposit yet. */
+  | 'tentative'
+  /** Receipt sent; the hall's phone rings until it accepts or rejects. */
+  | 'review'
+  | 'confirmed'
+  | 'rejected'
+  | 'cancelled'
+  | 'expired';
+
+export type Booking = {
+  id: string;
+  /** Short code the customer and the hall can quote to each other. */
+  code: string;
+  hallId: string;
+  /** Null for bookings the hall typed in, and after an account is deleted. */
+  userId: string | null;
+  date: ISO;
+  periodId: string | null;
+  /** Period name as it was when booked; empty for hourly bookings. */
+  slotLabel: string;
+  from: number;
+  to: number;
+  status: BookingStatus;
+  closedBy: 'customer' | 'hall' | 'system' | null;
+  eventType: string;
+  guests: number;
+  customerName: string;
+  customerPhone: string;
+  notes: string | null;
+  price: number;
+  deposit: number;
+  source: 'app' | 'manual';
+  createdAt: number;
+  /** Tentative: when the unpaid hold lapses. */
+  expiresAt: number | null;
+  /** Review: when the hall's time to answer runs out. */
+  respondBy: number | null;
+  receipt: { reference: string | null; hasImage: boolean; methodId: string | null; at: number } | null;
+  decisionNote: string | null;
+  /** A deposit was sent and the booking did not go through: the hall owes it back. */
+  refundDue: boolean;
+  refundedAt: number | null;
+  rating: number | null;
+};
+
+/** One booking opened by its customer or the hall, with where to send the deposit. */
+export type BookingDetail = Booking & { payments: PaymentMethod[] };
+
+export type SlotState = 'free' | 'tentative' | 'booked' | 'blocked';
+
+export type DayState = 'free' | 'partial' | 'tentative' | 'booked' | 'blocked' | 'past';
+
+export type DayAvailability = {
+  date: ISO;
+  state: DayState;
+  /** Periods mode: the state of each period. */
+  periods: Record<string, SlotState>;
+  /** Hourly mode: taken stretches, in minutes from this day's midnight. */
+  busy: { from: number; to: number; state: 'tentative' | 'booked' }[];
+};
+
+export type User = {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  photoUrl: string | null;
+  provider: string;
+  role: 'customer' | 'admin';
+  /** Halls this account manages. Non-empty means the owner side is available. */
+  hallIds: string[];
+};
+
+export type City = { id: string; name: string; live: boolean };
+
+export type Notice = {
+  id: string;
+  /** 'ring' asks the hall for an answer and keeps alerting until it gives one. */
+  kind: 'info' | 'ring';
+  title: string;
+  body: string;
+  bookingId: string | null;
+  read: boolean;
+  at: number;
+};
+
+export type Block = { id: string; date: ISO; periodId: string | null; reason: string | null };
+
+/** A customer opening the hall's number, as shown to the hall. */
+export type ContactEvent = { id: string; kind: 'reveal' | 'call' | 'whatsapp'; at: number; name: string; phone: string | null };
+
+export type Contact = { phone: string; whatsapp: string | null };
+
+/** Either a period, or a stretch of hours, depending on the hall's mode. */
+export type SlotChoice = { periodId: string } | { from: number; to: number };
+
+export type NewBooking = SlotChoice & {
+  hallId: string;
+  date: ISO;
+  eventType: string;
+  guests: number;
+  customerName: string;
+  customerPhone: string;
+  notes?: string;
+};
+
+export type ManualBooking = SlotChoice & {
+  date: ISO;
+  customerName: string;
+  customerPhone: string;
+  status: 'tentative' | 'confirmed';
+  notes?: string;
+};
+
+/** What a hall's own staff may change. Omitted fields are left as they are. */
+export type HallSettings = Partial<{
+  about: string;
+  notes: string;
+  cancellation: string;
+  accent: AccentId;
+  amenities: AmenityId[];
+  capacity: number;
+  phone: string;
+  whatsapp: string;
+  deposit: number;
+  holdHours: number;
+  workFrom: number;
+  workTo: number;
+  specialDays: number[];
+  bookingMode: BookingMode;
+  hourly: Partial<HourlyRules>;
+  /** The full list: periods left out are retired. */
+  periods: (Omit<Period, 'id'> & { id?: string })[];
+  /** The full list: methods left out are removed. */
+  payments: (Omit<PaymentMethod, 'id'> & { id?: string })[];
+  published: boolean;
+}>;
+
+export type HallQuery = {
+  cityId?: string;
+  audience?: Audience | 'all';
+  date?: ISO;
+  text?: string;
+};
+
+export type ServerConfig = {
+  googleWebClientId: string | null;
+  googleReady: boolean;
+  /** True only on a local development server. */
+  devLogin: boolean;
+};
+
+/** An image that needs the session to load, ready to hand to an <Image>. */
+export type PrivateImage = { uri: string; headers: Record<string, string> };
+
+/** Errors whose message is written for the person using the app. */
+export class ApiError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** Everything the screens need from the server. */
+export interface Api {
+  config(): Promise<ServerConfig>;
+
+  // session
+  getSession(): Promise<User | null>;
+  signInWithGoogle(idToken: string): Promise<User>;
+  signInDev(email: string, name?: string): Promise<User>;
+  signOut(): Promise<void>;
+  updateProfile(patch: { name?: string; phone?: string }): Promise<User>;
+  deleteAccount(): Promise<void>;
+  /** Tells the server this install exists, so app opens can be counted. */
+  registerDevice(): Promise<void>;
+
+  // catalogue
+  listCities(): Promise<City[]>;
+  listHalls(q: HallQuery): Promise<HallSummary[]>;
+  getHall(id: string): Promise<Hall>;
+  getAvailability(hallId: string, from: ISO, to: ISO): Promise<DayAvailability[]>;
+  countFreeHalls(cityId: string, dates: ISO[]): Promise<Record<ISO, number>>;
+  /** The only way to get a hall's number; every use is recorded for the hall. */
+  revealContact(hallId: string, kind: ContactEvent['kind'], bookingId?: string): Promise<Contact>;
+
+  // favourites
+  listFavorites(): Promise<string[]>;
+  toggleFavorite(hallId: string): Promise<string[]>;
+
+  // customer bookings
+  createBooking(input: NewBooking): Promise<Booking>;
+  listMyBookings(): Promise<Booking[]>;
+  getBooking(id: string): Promise<BookingDetail>;
+  submitReceipt(id: string, receipt: { reference?: string; imageUri?: string; methodId?: string }): Promise<Booking>;
+  receiptImage(id: string): Promise<PrivateImage>;
+  cancelBooking(id: string): Promise<Booking>;
+  rateBooking(id: string, stars: number): Promise<Booking>;
+
+  // hall staff
+  listOwnedHalls(): Promise<OwnedHall[]>;
+  getOwnedHall(id: string): Promise<OwnedHall>;
+  listHallBookings(hallId: string): Promise<Booking[]>;
+  decideBooking(id: string, decision: 'confirm' | 'reject' | 'cancel', note?: string): Promise<Booking>;
+  markRefunded(id: string): Promise<Booking>;
+  createManualBooking(hallId: string, input: ManualBooking): Promise<Booking>;
+  listBlocks(hallId: string): Promise<Block[]>;
+  setBlock(hallId: string, date: ISO, periodId: string | null, blocked: boolean, reason?: string): Promise<void>;
+  updateHall(hallId: string, patch: HallSettings): Promise<OwnedHall>;
+  addHallPhoto(hallId: string, imageUri: string): Promise<HallPhoto>;
+  removeHallPhoto(hallId: string, photoId: string): Promise<void>;
+  listContacts(hallId: string): Promise<ContactEvent[]>;
+
+  // notices
+  listNotices(): Promise<Notice[]>;
+  markNoticesRead(): Promise<void>;
+}

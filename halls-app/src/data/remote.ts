@@ -1,0 +1,218 @@
+/**
+ * The Api contract over HTTP, against the Cloudflare Worker in server/.
+ * This file is the only place that knows about URLs, headers and tokens.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
+
+import { APP } from '@/config';
+import { ApiError, type Api, type Hall, type HallPhoto, type HallSummary, type OwnedHall, type User } from './model';
+
+/** Set at build time, e.g. EXPO_PUBLIC_API_URL=https://farahna.example.workers.dev */
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
+
+const TOKEN_KEY = 'farahna.session';
+const INSTALL_KEY = 'farahna.install';
+const MAX_PHOTO_SIDE = 1600;
+
+/* ───────────── session token ───────────── */
+
+// The keychain / keystore on phones. A browser has no equivalent, so the web
+// build (used for development) falls back to local storage.
+let cachedToken: string | null | undefined;
+
+async function getToken(): Promise<string | null> {
+  if (cachedToken !== undefined) return cachedToken;
+  try {
+    cachedToken = Platform.OS === 'web' ? await AsyncStorage.getItem(TOKEN_KEY) : await SecureStore.getItemAsync(TOKEN_KEY);
+  } catch {
+    cachedToken = null;
+  }
+  return cachedToken;
+}
+
+async function setToken(token: string | null): Promise<void> {
+  cachedToken = token;
+  try {
+    if (Platform.OS === 'web') await (token ? AsyncStorage.setItem(TOKEN_KEY, token) : AsyncStorage.removeItem(TOKEN_KEY));
+    else await (token ? SecureStore.setItemAsync(TOKEN_KEY, token) : SecureStore.deleteItemAsync(TOKEN_KEY));
+  } catch {
+    // Storage unavailable: the session still works until the app is closed.
+  }
+}
+
+/* ───────────── requests ───────────── */
+
+type Body = { json?: unknown; blob?: Blob };
+
+async function request<T>(method: string, path: string, body?: Body): Promise<T> {
+  if (!API_URL) throw new ApiError('NOT_CONFIGURED', 'عنوان الخادم غير مضبوط في هذه النسخة.');
+  const headers: Record<string, string> = {};
+  const token = await getToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  let payload: BodyInit | undefined;
+  if (body?.blob) {
+    headers['content-type'] = body.blob.type || 'image/jpeg';
+    payload = body.blob;
+  } else if (body?.json !== undefined) {
+    headers['content-type'] = 'application/json';
+    payload = JSON.stringify(body.json);
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, { method, headers, body: payload });
+  } catch {
+    throw new ApiError('NETWORK', 'تعذّر الاتصال بالخادم. تحقق من اتصالك بالإنترنت.');
+  }
+  let data: unknown = null;
+  try {
+    data = await res.json();
+  } catch {
+    // An empty or non-JSON body is handled by the status check below.
+  }
+  if (!res.ok) {
+    const err = (data as { error?: { code?: string; message?: string } } | null)?.error;
+    throw new ApiError(err?.code ?? `HTTP_${res.status}`, err?.message ?? 'حدث خطأ غير متوقع. حاول مرة أخرى.');
+  }
+  return data as T;
+}
+
+const get = <T,>(path: string) => request<T>('GET', path);
+const post = <T,>(path: string, json?: unknown) => request<T>('POST', path, json === undefined ? undefined : { json });
+
+const query = (params: Record<string, string | undefined>) => {
+  const parts = Object.entries(params)
+    .filter(([, v]) => v !== undefined && v !== '')
+    .map(([k, v]) => `${k}=${encodeURIComponent(v as string)}`);
+  return parts.length ? `?${parts.join('&')}` : '';
+};
+
+/** Photo paths come back relative to the server. */
+const absolute = (p: HallPhoto): HallPhoto => ({ id: p.id, url: p.url.startsWith('http') ? p.url : `${API_URL}${p.url}` });
+const withPhotos = <H extends Hall>(h: H): H => ({ ...h, photos: h.photos.map(absolute) });
+
+/**
+ * Picked photos are often 4000 px wide and several megabytes. Shrinking them
+ * on the phone keeps uploads quick on a mobile connection.
+ */
+async function imageBlob(uri: string): Promise<Blob> {
+  let out = uri;
+  try {
+    const source = await ImageManipulator.manipulate(uri).renderAsync();
+    const longest = Math.max(source.width, source.height);
+    const context = ImageManipulator.manipulate(uri);
+    if (longest > MAX_PHOTO_SIDE) {
+      context.resize(source.width >= source.height ? { width: MAX_PHOTO_SIDE } : { height: MAX_PHOTO_SIDE });
+    }
+    const rendered = await context.renderAsync();
+    out = (await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.8 })).uri;
+  } catch {
+    // If the image cannot be processed, the original is sent and the server's size limit decides.
+  }
+  const blob = await (await fetch(out)).blob();
+  return blob.type === 'image/jpeg' ? blob : new Blob([blob], { type: 'image/jpeg' });
+}
+
+async function installId(): Promise<string> {
+  let id = await AsyncStorage.getItem(INSTALL_KEY);
+  if (!id) {
+    id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 8)}`;
+    await AsyncStorage.setItem(INSTALL_KEY, id);
+  }
+  return id;
+}
+
+async function openSession(r: { token: string; user: User }): Promise<User> {
+  await setToken(r.token);
+  return r.user;
+}
+
+export const remoteApi: Api = {
+  config: () => get('/api/config'),
+
+  async getSession() {
+    if (!(await getToken())) return null;
+    const me = await get<User | null>('/api/me');
+    // The server no longer knows this token (expired, or the account was blocked).
+    if (!me) await setToken(null);
+    return me;
+  },
+  signInWithGoogle: async (idToken) => openSession(await post('/api/auth/google', { idToken })),
+  signInDev: async (email, name) => openSession(await post('/api/auth/dev', { email, name })),
+  async signOut() {
+    try {
+      await post('/api/auth/logout');
+    } finally {
+      // Signing out must work offline too; the token is dropped either way.
+      await setToken(null);
+    }
+  },
+  updateProfile: (patch) => request('PATCH', '/api/me', { json: patch }),
+  async deleteAccount() {
+    await request('DELETE', '/api/me');
+    await setToken(null);
+  },
+  async registerDevice() {
+    await post('/api/devices', { installId: await installId(), platform: Platform.OS, appVersion: APP.version });
+  },
+
+  listCities: () => get('/api/cities'),
+  async listHalls(q) {
+    const list = await get<HallSummary[]>(
+      `/api/halls${query({ city: q.cityId, audience: q.audience === 'all' ? undefined : q.audience, date: q.date, q: q.text })}`,
+    );
+    return list.map(withPhotos);
+  },
+  getHall: async (id) => withPhotos(await get<Hall>(`/api/halls/${id}`)),
+  getAvailability: (hallId, from, to) => get(`/api/halls/${hallId}/availability${query({ from, to })}`),
+  countFreeHalls: (cityId, dates) => get(`/api/free-counts${query({ city: cityId, dates: dates.join(',') })}`),
+  revealContact: (hallId, kind, bookingId) => post(`/api/halls/${hallId}/contact`, { kind, bookingId }),
+
+  listFavorites: () => get('/api/favorites'),
+  toggleFavorite: (hallId) => post(`/api/favorites/${hallId}`),
+
+  createBooking: (input) => post('/api/bookings', input),
+  listMyBookings: () => get('/api/bookings'),
+  getBooking: (id) => get(`/api/bookings/${id}`),
+  async submitReceipt(id, receipt) {
+    let imageKey: string | undefined;
+    if (receipt.imageUri) {
+      imageKey = (await request<{ key: string }>('POST', `/api/bookings/${id}/receipt-image`, { blob: await imageBlob(receipt.imageUri) })).key;
+    }
+    return post(`/api/bookings/${id}/receipt`, { reference: receipt.reference, methodId: receipt.methodId, imageKey });
+  },
+  async receiptImage(id) {
+    const token = await getToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.authorization = `Bearer ${token}`;
+    return { uri: `${API_URL}/api/bookings/${id}/receipt-image`, headers };
+  },
+  cancelBooking: (id) => post(`/api/bookings/${id}/cancel`),
+  rateBooking: (id, stars) => post(`/api/bookings/${id}/rate`, { stars }),
+
+  listOwnedHalls: async () => (await get<OwnedHall[]>('/api/owner/halls')).map(withPhotos),
+  getOwnedHall: async (id) => withPhotos(await get<OwnedHall>(`/api/owner/halls/${id}`)),
+  listHallBookings: (hallId) => get(`/api/owner/halls/${hallId}/bookings`),
+  decideBooking: (id, decision, note) => post(`/api/owner/bookings/${id}/decision`, { decision, note }),
+  markRefunded: (id) => post(`/api/owner/bookings/${id}/refunded`),
+  createManualBooking: (hallId, input) => post(`/api/owner/halls/${hallId}/bookings`, input),
+  listBlocks: (hallId) => get(`/api/owner/halls/${hallId}/blocks`),
+  async setBlock(hallId, date, periodId, blocked, reason) {
+    await post(`/api/owner/halls/${hallId}/blocks`, { date, periodId, blocked, reason });
+  },
+  updateHall: async (hallId, patch) => withPhotos(await request<OwnedHall>('PATCH', `/api/owner/halls/${hallId}`, { json: patch })),
+  addHallPhoto: async (hallId, imageUri) =>
+    absolute(await request<HallPhoto>('POST', `/api/owner/halls/${hallId}/photos`, { blob: await imageBlob(imageUri) })),
+  async removeHallPhoto(hallId, photoId) {
+    await request('DELETE', `/api/owner/halls/${hallId}/photos/${photoId}`);
+  },
+  listContacts: (hallId) => get(`/api/owner/halls/${hallId}/contacts`),
+
+  listNotices: () => get('/api/notices'),
+  async markNoticesRead() {
+    await post('/api/notices/read');
+  },
+};
