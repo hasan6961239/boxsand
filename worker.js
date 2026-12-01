@@ -184,6 +184,10 @@ const V2_SCHEMA = [
     "ver INTEGER NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(branch, chain, seq_from))",
   "CREATE TABLE IF NOT EXISTS v2_cmd(id INTEGER PRIMARY KEY AUTOINCREMENT, branch TEXT NOT NULL, device TEXT NOT NULL, n INTEGER NOT NULL, " +
     "at INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE(branch, device, n))",
+  /* آخر أمر للفرع، والأوامر بعد رقم: بالفهرس صف واحد. بدونه كان كل تسليم (كل دقيقة من كل كمبيوتر) وكل سؤال
+     من جهاز المحل يقرأ أوامر الفرع كلها، والجدول لا يصغر: الحد المجاني في D1 خمسة ملايين صف مقروء في اليوم،
+     ووصلت مصراتة وحدها 96% منه (2026-11-25) */
+  "CREATE INDEX IF NOT EXISTS v2_cmd_branch ON v2_cmd(branch, id)",
   "CREATE TABLE IF NOT EXISTS v2_catalog(branch TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', " +
     "n INTEGER NOT NULL DEFAULT 0, ver TEXT NOT NULL, parts INTEGER NOT NULL, at INTEGER NOT NULL)",
   /* ما تغيّر في قائمة الفرع بعد آخر نشر كامل (base): الهواتف تأخذه كل دقيقة بدل القائمة كلها */
@@ -242,10 +246,13 @@ async function v2IsMain(db, branch, device) {
 
 /* آخر رقم في سجل سلسلة الفرع الحالية، أو رقم نسختها إن لم يبقَ فيه شيء. النسخة
    اليومية قد تُؤخذ وجهاز المحل لم يرفع آخر ما قبلها بعد: السجل يكمل من حيث وقف،
-   ولا تُحسب النسخة نهايته */
+   ولا تُحسب النسخة نهايته.
+   القطع متتالية بلا فجوة ولا تداخل (رفع القطعة يرفض غير ذلك)، فآخر قطعة بدايةً هي آخرها نهايةً: صف واحد
+   بالمفتاح. كان MAX(seq_to) يقرأ قطع السلسلة كلها (أسبوع من القطع) في كل تسليم وكل رفع */
 async function v2LogTo(db, b) {
   if (!b || !b.chain) return -1;
-  const r = await db.prepare("SELECT MAX(seq_to) AS t FROM v2_log WHERE branch = ? AND chain = ?").bind(b.branch, b.chain).first();
+  const r = await db.prepare("SELECT seq_to AS t FROM v2_log WHERE branch = ? AND chain = ? ORDER BY seq_from DESC LIMIT 1")
+    .bind(b.branch, b.chain).first();
   return r && r.t !== null ? r.t : b.snap;
 }
 
@@ -294,7 +301,7 @@ async function v2(request, env, op, q) {
       b = await v2Branch(db, branch);
     }
     const main = b.main ? await db.prepare("SELECT device, name, seen FROM v2_device WHERE branch = ? AND device = ?").bind(branch, b.main).first() : null;
-    const cmd = await db.prepare("SELECT MAX(id) AS m FROM v2_cmd WHERE branch = ?").bind(branch).first();
+    const cmd = await db.prepare("SELECT id AS m FROM v2_cmd WHERE branch = ? ORDER BY id DESC LIMIT 1").bind(branch).first();
     const cat = await db.prepare("SELECT MAX(at) AS m FROM v2_catalog WHERE branch <> ?").bind(branch).first();
     return json({
       ok: true, now, main: main || null, chain: b.chain,
@@ -354,9 +361,13 @@ async function v2(request, env, op, q) {
     const chain = v2Id(q, "chain", RE_TOKEN), after = v2Int(q, "after");
     const b = await v2Branch(db, branch);
     if (!b || b.chain !== chain) return json({ ok: false, code: "chain", error: "السلسلة تغيّرت، يُعاد التحميل من النسخة" }, 409);
-    const r = await db.prepare("SELECT seq_from, seq_to, ver, data FROM v2_log WHERE branch = ? AND chain = ? AND seq_from <= ? AND seq_to >= ? LIMIT 1")
-      .bind(branch, chain, after + 1, after + 1).first();
-    if (r) return v2Text(r.data, { "X-From": String(r.seq_from), "X-To": String(r.seq_to), "X-Ver": String(r.ver) });
+    /* القطعة التي فيها الرقم المطلوب هي آخر قطعة تبدأ عنده أو قبله (القطع متتالية): صف واحد بالمفتاح، وبياناتها
+       لا تُقرأ إلا إن كانت تحويه. كان الشرطان معاً يقرآن القطع من أولها في كل سؤال، ولو كان الجواب «لا جديد»
+       (جهاز ثانٍ في طرابلس يسأل كل 4 ثوانٍ) */
+    const want = after + 1;
+    const r = await db.prepare("SELECT seq_from, seq_to, ver, CASE WHEN seq_to >= ? THEN data END AS data FROM v2_log " +
+      "WHERE branch = ? AND chain = ? AND seq_from <= ? ORDER BY seq_from DESC LIMIT 1").bind(want, branch, chain, want).first();
+    if (r && r.seq_to >= want) return v2Text(r.data, { "X-From": String(r.seq_from), "X-To": String(r.seq_to), "X-Ver": String(r.ver) });
     if (after >= await v2LogTo(db, b)) return new Response(null, { status: 204, headers: CORS });
     return json({ ok: false, code: "gone", error: "قطع السجل القديمة حُذفت، يُعاد التحميل من النسخة" }, 410);
   }
