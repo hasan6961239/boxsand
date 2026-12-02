@@ -167,7 +167,7 @@ var Stale = (function () {
   function more() { view.shown += 100; App.rerender(); }
 
   /* طرابلس: الصفحة بلا مبالغ — الترتيب الافتراضي بطول الركود لا بالمال */
-  function x4() { return !!(App.isX4 && App.isX4()); }
+  function x4() { return !!(App.feat && App.feat("hideMoney")); }
 
   /* all: الراكد كله إن كان محسوباً (الصفحة تحسبه مرة واحدة لقائمتها وأرقامها) */
   function filtered(all) {

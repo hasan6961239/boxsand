@@ -8,6 +8,7 @@
 #
 #    tools/build-linux.sh                    مصراتة، والإصدار من AppVersionMisrata في Program.cs
 #    EDITION=tripoli tools/build-linux.sh    طرابلس (تطبيق منفصل، قرار 0022)
+#    EDITION=khwarizm tools/build-linux.sh   «منظومة خوارزم» العامة (قرار 0031)
 #    tools/build-linux.sh 3.4                إصدار محدد
 #
 #  ختم التاريخ يُكتب في build/BuildInfo.cs لا في src/، فلا يتغيّر ملف
@@ -17,7 +18,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 EDITION="${EDITION:-misrata}"
-# لكل تطبيق سطره في Program.cs: AppVersionMisrata / AppVersionTripoli
+# لكل تطبيق سطره في Program.cs: AppVersionMisrata / AppVersionTripoli / AppVersionKhwarizm
 VERSION="${1:-$(grep -oP "AppVersion${EDITION^} = \"\K[^\"]+" src/Program.cs)}"
 # ويندوز يقبل رقماً فقط في خصائص الملف (4.0)، و«-test» يبقى في الاسم
 NUM="${VERSION%%-*}"
@@ -26,7 +27,8 @@ STAMP="${STAMP:-$(date -u +%Y-%m-%d)}"
 case "$EDITION" in
   misrata) NUMBER=1; ICO=app/app.ico;         PNG=app/icon.png ;;
   tripoli) NUMBER=2; ICO=app/app-tripoli.ico; PNG=app/icon-tripoli.png ;;
-  *) echo "EDITION: misrata أو tripoli" >&2; exit 1 ;;
+  khwarizm) NUMBER=3; ICO=app/app-khwarizm.ico; PNG=app/icon-khwarizm.png ;;
+  *) echo "EDITION: misrata أو tripoli أو khwarizm" >&2; exit 1 ;;
 esac
 mkdir -p build
 echo "namespace Qirtasiya { static class BuildInfo { public const string Stamp = \"$STAMP\"; public const string Edition = \"$EDITION\"; } }" > build/BuildInfo.cs
@@ -52,4 +54,4 @@ cp vendor/webview2/Microsoft.Web.WebView2.Core.dll vendor/webview2/Microsoft.Web
 cp vendor/webview2/x64/WebView2Loader.dll build/x64/
 cp vendor/webview2/x86/WebView2Loader.dll build/x86/
 makensis -V2 -DVERSION="$NUM" -DTAG="$TAG" -DEDITION="$EDITION" installer/qirtasiya.nsi
-ls -la build/Qirtasiya-$NUMBER.exe build/Qirtasiya-*-Setup-$VERSION.exe
+ls -la build/Qirtasiya-$NUMBER.exe build/*-Setup-$VERSION.exe

@@ -15,6 +15,21 @@ var App = (function () {
      (الاختبار يغيّره على صفحة مفتوحة) */
   function isX4() { return !!document.body && document.body.getAttribute("data-edition") === "tripoli"; }
 
+  /* ما تفعّله كل نسخة (قرار 0031). مصراتة: لا شيء منها، كما كانت. طرابلس: كل ما بُني لها، كما كانت.
+     «منظومة خوارزم» (النسخة العامة، مكتبة واحدة مستقلة): شكل مصراتة، ومن طرابلس الموظفون والصلاحيات
+     والسجلات والجرد الأول والسعر عند البيع؛ ولها وحدها single: فرع واحد بلا فروع أخرى ولا جهاز ثانٍ */
+  var FEATS = {
+    tripoli: {
+      staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1,
+      subjects: 1, exportPage: 1, oldImport: 1, authors: 1, devices: 1, fastSync: 1, hideMoney: 1, terms4: 1
+    },
+    khwarizm: { staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1, single: 1 }
+  };
+  function feat(f) {
+    var m = FEATS[(document.body && document.body.getAttribute("data-edition")) || "misrata"];
+    return !!(m && m[f]);
+  }
+
   /* ---------- النموذج الافتراضي ---------- */
 
   function blank() {
@@ -30,7 +45,7 @@ var App = (function () {
         autoPrint: true,
         uiSize: "lg",
         cardName: "البطاقة المصرفية",
-        theme: EDITION === "tripoli" ? "violet" : "green",
+        theme: EDITION === "tripoli" ? "violet" : EDITION === "khwarizm" ? "blue" : "green",
         lastBook: { lib: "", shelf: "", cat: "", publisher: "", qty: 2, min: 0 },
         lastStat: { cat: "", loc: "", unit: "", qty: 2, min: 0 },
         quickPicks: [],
@@ -1133,7 +1148,7 @@ var App = (function () {
   function startHeartbeat() {
     if (hbTimer) clearInterval(hbTimer);
     /* طرابلس: تغيير جهاز آخر يظهر خلال ثوانٍ (البرنامج يتبادل كل 4 ثوانٍ) */
-    hbTimer = setInterval(beat, isX4() ? 2000 : 5000);
+    hbTimer = setInterval(beat, feat("fastSync") ? 2000 : 5000);
   }
 
   /* ---------- شريط التحميل (طرابلس) ----------
@@ -1141,7 +1156,7 @@ var App = (function () {
      في آخره (كانت تعيده مع كل قطعة فيبدو الوقت يتقدّم قفزةً قفزة). وإعادة التحميل نفسها شريط متحرّك */
   var barEl = null, catchMax = 0;
   function bar(mode, pct, label) {
-    if (!isX4()) return;
+    if (!feat("fastSync")) return;
     if (!mode) { if (barEl) { barEl.remove(); barEl = null; } return; }
     if (!barEl) {
       barEl = document.createElement("div");
@@ -1686,7 +1701,7 @@ var App = (function () {
     /* X4: باسم الموظف والجهاز، والسجل أطول (لا يُحذف من الشاشة) */
     if (typeof Staff !== "undefined") Staff.stamp(e);
     S.log.unshift(e);
-    var cap = isX4() ? 20000 : 3000;
+    var cap = feat("bigLog") ? 20000 : 3000;
     if (S.log.length > cap) S.log.length = cap;
   }
 
@@ -1695,7 +1710,7 @@ var App = (function () {
   function can(perm) { return typeof Staff === "undefined" || Staff.can(perm); }
   function allow(perm, retry) { return typeof Staff === "undefined" || Staff.allow(perm, retry); }
   function pageOk(p) {
-    if (p.x4 && !isX4()) return false;
+    if (p.x4 && !feat(p.x4)) return false;
     return !p.perm || can(p.perm);
   }
 
@@ -2571,9 +2586,9 @@ var App = (function () {
     { k: "invoices", perm: "invoices", t: "الفواتير", ic: "invoice", f: function () { return Sales.invoices(); } },
     { k: "stocktake", perm: ["sell", "count"], t: "الجرد", ic: "stocktake", f: function () { return Rep.stockHub(); } },
     { g: "المخزون" },
-    { k: "stock", perm: "stock", t: "المخزون والفروع", ic: "boxes", f: function () { return Stock.page(); }, badge2: true },
-    { k: "subjects", perm: ["sell", "items", "goods", "stock"], x4: true, t: "التخصصات", ic: "books", f: function () { return Inv.subjectsPage(); } },
-    { k: "export", perm: ["sell", "items", "goods", "stock"], x4: true, t: "تصدير الكتب", ic: "outward", f: function () { return Exp.page(); }, after: function () { Exp.afterRender(); } },
+    { k: "stock", perm: "stock", t: "المخزون والفروع", t1: "المخزون والمخازن", ic: "boxes", f: function () { return Stock.page(); }, badge2: true },
+    { k: "subjects", perm: ["sell", "items", "goods", "stock"], x4: "subjects", t: "التخصصات", ic: "books", f: function () { return Inv.subjectsPage(); } },
+    { k: "export", perm: ["sell", "items", "goods", "stock"], x4: "exportPage", t: "تصدير الكتب", ic: "outward", f: function () { return Exp.page(); }, after: function () { Exp.afterRender(); } },
     { k: "purchases", perm: ["items", "goods"], t: "إدخال بضاعة", ic: "goods", f: function () { return Inv.goods(); } },
     { k: "alerts", perm: ["goods", "items"], t: "التنبيهات", ic: "bell", f: function () { return Inv.alerts(); }, badge: true, badge6: true },
     { k: "stale", perm: "stale", t: "البضاعة الراكدة", ic: "stale", f: function () { return Stale.page(); }, badge4: true },
@@ -2591,13 +2606,13 @@ var App = (function () {
     { k: "notify", perm: "settings", inSet: "notify", t: "الإشعارات", ic: "signal", f: function () { return Notify.page(); } },
     { k: "settings", perm: ["settings", "staff", "devices"], t: "الإعدادات", ic: "gear", f: function () { return Rep.settings(); } },
     /* X4 (طرابلس) */
-    { k: "staff", perm: "staff", x4: true, inSet: "staff", t: "الموظفون والصلاحيات", ic: "shield", f: function () { return Staff.page(); } },
-    { k: "logs", perm: "logs", x4: true, t: "السجلات", ic: "logs", f: function () { return Staff.logsPage(); } },
-    { k: "devices", perm: "devices", x4: true, inSet: "devices", t: "الأجهزة", ic: "device", f: function () { return Staff.devicesPage(); } }
+    { k: "staff", perm: "staff", x4: "staff", inSet: "staff", t: "الموظفون والصلاحيات", ic: "shield", f: function () { return Staff.page(); } },
+    { k: "logs", perm: "logs", x4: "logs", t: "السجلات", ic: "logs", f: function () { return Staff.logsPage(); } },
+    { k: "devices", perm: "devices", x4: "devices", inSet: "devices", t: "الأجهزة", ic: "device", f: function () { return Staff.devicesPage(); } }
   ];
 
   /* اسم الصفحة: طرابلس قد يكون لها اسم آخر (t4) */
-  function pageName(p) { return (isX4() && p.t4) || p.t; }
+  function pageName(p) { return (feat("terms4") && p.t4) || (feat("single") && p.t1) || p.t; }
 
   function buildNav() {
     var nav = document.getElementById("nav");
@@ -2945,6 +2960,7 @@ var App = (function () {
   }
 
   function branchLabel() {
+    if (feat("single")) return "";           // مكتبة واحدة: لا «منظومة رقم…» ولا «فرع…»
     var b = S.branch;
     var city = hasBadChars(b.city) ? "" : (b.city || "");
     if (num(b.no) > 0) return "منظومة رقم " + num(b.no) + (city ? " (" + city + ")" : "");
@@ -3051,7 +3067,7 @@ var App = (function () {
     paintBranchTag();
     try {
       var bl = branchLabel();
-      document.title = (bl ? bl + " — " : "") + (EDITION === "tripoli" ? "منظومة طرابلس" : "منظومة المكتبة والقرطاسية");
+      document.title = (bl ? bl + " — " : "") + (EDITION === "tripoli" ? "منظومة طرابلس" : EDITION === "khwarizm" ? "منظومة خوارزم" : "منظومة المكتبة والقرطاسية");
     } catch (e) { }
     var consN = (typeof Consign !== "undefined") ? Consign.activeCount() : 0;
     document.querySelectorAll("[data-conscount]").forEach(function (e) {
@@ -3450,7 +3466,7 @@ var App = (function () {
     isSecond: function () { return !!dev.second; },
     /* على الأساس الجديد (قرار 0025): النواة تعطي رقم ما رأته الشاشة مع كل تحميل */
     isX3: function () { return !!x3.rev; },
-    isX4: isX4, can: can, allow: allow, closeTop: closeTop, rebuildNav: function () { buildNav(); refreshBadges(); }, fitRail: fitRail,
+    isX4: isX4, feat: feat, edition: function () { return EDITION; }, can: can, allow: allow, closeTop: closeTop, rebuildNav: function () { buildNav(); refreshBadges(); }, fitRail: fitRail,
     /* للاختبار: الحفظ بالفرق */
     __snap: {
       of: snapOf, text: snapText, patch: snapPatch, apply: x3Apply,

@@ -53,7 +53,7 @@ var Inv = (function () {
       '<select class="inp" style="width:auto" onchange="Inv.setF(\'shelf\',this.value)"><option value="">كل الرفوف</option>' +
       shelfOptions().map(function (n) { return '<option value="' + n + '"' + (String(f.shelf) === String(n) ? " selected" : "") + ">رف " + n + "</option>"; }).join("") + "</select>" +
 
-      (App.isX4 && App.isX4() ? '<select class="inp" style="width:auto;max-width:200px" onchange="Inv.setF(\'cat\',this.value)"><option value="">كل التخصصات</option>' +
+      (App.feat && App.feat("subjects") ? '<select class="inp" style="width:auto;max-width:200px" onchange="Inv.setF(\'cat\',this.value)"><option value="">كل التخصصات</option>' +
         catOptions("book").filter(Boolean).map(function (c) { return '<option value="' + App.esc(c) + '"' + (f.cat === c ? " selected" : "") + ">" + App.esc(c) + "</option>"; }).join("") +
         '<option value="__none"' + (f.cat === "__none" ? " selected" : "") + ">بلا تخصص</option></select>" : "") +
       '<select class="inp" style="width:auto" onchange="Inv.setF(\'st\',this.value)">' +
@@ -640,7 +640,7 @@ var Inv = (function () {
         /* يُكتب ويُبحث فيه (مئات التخصصات في طرابلس): القائمة تقترح ما يطابق ما تكتبه،
            واسم جديد يصير تخصصاً جديداً. اسم مكتوب بشكل آخر (همزة، تاء مربوطة) يأخذ
            كتابة التخصص الموجود (canonCat) فلا يتكرّر التخصص */
-        { k: "cat", label: App.isX4 && App.isX4() ? "التخصص" : "التصنيف", list: catOptions("book", lb.cat).filter(Boolean),
+        { k: "cat", label: App.feat && App.feat("subjects") ? "التخصص" : "التصنيف", list: catOptions("book", lb.cat).filter(Boolean),
           placeholder: "اكتب للبحث في التخصصات، أو اكتب تخصصاً جديداً…" },
         /* التصنيف قائمة قصيرة يُتصفَّح بها، والتخصص الدقيق نصٌّ حرّ
            يشرح الكتاب. فصلهما يجعل القائمة قابلة للاستعمال ولا يضيع
@@ -2130,7 +2130,7 @@ var Inv = (function () {
       (isB ? "كتاب جديد" : "صنف جديد") + "</button> " +
       (isB ? '<button class="btn" onclick="Inv.bulkPaste()">لصق دفعة كتب</button> ' : "") +
       '<button class="btn" onclick="Inv.importItems(\'' + (isB ? "book" : "stat") + '\')">استيراد من ملف</button> ' +
-      (isB && App.isX4 && App.isX4() ? '<button class="btn" onclick="Inv.oldImport()">استيراد من المنظومة القديمة</button> ' : "") +
+      (isB && App.feat && App.feat("oldImport") ? '<button class="btn" onclick="Inv.oldImport()">استيراد من المنظومة القديمة</button> ' : "") +
       '<button class="btn" onclick="Inv.exportGoods()">تصدير جدول Excel</button>' +
       "</div></div>";
 

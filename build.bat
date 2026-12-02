@@ -6,6 +6,7 @@ REM  لا يحتاج تنصيب أي برنامج — مترجم C# موجود �
 REM
 REM   build.bat              ->  يبني الفرع الأول (مصراتة)
 REM   build.bat tripoli 2    ->  يبني تطبيق طرابلس: اسمه ولونه ومجلد بياناته (قرار 0022)
+REM   build.bat khwarizm 3   ->  يبني «منظومة خوارزم» العامة (قرار 0031)
 REM ============================================================
 setlocal enabledelayedexpansion
 chcp 65001 >nul
@@ -23,6 +24,11 @@ if /i "%BRANCH%"=="tripoli" (
   set EDITION=tripoli
   set ICO=app\app-tripoli.ico
   set PNG=app\icon-tripoli.png
+)
+if /i "%BRANCH%"=="khwarizm" (
+  set EDITION=khwarizm
+  set ICO=app\app-khwarizm.ico
+  set PNG=app\icon-khwarizm.png
 )
 
 echo.

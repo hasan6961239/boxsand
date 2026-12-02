@@ -157,7 +157,7 @@ var Sales = (function () {
     focusScan();
     if (App.num(it.qty) <= 0 && !it.uncounted) App.toast("تنبيه: «" + App.itemName(it) + "» كميته صفر في المخزون.", "warn");
     if (App.sellPrice(it, mode) <= 0) App.toast("«" + App.itemName(it) + "» سعره صفر — " +
-      (App.isX4 && App.isX4() ? "تكتب سعره عند «إتمام البيع»." : "سيُباع مجاناً إن لم تكتب سعره."), App.isX4 && App.isX4() ? "warn" : "bad");
+      (App.feat && App.feat("zeroPrice") ? "تكتب سعره عند «إتمام البيع»." : "سيُباع مجاناً إن لم تكتب سعره."), App.feat && App.feat("zeroPrice") ? "warn" : "bad");
   }
 
   /* الوحدات التي تُباع بالكسور فعلاً — ما عداها كميات صحيحة.
@@ -520,7 +520,7 @@ var Sales = (function () {
     /* كتاب سعره صفر كان يُباع مجاناً بلا كلمة — في ملف المحل 39 كتاباً هكذا */
     var free = cart.filter(function (l) { return App.num(l.price) <= 0; }).map(function (l) { return l.name; });
     /* X4: 79% من كتب طرابلس بلا سعر في ملفها. السعر يُكتب هنا ويُحفظ للكتاب، فتكتمل الأسعار من البيع نفسه */
-    if (free.length && !complete.freeOk && App.isX4 && App.isX4()) { zeroPrices(); return; }
+    if (free.length && !complete.freeOk && App.feat && App.feat("zeroPrice")) { zeroPrices(); return; }
     if (free.length && !complete.freeOk) {
       App.confirm("سعر هذا الصنف صفر، وسيُباع مجاناً:\n\n" + free.join("\n") +
         "\n\nإن لم يكن هدية: ألغِ واكتب سعره من «إدخال بضاعة ← عرض وتعديل».",
@@ -803,7 +803,7 @@ var Sales = (function () {
       var q = App.num(l.q);
       if (!hit || q <= 0) { missing.push(l.n || bc || code); return; }
       /* طرابلس: كتاب سعره صفر سعّره موظف التلفون وقت البيع: يُحفظ سعره كما في نقطة البيع */
-      if (l.zp && App.num(l.p) > 0 && App.num(hit.it.price) <= 0 && App.isX4 && App.isX4() &&
+      if (l.zp && App.num(l.p) > 0 && App.num(hit.it.price) <= 0 && App.feat && App.feat("zeroPrice") &&
           (typeof Staff === "undefined" || !Staff.on() || Staff.canId(o.by, ["price_zero", "price"]))) {
         hit.it.price = App.num(l.p);
         hit.it.updated = App.nowStamp();

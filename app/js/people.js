@@ -30,7 +30,7 @@ var People = (function () {
 
   function debtTabs() {
     /* طرابلس: بلغة الحسابات — الزبون مدين للمكتبة، والمورد دائن لها */
-    var x4 = App.isX4 && App.isX4();
+    var x4 = App.feat && App.feat("terms4");
     return '<div class="seg" style="margin-bottom:16px">' +
       '<button class="' + (tab === "cust" ? "on" : "") + '" onclick="People.setTab(\'cust\')">' + (x4 ? "الزبائن — مدين" : "ديون الزبائن — لنا") + "</button>" +
       '<button class="' + (tab === "sup" ? "on" : "") + '" onclick="People.setTab(\'sup\')">' + (x4 ? "الموردون — دائن" : "ديون الموردين — علينا") + "</button></div>";
@@ -574,7 +574,7 @@ var People = (function () {
 
   var ROY_TYPES = [{ v: "pct", t: "نسبة مئوية من سعر البيع" }, { v: "fix", t: "مبلغ ثابت لكل نسخة" }];
 
-  function authorsOn() { return !!(App.isX4 && App.isX4()); }
+  function authorsOn() { return !!(App.feat && App.feat("authors")); }
 
   function author(id) {
     if (!id) return null;

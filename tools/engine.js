@@ -51,7 +51,7 @@ function copyEngine(src, dir) {
   }
 }
 
-/* edition: misrata (الافتراضي) أو tripoli — تطبيقان منفصلان (قرار 0022)
+/* edition: misrata (الافتراضي) أو tripoli — تطبيقان منفصلان (قرار 0022)، أو khwarizm (النسخة العامة، قرار 0031)
    opts.actCode: رمز تفعيل للتجربة (يُبنى ببصمته)، أو opts.actSecret بصمة جاهزة؛ بدونهما التفعيل معطّل في نسخة الاختبار */
 function buildEngine(dir, edition, opts) {
   edition = edition || 'misrata';
@@ -71,7 +71,7 @@ function buildEngine(dir, edition, opts) {
   fs.writeFileSync(path.join(dir, 'BuildInfo.cs'),
     'namespace Qirtasiya { static class BuildInfo { public const string Stamp = "test"; public const string Edition = "' + edition + '"; } }');
   const res = [];
-  const png = edition === 'tripoli' ? 'app/icon-tripoli.png' : 'app/icon.png';
+  const png = edition === 'tripoli' ? 'app/icon-tripoli.png' : edition === 'khwarizm' ? 'app/icon-khwarizm.png' : 'app/icon.png';
   for (const [f, n] of [['app/index.html', 'index.html'], ['app/styles.css', 'styles.css'], [png, 'icon.png'], ['cloud/worker.js', 'worker.js']]) {
     res.push('-resource:' + path.join(ROOT, f) + ',' + n);
   }

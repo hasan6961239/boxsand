@@ -121,7 +121,7 @@ var Stock = (function () {
     return (typeof Staff !== "undefined" && Staff.phoneList) ? (Staff.phoneList() || undefined) : undefined;
   }
   function phoneShop() {
-    if (!(App.isX4 && App.isX4())) return undefined;
+    if (!(App.feat && App.feat("phoneShop"))) return undefined;
     return { name: S().meta.shopName || "", logo: S().meta.logo || undefined, libs: (S().meta.libraries || []).slice() };
   }
 
@@ -321,7 +321,7 @@ var Stock = (function () {
     }
     if (f.c !== undefined) {
       it.cat = typeof Inv !== "undefined" && Inv.canonCat ? Inv.canonCat(hit.type, ptxt(f.c)) : ptxt(f.c);
-      what.push(isB && App.isX4 && App.isX4() ? "التخصص" : "التصنيف");
+      what.push(isB && App.feat && App.feat("subjects") ? "التخصص" : "التصنيف");
     }
     if (isB && f.cf !== undefined) { it.catFull = ptxt(f.cf, 500); what.push("التخصص الدقيق"); }
     if (f.bc !== undefined) {
@@ -904,24 +904,27 @@ var Stock = (function () {
     findCache.key = "";        // سطور البحث تُبنى من جديد مرة لكل رسم للصفحة، لا مع كل حرف
     var mineItems = App.allItems();
     var minePieces = mineItems.reduce(function (s, x) { return s + App.num(x.it.qty); }, 0);
-    var x4 = App.isX4 && App.isX4();
+    var x4 = App.feat && App.feat("hideMoney");
     var mineValue = x4 ? 0 : mineItems.reduce(function (s, x) { return s + App.num(x.it.qty) * App.num(x.it.cost); }, 0);
     var pend = pendingCount();
     var xf = xferLists();
 
+    /* النسخة العامة (single): مكتبة واحدة — بلا فروع ولا طلبات تحويل ولا بيانات فرع */
+    var one = !!(App.feat && App.feat("single"));
     var h = (App.holdBanner ? App.holdBanner() : "") +
       xferAlert(xf) + '<div class="row" style="margin-bottom:16px">' +
       '<div class="search-wrap" style="max-width:520px"><span class="mag">⌕</span>' +
-      '<input class="inp" id="findAll" placeholder="ابحث عن صنف في كل الفروع والمخازن…" value="' + App.esc(find) + '" ' +
+      '<input class="inp" id="findAll" placeholder="' + (one ? "ابحث عن صنف في المحل والمخازن…" : "ابحث عن صنف في كل الفروع والمخازن…") + '" value="' + App.esc(find) + '" ' +
       'oninput="Stock.setFind(this.value)"></div>' +
       '<div class="spacer"></div>' +
       '<span id="syncState"></span>' +
+      (one ? (configured() ? '<button class="btn primary" onclick="Rep.syncDevicesNow(this)">↻ تحديث الهواتف</button>' : "") :
       '<button class="btn" onclick="Stock.setupLink()">⚙ بيانات الفرع والربط</button>' +
       '<button class="btn" onclick="Stock.openRequests()">طلبات التحويل' +
       (pend ? ' <span class="badge bad">' + pend + "</span>" : "") + "</button>" +
       /* زرّان منفصلان: داخل الفرع (الأجهزة والهواتف) والفروع فيما بينها */
       '<button class="btn primary" onclick="Rep.syncDevicesNow(this)">↻ تحديث الأجهزة والهواتف</button>' +
-      '<button class="btn" onclick="Rep.syncBranchesNow(this)">↻ تحديث الفروع</button>' +
+      '<button class="btn" onclick="Rep.syncBranchesNow(this)">↻ تحديث الفروع</button>') +
       "</div>";
 
     h += '<div id="findResults"></div>';
@@ -930,7 +933,7 @@ var Stock = (function () {
 
     // فرعي
     h += '<button class="card branch-card mine" onclick="Stock.open(\'branch\',\'' + App.esc(S().branch.id) + '\')">' +
-      '<div class="bc-top"><span class="bc-tag">فرعي</span>' + App.locPin() + "</div>" +
+      '<div class="bc-top"><span class="bc-tag">' + (one ? "المحل" : "فرعي") + "</span>" + App.locPin() + "</div>" +
       "<h3>" + App.esc(S().branch.name || S().meta.shopName || "مخزني") + "</h3>" +
       '<div class="bc-sub">' + App.esc(S().branch.city || "—") + (S().branch.phone ? " · " + App.esc(S().branch.phone) : "") + "</div>" +
       '<div class="bc-nums"><div><b class="num">' + mineItems.length + "</b><span>صنف</span></div>" +
@@ -938,7 +941,7 @@ var Stock = (function () {
       /* طرابلس: صفحة المخزون تُرى أمام الزبائن والموظفين — بلا قيمة البضاعة */
       (x4 ? "" : '<div><b class="num">' + App.money0(mineValue) + "</b><span>قيمة الجملة</span></div>") + "</div>" +
       '<div class="bc-foot"><span class="badge ok">مباشر</span>' +
-      '<span class="bc-edit" onclick="event.stopPropagation();Stock.setupLink()">تعديل البيانات</span>' +
+      (one ? "" : '<span class="bc-edit" onclick="event.stopPropagation();Stock.setupLink()">تعديل البيانات</span>') +
       "</div></button>";
 
     // غرفة الخزين داخل المحل
@@ -980,8 +983,8 @@ var Stock = (function () {
     // إضافة
     h += '<button class="card branch-card add" onclick="Stock.addWarehouse()">' +
       '<div class="plus">+</div><h3>إضافة مخزن</h3>' +
-      '<div class="bc-sub">مكان تخزين بلا منظومة — تسجّل بضاعته بيدك.<br>' +
-      "الفروع التي عندها منظومة تظهر وحدها بعد الربط.</div></button>";
+      '<div class="bc-sub">مكان تخزين بلا منظومة — تسجّل بضاعته بيدك.' +
+      (one ? "" : "<br>الفروع التي عندها منظومة تظهر وحدها بعد الربط.") + "</div></button>";
 
     h += "</div>";
 
@@ -989,8 +992,8 @@ var Stock = (function () {
 
     /* الربط في «الإعدادات ← الأجهزة والفروع» (مصراتة وطرابلس)، وهنا سطر يدلّ عليه */
     if (!configured()) {
-      h += '<div class="row" style="margin-top:16px;gap:10px"><span class="badge">الربط غير مفعّل</span>' +
-        '<span class="muted small">ربط الفروع ومشاهدة المخزون من التلفون: من الإعدادات ← الأجهزة والفروع</span>' +
+      h += '<div class="row" style="margin-top:16px;gap:10px"><span class="badge">' + (one ? "تطبيق الهاتف غير مربوط" : "الربط غير مفعّل") + "</span>" +
+        '<span class="muted small">' + (one ? "البيع والبحث والجرد من التلفون: من الإعدادات ← تطبيق الهاتف" : "ربط الفروع ومشاهدة المخزون من التلفون: من الإعدادات ← الأجهزة والفروع") + "</span>" +
         '<button class="btn sm ghost" onclick="location.hash=\'#/settings?tab=devices\'">فتح</button></div>';
     }
 
@@ -1877,10 +1880,14 @@ var Stock = (function () {
   /* الموقع يُرفع على Netlify باسم يختاره صاحب المحل، فلا عنوان
      ثابتاً نكتبه هنا: يُحفظ في بيانات المحل ويُعرض للنسخ. */
   function viewerUrl() { return String(S().sync.site || "").trim(); }
+  /* موقع تطبيق الهاتف العام لـ«منظومة خوارزم» (للآيفون؛ أندرويد تطبيقه فيه نفسه). يُغيَّر من «تطبيق الهاتف» إن رُفع على غيره */
+  var KHWARIZM_SITE = "https://khwarizm-app.netlify.app";
   /* موقع تطبيق الهاتف لهذا الفرع (Netlify): المحفوظ، وإلا موقع الفرع المعروف */
   function appSite() {
     var u = viewerUrl();
     if (u) return u.replace(/\/+$/, "");
+    /* النسخة العامة: موقع تطبيق واحد لكل الزبائن (التطبيق عام: فرعه واسم المكتبة من الرابط ومن المنظومة) */
+    if (App.feat && App.feat("single")) return KHWARIZM_SITE;
     var b = String((S().branch && S().branch.id) || "").toLowerCase();
     return b === "tripoli" ? "https://dar-alhekma-tripoli.netlify.app" : b === "misrata" ? "https://dar-alhekma-misrata.netlify.app" : "";
   }
@@ -2024,7 +2031,7 @@ var Stock = (function () {
     roomAllBack: roomAllBack, printRoom: printRoom, setPhoneSales: setPhoneSales, takePhoneOrders: takePhoneOrders, takePhoneEdits: takePhoneEdits,
     delWhLine: delWhLine, delWarehouse: delWarehouse,
     manualExport: manualExport, manualImport: manualImport, exportStock: exportStock,
-    phoneView: phoneView, copyBox: copyBox,
+    phoneView: phoneView, copyBox: copyBox, appLink: appLink, appSite: appSite,
     workerSetup: workerSetup, copyWorker: copyWorker,
     snapshot: snapshot, linkBlock: linkBlock, phones: phones, rSet: rSet,
     kvFast: function () { return kvFast; }

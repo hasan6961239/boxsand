@@ -274,7 +274,37 @@ var Rep = (function () {
       'style="max-width:260px;margin:0 auto;text-align:center;font-size:18px" ' +
       'onkeydown="if(event.key===\'Enter\'){event.preventDefault();Rep.doUnlock();}">' +
       '<div style="margin-top:16px"><button class="btn primary lg" onclick="Rep.doUnlock()">دخول</button></div>' +
+      /* النسخة العامة: لا رمز افتراضي — صاحب المحل يعيّن رمزه أول مرة */
+      (App.feat && App.feat("single") ? '<div style="margin-top:14px"><button class="btn ghost sm" onclick="Rep.firstCode()">أول مرة؟ عيّن رمز الأرباح</button></div>' : "") +
       "</div></div>";
+  }
+
+  /* أول رمز للأرباح (النسخة العامة): يُعيَّن مرة، وبعدها يُغيَّر من داخل الأرباح */
+  function firstCode() {
+    App.apiJson("/api/info").then(function (d) {
+      if (d && d.profitSet) { App.toast("رمز الأرباح معيَّن من قبل — اكتبه للدخول.", "warn"); return; }
+      App.form({
+        title: "رمز الأرباح",
+        size: "narrow",
+        values: { code: "", again: "" },
+        topHtml: '<p class="muted small" style="line-height:1.8;margin:0 0 12px">الرمز يفتح الأرباح وسعر الشراء والتقارير. ' +
+          "احفظه عندك: لا يُخزَّن الرمز نفسه بل بصمته، فلا يمكن استرجاعه.</p>",
+        fields: [
+          { k: "code", label: "الرمز (4 حروف أو أرقام على الأقل)", required: true, full: true },
+          { k: "again", label: "اكتبه مرة ثانية", required: true, full: true }
+        ],
+        saveLabel: "عيّن الرمز",
+        onSave: function (v) {
+          var c = String(v.code || "").trim();
+          if (c.length < 4) { App.toast("الرمز قصير: 4 على الأقل.", "bad"); return false; }
+          if (c !== String(v.again || "").trim()) { App.toast("الرمزان غير متطابقين.", "bad"); return false; }
+          App.setProfitCode(c).then(function (res) {
+            if (!res || !res.ok) { App.toast((res && res.error) || "تعذّر تعيين الرمز.", "bad"); return; }
+            App.unlockProfit(c).then(function () { App.rerender(); App.toast("عُيّن رمز الأرباح، والأرباح مفتوحة."); });
+          });
+        }
+      });
+    }).catch(function () { App.toast("تعذّر الاتصال بالبرنامج.", "bad"); });
   }
 
   function doUnlock() {
@@ -508,12 +538,12 @@ var Rep = (function () {
 
   /* تبويب الجرد: جرد المبيعات · جرد المخزون الفعلي */
   function stockHub() {
-    var h = '<div class="row" style="margin-bottom:16px"><div class="seg" style="max-width:' + (App.isX4 && App.isX4() ? 720 : 440) + 'px">' +
+    var h = '<div class="row" style="margin-bottom:16px"><div class="seg" style="max-width:' + (App.feat && App.feat("firstCount") ? 720 : 440) + 'px">' +
       '<button class="' + (stk.hub === "sales" ? "on" : "") + '" onclick="Rep.setStk(\'hub\',\'sales\')">جرد المبيعات</button>' +
       '<button class="' + (stk.hub === "phys" ? "on" : "") + '" onclick="Rep.setStk(\'hub\',\'phys\')">جرد المخزون الفعلي</button>' +
-      (App.isX4 && App.isX4() ? '<button class="' + (stk.hub === "first" ? "on" : "") + '" onclick="Rep.setStk(\'hub\',\'first\')">الجرد الأول</button>' : "") +
+      (App.feat && App.feat("firstCount") ? '<button class="' + (stk.hub === "first" ? "on" : "") + '" onclick="Rep.setStk(\'hub\',\'first\')">الجرد الأول</button>' : "") +
       "</div></div>";
-    if (stk.hub === "first" && App.isX4 && App.isX4()) return h + Count.firstPage();
+    if (stk.hub === "first" && App.feat && App.feat("firstCount")) return h + Count.firstPage();
     if (stk.hub === "phys") return h + (typeof Count !== "undefined" ? Count.page() : "");
     return h + stocktake();
   }
@@ -855,15 +885,14 @@ var Rep = (function () {
   var SET_TABS = [
     { k: "general", t: "عام", perm: "settings" },
     { k: "print", t: "الطباعة واللاصقات", perm: "settings" },
-    { k: "staff", t: "الموظفون والصلاحيات", perm: "staff", x4: true },
+    { k: "staff", t: "الموظفون والصلاحيات", perm: "staff", x4: "staff" },
     { k: "devices", t: "الأجهزة والفروع", perm: ["settings", "devices"] },
     { k: "notify", t: "الإشعارات", perm: "settings" },
     { k: "data", t: "النسخ الاحتياطي والبيانات", perm: "settings" }
   ];
 
   function setTabs() {
-    var x4 = App.isX4 && App.isX4();
-    return SET_TABS.filter(function (t) { return (x4 || !t.x4) && App.can(t.perm); });
+    return SET_TABS.filter(function (t) { return (!t.x4 || (App.feat && App.feat(t.x4))) && App.can(t.perm); });
   }
 
   function goSetTab(k) { setTab = k; App.rerender(); }
@@ -878,13 +907,15 @@ var Rep = (function () {
     var tabs = setTabs(), ok = false;
     tabs.forEach(function (t) { if (t.k === setTab) ok = true; });
     if (!ok && tabs.length) setTab = tabs[0].k;
+    var one = !!(App.feat && App.feat("single"));
     var h = '<div class="row" style="margin-bottom:16px"><div class="seg set-seg">' +
       tabs.map(function (t) {
-        return '<button class="' + (t.k === setTab ? "on" : "") + '" data-tab="' + t.k + '" onclick="Rep.setTab(\'' + t.k + '\')">' + App.esc(t.t) + "</button>";
+        return '<button class="' + (t.k === setTab ? "on" : "") + '" data-tab="' + t.k + '" onclick="Rep.setTab(\'' + t.k + '\')">' +
+          App.esc(one && t.k === "devices" ? "تطبيق الهاتف" : t.t) + "</button>";
       }).join("") + "</div></div>";
     if (setTab === "print") return h + setPrint();
     if (setTab === "staff") return h + Staff.page();
-    if (setTab === "devices") return h + setDevices();
+    if (setTab === "devices") return h + (one ? setPhone() : setDevices());
     if (setTab === "notify") return h + Notify.page();
     if (setTab === "data") return h + setData();
     return h + setGeneral();
@@ -946,8 +977,108 @@ var Rep = (function () {
         '<div class="spacer"></div><span id="syncState"></span></div><div class="card-body">' + Stock.linkBlock() + "</div></div></div>";
       setTimeout(function () { loadLink(); loadDevs(); if (Stock.afterRender) Stock.afterRender(); }, 0);
     }
-    if (App.isX4 && App.isX4() && App.can("devices")) h += Staff.devicesPage();
+    if (App.feat && App.feat("devices") && App.can("devices")) h += Staff.devicesPage();
     return h;
+  }
+
+  /* ---------- النسخة العامة: «تطبيق الهاتف» (single) ----------
+     مكتبة واحدة بلا فروع ولا جهاز ثانٍ، فالتبويب شيء واحد: عنوان خادم الربط وكلمة سره، ثم رابط التطبيق
+     للهاتف والهواتف المربوطة. خادم الربط لكل زبون وحده (docs/khwarizm-link-server.md)، والتطبيق نفسه
+     يُفتح منه (‎/app) — لا موقع آخر. الربط هنا يفعل الاثنين معاً: ربط البرنامج (قائمة الكتب للهاتف)
+     و«إعداد الربط» في الشاشة (طلبات البيع والتعديل الآتية من الهاتف) */
+  function setPhone() {
+    var h = '<div class="grid" style="grid-template-columns:1fr">' +
+      '<div class="card" style="border-inline-start:3px solid var(--accent)"><div class="card-head"><h3>تطبيق الهاتف</h3>' +
+      '<div class="spacer"></div><span class="muted small" id="phState"></span></div>' +
+      '<div class="card-body" id="phBody"><span class="muted small">…</span></div></div>' +
+      '<div class="card"><div class="card-head"><h3 id="devTitle">الهواتف المربوطة</h3><div class="spacer"></div>' +
+      '<span class="muted small" id="devCount"></span></div><div class="card-body" id="devList">' +
+      '<span class="muted small">…</span></div></div></div>';
+    setTimeout(loadPhone, 0);
+    return h;
+  }
+
+  function loadPhone() {
+    if (!document.getElementById("phBody")) return;
+    App.apiJson("/api/link").then(function (r) {
+      link = r && r.ok ? r.data : null;
+      paintPhone();
+    }).catch(function () { paintPhone(); });
+  }
+
+  function paintPhone() {
+    var host = document.getElementById("phBody"), st = document.getElementById("phState");
+    if (!host) return;
+    var L = link || {}, linked = !!(L.linked && L.role), sy = S().sync || {};
+    if (!linked) {
+      if (st) st.textContent = "غير مربوط";
+      var dl = document.getElementById("devList");
+      if (dl) dl.innerHTML = '<span class="muted small">تظهر الهواتف هنا بعد ربط التطبيق.</span>';
+      host.innerHTML =
+        '<p class="muted small" style="line-height:1.9;margin:0 0 14px">المنظومة تعمل كاملة بدون هذا. تطبيق الهاتف يضيف: البيع والبحث في الكتب ' +
+        "والتعديل والجرد من التلفون، وكل ما يُفعل فيه يمرّ على هذه المنظومة أولاً. يحتاج «خادم ربط» خاصاً بمكتبتك على الإنترنت " +
+        "(مجاني، يُجهَّز مرة واحدة) — عنوانه وكلمة سره يُكتبان هنا.</p>" +
+        '<div class="form-grid">' +
+        '<div class="field full"><label>عنوان خادم الربط</label><input class="inp" id="phUrl" dir="ltr" style="text-align:left" placeholder="https://xxxx.workers.dev" value="' + App.esc(sy.url || "") + '"></div>' +
+        '<div class="field full"><label>كلمة سر الربط</label><input class="inp" id="phKey" dir="ltr" style="text-align:left" value="' + App.esc(sy.key || "") + '"></div>' +
+        "</div>" +
+        '<div class="row" style="margin-top:12px"><button class="btn primary" id="phGo" onclick="Rep.phoneLink()">اربط تطبيق الهاتف</button>' +
+        '<button class="btn" onclick="Stock.workerSetup()">كيف أجهّز خادم الربط؟</button></div>';
+      return;
+    }
+    if (st) st.textContent = L.error ? "يحاول…" : "مربوط";
+    var appUrl = (typeof Stock !== "undefined" && Stock.appLink) ? Stock.appLink() : "";
+    host.innerHTML =
+      '<div style="line-height:2">خادم الربط: <span class="num" dir="ltr">' + App.esc(sy.url || L.url || "") + "</span><br>" +
+      "آخر تحديث: " + (L.lastOk ? '<span class="num">' + App.esc(L.lastOk) + "</span>" : "لم يتم بعد") +
+      (L.error ? '<br><span style="color:var(--stamp)">' + App.esc(L.error) + "</span>" : "") + "</div>" +
+      (appUrl ? '<div style="margin-top:12px"><div class="muted small" style="margin-bottom:5px">رابط التطبيق للهاتف (يفتح مربوطاً)</div>' +
+        '<div style="display:flex;gap:8px;align-items:stretch"><input class="inp" id="phLink" readonly value="' + App.esc(appUrl) +
+        '" style="flex:1;font-family:monospace;direction:ltr;text-align:left">' +
+        '<button class="btn sm" onclick="Stock.copyBox(\'phLink\')">نسخ</button></div>' +
+        '<div class="muted small" style="margin-top:6px;line-height:1.8">أرسله للهاتف (واتساب) وافتحه هناك مرة. الآيفون: افتحه في سفاري ← مشاركة ← ' +
+        "«إضافة إلى الشاشة الرئيسية». أندرويد: الصقه في أول شاشة من التطبيق. فيه كلمة سر الربط: لهواتف المحل وحدها.</div></div>" : "") +
+      '<details style="margin-top:12px"><summary class="muted small" style="cursor:pointer">موقع التطبيق للآيفون</summary>' +
+      '<div style="display:flex;gap:8px;margin-top:8px"><input class="inp" id="phSite" dir="ltr" style="flex:1;text-align:left" value="' +
+      App.esc((typeof Stock !== "undefined" && Stock.appSite) ? Stock.appSite() : "") + '">' +
+      '<button class="btn sm" onclick="Rep.phoneSite()">حفظ</button></div>' +
+      '<div class="muted small" style="margin-top:5px">غيّره فقط إن رُفع التطبيق على موقع آخر.</div></details>' +
+      '<div class="row" style="margin-top:14px">' +
+      '<button class="btn primary" id="lnkNow" onclick="Rep.syncDevicesNow(this)">↻ تحديث الهواتف الآن</button>' +
+      '<label class="btn ghost" style="gap:6px"><input type="checkbox" ' + (S().meta.phoneSales !== false ? "checked" : "") +
+      ' onchange="Stock.setPhoneSales(this.checked)"> قبول البيع من التلفون</label>' +
+      '<div class="spacer"></div><button class="btn" onclick="Rep.phoneStop()">أوقف الربط</button></div>';
+    loadDevs();
+  }
+
+  function phoneLink() {
+    var u = document.getElementById("phUrl"), k = document.getElementById("phKey");
+    var url = String(u ? u.value : "").trim().replace(/\/+$/, ""), key = String(k ? k.value : "").trim();
+    if (url && !/^https?:\/\//i.test(url)) url = "https://" + url;
+    if (!url || !key) { App.toast("اكتب عنوان خادم الربط وكلمة سره.", "warn"); return; }
+    doLink("main", { url: url, key: key, name: "كمبيوتر المحل" }, false);
+  }
+
+  function phoneSite() {
+    var e = document.getElementById("phSite");
+    var u = String(e ? e.value : "").trim().replace(/\/+$/, "");
+    if (u && !/^https?:\/\//i.test(u)) u = "https://" + u;
+    S().sync.site = u;
+    App.save();
+    App.toast("حُفظ موقع التطبيق.");
+    paintPhone();
+  }
+
+  function phoneStop() {
+    App.confirm("يوقف ربط تطبيق الهاتف: الهواتف لا ترى الكتب ولا تبيع بعدها حتى تُربط من جديد. متأكد؟", function () {
+      linkCmd("stop").then(function () {
+        /* وطلبات الهاتف في الشاشة تتوقف معه */
+        S().sync.url = ""; S().sync.key = ""; S().sync.lastHash = "";
+        App.save();
+        App.toast("أُوقف ربط تطبيق الهاتف.");
+        App.rerender();
+      }).catch(function (e) { App.toast(e.message, "bad"); });
+    }, { yes: "أوقف الربط", danger: true });
   }
 
   /* أجهزة الفرع وآخر تحديث لكل جهاز (من خادم الربط)، وهواتفه بأسمائها وحالتها */
@@ -1042,8 +1173,9 @@ var Rep = (function () {
   function loadDevs() {
     var host = document.getElementById("devList");
     if (!host) return;
+    var one = !!(App.feat && App.feat("single"));
     var t = document.getElementById("devTitle");
-    if (t) t.textContent = "الأجهزة المربوطة بفرع " + cityName();
+    if (t) t.textContent = one ? "الهواتف المربوطة" : "الأجهزة المربوطة بفرع " + cityName();
     App.apiJson("/api/link/devices").then(function (r) {
       host = document.getElementById("devList");
       if (!host) return;
@@ -1051,7 +1183,7 @@ var Rep = (function () {
       if (!r || !r.ok) {
         host.innerHTML = '<p class="muted small" style="margin:0;line-height:1.9">' + (r && r.code === "old"
           ? "قائمة الأجهزة تحتاج تحديث كود خادم الربط مرة واحدة: «خطوات الربط» أعلاه ← انسخ الكود ← الصقه في Cloudflare مكان القديم ← Deploy."
-          : (r && r.error ? App.esc(r.error) : "هذا الجهاز غير مربوط بعد — اربطه من «ربط الأجهزة» تحت.")) + "</p>";
+          : (r && r.error ? App.esc(r.error) : one ? "تطبيق الهاتف غير مربوط بعد." : "هذا الجهاز غير مربوط بعد — اربطه من «ربط الأجهزة» تحت.")) + "</p>";
         return;
       }
       var d = r.data || {}, now = +d.now || Date.now(), list = d.devices || [];
@@ -1101,7 +1233,7 @@ var Rep = (function () {
 
   function setData() {
     var h = '<div class="grid" style="grid-template-columns:1fr">' + App.actCard() + backupCard() + dangerCard() +
-      (App.isX4 && App.isX4() ? "" : logCard()) + "</div>";
+      (App.feat && App.feat("logs") ? "" : logCard()) + "</div>";
     setTimeout(function () { loadBackups(); loadInfo(); }, 0);
     return h;
   }
@@ -1587,6 +1719,19 @@ var Rep = (function () {
   }
 
   function askImport(dir) {
+    /* النسخة العامة: زبون جديد يفتحها أول مرة — إلى الإعداد مباشرة. من عنده نسخة احتياطية يستعيدها من
+       الإعدادات ← النسخ الاحتياطي */
+    if (App.feat && App.feat("single")) {
+      App.modal({
+        title: "أهلاً بك في منظومة خوارزم",
+        body: '<p style="line-height:1.95;margin:0 0 8px">منظومة البيع والمخزون لمكتبتك: تعمل على هذا الجهاز وبدون إنترنت.</p>' +
+          '<p class="muted small" style="line-height:1.9;margin:0">نبدأ ببيانات المحل (اسمه، وحروف المكتبات وعدد الرفوف)، وتقدر تغيّرها بعدين من «الإعدادات». ' +
+          "وإن كانت عندك نسخة احتياطية من قبل: الإعدادات ← «النسخ الاحتياطي والبيانات» ← استعادة.</p>",
+        actions: [{ label: "ابدأ الإعداد", kind: "primary", click: function (close) { close(); setupForm(); } }],
+        cancelLabel: "لاحقاً"
+      });
+      return;
+    }
     App.modal({
       title: "أهلاً بك",
       size: "wide",
@@ -1654,6 +1799,7 @@ var Rep = (function () {
   }
 
   function paintLink() {
+    if (document.getElementById("phBody")) { paintPhone(); return; }       // النسخة العامة: تبويب «تطبيق الهاتف»
     paintSyncBox();
     var host = document.getElementById("lnkBody"), st = document.getElementById("lnkState");
     if (!host || !link) return;
@@ -1734,14 +1880,14 @@ var Rep = (function () {
   function linkSecond() { linkForm("second"); }
 
   function doLink(role, v, sure) {
-    App.toast(role === "main" ? "يربط جهاز المحل…" : "يحمّل نسخة جهاز المحل…");
+    App.toast(role === "main" ? (App.feat && App.feat("single") ? "يربط تطبيق الهاتف…" : "يربط جهاز المحل…") : "يحمّل نسخة جهاز المحل…");
     App.ensureWriteToken().then(function () { return App.flushSave(); }).then(function () {
       var body = { action: role, url: v.url, key: v.key, name: v.name, branch: v.branch };
       if (role === "main") body.force = sure; else body.replace = sure;
       return App.api("/api/link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     }).then(function (r) { return r.json(); }).then(function (d) {
       if (d && d.ok) {
-        App.toast(role === "main" ? "رُبط: هذا جهاز المحل." : "رُبط: هذا جهاز ثانٍ. يُعاد التحميل…", "ok");
+        App.toast(role === "main" ? (App.feat && App.feat("single") ? "رُبط تطبيق الهاتف." : "رُبط: هذا جهاز المحل.") : "رُبط: هذا جهاز ثانٍ. يُعاد التحميل…", "ok");
         var reload = function () { setTimeout(function () { location.reload(); }, 700); };
         /* «إعداد الربط» (لقطة التلفون، وطلبات التحويل بين الفروع) بالعنوان وكلمة السر اللذين
            قبلهما الخادم الآن. محل جديد (طرابلس) كانا فارغين فيه، فبقي «الربط غير مفعّل» */
@@ -1817,6 +1963,7 @@ var Rep = (function () {
 
   return {
     copyDir: copyDir, linkMain: linkMain, linkSecond: linkSecond, linkNow: linkNow, linkStop: linkStop,
+    phoneLink: phoneLink, phoneStop: phoneStop, phoneSite: phoneSite,
     dashboard: dashboard, reports: reports, settings: settings, firstRun: firstRun,
     setTab: goSetTab, pickLogo: pickLogo, dropLogo: dropLogo, loadDevs: loadDevs,
     syncDevicesNow: syncDevicesNow, syncBranchesNow: syncBranchesNow, setBranchEvery: setBranchEvery, unlinkDev: unlinkDev,
@@ -1826,7 +1973,7 @@ var Rep = (function () {
     exportStocktake: exportStocktake,
     soldDetail: soldDetail,
     setSize: setSize, setTheme: setTheme, chipAdd: chipAdd, chipDel: chipDel, wipeAll: wipeAll, uninstall: uninstall,
-    profits: profits, setPv: setPv, doUnlock: doUnlock, relock: relock, changeCode: changeCode,
+    profits: profits, setPv: setPv, doUnlock: doUnlock, relock: relock, changeCode: changeCode, firstCode: firstCode,
     /* المصروفات: ربح المبيعات في فترة (صافي ربح الشهر في صفحتها) */
     profitBetween: function (from, to) { var inv = sales(from, to); return { sales: sum(inv, function (v) { return v.total; }), profit: sum(inv, function (v) { return v.profit; }) }; },
     testReceipt: testReceipt,

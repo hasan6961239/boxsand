@@ -23,13 +23,22 @@ namespace Qirtasiya
         /* تطبيقان منفصلان (قرار 0022): مصراتة باسمها ومجلدها كما كانا، وطرابلس
            باسم ولون ومجلد بيانات ومكان تثبيت خاص بها. النسخة تُختار عند البناء. */
         static readonly bool Tripoli = BuildInfo.Edition == "tripoli";
-        static readonly string AppTitle = Tripoli ? "منظومة طرابلس" : "منظومة مصراتة";
-        static readonly string DataName = Tripoli ? "Qirtasiya-Tripoli" : "Qirtasiya";
+        /* النسخة العامة «منظومة خوارزم» (قرار 0031): لمكتبة واحدة مستقلة — فرع واحد، بلا جهاز ثانٍ، القاعدة من أول
+           يوم، ومعها تطبيق الهاتف بخادم ربط خاص بالزبون. شكل مصراتة وصفحاتها، ومن طرابلس الموظفون والسجلات
+           والجرد الأول والسعر عند البيع. باسمها ومجلد بياناتها ومكان تثبيتها */
+        static readonly bool General = BuildInfo.Edition == "khwarizm";
+        static readonly string AppTitle = General ? "منظومة خوارزم" : Tripoli ? "منظومة طرابلس" : "منظومة مصراتة";
+        static readonly string DataName = General ? "Khwarizm" : Tripoli ? "Qirtasiya-Tripoli" : "Qirtasiya";
+        /* رمز الفرع الافتراضي ومدينته ورقمه (العامة: محل واحد، بلا مدينة) */
+        static readonly string DefBranch = General ? "shop" : Tripoli ? "tripoli" : "misrata";
+        static readonly string DefCity = General ? "" : Tripoli ? "طرابلس" : "مصراتة";
+        static readonly long DefBranchNo = Tripoli ? 2L : 1L;
         /* لكل تطبيق إصداره (tools/build-linux.sh يقرأ سطر تطبيقه): مصراتة رسمية،
            وطرابلس تجريبية حتى يعتمدها المحل. ملف التثبيت: الرقم لويندوز، و«-test» في اسمه */
         const string AppVersionMisrata = "4.7";
         const string AppVersionTripoli = "4.7-test";
-        static readonly string AppVersion = Tripoli ? AppVersionTripoli : AppVersionMisrata;
+        const string AppVersionKhwarizm = "1.0-test";
+        static readonly string AppVersion = General ? AppVersionKhwarizm : Tripoli ? AppVersionTripoli : AppVersionMisrata;
 
         /* مجلد app المجاور للبرنامج كان يُقدَّم قبل الموارد المدمجة، والتثبيت
            في مجلد يكتب فيه المستخدم — فمن يضع app\index.html معدّلاً يتخطّى
@@ -201,6 +210,8 @@ namespace Qirtasiya
             string want;
             try
             {
+                /* العامة: لا رمز افتراضي (الرمز القديم معروف) — صاحب المحل يعيّن رمزه أول مرة */
+                if (General && !File.Exists(ProfitCodePath())) return false;
                 want = File.Exists(ProfitCodePath())
                     ? File.ReadAllText(ProfitCodePath()).Trim()
                     : HashCode("Rtv8ss3i");        // الرمز القديم حتى يغيّره صاحب المحل
@@ -762,6 +773,7 @@ namespace Qirtasiya
                 PortFile = Path.Combine(DataDir, "port.txt");
                 DbFile = Path.Combine(DataDir, "qirtasiya.db");
                 OpenDbIfPresent();
+                EnsureLocalDb();
 
                 Log("الإصدار " + AppVersion + " (بناء " + BuildStamp() + ") — الواجهة مدمجة داخل الملف التنفيذي");
                 Log("مفتاح هذا التثبيت: " + InstanceKey);
@@ -844,6 +856,47 @@ namespace Qirtasiya
             }
         }
 
+        /* النسخة العامة: القاعدة من أول يوم، وشاشات 3.x فوقها، بلا ربط. الوصول للقاعدة كان يمرّ بـ«هذا جهاز
+           المحل» وخادم ربط؛ ومكتبة واحدة بجهاز واحد لا خادم لها، وعلى store.json كل حفظ يكتب الملف كله (ست ثوانٍ
+           لمئة ألف كتاب). ملف store.json موجود وسليم (استعادة، أو بيانات نُقلت للجهاز): يُؤخذ كله. لا ملف: قاعدة
+           فارغة تنتظر «أهلاً بك». ملف قاعدة لم يُفتح (DbError) لا يُمس */
+        static void EnsureLocalDb()
+        {
+            if (!General || Db != null || File.Exists(DbFile)) return;
+            lock (SyncLock)
+            lock (DbLock)
+            {
+                try
+                {
+                    if (FileLooksValid(StoreFile)) { AdoptStore(); return; }
+                    ShopDb d = null;
+                    try
+                    {
+                        OpenOptions o = new OpenOptions();
+                        o.BackupDir = BackupDir;
+                        d = ShopDb.Open(DbFile, o);
+                        d.X3Adopt("{}", 1);
+                        Dictionary<string, object> b = new Dictionary<string, object>();
+                        b["id"] = DefBranch; b["name"] = ""; b["city"] = DefCity; b["no"] = DefBranchNo;
+                        d.SetSetting("branch", Json.Write(b), 1);
+                        Log("قاعدة جديدة فارغة بشاشات 3.x (النسخة العامة)");
+                        UseDb(d);
+                    }
+                    catch
+                    {
+                        if (d != null) d.Dispose();
+                        foreach (string f in new string[] { DbFile, DbFile + "-wal", DbFile + "-shm" })
+                        {
+                            try { if (File.Exists(f)) File.Delete(f); }
+                            catch { }
+                        }
+                        throw;
+                    }
+                }
+                catch (Exception ex) { Log("تعذّر تجهيز القاعدة (البرنامج على store.json): " + ex.Message); }
+            }
+        }
+
         /* القاعدة التي يعمل عليها البرنامج من الآن: المحرك، والبحث، والمزامنة تستيقظ مع كل أمر ينتظر */
         static void UseDb(ShopDb d)
         {
@@ -857,7 +910,7 @@ namespace Qirtasiya
             a.AdoptSessions(keepSessions);
             a.Queued = delegate { WakeSync(false); };
             /* رمز الأرباح نفسه الذي في 3.x، والإشعارات من هنا (قرار 0024) */
-            a.ProfitLock = delegate { return !Tripoli || File.Exists(ProfitCodePath()); };
+            a.ProfitLock = delegate { return (!Tripoli && !General) || File.Exists(ProfitCodePath()); };
             a.ProfitCheck = ProfitCodeMatches;
             a.ProfitSet = delegate (string code)
             {
@@ -964,10 +1017,10 @@ namespace Qirtasiya
                     meta["setupDone"] = true;
                     d.SetSetting("meta", Json.Write(meta), 1);
                     Dictionary<string, object> branch = new Dictionary<string, object>();
-                    long defNo = Tripoli ? 2L : 1L;
-                    branch["id"] = Json.Str(req, "branchId").Length > 0 ? Json.Str(req, "branchId") : (Tripoli ? "tripoli" : "misrata");
+                    long defNo = DefBranchNo;
+                    branch["id"] = Json.Str(req, "branchId").Length > 0 ? Json.Str(req, "branchId") : DefBranch;
                     branch["name"] = shop;
-                    branch["city"] = city.Length > 0 ? city : (Tripoli ? "طرابلس" : "مصراتة");
+                    branch["city"] = city.Length > 0 ? city : DefCity;
                     branch["no"] = Json.Long(req, "branchNo", defNo) > 0 ? Json.Long(req, "branchNo", defNo) : defNo;
                     d.SetSetting("branch", Json.Write(branch), 1);
                     int items = demo ? d.SeedDemo(1) : 0;
@@ -2241,10 +2294,10 @@ namespace Qirtasiya
                 Dictionary<string, object> br = Json.Obj(st, "branch") ?? new Dictionary<string, object>();
                 Dictionary<string, object> meta = Json.Obj(st, "meta") ?? new Dictionary<string, object>();
                 Dictionary<string, object> b = new Dictionary<string, object>();
-                b["id"] = Json.Str(br, "id").Trim().Length > 0 ? Json.Str(br, "id").Trim().ToLowerInvariant() : (Tripoli ? "tripoli" : "misrata");
+                b["id"] = Json.Str(br, "id").Trim().Length > 0 ? Json.Str(br, "id").Trim().ToLowerInvariant() : DefBranch;
                 b["name"] = Json.Str(br, "name").Length > 0 ? Json.Str(br, "name") : Json.Str(meta, "shopName");
                 b["city"] = Json.Str(br, "city");
-                b["no"] = Json.Long(br, "no", Tripoli ? 2 : 1);
+                b["no"] = Json.Long(br, "no", DefBranchNo);
                 d.SetSetting("branch", Json.Write(b), 1);
                 Dictionary<string, object> m = new Dictionary<string, object>();
                 m["shopName"] = Json.Str(meta, "shopName");
@@ -3699,7 +3752,9 @@ namespace Qirtasiya
                     ",\"build\":" + JsonStr(BuildStamp()) +
                     ",\"dataDir\":" + JsonStr(DataDir) + ",\"port\":" + Port.ToString(CultureInfo.InvariantCulture) +
                     ",\"db\":" + (Db != null ? "true" : "false") + (X3On ? ",\"x3\":true" : "") + (DbError.Length > 0 ? ",\"dbError\":" + JsonStr(DbError) : "") +
-                    (InfoHasData() ? ",\"hasData\":true" : "") + "}");
+                    (InfoHasData() ? ",\"hasData\":true" : "") +
+                    /* العامة: هل عيّن صاحب المحل رمز الأرباح؟ (لا رمز افتراضي فيها) */
+                    (General ? ",\"profitSet\":" + (File.Exists(ProfitCodePath()) ? "true" : "false") : "") + "}");
                 return;
             }
 
@@ -3735,6 +3790,7 @@ namespace Qirtasiya
                 }
                 catch { }
                 if (Tripoli) SendJson(s, "{\"ok\":true,\"branchId\":\"tripoli\",\"city\":\"طرابلس\",\"no\":2}");
+                else if (General) SendJson(s, "{\"ok\":true,\"branchId\":\"shop\",\"city\":\"\",\"no\":1}");
                 else SendJson(s, "{\"ok\":false}");
                 return;
             }
@@ -3849,11 +3905,11 @@ namespace Qirtasiya
            ومنه لون المحل الجديد واسم الصفحة (core.js) */
         static byte[] EditionPage(string rel, byte[] data)
         {
-            if (!Tripoli) return data;
-            if (rel == "v4/index.html") return Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(data).Replace("th-green", "th-violet"));
+            if (!Tripoli && !General) return data;
+            if (rel == "v4/index.html") return Tripoli ? Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(data).Replace("th-green", "th-violet")) : data;
             if (rel == "index.html")
                 return Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(data)
-                    .Replace("<body>", "<body data-edition=\"tripoli\">")
+                    .Replace("<body>", "<body data-edition=\"" + BuildInfo.Edition + "\">")
                     .Replace("<title>منظومة المكتبة والقرطاسية</title>", "<title>" + AppTitle + "</title>"));
             return data;
         }

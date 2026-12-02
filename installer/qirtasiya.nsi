@@ -3,6 +3,7 @@
 ;  ------------------------------------------------------------
 ;   يُبنى من لينكس:  makensis -DVERSION=2.5 installer/qirtasiya.nsi
 ;   تطبيق طرابلس:     makensis -DEDITION=tripoli ... (قرار 0022)
+;   منظومة خوارزم:    makensis -DEDITION=khwarizm ... (قرار 0031)
 ;
 ;   لماذا مجلد بيانات منفصل؟ لأن Program Files لا يقبل الكتابة،
 ;   ولأن ربط البيانات بمجلد البرنامج يعني ضياعها الظاهري مع كل
@@ -31,6 +32,13 @@ Unicode true
   !define SRCEXE    "Qirtasiya-2.exe"
   !define APPICON   "../app/app-tripoli.ico"
   !define SETUPNAME "Qirtasiya-Tripoli-Setup"
+!else if "${EDITION}" == "khwarizm"
+  !define APPNAME   "منظومة خوارزم"
+  !define SHORTNAME "Khwarizm"
+  !define EXENAME   "Khwarizm.exe"
+  !define SRCEXE    "Qirtasiya-3.exe"
+  !define APPICON   "../app/app-khwarizm.ico"
+  !define SETUPNAME "Khwarizm-Setup"
 !else
   !define APPNAME   "منظومة مصراتة"
   !define SHORTNAME "Qirtasiya"
@@ -39,7 +47,11 @@ Unicode true
   !define APPICON   "../app/app.ico"
   !define SETUPNAME "Qirtasiya-Misrata-Setup"
 !endif
-!define PUBLISHER "مكتبة دار الحكمة"
+!if "${EDITION}" == "khwarizm"
+  !define PUBLISHER "شركة خوارزم للحلول الرقمية"
+!else
+  !define PUBLISHER "مكتبة دار الحكمة"
+!endif
 !define REGKEY    "Software\Microsoft\Windows\CurrentVersion\Uninstall\${SHORTNAME}"
 !define APPKEY    "Software\${SHORTNAME}"
 

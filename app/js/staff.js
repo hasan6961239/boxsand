@@ -53,7 +53,7 @@ var Staff = (function () {
   function roles() { return (S() && S().roles && S().roles.length) ? S().roles : ROLES0; }
   function role(id) { var r = null; roles().forEach(function (x) { if (x.id === id) r = x; }); return r; }
   function person(id) { var r = null; list().forEach(function (x) { if (x.id === id) r = x; }); return r; }
-  function on() { return !!(App.isX4 && App.isX4() && S() && S().meta && S().meta.staffOn && list().length); }
+  function on() { return !!(App.feat && App.feat("staff") && S() && S().meta && S().meta.staffOn && list().length); }
   function current() { return on() ? me : null; }
 
   function canOf(p, perm) {
