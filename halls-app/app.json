@@ -1,16 +1,16 @@
 {
   "expo": {
-    "name": "فرحنا",
-    "slug": "farahna",
+    "name": "صالتي",
+    "slug": "salati",
     "scheme": "farahna",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#FAF7F2",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.farahna.app",
+      "bundleIdentifier": "ly.salati.app",
       "infoPlist": {
         "CFBundleDevelopmentRegion": "ar",
         "CFBundleAllowMixedLocalizations": true,
@@ -18,7 +18,7 @@
       }
     },
     "android": {
-      "package": "com.farahna.app",
+      "package": "ly.salati.app",
       "adaptiveIcon": {
         "backgroundColor": "#8C2F45",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -31,7 +31,7 @@
         "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT"
       ],
-      "versionCode": 3
+      "versionCode": 4
     },
     "web": {
       "favicon": "./assets/favicon.png",

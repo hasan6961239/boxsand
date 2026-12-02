@@ -1,4 +1,4 @@
-// فرحنا — the developers' dashboard. Plain modules, no build step.
+// صالتي — the developers' dashboard. Plain modules, no build step.
 // Every piece of server data is put on the page as text nodes (never as HTML).
 
 const app = document.getElementById('app');
@@ -233,7 +233,7 @@ function shell(active, content) {
   app.replaceChildren(
     h('div', { class: 'shell' },
       h('aside', { class: 'side' },
-        h('div', { class: 'brand' }, MARK(), h('b', {}, 'فرحنا')),
+        h('div', { class: 'brand' }, MARK(), h('b', {}, 'صالتي')),
         h('nav', { class: 'nav', 'aria-label': 'الأقسام' }, ROUTES.map(([id, label]) => h('a', { href: `#/${id}`, 'aria-current': id === active ? 'page' : null }, label))),
         h('div', { class: 'who' }, h('div', { class: 'small' }, store.me.name || store.me.email), h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: signOut }, 'خروج')),
       ),

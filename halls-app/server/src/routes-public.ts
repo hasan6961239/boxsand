@@ -185,7 +185,7 @@ export function publicRoutes(app: App) {
       // This response is read by a person in a browser, not by the app.
       const message = e instanceof ApiError ? e.message : 'تعذّر إتمام تسجيل الدخول. ارجع للتطبيق وحاول من جديد.';
       return c.html(
-        `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>فرحنا</title><body style="font-family:system-ui,sans-serif;background:#FAF7F2;color:#1F1A17;padding:40px 20px;text-align:center;line-height:1.9"><h1 style="font-size:20px">لم يكتمل تسجيل الدخول</h1><p>${message}</p></body></html>`,
+        `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>صالتي</title><body style="font-family:system-ui,sans-serif;background:#FAF7F2;color:#1F1A17;padding:40px 20px;text-align:center;line-height:1.9"><h1 style="font-size:20px">لم يكتمل تسجيل الدخول</h1><p>${message}</p></body></html>`,
         400,
       );
     }
