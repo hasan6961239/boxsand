@@ -967,6 +967,11 @@ await check('the dashboard is served by the Worker; unknown API paths stay JSON'
   const css = await mf.dispatchFetch('http://farahna.test/styles.css');
   ok(css.headers.get('content-type').startsWith('text/css'), 'styles type');
   await css.arrayBuffer();
+  for (const path of ['/privacy', '/terms', '/delete-account', '/app']) {
+    const r = await mf.dispatchFetch(`http://farahna.test${path}`);
+    eq(r.status, 200, path);
+    ok((await r.text()).includes('<html lang="ar" dir="rtl">'), `${path} is a public page`);
+  }
   const missing = await api('GET', '/api/no-such-thing');
   eq(missing.status, 404, 'unknown API path');
   eq(missing.data?.error?.code, 'NOT_FOUND', 'answered as JSON');
