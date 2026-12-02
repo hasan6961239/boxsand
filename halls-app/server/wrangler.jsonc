@@ -26,10 +26,13 @@
   "triggers": { "crons": ["* * * * *"] },
   "vars": {
     "TIMEZONE": "Africa/Tripoli"
-    // Set at deploy time, not here:
+    // Set as secrets (`npx wrangler secret put NAME`), never in this file, so that
+    // no e-mail or key ends up in the repository and a deploy does not wipe them:
+    //   ADMIN_EMAILS          comma-separated e-mails that get the admin role
     //   GOOGLE_WEB_CLIENT_ID  Google "Web application" client id; enables Google sign-in
-    //   FCM_SERVICE_ACCOUNT   (secret) Firebase service-account JSON; enables phone notifications
-    //   ADMIN_EMAILS       comma-separated e-mails that get the admin role
+    //   FCM_SERVICE_ACCOUNT   Firebase service-account JSON; enables phone notifications
   },
+  // Variables added in the Cloudflare dashboard survive a deploy instead of being removed.
+  "keep_vars": true,
   "observability": { "enabled": true }
 }
