@@ -225,6 +225,9 @@ async function insertIfFree(env: Env, row: Omit<BookingRow, 'closed_by' | 'respo
 
 export async function createBooking(env: Env, user: User, body: NewBooking): Promise<BookingRow> {
   const now = Date.now();
+  // An account that manages a hall works the hall's side of the app only.
+  const manages = await env.DB.prepare('SELECT 1 AS m FROM hall_members WHERE user_id = ? LIMIT 1').bind(user.id).first();
+  if (manages) fail(403, 'OWNER_ACCOUNT', 'حسابات أصحاب الصالات لا تحجز كزبائن. للحجز سجّل الخروج وادخل بحساب آخر.');
   const hall = await loadHall(env, str(body.hallId, 60));
   if (!(await takesDeposits(env, hall.hall))) fail(404, 'NOT_FOUND', 'هذه الصالة غير متاحة للحجز حالياً.');
   if (!isISO(body.date)) fail(400, 'BAD_DATE', 'تاريخ غير صالح.');

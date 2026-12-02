@@ -23,11 +23,12 @@ import { CheckCircle, Info, Ticket as TicketIcon, Warning } from '@/ui/icons';
 import { Card, Divider, Empty, Header, Loading, LoadError, Note, Row } from '@/ui/kit';
 import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
+import { customerOnly } from '@/features/customerOnly';
 
 const toBookings = () => router.replace('/(tabs)/bookings');
 
 /** A booking as its customer sees it. What the page offers follows the booking's state. */
-export default function BookingScreen() {
+function BookingScreen() {
   const colors = useColors();
   const { id, fresh } = useLocalSearchParams<{ id: string; fresh?: string }>();
   const session = useSession();
@@ -241,3 +242,5 @@ function BookingBody({ booking: b, hall, hallGone, fresh, onRefresh }: BodyProps
     </>
   );
 }
+
+export default customerOnly(BookingScreen);

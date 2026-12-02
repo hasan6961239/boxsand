@@ -6,6 +6,7 @@ import { api } from '@/data/api';
 import { LIVE_MS, useOwnedHalls, useSession } from '@/data/hooks';
 import type { Booking } from '@/data/model';
 import { configureNotifications, onNotificationTap, onPushToken, registerForPush, type PushData } from '@/data/push';
+import { useOverlays } from '@/state/overlays';
 import { RingScreen } from './RingScreen';
 
 /** After "open the request": time to read the receipt and decide before it rings again. */
@@ -53,6 +54,7 @@ async function openFromNotification(data: PushData, userId: string): Promise<voi
 
 function RingWatch() {
   const pathname = usePathname();
+  const { toast } = useOverlays();
   const halls = useOwnedHalls().data ?? [];
   // The same keys the owner screens use, so each hall's list is fetched once for everyone.
   const lists = useQueries({
@@ -92,7 +94,10 @@ function RingWatch() {
         hush(id, OPEN_QUIET_MS);
         router.push(`/owner/booking/${id}`);
       }}
-      onLater={(id) => hush(id, LATER_QUIET_MS)}
+      onLater={(id) => {
+        hush(id, LATER_QUIET_MS);
+        toast('الطلب في «حجوزاتي» بانتظار ردّك، ويرنّ من جديد بعد قليل');
+      }}
     />
   );
 }

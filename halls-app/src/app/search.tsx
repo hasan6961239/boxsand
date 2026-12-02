@@ -11,9 +11,10 @@ import { Button } from '@/ui/Button';
 import { CalendarX } from '@/ui/icons';
 import { Empty, Header, Loading, LoadError } from '@/ui/kit';
 import { T } from '@/ui/T';
+import { customerOnly } from '@/features/customerOnly';
 
 /** Halls for one chosen date: the free ones first, the taken ones after. */
-export default function Search() {
+function Search() {
   const colors = useColors();
   const { date, audience } = useLocalSearchParams<{ date: string; audience?: Audience | 'all' }>();
   const insets = useSafeAreaInsets();
@@ -62,3 +63,5 @@ export default function Search() {
     </View>
   );
 }
+
+export default customerOnly(Search);

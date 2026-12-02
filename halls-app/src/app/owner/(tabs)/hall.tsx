@@ -5,7 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
 import { audienceLabel } from '@/data/format';
-import { useAct, useAuth, useContacts, useOwnerHall } from '@/data/hooks';
+import { useAct, useAuth, useContacts, useOwnerHall, useSession } from '@/data/hooks';
+import { AppearanceRow } from '@/features/AppearanceRow';
 import { messageOf } from '@/data/model';
 import { PhotoView } from '@/features/hall';
 import { Banner } from '@/features/ownerside/Banner';
@@ -25,7 +26,7 @@ import {
 import { useOverlays } from '@/state/overlays';
 import { makeStyles, radius, space } from '@/theme';
 import { Button } from '@/ui/Button';
-import { AddressBook, Clock, Eye, HandCoins, Images, NotePencil, Phone, Prohibit, SignOut, User, Warning } from '@/ui/icons';
+import { AddressBook, Clock, Eye, HandCoins, Images, NotePencil, Phone, Prohibit, ShieldCheck, SignOut, Trash, User, Warning } from '@/ui/icons';
 import { Card, Note, Toggle } from '@/ui/kit';
 import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
@@ -38,6 +39,7 @@ export default function HallHub() {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const { hall } = useOwnerHall();
+  const { user } = useSession();
   const auth = useAuth();
   const { toast } = useOverlays();
   const publish = useAct(api.updateHall);
@@ -144,8 +146,17 @@ export default function HallHub() {
       </View>
 
       <View style={{ gap: space.sm }}>
-        <Button label="تصفّح التطبيق كزبون" variant="outline" icon={User} onPress={() => router.replace('/(tabs)')} />
-        <Button label="تسجيل الخروج" variant="ghost" icon={SignOut} onPress={() => setLeaving(true)} />
+        <T v="h2">الحساب</T>
+        <View style={styles.group}>
+          <AreaRow icon={User} title="بياناتي" text={user ? [user.name, user.email].filter(Boolean).join(' · ') : ''} onPress={() => router.push('/account/edit')} />
+          <AppearanceRow style={styles.rowBorder} />
+          <AreaRow icon={ShieldCheck} title="سياسة الخصوصية وشروط الاستخدام" text="ما نحفظه، ومن يراه، وشروط استعمال التطبيق" onPress={() => router.push('/legal/privacy')} />
+          <AreaRow icon={Trash} title="حذف الحساب" text="يُحذف الحساب نهائياً من التطبيق" onPress={() => router.push('/account/delete')} last />
+        </View>
+        <T v="small" color="ink2">
+          هذا الحساب مخصّص لإدارة الصالة. للحجز كزبون سجّل الخروج وادخل بحساب آخر.
+        </T>
+        <Button label="تسجيل الخروج" variant="outline" icon={SignOut} onPress={() => setLeaving(true)} />
       </View>
 
       <Sheet visible={leaving} onClose={() => setLeaving(false)} title="تسجيل الخروج">
@@ -163,6 +174,7 @@ export default function HallHub() {
 
 const useStyles = makeStyles((colors) => ({
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  rowBorder: { borderBottomWidth: 1, borderBottomColor: colors.line },
   group: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,

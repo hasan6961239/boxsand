@@ -2,13 +2,12 @@ import { Redirect, router, Stack } from 'expo-router';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useOwnerHall, useSession } from '@/data/hooks';
+import { useAuth, useOwnerHall, useSession } from '@/data/hooks';
 import { AccentScope, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Storefront } from '@/ui/icons';
 import { Empty, Loading, LoadError } from '@/ui/kit';
 
-const toCustomerSide = () => router.replace('/(tabs)');
 
 /**
  * Everything under /owner is for accounts that manage a hall. The screens
@@ -19,6 +18,8 @@ export default function OwnerLayout() {
   const insets = useSafeAreaInsets();
   const session = useSession();
   const owner = useOwnerHall();
+  const auth = useAuth();
+  const signOut = () => void auth.signOut().then(() => router.replace('/'));
 
   if (!session.ready) return <Loading />;
   if (!session.isOwner) return <Redirect href="/(tabs)" />;
@@ -31,7 +32,7 @@ export default function OwnerLayout() {
         ) : owner.error ? (
           <View style={{ gap: space.sm }}>
             <LoadError error={owner.error} onRetry={() => void owner.refetch()} title="تعذّر تحميل بيانات صالتك" />
-            <Button label="تصفّح التطبيق كزبون" variant="ghost" onPress={toCustomerSide} style={{ marginHorizontal: space.xxl }} />
+            <Button label="تسجيل الخروج" variant="ghost" onPress={signOut} style={{ marginHorizontal: space.xxl }} />
           </View>
         ) : (
           // The account was told it manages a hall, but none is linked to it any more.
@@ -45,7 +46,7 @@ export default function OwnerLayout() {
                   void owner.refetch();
                 }}
               />
-              <Button label="تصفّح التطبيق كزبون" variant="ghost" onPress={toCustomerSide} />
+              <Button label="تسجيل الخروج" variant="ghost" onPress={signOut} />
             </View>
           </Empty>
         )}

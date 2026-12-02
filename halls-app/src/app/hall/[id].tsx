@@ -21,7 +21,7 @@ import { SlotPicker } from '@/features/SlotPicker';
 import { useOverlays } from '@/state/overlays';
 import { AccentScope, makeStyles, radius, space, useColors, useShadow } from '@/theme';
 import { Button } from '@/ui/Button';
-import { ArrowRight, ArrowsClockwise, EyeSlash, MapPin, NavigationArrow, ShareNetwork, Sparkle, Storefront, Warning } from '@/ui/icons';
+import { ArrowRight, ArrowsClockwise, Eye, EyeSlash, MapPin, NavigationArrow, ShareNetwork, Sparkle, Storefront, Warning } from '@/ui/icons';
 import { Divider, Empty, Header, IconButton, Loading, LoadError, Note, Tag } from '@/ui/kit';
 import { T } from '@/ui/T';
 
@@ -118,7 +118,9 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
   const { width: winW } = useWindowDimensions();
   const width = Math.min(winW, 520);
   const { memberOnly, toast } = useOverlays();
-  const { user } = useSession();
+  const { user, isOwner } = useSession();
+  // A hall's staff only ever see a hall page as a preview: no booking, no saving, no number.
+  const preview = isOwner;
   const cities = useCities();
   const owned = useOwnedHalls();
 
@@ -347,7 +349,7 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
     </Section>,
   );
 
-  if (!suspended) {
+  if (!suspended && !preview) {
     add(
       'contact',
       <Section title="التواصل مع الصالة">
@@ -374,7 +376,7 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
           <IconButton icon={ArrowRight} label="رجوع" floating onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))} />
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <IconButton icon={ShareNetwork} label="مشاركة" floating onPress={() => void share()} />
-            <HeartButton hallId={hall.id} size={40} />
+            {preview ? null : <HeartButton hallId={hall.id} size={40} />}
           </View>
         </Gallery>
 
@@ -388,6 +390,8 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
             />
           ) : staffView && !hall.published ? (
             <Note tone="amber" icon={EyeSlash} text="صفحة صالتك مخفية الآن ولا يراها الزبائن. هكذا ستظهر لهم عند إظهارها من إعدادات الصالة." />
+          ) : preview ? (
+            <Note tone="primary" icon={Eye} text="معاينة: هكذا يرى الزبائن صفحة الصالة. الحجز والتواصل لا يعملان في المعاينة." />
           ) : null}
 
           <View style={{ gap: 6 }}>
@@ -430,6 +434,10 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
         {suspended ? (
           <T v="small" color="ink2" style={{ flex: 1, paddingVertical: space.sm }}>
             الحجز متوقف ما دامت الصالة موقوفة.
+          </T>
+        ) : preview ? (
+          <T v="small" color="ink2" style={{ flex: 1, paddingVertical: space.sm }}>
+            معاينة فقط: حسابات أصحاب الصالات لا تحجز.
           </T>
         ) : date && choice ? (
           <>

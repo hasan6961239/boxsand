@@ -17,7 +17,7 @@ import { RefundSheet } from '@/features/ownerside/RefundSheet';
 import { requestsText } from '@/features/ownerside/words';
 import { fonts, makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
-import { Bell, CalendarDots, CaretDown, CheckCircle, EyeSlash, Prohibit, User } from '@/ui/icons';
+import { Bell, CalendarDots, CaretDown, CheckCircle, EyeSlash, Prohibit } from '@/ui/icons';
 import { IconButton, Loading, LoadError, SectionTitle } from '@/ui/kit';
 import { T } from '@/ui/T';
 
@@ -62,7 +62,6 @@ export default function OwnerHome() {
           <T v="small" color="ink2" style={{ flex: 1 }}>
             إدارة الصالة
           </T>
-          <Button label="واجهة الزبائن" variant="outline" size="md" full={false} icon={User} onPress={() => router.replace('/(tabs)')} />
           <View>
             <IconButton icon={Bell} label={unread ? `الإشعارات، ${unread} غير مقروءة` : 'الإشعارات'} onPress={() => router.push('/notices')} />
             {unread ? <View style={styles.unread} /> : null}

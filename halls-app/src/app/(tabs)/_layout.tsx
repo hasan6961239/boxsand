@@ -4,8 +4,9 @@ import { useMyBookings } from '@/data/hooks';
 import { TabBar, type TabMeta } from '@/features/TabBar';
 import { useColors } from '@/theme';
 import { Heart, House, Ticket, User } from '@/ui/icons';
+import { customerOnly } from '@/features/customerOnly';
 
-export default function CustomerTabs() {
+function CustomerTabs() {
   const colors = useColors();
   const bookings = useMyBookings();
   // Holds still waiting for a deposit are the one thing worth a badge.
@@ -30,3 +31,5 @@ export default function CustomerTabs() {
     </Tabs>
   );
 }
+
+export default customerOnly(CustomerTabs);

@@ -1013,6 +1013,9 @@ await check('more amenities, and amenities a hall writes itself', async () => {
 });
 
 console.log('\nThe developers\' dashboard');
+await check('an account that manages a hall cannot book as a customer', async () => {
+  await refused('POST', '/api/bookings', { token: owner, json: { hallId: hall2.id, date: SUN, from: 600, to: 780, ...person } }, 403, 'OWNER_ACCOUNT');
+});
 await check('the dashboard is served by the Worker; unknown API paths stay JSON', async () => {
   const page = await mf.dispatchFetch('http://farahna.test/');
   eq(page.status, 200, 'page');

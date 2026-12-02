@@ -17,6 +17,7 @@ import { Button } from '@/ui/Button';
 import { CalendarStar, CalendarX, ClockCountdown, Info, Minus, Phone, Plus, Storefront, User } from '@/ui/icons';
 import { Card, Chip, Divider, Empty, Field, Header, Loading, LoadError, Note, Row } from '@/ui/kit';
 import { T } from '@/ui/T';
+import { customerOnly } from '@/features/customerOnly';
 
 const isDate = (v: string | undefined): v is ISO => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v) && toISO(fromISO(v)) === v;
 
@@ -30,7 +31,7 @@ function stillOffered(hall: Hall, choice: SlotChoice): boolean {
 }
 
 /** The form that turns a chosen time into a tentative booking. */
-export default function BookScreen() {
+function BookScreen() {
   const colors = useColors();
   const params = useLocalSearchParams<{ hallId: string; date?: string; periodId?: string; from?: string; to?: string }>();
   const hall = useHall(params.hallId);
@@ -307,3 +308,5 @@ const useStyles = makeStyles((colors) => ({
     paddingTop: space.md,
   },
 }));
+
+export default customerOnly(BookScreen);

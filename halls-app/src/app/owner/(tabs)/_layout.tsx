@@ -15,7 +15,7 @@ export default function OwnerTabs() {
   const meta: TabMeta = {
     index: { label: 'اليوم', icon: House },
     calendar: { label: 'التقويم', icon: CalendarDots },
-    bookings: { label: 'الحجوزات', icon: ListChecks, badge: waiting },
+    bookings: { label: 'حجوزاتي', icon: ListChecks, badge: waiting },
     hall: { label: 'الصالة', icon: Gear },
   };
 
