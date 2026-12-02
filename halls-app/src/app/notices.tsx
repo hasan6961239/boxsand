@@ -4,10 +4,12 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
-import { useAct, useNotices } from '@/data/hooks';
+import { useAct, useMyBookings, useNotices, useSession } from '@/data/hooks';
+import type { Notice } from '@/data/model';
 import { makeStyles, radius, space, useColors } from '@/theme';
-import { Bell } from '@/ui/icons';
-import { Empty, Header } from '@/ui/kit';
+import { Button } from '@/ui/Button';
+import { Bell, BellRinging } from '@/ui/icons';
+import { Empty, Header, Loading, LoadError } from '@/ui/kit';
 import { T } from '@/ui/T';
 
 function ago(at: number): string {
@@ -22,8 +24,19 @@ export default function Notices() {
   const colors = useColors();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  const { isMember, isOwner } = useSession();
   const notices = useNotices();
+  const mine = useMyBookings();
   const markRead = useAct(api.markNoticesRead);
+
+  // A notice about a booking opens it from the side it concerns: the customer's
+  // own booking on the customer's page, anything else on the hall's.
+  const open = (n: Notice) => {
+    if (!n.bookingId) return;
+    const own = mine.data?.some((b) => b.id === n.bookingId);
+    if (n.kind === 'ring' || (!own && isOwner)) router.push(`/owner/booking/${n.bookingId}`);
+    else router.push(`/booking/${n.bookingId}`);
+  };
   const hasUnread = notices.data?.some((n) => !n.read);
 
   // Opening the list is what "reads" the notices; keep the unread styling for this visit.
@@ -37,7 +50,15 @@ export default function Notices() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <Header title="الإشعارات" />
-      {notices.data && notices.data.length === 0 ? (
+      {!isMember ? (
+        <Empty icon={Bell} title="إشعاراتك في مكان واحد" text="سجّل دخولك لتصلك تحديثات حجوزاتك وردود الصالات.">
+          <Button label="تسجيل الدخول" onPress={() => router.push('/sign-in')} />
+        </Empty>
+      ) : notices.isPending ? (
+        <Loading />
+      ) : notices.isError && !notices.data ? (
+        <LoadError error={notices.error} onRetry={() => notices.refetch()} />
+      ) : notices.data && notices.data.length === 0 ? (
         <Empty icon={Bell} title="لا إشعارات بعد" text="تصلك هنا تحديثات حجوزاتك: التأكيد، انتهاء المهلة، وردّ الصالة." />
       ) : (
         <ScrollView contentContainerStyle={{ padding: space.xl, paddingTop: space.sm, gap: space.sm, paddingBottom: space.xxxl + insets.bottom }}>
@@ -45,11 +66,15 @@ export default function Notices() {
             <Pressable
               key={n.id}
               disabled={!n.bookingId}
-              onPress={() => n.bookingId && router.push(`/booking/${n.bookingId}`)}
+              onPress={() => open(n)}
               accessibilityRole="button"
-              style={({ pressed }) => [styles.row, !n.read ? styles.unread : null, { opacity: pressed ? 0.8 : 1 }]}
+              style={({ pressed }) => [styles.row, !n.read ? styles.unread : null, n.kind === 'ring' && !n.read ? styles.ring : null, { opacity: pressed ? 0.8 : 1 }]}
             >
-              <View style={[styles.dot, { backgroundColor: n.read ? 'transparent' : colors.primary }]} />
+              {n.kind === 'ring' ? (
+                <BellRinging size={18} color={colors.red} weight="fill" style={{ marginTop: 4 }} />
+              ) : (
+                <View style={[styles.dot, { backgroundColor: n.read ? 'transparent' : colors.primary }]} />
+              )}
               <View style={{ flex: 1, gap: 2 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: space.sm }}>
                   <T v="bodyM" style={{ flex: 1 }}>
@@ -82,5 +107,7 @@ const useStyles = makeStyles((colors) => ({
     borderColor: colors.line,
   },
   unread: { backgroundColor: colors.primarySoft, borderColor: colors.primarySoft },
+  // A request the hall still has to answer.
+  ring: { backgroundColor: colors.redSoft, borderColor: colors.red },
   dot: { width: 8, height: 8, borderRadius: 4, marginTop: 9 },
 }));

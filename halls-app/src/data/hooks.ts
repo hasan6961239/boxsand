@@ -97,7 +97,8 @@ export function useAuth() {
     /** Local development servers only (see ServerConfig.devLogin). */
     dev: (email: string, name?: string) => enter(api.signInDev(email, name)),
     signOut: async () => {
-      await api.signOut();
+      // The phone forgets the session whether or not the server could be told.
+      await api.signOut().catch(() => {});
       applySession(qc, null);
     },
     deleteAccount: async () => {

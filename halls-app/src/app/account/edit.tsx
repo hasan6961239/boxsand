@@ -4,19 +4,22 @@ import { KeyboardAvoidingView, ScrollView, View } from 'react-native';
 
 import { api } from '@/data/api';
 import { isLibyanMobile } from '@/data/format';
-import { useAct, useSession } from '@/data/hooks';
+import { useAct, useAuth, useSession } from '@/data/hooks';
+import { messageOf } from '@/data/model';
 import { useOverlays } from '@/state/overlays';
 import { space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
-import { Envelope, Phone, User } from '@/ui/icons';
-import { Field, Header } from '@/ui/kit';
+import { Envelope, Info, Phone, User } from '@/ui/icons';
+import { Field, Header, Note } from '@/ui/kit';
 import { T } from '@/ui/T';
 
 export default function EditProfile() {
   const colors = useColors();
   const { user } = useSession();
   const { toast } = useOverlays();
+  const auth = useAuth();
   const save = useAct(api.updateProfile);
+  const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState(user?.name ?? '');
   const [phone, setPhone] = useState(user?.phone ?? '');
   const [touched, setTouched] = useState(false);
@@ -26,10 +29,17 @@ export default function EditProfile() {
 
   const submit = async () => {
     setTouched(true);
+    setError(null);
     if (nameErr || phoneErr) return;
-    await save.mutateAsync([{ name, phone }]);
-    toast('حُفظت بياناتك');
-    router.back();
+    try {
+      await save.mutateAsync([{ name: name.trim(), phone: phone.trim() }]);
+      // The rest of the app reads the name and phone from the session.
+      await auth.refresh();
+      toast('حُفظت بياناتك');
+      router.back();
+    } catch (e) {
+      setError(messageOf(e));
+    }
   };
 
   return (
@@ -59,8 +69,12 @@ export default function EditProfile() {
                 {user.email}
               </T>
             </View>
+            <T v="caption" color="ink3">
+              البريد يأتي من حسابك على Google ولا يُعدَّل من هنا.
+            </T>
           </View>
         ) : null}
+        {error ? <Note text={error} tone="red" icon={Info} /> : null}
         <Button label="حفظ" onPress={submit} loading={save.isPending} />
       </ScrollView>
     </KeyboardAvoidingView>

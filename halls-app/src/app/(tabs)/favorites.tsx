@@ -7,7 +7,7 @@ import { HallLine, HeartButton } from '@/features/hall';
 import { space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Heart } from '@/ui/icons';
-import { Divider, Empty } from '@/ui/kit';
+import { Divider, Empty, Loading, LoadError } from '@/ui/kit';
 import { T } from '@/ui/T';
 
 export default function Favorites() {
@@ -25,9 +25,13 @@ export default function Favorites() {
       </T>
       {!isMember ? (
         <Empty icon={Heart} title="احفظ ما يعجبك" text="سجّل دخولك لتحفظ الصالات وتقارن بينها مع العائلة.">
-          <Button label="تسجيل الدخول" onPress={() => router.push('/welcome')} />
+          <Button label="تسجيل الدخول" onPress={() => router.push('/sign-in')} />
         </Empty>
-      ) : favs.data && halls.data && list.length === 0 ? (
+      ) : favs.isPending || halls.isPending ? (
+        <Loading />
+      ) : favs.isError || halls.isError ? (
+        <LoadError error={favs.error ?? halls.error} onRetry={() => void Promise.all([favs.refetch(), halls.refetch()])} />
+      ) : list.length === 0 ? (
         <Empty icon={Heart} title="لا صالات محفوظة بعد" text="اضغط على القلب في أي صالة لتجدها هنا لاحقاً.">
           <Button label="تصفّح الصالات" variant="soft" onPress={() => router.push('/(tabs)')} />
         </Empty>

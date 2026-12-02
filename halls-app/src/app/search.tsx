@@ -4,12 +4,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fmtDateLong, hallsText, relDay } from '@/data/format';
 import { useHalls } from '@/data/hooks';
-import type { Audience } from '@/data/types';
+import type { Audience } from '@/data/model';
 import { HallCard } from '@/features/hall';
 import { space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { CalendarX } from '@/ui/icons';
-import { Empty, Header } from '@/ui/kit';
+import { Empty, Header, Loading, LoadError } from '@/ui/kit';
 import { T } from '@/ui/T';
 
 /** Halls for one chosen date: the free ones first, the taken ones after. */
@@ -32,6 +32,9 @@ export default function Search() {
             {free.length ? `${hallsText(free.length)} متاحة في مصراتة` : 'لا توجد صالات متاحة في هذا اليوم'}
           </T>
         ) : null}
+
+        {halls.isPending ? <Loading /> : null}
+        {halls.isError && !halls.data ? <LoadError error={halls.error} onRetry={() => halls.refetch()} /> : null}
 
         {halls.data && free.length === 0 ? (
           <Empty icon={CalendarX} title="اليوم مكتمل" text="كل الصالات محجوزة في هذا التاريخ. جرّب يوماً قريباً منه.">

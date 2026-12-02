@@ -3,15 +3,18 @@ import { useState } from 'react';
 import { Linking, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { APP, DEMO_MODE } from '@/config';
+import { APP } from '@/config';
+import { API_URL } from '@/data/api';
 import { fmtPhone } from '@/data/format';
 import { useAuth, useNotices, useSession } from '@/data/hooks';
 import { AppearanceRow } from '@/features/AppearanceRow';
+import { PhotoView } from '@/features/hall';
 import { fonts, makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import {
   Bell,
   CaretLeft,
+  ChartBar,
   FileText,
   PencilSimple,
   Question,
@@ -21,7 +24,7 @@ import {
   Trash,
   type Icon,
 } from '@/ui/icons';
-import { Card, Tag } from '@/ui/kit';
+import { Card } from '@/ui/kit';
 import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
 
@@ -29,17 +32,20 @@ export default function Account() {
   const colors = useColors();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-  const { user, isMember, isOwner } = useSession();
+  const { user, isMember, isOwner, isAdmin } = useSession();
   const auth = useAuth();
   const notices = useNotices();
   const unread = notices.data?.filter((n) => !n.read).length ?? 0;
   const [ownerInfo, setOwnerInfo] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [confirmOut, setConfirmOut] = useState(false);
 
   const signOut = async () => {
     setLeaving(true);
     await auth.signOut();
-    router.replace('/welcome');
+    setLeaving(false);
+    setConfirmOut(false);
+    router.replace('/');
   };
 
   return (
@@ -52,11 +58,15 @@ export default function Account() {
 
       {isMember && user ? (
         <Pressable onPress={() => router.push('/account/edit')} accessibilityRole="button" accessibilityLabel="تعديل بياناتي" style={styles.profile}>
-          <View style={styles.avatar}>
-            <T style={styles.avatarText} center>
-              {user.name.trim().charAt(0)}
-            </T>
-          </View>
+          {user.photoUrl ? (
+            <PhotoView photo={user.photoUrl} style={styles.avatar} />
+          ) : (
+            <View style={styles.avatar}>
+              <T style={styles.avatarText} center>
+                {user.name.trim().charAt(0)}
+              </T>
+            </View>
+          )}
           <View style={{ flex: 1 }}>
             <T v="h2" numberOfLines={1}>
               {user.name}
@@ -80,7 +90,7 @@ export default function Account() {
               سجّل دخولك لتحجز، وتحفظ الصالات المفضلة، وتتابع حالة حجوزاتك.
             </T>
           </View>
-          <Button label="تسجيل الدخول أو إنشاء حساب" onPress={() => router.push('/welcome')} />
+          <Button label="تسجيل الدخول" onPress={() => router.push('/sign-in')} />
         </Card>
       )}
 
@@ -90,9 +100,9 @@ export default function Account() {
             <Storefront size={22} color={colors.brass} weight="bold" />
           </View>
           <View style={{ flex: 1 }}>
-            <T v="h3">لوحة إدارة الصالة</T>
+            <T v="h3">إدارة صالتي</T>
             <T v="small" color="ink2">
-              التقويم، طلبات الحجز، والأسعار
+              طلبات الحجز، التقويم، والإعدادات
             </T>
           </View>
           <CaretLeft size={16} color={colors.brass} weight="bold" />
@@ -100,7 +110,8 @@ export default function Account() {
       ) : null}
 
       <View style={styles.group}>
-        <Item icon={Bell} label="الإشعارات" badge={unread} onPress={() => router.push('/notices')} />
+        {isMember ? <Item icon={Bell} label="الإشعارات" badge={unread} onPress={() => router.push('/notices')} /> : null}
+        {isAdmin ? <Item icon={ChartBar} label="لوحة المطورين (تفتح في المتصفح)" onPress={() => Linking.openURL(API_URL).catch(() => {})} /> : null}
         <AppearanceRow style={styles.itemBorder} />
         {!isOwner ? <Item icon={Storefront} label="أنا صاحب صالة" onPress={() => setOwnerInfo(true)} /> : null}
         <Item icon={Question} label="المساعدة والتواصل" onPress={() => router.push('/legal/help')} last />
@@ -112,22 +123,31 @@ export default function Account() {
         {isMember ? <Item icon={Trash} label="حذف الحساب" onPress={() => router.push('/account/delete')} last /> : null}
       </View>
 
-      {isMember ? <Button label="تسجيل الخروج" variant="outline" icon={SignOut} onPress={signOut} loading={leaving} /> : null}
+      {isMember ? <Button label="تسجيل الخروج" variant="outline" icon={SignOut} onPress={() => setConfirmOut(true)} /> : null}
 
       <View style={{ alignItems: 'center', gap: 6 }}>
         <T v="caption" color="ink3" center>
           {APP.name} · الإصدار {APP.version}
         </T>
-        {DEMO_MODE ? <Tag label="نسخة تجريبية — البيانات غير حقيقية" tone="brass" /> : null}
       </View>
+
+      <Sheet visible={confirmOut} onClose={() => setConfirmOut(false)} title="تسجيل الخروج">
+        <View style={{ gap: space.md, paddingBottom: space.md }}>
+          <T v="body" color="ink2">
+            حجوزاتك وصالاتك المحفوظة تبقى في حسابك، وتجدها عند دخولك من جديد.
+          </T>
+          <Button label="تسجيل الخروج" variant="danger" icon={SignOut} onPress={signOut} loading={leaving} />
+          <Button label="إلغاء" variant="ghost" onPress={() => setConfirmOut(false)} />
+        </View>
+      </Sheet>
 
       <Sheet visible={ownerInfo} onClose={() => setOwnerInfo(false)} title="أصحاب الصالات">
         <View style={{ gap: space.md, paddingBottom: space.md }}>
           <T v="body" color="ink2">
-            لكل صالة لوحة إدارة خاصة: تقويم الحجوزات، مراجعة إيصالات العربون، الحجز اليدوي للزبائن الذين يتصلون هاتفياً، والأسعار.
+            لكل صالة جانبها الخاص من التطبيق: الردّ على طلبات الحجز، التقويم، الحجز اليدوي لمن يتصل هاتفياً، وأوقات الصالة وأسعارها وصورها.
           </T>
           <T v="body" color="ink2">
-            تُفعَّل اللوحة من إدارة التطبيق بربط بريدك الإلكتروني بصالتك. بعد التفعيل سجّل دخولك بنفس البريد وستظهر لك اللوحة هنا تلقائياً.
+            يفعّلها فريق التطبيق بربط حسابك بصالتك. سجّل دخولك أولاً بحساب Google الذي تريده لإدارة الصالة، ثم أخبرنا به، وبعد الربط تظهر لك إدارة الصالة هنا تلقائياً.
           </T>
           {APP.supportWhatsapp ? (
             <Button label="تواصل معنا لإضافة صالتك" onPress={() => Linking.openURL(`https://wa.me/${APP.supportWhatsapp}`)} />

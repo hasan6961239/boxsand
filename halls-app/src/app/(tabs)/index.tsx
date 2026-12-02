@@ -1,19 +1,19 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { addMonths, openingMonth, todayISO, upcomingPeakDays } from '@/data/dates';
 import { dayName, dayNum, hallsText, monthName } from '@/data/format';
 import { useCities, useFreeCounts, useHalls, useNotices, useSession } from '@/data/hooks';
-import type { Audience, ISO } from '@/data/types';
+import type { Audience, ISO } from '@/data/model';
 import { HallArch, HallCard } from '@/features/hall';
 import { MonthCalendar } from '@/features/MonthCalendar';
 import { useOverlays } from '@/state/overlays';
 import { fonts, makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Bell, CalendarBlank, CaretDown, CaretLeft, Check, MapPin } from '@/ui/icons';
-import { Chip, SectionTitle } from '@/ui/kit';
+import { Chip, Loading, LoadError, SectionTitle } from '@/ui/kit';
 import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
 
@@ -30,7 +30,8 @@ export default function Home() {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const { user, isMember } = useSession();
-  const { toast } = useOverlays();
+  const { toast, memberOnly } = useOverlays();
+  const [refreshing, setRefreshing] = useState(false);
   const [audience, setAudience] = useState<Audience | 'all'>('all');
   const [cityOpen, setCityOpen] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
@@ -49,9 +50,19 @@ export default function Home() {
 
   const openDate = (date: ISO) => router.push({ pathname: '/search', params: { date, audience } });
 
+  const refresh = async () => {
+    setRefreshing(true);
+    await Promise.all([halls.refetch(), counts.refetch()]);
+    setRefreshing(false);
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: space.xxl }}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: space.xxl }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primaryText} colors={[colors.primary]} />}
+      >
         {/* City + notices */}
         <View style={styles.top}>
           <Pressable onPress={() => setCityOpen(true)} accessibilityRole="button" accessibilityLabel="تغيير المدينة" style={styles.city}>
@@ -60,7 +71,7 @@ export default function Home() {
             <CaretDown size={14} color={colors.ink2} weight="bold" />
           </Pressable>
           <Pressable
-            onPress={() => router.push('/notices')}
+            onPress={() => memberOnly(() => router.push('/notices'), 'سجّل دخولك لتصلك إشعارات حجوزاتك وردود الصالات.')}
             accessibilityRole="button"
             accessibilityLabel={unread ? `الإشعارات، ${unread} غير مقروءة` : 'الإشعارات'}
             style={styles.bell}
@@ -149,6 +160,8 @@ export default function Home() {
             ))}
           </ScrollView>
           <View style={styles.list}>
+            {halls.isPending ? <Loading /> : null}
+            {halls.isError && !halls.data ? <LoadError error={halls.error} onRetry={() => halls.refetch()} /> : null}
             {halls.data?.map((h) => <HallCard key={h.id} hall={h} />)}
             {halls.data?.length === 0 ? (
               <T v="body" color="ink2" center style={{ paddingVertical: space.xxl }}>

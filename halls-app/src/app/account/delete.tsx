@@ -3,8 +3,9 @@ import { useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAuth, useMyBookings } from '@/data/hooks';
 import { todayISO } from '@/data/dates';
+import { useAuth, useMyBookings } from '@/data/hooks';
+import { messageOf } from '@/data/model';
 import { makeStyles, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Check, Info, Warning } from '@/ui/icons';
@@ -12,9 +13,10 @@ import { Header, Note } from '@/ui/kit';
 import { T } from '@/ui/T';
 
 const LOSES = [
-  'اسمك وبريدك ورقم هاتفك',
+  'حسابك: الاسم والبريد ورقم الهاتف، وربط هذا الهاتف به',
   'الصالات المحفوظة في المفضلة والإشعارات',
-  'حجوزاتك المبدئية والتي قيد المراجعة (تُلغى ويعود اليوم متاحاً)',
+  'حجوزاتك المبدئية التي لم يُحوَّل عربونها: تُلغى ويعود موعدها متاحاً',
+  'حجوزاتك المنتهية والملغاة والمرفوضة',
 ];
 
 /** In-app account deletion: required by both stores wherever accounts can be created. */
@@ -30,15 +32,17 @@ export default function DeleteAccount() {
 
   const today = todayISO();
   const confirmed = bookings.data?.filter((b) => b.status === 'confirmed' && b.date >= today).length ?? 0;
+  // A deposit is with a hall: waiting for its answer, or owed back after a booking that did not go through.
+  const paid = bookings.data?.filter((b) => b.status === 'review' || b.refundDue).length ?? 0;
 
   const run = async () => {
     setBusy(true);
     setError(null);
     try {
       await auth.deleteAccount();
-      router.replace('/welcome');
+      router.replace('/');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذّر حذف الحساب. حاول مرة أخرى.');
+      setError(messageOf(e));
       setBusy(false);
     }
   };
@@ -65,11 +69,19 @@ export default function DeleteAccount() {
           ))}
         </View>
 
+        {paid > 0 ? (
+          <Note
+            tone="red"
+            icon={Warning}
+            text="لديك عربون عند صالة لم يُحسم بعد. إن حذفت حسابك يُلغى الطلب الذي ينتظر ردّ الصالة وتُبلَّغ الصالة بإرجاع العربون، لكنك لن تتابع ذلك من التطبيق: سيبقى بينك وبين الصالة مباشرة على رقم هاتفك المسجّل في الحجز. الأفضل أن تنتظر حتى يُحسم."
+          />
+        ) : null}
+
         {confirmed > 0 ? (
           <Note
             tone="amber"
             icon={Warning}
-            text="لديك حجز مؤكد قادم. يبقى الحجز قائماً في سجل الصالة باسمك ورقم هاتفك لأنه التزام معها، لكنه لن يظهر في التطبيق بعد الحذف. لإلغائه تواصل مع الصالة."
+            text="لديك حجز مؤكد قادم. يبقى قائماً في سجل الصالة بالاسم ورقم الهاتف اللذين أعطيتهما للحجز، لأن الصالة تحتاجهما لمناسبتك، لكنه لن يظهر في التطبيق بعد الحذف. بعد مرور المناسبة يُمحى الاسم والرقم من سجلها. لإلغائه تواصل مع الصالة."
           />
         ) : null}
 
