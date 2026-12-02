@@ -4,8 +4,8 @@
 # e.g. in a signing app on the phone).
 #
 # To build: change halls-app/tools/ios-build-request.txt and push.
-# The server's address comes from the repository variable EXPO_PUBLIC_API_URL
-# (Settings → Secrets and variables → Actions → Variables).
+# The server's address is below; a repository variable EXPO_PUBLIC_API_URL
+# (Settings → Secrets and variables → Actions → Variables) takes its place if set.
 name: iOS IPA (صالتي)
 
 on:
@@ -23,13 +23,13 @@ concurrency:
 
 jobs:
   ipa:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 120
     defaults:
       run:
         working-directory: halls-app
     env:
-      EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL }}
+      EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://farahna.libyaos767.workers.dev' }}
       EXPO_NO_TELEMETRY: '1'
       CI: '1'
     steps:
