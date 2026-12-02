@@ -12,6 +12,8 @@
      6) إعادة التشغيل: كل شيء كما هو، و«أهلاً بك» لا تعود.
      7) جهاز عليه store.json (نسخة احتياطية نُقلت إليه): يُؤخذ للقاعدة من أول تشغيل.
      8) مصراتة وطرابلس كما كانتا: ما تفعّله كل نسخة.
+     9) التفعيل: جهاز جديد مقفول حتى يُكتب الرمز — قاعدتها التي تُنشأ في أول تشغيل، أو store.json منقول،
+        لا يجعلانها «تثبيتاً قديماً» يتفعّل وحده.
        node tools/test-khwarizm.js
    ============================================================ */
 'use strict';
@@ -204,6 +206,28 @@ async function saved(p) {
     await p.close();
     const bad = ['log.txt'].map(f => fs.readFileSync(path.join(data, f), 'utf8') + fs.readFileSync(path.join(dataB, f), 'utf8')).join('').split('\n').filter(l => /Exception|   at |X3CHECK/.test(l));
     ok(bad.length === 0 && errs.length === 0, 'بلا أخطاء في سجل البرنامج ولا في الشاشة', bad.concat(errs).slice(0, 4));
+    E.stopEngine(eng); eng = null; await sleep(800);
+
+    console.log('\n== 9. التفعيل ==');
+    const CODE = 'khwtest7391';
+    const actTpl = path.join(tmp, 'tplAct');
+    fs.mkdirSync(actTpl);
+    E.buildEngine(actTpl, 'khwarizm', { actCode: CODE });
+    for (const [label, withStore] of [['جهاز جديد بلا بيانات', false], ['جهاز عليه store.json منقول', true]]) {
+      const D = path.join(tmp, 'act' + (withStore ? 'S' : 'N')), dD = path.join(D, 'data'), home = D + '-home';
+      fs.mkdirSync(dD, { recursive: true }); fs.mkdirSync(home, { recursive: true });
+      E.copyEngine(actTpl, D);
+      if (withStore) fs.copyFileSync(path.join(dataB, 'store.json'), path.join(dD, 'store.json'));
+      eng = E.startEngine(D, home); port = await E.waitPort(D);
+      await sleep(800);
+      const s0 = (await E.call(port, '/api/act/status')).body;
+      const ld = await E.call(port, '/api/load');
+      ok(s0.required && !s0.active && s0.edition === 'khwarizm' && ld.status === 403, label + ': مقفولة حتى يُكتب الرمز (لا «تثبيت قديم»)', [s0, ld.status]);
+      const a = (await E.call(port, '/api/act/activate', { code: CODE })).body;
+      const s1 = (await E.call(port, '/api/act/status')).body;
+      ok(a.ok && s1.active && s1.forever, label + ': والرمز يفعّلها', [a, s1]);
+      E.stopEngine(eng); eng = null; await sleep(600);
+    }
   } catch (e) { fail++; console.log('  FAIL  خطأ: ' + String(e && e.message).split('\n')[0]); }
   finally {
     console.log('\n' + '='.repeat(50) + '\n  نجح: ' + pass + '    فشل: ' + fail + '\n' + '='.repeat(50));

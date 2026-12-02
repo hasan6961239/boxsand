@@ -515,6 +515,9 @@ namespace Qirtasiya
            بلا بيانات أصلاً = تثبيت جديد: يحتاج رمزاً. */
         static string ActUpgradeEvidence(string fp)
         {
+            /* النسخة العامة وُلدت بالتفعيل: لا تثبيت لها قبله. وقاعدتها تُنشأ في أول تشغيل (EnsureLocalDb)، فكانت
+               «بيانات بلا بصمة» تفعّلها وحدها للأبد على كل جهاز جديد */
+            if (General) return null;
             bool hasData = false;
             try
             {

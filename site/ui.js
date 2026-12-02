@@ -302,7 +302,8 @@ var UI = (function () {
   /* ما وصلت بعد بيانات الفرع: دوّارة فقط ما دام التحديث جارياً. إن فشل (كلمة سر خطأ، عنوان خطأ، لا إنترنت،
      الخادم لا يردّ) يُقال السبب وفيه زر إعادة المحاولة وزر تعديل الربط */
   function pWaiting() {
-    var b = C.branchId(), nm = b === "tripoli" ? "طرابلس" : b === "misrata" ? "مصراتة" : b;
+    /* shop: «منظومة خوارزم» (مكتبة واحدة، قرار 0031) */
+    var b = C.branchId(), nm = b === "tripoli" ? "طرابلس" : b === "misrata" ? "مصراتة" : b === "shop" ? "المحل" : b;
     var err = C.lastError(), busy = C.isBusy() || (!S().at && !err);
     var body;
     if (busy) body = '<div class="empty"><span class="spin"></span><h3 class="mt">يحمّل بيانات الفرع…</h3><p>أول مرة فقط؛ بعدها يعمل بلا إنترنت.</p></div>';
@@ -1275,7 +1276,7 @@ var UI = (function () {
 
     h += sSec("هذا الهاتف والربط") + '<div class="list set"><label class="srow in">' + sBody("phone", "اسم هذا الهاتف", "يظهر في المنظومة مع كل بيع وتعديل") +
       '<input class="inp sm" id="phName" value="' + esc(S().phone.name) + '" autocomplete="off"></label>' +
-      '<div class="srow info">' + sBody("store", "الفرع", esc(sh.name)) + '<span class="val">' + esc(b === "tripoli" ? "طرابلس" : b === "misrata" ? "مصراتة" : b || "—") + "</span></div>" +
+      '<div class="srow info">' + sBody("store", "الفرع", esc(sh.name)) + '<span class="val">' + esc(b === "tripoli" ? "طرابلس" : b === "misrata" ? "مصراتة" : b === "shop" ? "المحل" : b || "—") + "</span></div>" +
       '<div class="srow info">' + sBody("link", "خادم الربط", '<span class="num">' + esc(url.replace(/^https?:\/\//, "").slice(0, 34)) + "</span>") + "</div>" +
       '<div class="srow info">' + sBody("gear", "منظومة الكمبيوتر", full() ? "تقبل كل ميزات الهاتف" : "قديمة — حدّثها إلى 4.2 للتعديل الكامل وإضافة الكمية والصنف الجديد") +
       '<span class="chip ' + (full() ? "ok" : "w") + '">' + (full() ? "محدّثة" : "تحتاج تحديثاً") + "</span></div>" +

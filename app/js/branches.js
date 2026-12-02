@@ -1813,6 +1813,8 @@ var Stock = (function () {
       "<li>سجّل في <b>dash.cloudflare.com</b> — مجاناً وبلا بطاقة.</li>" +
       "<li><b>Storage &amp; Databases ← KV ← Create a namespace</b><br>" +
       '<span class="muted small">سمّه بالضبط: <code>SHOP_DATA</code></span></li>' +
+      "<li><b>Storage &amp; Databases ← D1 ← Create</b><br>" +
+      '<span class="muted small">سمّها: <code>maktaba_sync</code> (الجداول يُنشئها الـWorker وحده)</span></li>' +
       "<li><b>Compute (Workers) ← Create ← Start from Hello World</b><br>" +
       '<span class="muted small">سمّه مثلاً <code>maktaba-sync</code> ثم Deploy</span></li>' +
       "<li>افتح الـWorker ← <b>Edit code</b> ← امسح كل الموجود ← " +
@@ -1820,6 +1822,8 @@ var Stock = (function () {
       "<li><b>Settings ← Bindings ← Add ← KV Namespace</b><br>" +
       '<span class="muted small">Variable name: <code>SHOP</code> · ' +
       "KV namespace: <code>SHOP_DATA</code></span><br>" +
+      "ثم <b>Add ← D1 database</b><br>" +
+      '<span class="muted small">Variable name: <code>DB</code> · D1 database: <code>maktaba_sync</code></span><br>' +
       "ثم <b>Add ← Secret</b><br>" +
       '<span class="muted small">Variable name: <code>SHOP_SECRET</code> · ' +
       "Value: كلمة سر طويلة تختارها أنت</span><br>ثم Deploy مرة أخرى.</li>" +
