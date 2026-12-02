@@ -230,7 +230,8 @@ async function saved(p) {
     p = await open(port);
     m = await lastModal(p);
     const st2 = await p.evaluate(() => ({ inv: App.S.invoices.length, qty: App.findItem('book', 'k1').qty, name: App.S.meta.shopName }));
-    ok(!/أهلاً بك/.test(m) && st2.inv === 1 && st2.qty === 3 && st2.name === 'مكتبة النور (تجربة)', 'كل شيء كما هو، و«أهلاً بك» لا تعود', [m.slice(0, 80), st2]);
+    /* بيعة الكمبيوتر وبيعة الهاتف */
+    ok(!/أهلاً بك/.test(m) && st2.inv === 2 && st2.qty === 2 && st2.name === 'مكتبة النور (تجربة)', 'كل شيء كما هو (بيعتان)، و«أهلاً بك» لا تعود', [m.slice(0, 80), st2]);
     await p.close();
     E.stopEngine(eng); eng = null; await sleep(800);
 
