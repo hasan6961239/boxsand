@@ -271,6 +271,21 @@ export function dayOf(b: HallBundle, date: ISO, today: ISO, bookings: LiveBookin
 
 export const hasFree = (d: DayAvailability) => d.state === 'free' || d.state === 'partial';
 
+/**
+ * Rows of many halls, split by hall once. A list of halls works out up to 120
+ * days for each one, and every day would otherwise look through every row of
+ * every hall again.
+ */
+export function byHall<T extends { hall_id: string }>(rows: T[]): (hallId: string) => T[] {
+  const groups = new Map<string, T[]>();
+  for (const r of rows) {
+    const g = groups.get(r.hall_id);
+    if (g) g.push(r);
+    else groups.set(r.hall_id, [r]);
+  }
+  return (hallId) => groups.get(hallId) ?? [];
+}
+
 export const LOOKAHEAD_DAYS = 120;
 
 /** First date from today on which the hall can still be booked. */

@@ -15,6 +15,7 @@ import {
 } from './bookings';
 import {
   blocksFor,
+  byHall,
   dayOf,
   hasFree,
   liveBookings,
@@ -76,11 +77,17 @@ export function publicRoutes(app: App) {
     const until = addDays(today, LOOKAHEAD_DAYS);
     const end = date && date > until ? (date as ISO) : until;
     const [bookings, blocks] = await Promise.all([liveBookings(c.env, ids, today, end, now), blocksFor(c.env, ids, today, end)]);
-    const out = halls.map((b) => ({
-      ...publicHall(b),
-      nextFree: nextFree(b, today, bookings, blocks),
-      freeOnDate: date ? hasFree(dayOf(b, date as ISO, today, bookings, blocks)) : undefined,
-    }));
+    const bookingsOf = byHall(bookings);
+    const blocksOf = byHall(blocks);
+    const out = halls.map((b) => {
+      const mine = bookingsOf(b.hall.id);
+      const closed = blocksOf(b.hall.id);
+      return {
+        ...publicHall(b),
+        nextFree: nextFree(b, today, mine, closed),
+        freeOnDate: date ? hasFree(dayOf(b, date as ISO, today, mine, closed)) : undefined,
+      };
+    });
     if (date) out.sort((a, b) => Number(b.freeOnDate) - Number(a.freeOnDate));
     return c.json(out);
   });
@@ -115,8 +122,10 @@ export function publicRoutes(app: App) {
       liveBookings(c.env, ids, dates[0], dates[dates.length - 1], now),
       blocksFor(c.env, ids, dates[0], dates[dates.length - 1]),
     ]);
+    const bookingsOf = byHall(bookings);
+    const blocksOf = byHall(blocks);
     const out: Record<string, number> = {};
-    for (const d of dates) out[d] = halls.filter((b) => hasFree(dayOf(b, d, today, bookings, blocks))).length;
+    for (const d of dates) out[d] = halls.filter((b) => hasFree(dayOf(b, d, today, bookingsOf(b.hall.id), blocksOf(b.hall.id)))).length;
     return c.json(out);
   });
 
