@@ -14,9 +14,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fonts, makeStyles, radius, space, useColors, useScheme, type ColorName } from '@/theme';
-import { messageOf } from '@/data/model';
+import { ApiError, messageOf } from '@/data/model';
 import { Button } from './Button';
-import { ArrowRight, ArrowsClockwise, WifiSlash, type Icon } from './icons';
+import { ArrowRight, ArrowsClockwise, Warning, WifiSlash, type Icon } from './icons';
 import { T } from './T';
 
 /* ───────────── Layout ───────────── */
@@ -235,7 +235,7 @@ export function Loading({ label }: { label?: string }) {
 /** A screen whose data could not be fetched: says why, and offers another try. */
 export function LoadError({ error, onRetry, title = 'تعذّر تحميل البيانات' }: { error: unknown; onRetry?: () => void; title?: string }) {
   return (
-    <Empty icon={WifiSlash} title={title} text={messageOf(error)}>
+    <Empty icon={error instanceof ApiError && error.code !== 'NETWORK' ? Warning : WifiSlash} title={title} text={messageOf(error)}>
       {onRetry ? <Button label="إعادة المحاولة" variant="soft" icon={ArrowsClockwise} onPress={onRetry} /> : null}
     </Empty>
   );

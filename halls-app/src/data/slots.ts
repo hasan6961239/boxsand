@@ -38,6 +38,13 @@ export function priceOf(hall: Hall, date: ISO, choice: SlotChoice): number {
   return ((choice.to - choice.from) / HOUR) * hourRate(hall, date);
 }
 
+/**
+ * The deposit for a booking that costs `price`: the hall's deposit, but never
+ * more than the rent itself (a short hourly booking can cost less). The server
+ * applies the same rule.
+ */
+export const depositFor = (hall: Pick<Hall, 'deposit'>, price: number): number => Math.min(hall.deposit, price);
+
 /** "مسائية · 6 م – 12 ص" */
 export const periodLabel = (p: Period): string => `${p.name} · ${fmtRange(p.from, p.to)}`;
 

@@ -100,11 +100,25 @@ export const fmtClockAt = (at: number) => {
   return fmtClock(d.getHours() * 60 + d.getMinutes());
 };
 
-/** "الخميس والجمعة" / "الخميس والجمعة والسبت" */
+/**
+ * Weekdays as people say them: "الخميس والجمعة"، "الخميس والجمعة والسبت". The
+ * week starts on Saturday, but a run of days that crosses Saturday is kept in
+ * one piece, so the list begins after its widest gap.
+ */
 export function weekdaysText(days: number[]): string {
-  // The Libyan week starts on Saturday.
-  const sorted = [...new Set(days)].filter((d) => d >= 0 && d <= 6).sort((a, b) => ((a + 1) % 7) - ((b + 1) % 7));
-  return sorted.map((d) => DAYS[d]).join(' و');
+  const at = (d: number) => (d + 1) % 7;
+  const sorted = [...new Set(days)].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort((a, b) => at(a) - at(b));
+  if (sorted.length < 2) return sorted.map((d) => DAYS[d]).join('');
+  let first = 0;
+  let widest = -1;
+  sorted.forEach((d, i) => {
+    const gap = (at(d) - at(sorted[(i + sorted.length - 1) % sorted.length]) + 7) % 7;
+    if (gap > widest) {
+      widest = gap;
+      first = i;
+    }
+  });
+  return [...sorted.slice(first), ...sorted.slice(0, first)].map((d) => DAYS[d]).join(' و');
 }
 
 export const audienceLabel: Record<Audience, string> = {

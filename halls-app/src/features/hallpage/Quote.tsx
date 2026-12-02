@@ -2,7 +2,7 @@ import { View } from 'react-native';
 
 import { hoursText, money } from '@/data/format';
 import type { Hall, ISO, SlotChoice } from '@/data/model';
-import { hourRate, isPeriodChoice, priceOf } from '@/data/slots';
+import { depositFor, hourRate, isPeriodChoice, priceOf } from '@/data/slots';
 import { makeStyles, radius, space, useColors } from '@/theme';
 import { BellRinging, ClockCountdown, type Icon } from '@/ui/icons';
 import { Divider } from '@/ui/kit';
@@ -17,7 +17,7 @@ import { answerText, hoursSpan } from './words';
 export function Quote({ hall, date, choice }: { hall: Hall; date: ISO; choice: SlotChoice }) {
   const styles = useStyles();
   const price = priceOf(hall, date, choice);
-  const deposit = hall.deposit;
+  const deposit = depositFor(hall, price);
   const rest = Math.max(price - deposit, 0);
 
   const hours = isPeriodChoice(choice) ? 0 : (choice.to - choice.from) / 60;

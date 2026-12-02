@@ -1,7 +1,7 @@
 /**
  * The few sentences the hall's page builds from a hall's own settings.
  */
-import { DAYS, fmtClock, hoursText, minutesText } from '@/data/format';
+import { fmtClock, hoursText, minutesText, weekdaysText } from '@/data/format';
 import type { Hall } from '@/data/model';
 
 /** A number of hours as it reads after «لمدة» or «خلال»: "ساعة"، "ساعتين"، "48 ساعة". */
@@ -35,25 +35,5 @@ export function hasSpecialPrice(hall: Pick<Hall, 'bookingMode' | 'periods' | 'ho
     : hall.periods.some((p) => p.specialPrice !== p.price);
 }
 
-/**
- * The hall's special days as people say them: "الخميس والجمعة والسبت". A run of
- * days that crosses the start of the week (Saturday) is kept in one piece, so
- * the list begins after its widest gap rather than always at Saturday.
- */
-export function specialDaysText(days: number[]): string {
-  // Position in a week that starts on Saturday, as the Libyan week does.
-  const at = (d: number) => (d + 1) % 7;
-  const sorted = [...new Set(days)].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort((a, b) => at(a) - at(b));
-  if (sorted.length < 2) return sorted.map((d) => DAYS[d]).join('');
-  let first = 0;
-  let widest = -1;
-  sorted.forEach((d, i) => {
-    const before = sorted[(i + sorted.length - 1) % sorted.length];
-    const gap = (at(d) - at(before) + 7) % 7;
-    if (gap > widest) {
-      widest = gap;
-      first = i;
-    }
-  });
-  return [...sorted.slice(first), ...sorted.slice(0, first)].map((d) => DAYS[d]).join(' و');
-}
+/** The hall's special days as people say them (the shared helper keeps a run across Saturday whole). */
+export const specialDaysText = weekdaysText;

@@ -56,14 +56,16 @@ export function useOnboarding() {
 }
 
 /**
- * Runs an Api call and refreshes whatever is on screen afterwards. The data set
- * is small, so one blanket refresh is simpler and safer than tracking keys.
+ * Runs an Api call and refreshes whatever is on screen afterwards, also after a
+ * refusal: "this time was just taken" or "the booking changed" means what is on
+ * screen is out of date. The data set is small, so one blanket refresh is
+ * simpler and safer than tracking keys.
  */
 export function useAct<A extends unknown[], R>(fn: (...args: A) => Promise<R>) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (args: A) => fn(...args),
-    onSuccess: () => qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== SESSION[0] && q.queryKey[0] !== ONBOARDED[0] }),
+    onSettled: () => qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== SESSION[0] && q.queryKey[0] !== ONBOARDED[0] }),
   });
 }
 

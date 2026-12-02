@@ -512,6 +512,15 @@ await check('a customer books a stretch of hours; the price is hours × rate', a
   const mon = await good('POST', `/api/owner/halls/${hall2.id}/bookings`, { token: otherOwner, json: { date: MON, from: 600, to: 780, customerName: 'ثلاث ساعات', customerPhone: '0925551234' } });
   eq(mon.price, 3 * 500, 'weekday rate');
 });
+await check('the deposit is never more than the rent itself', async () => {
+  // 3 hours at 500 is 1,500; with a deposit of 2,000 the whole rent is the deposit.
+  await good('PATCH', `/api/owner/halls/${hall2.id}`, { token: otherOwner, json: { deposit: 2000 } });
+  const short = await good('POST', `/api/owner/halls/${hall2.id}/bookings`, { token: otherOwner, json: { date: TUE, from: 600, to: 780, customerName: 'حجز قصير', customerPhone: '0925551234' } });
+  eq(short.price, 1500, 'price');
+  eq(short.deposit, 1500, 'deposit capped at the price');
+  await good('POST', `/api/owner/bookings/${short.id}/decision`, { token: otherOwner, json: { decision: 'cancel' } });
+  await good('PATCH', `/api/owner/halls/${hall2.id}`, { token: otherOwner, json: { deposit: 500 } });
+});
 await check('overlapping hours are refused; touching hours are fine', async () => {
   await refused('POST', '/api/bookings', { token: B, json: { hallId: hall2.id, date: THU, from: 1200, to: 1380, ...person } }, 409, 'SLOT_TAKEN');
   await refused('POST', '/api/bookings', { token: B, json: { hallId: hall2.id, date: THU, from: 960, to: 1140, ...person } }, 409, 'SLOT_TAKEN');

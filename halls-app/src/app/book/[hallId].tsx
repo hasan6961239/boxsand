@@ -9,7 +9,7 @@ import { fromISO, toISO, todayISO } from '@/data/dates';
 import { dayName, EVENT_TYPES, fmtRemaining, guestsText, hoursText, isLibyanMobile, money, num, weekdaysText } from '@/data/format';
 import { useAct, useCities, useHall, useSession } from '@/data/hooks';
 import { ApiError, messageOf, type Hall, type ISO, type SlotChoice } from '@/data/model';
-import { choiceFromParams, choiceLabel, hourRate, isPeriodChoice, isSpecialDay, openWindow, priceOf } from '@/data/slots';
+import { choiceFromParams, choiceLabel, depositFor, hourRate, isPeriodChoice, isSpecialDay, openWindow, priceOf } from '@/data/slots';
 import { DateLeaf } from '@/features/booking';
 import { useOverlays } from '@/state/overlays';
 import { AccentScope, makeStyles, radius, space, useColors, useShadow } from '@/theme';
@@ -100,7 +100,8 @@ function BookingForm({ hall: h, date, choice, toHall }: { hall: Hall; date: ISO;
   const phone = phoneDraft ?? user?.phone ?? '';
 
   const price = priceOf(h, date, choice);
-  const rest = Math.max(0, price - h.deposit);
+  const deposit = depositFor(h, price);
+  const rest = Math.max(0, price - deposit);
   const hourly = !isPeriodChoice(choice);
   const hours = hourly ? (choice.to - choice.from) / 60 : 0;
   // The same time on a day that is not one of the hall's special days, to say what the difference is.
@@ -231,7 +232,7 @@ function BookingForm({ hall: h, date, choice, toHall }: { hall: Hall; date: ISO;
           <T v="h2">المبلغ</T>
           <Card style={{ gap: 2 }}>
             <Row label={hourly ? `الإيجار · ${hoursText(hours)} × ${money(hourRate(h, date))}` : 'إيجار الصالة'} value={money(price)} />
-            <Row label="العربون، تحوّله بعد هذه الخطوة" value={money(h.deposit)} />
+            <Row label="العربون، تحوّله بعد هذه الخطوة" value={money(deposit)} />
             <Divider style={{ marginVertical: 6 }} />
             <Row label="الباقي تسدّده للصالة" value={money(rest)} strong />
           </Card>
