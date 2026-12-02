@@ -1,2 +1,2 @@
 Changing this file and pushing it builds the iPhone app (.github/workflows/ios-ipa.yml).
-Last request: 0.3.2 (build 6), on Xcode 27
+Last request: 0.3.2 (build 6), Xcode 26.3 with expo-modules-jsi in Swift 5 mode

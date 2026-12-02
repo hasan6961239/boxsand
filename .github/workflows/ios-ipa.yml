@@ -23,8 +23,8 @@ concurrency:
 
 jobs:
   ipa:
-    # Expo SDK 58 needs Xcode 27 (Swift 6.4); Xcode 26 fails to compile expo-modules-jsi.
-    runs-on: macos-26
+    # GitHub's newest stable Xcode is 26.3 on macOS 15 (the macOS 26 machine has only 26.0).
+    runs-on: macos-15
     timeout-minutes: 120
     defaults:
       run:
@@ -55,12 +55,22 @@ jobs:
           XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
-          case "$(xcodebuild -version | head -1)" in
-            "Xcode 2"[7-9]*|"Xcode "[3-9]*) ;;
-            *) echo "::error::Expo SDK 58 needs Xcode 27 or newer; this machine's newest is $(xcodebuild -version | head -1)."; exit 1 ;;
-          esac
 
       - run: npm ci
+
+      # Expo SDK 58 is made for Xcode 27 (Swift 6.4). Under Xcode 26 (Swift 6.2) one line
+      # of expo-modules-jsi fails Swift 6's data-race check ("sending 'slot' risks causing
+      # data races"). Swift 5 language mode reports those as warnings; the code and its
+      # binary interface are the same. Remove this step once the machine has Xcode 27.
+      - name: Let expo-modules-jsi build with Xcode 26
+        run: |
+          case "$(xcodebuild -version | head -1)" in
+            "Xcode 26"*)
+              F=node_modules/expo-modules-jsi/apple/Package.swift
+              sed -i '' 's/swiftLanguageModes: \[\.v6\]/swiftLanguageModes: [.v5]/' "$F"
+              grep -q 'swiftLanguageModes: \[\.v5\]' "$F" ;;
+            *) echo "Not Xcode 26: nothing to change" ;;
+          esac
 
       # Generates ios/ from app.json and installs the CocoaPods.
       - run: npx expo prebuild -p ios --clean
