@@ -152,6 +152,15 @@ export const int = (v: unknown, min: number, max: number, fallback?: number): nu
   return n;
 };
 
+/** Like `int`, but a refusal names the field, so the person knows what to fix. */
+export const num = (v: unknown, min: number, max: number, label: string): number => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  if (!Number.isFinite(n) || Math.round(n) !== n || n < min || n > max) {
+    return fail(400, 'BAD_INPUT', `«${label}»: اكتب رقماً صحيحاً من ${min} إلى ${max.toLocaleString('en-US')}.`);
+  }
+  return n;
+};
+
 /** Libyan mobile number, stored as 09XXXXXXXX. */
 export function phoneOf(v: unknown): string | null {
   const d = String(v ?? '').replace(/[\s\-()]/g, '');

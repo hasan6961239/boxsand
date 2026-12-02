@@ -6,7 +6,7 @@ export const APP = {
   name: 'صالتي',
   nameLatin: 'Salati',
   tagline: 'صالات الأفراح في ليبيا',
-  version: '0.3.0',
+  version: '0.3.1',
   // TODO(before publishing): replace with the real support channels. Both stores
   // require a reachable support contact and a public privacy-policy URL.
   supportEmail: '',

@@ -22,7 +22,29 @@ export type AmenityId =
   | 'prayer'
   | 'kids'
   | 'access'
-  | 'security';
+  | 'security'
+  | 'lighting'
+  | 'screens'
+  | 'cctv'
+  | 'wifi'
+  | 'elevator'
+  | 'restrooms'
+  | 'stage'
+  | 'dj'
+  | 'flowers'
+  | 'catering'
+  | 'tables'
+  | 'cake'
+  | 'photo'
+  | 'dressing'
+  | 'garden'
+  | 'heating'
+  | 'fire'
+  | 'cleaning'
+  | 'waiters'
+  | 'private_entrance'
+  | 'women_staff'
+  | 'valet';
 
 /** The colour a hall chose for its own page. */
 export type { AccentId };
@@ -72,6 +94,8 @@ export type Hall = {
   notes: string;
   accent: AccentId;
   amenities: AmenityId[];
+  /** Amenities the hall wrote in its own words, beside the fixed list. */
+  extraAmenities: string[];
   photos: HallPhoto[];
   bookingMode: BookingMode;
   periods: Period[];
@@ -107,7 +131,10 @@ export type OwnedHall = Hall & {
   whatsapp: string | null;
   payments: PaymentMethod[];
   plan: 'trial' | 'monthly' | 'yearly' | 'commission' | 'suspended';
+  /** The last day the subscription covers. After it the hall is hidden from customers until it is renewed. */
   planUntil: ISO | null;
+  /** What the hall pays per month or year on those plans. */
+  planPrice: number;
 };
 
 export type BookingStatus =
@@ -232,6 +259,7 @@ export type HallSettings = Partial<{
   cancellation: string;
   accent: AccentId;
   amenities: AmenityId[];
+  extraAmenities: string[];
   capacity: number;
   phone: string;
   whatsapp: string;

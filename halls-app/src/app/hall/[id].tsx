@@ -21,7 +21,7 @@ import { SlotPicker } from '@/features/SlotPicker';
 import { useOverlays } from '@/state/overlays';
 import { AccentScope, makeStyles, radius, space, useColors, useShadow } from '@/theme';
 import { Button } from '@/ui/Button';
-import { ArrowRight, ArrowsClockwise, EyeSlash, MapPin, NavigationArrow, ShareNetwork, Storefront, Warning } from '@/ui/icons';
+import { ArrowRight, ArrowsClockwise, EyeSlash, MapPin, NavigationArrow, ShareNetwork, Sparkle, Storefront, Warning } from '@/ui/icons';
 import { Divider, Empty, Header, IconButton, Loading, LoadError, Note, Tag } from '@/ui/kit';
 import { T } from '@/ui/T';
 
@@ -211,7 +211,7 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
     );
   }
 
-  if (hall.amenities.length > 0) {
+  if (hall.amenities.length > 0 || hall.extraAmenities.length > 0) {
     add(
       'amenities',
       <Section title="المرافق">
@@ -229,6 +229,14 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
               </View>
             );
           })}
+          {hall.extraAmenities.map((a) => (
+            <View key={`x-${a}`} style={styles.amenity}>
+              <Sparkle size={20} color={colors.ink} />
+              <T v="small" style={{ flex: 1 }}>
+                {a}
+              </T>
+            </View>
+          ))}
         </View>
       </Section>,
     );

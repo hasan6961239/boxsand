@@ -9,6 +9,8 @@ import { useHallBookings, useNotices, useOwnerHall } from '@/data/hooks';
 import type { Booking } from '@/data/model';
 import { OwnerBookingRow } from '@/features/owner';
 import { Banner } from '@/features/ownerside/Banner';
+import { PlanEnded } from '@/features/ownerside/PlanEnded';
+import { planEnded } from '@/features/settings/words';
 import { RefundDueRow, RequestCard, TodayEvent } from '@/features/ownerside/cards';
 import { HallSwitcher } from '@/features/ownerside/HallSwitcher';
 import { RefundSheet } from '@/features/ownerside/RefundSheet';
@@ -89,7 +91,11 @@ export default function OwnerHome() {
           </View>
         )}
 
-        {h.plan === 'suspended' ? (
+        {planEnded(h) ? (
+          <View style={styles.block}>
+            <PlanEnded hall={h} />
+          </View>
+        ) : h.plan === 'suspended' ? (
           <View style={styles.block}>
             <Banner
               tone="red"

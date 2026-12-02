@@ -94,7 +94,9 @@ const [zuhur, yasmin, waha] = made;
 
 const owner = await login('owner@example.com', 'سالم — صالة الزهور');
 const ownerId = (await call('GET', '/api/me', { token: owner })).id;
-await call('POST', `/api/admin/halls/${zuhur.id}/members`, { token: admin, json: { userId: ownerId } });
+// One account manages all three, so the hall side can be tried in both booking modes.
+// (A hall nobody manages takes no deposits.)
+for (const hall of made) await call('POST', `/api/admin/halls/${hall.id}/members`, { token: admin, json: { userId: ownerId } });
 
 const people = [
   ['aisha@example.com', 'عائشة الفيتوري', '0925550142'],
@@ -127,7 +129,7 @@ await call('POST', `/api/owner/halls/${zuhur.id}/blocks`, { token: owner, json: 
 // other halls
 const b5 = await book(tokens[0], 0, yasmin, { date: nextDow(4, 6), periodId: yasmin.periods[1].id, guests: 600 });
 await call('POST', `/api/bookings/${b5.id}/receipt`, { token: tokens[0], json: { reference: '774120' } });
-await call('POST', `/api/owner/bookings/${b5.id}/decision`, { token: admin, json: { decision: 'confirm' } });
+await call('POST', `/api/owner/bookings/${b5.id}/decision`, { token: owner, json: { decision: 'confirm' } });
 await book(tokens[1], 1, waha, { date: nextDow(5, 6), from: 1080, to: 1380, eventType: 'عشاء', guests: 400 });
 // who opened which number
 await call('POST', `/api/halls/${zuhur.id}/contact`, { token: tokens[2], json: { kind: 'reveal' } });

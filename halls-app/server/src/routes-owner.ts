@@ -2,10 +2,17 @@ import { body, member, readImage, storeImage, type App, type Ctx } from './app';
 import { hallIdsOf, requireHallAccess, type User } from './auth';
 import { audit, bookingOut, createManualBooking, decide, getBooking, markRefunded } from './bookings';
 import { LIVE, loadHall, loadHalls, ownerHall, photoUrl, type HallBundle } from './halls';
-import { fail, hasPhone, int, isISO, localClock, phoneOf, str, uid, workSpan, type Env } from './util';
+import { fail, hasPhone, isISO, localClock, num, phoneOf, str, uid, workSpan, type Env } from './util';
 
 export const ACCENTS = ['wine', 'emerald', 'navy', 'plum', 'terracotta', 'teal', 'charcoal', 'gold'];
-export const AMENITIES = ['generator', 'ac', 'parking', 'kitchen', 'bridal', 'kosha', 'sound', 'prayer', 'kids', 'access', 'security'];
+export const AMENITIES = [
+  'generator', 'ac', 'parking', 'kitchen', 'bridal', 'kosha', 'sound', 'prayer', 'kids', 'access', 'security',
+  'lighting', 'screens', 'cctv', 'wifi', 'elevator', 'restrooms', 'stage', 'dj', 'flowers', 'catering', 'tables',
+  'cake', 'photo', 'dressing', 'garden', 'heating', 'fire', 'cleaning', 'waiters', 'private_entrance', 'women_staff', 'valet',
+];
+/** Amenities a hall writes in its own words: how many, and how long each may be. */
+const MAX_EXTRA_AMENITIES = 12;
+const MAX_AMENITY_LENGTH = 30;
 const MAX_PHOTOS = 12;
 /** Photo uploads per hall in one day. Each is a write against a small daily storage quota that all halls share. */
 const MAX_PHOTO_UPLOADS_PER_DAY = 30;
@@ -31,6 +38,7 @@ const PUBLIC_TEXT = [
 export function refusePhones(input: Record<string, unknown>) {
   const texts: [unknown, string][] = PUBLIC_TEXT.map(([key, label]) => [input[key], label]);
   if (Array.isArray(input.periods)) for (const p of input.periods) texts.push([(p as Record<string, unknown> | null)?.name, 'اسم الفترة']);
+  if (Array.isArray(input.extraAmenities)) for (const a of input.extraAmenities) texts.push([a, 'المرافق']);
   for (const [text, label] of texts) {
     if (typeof text === 'string' && hasPhone(text)) {
       fail(400, 'PHONE_IN_TEXT', `لا يُكتب رقم هاتف في ${label}. رقم الصالة يظهر للزبائن من زر «إظهار رقم الصالة» داخل التطبيق، ويُسجَّل لكم كل من طلبه.`);
@@ -67,20 +75,26 @@ export async function applyHallSettings(env: Env, actor: User, b: HallBundle, in
     const list = Array.isArray(input.amenities) ? input.amenities.filter((a) => AMENITIES.includes(a as string)) : [];
     put('amenities', JSON.stringify([...new Set(list)]));
   }
+  if (input.extraAmenities !== undefined) {
+    const raw = Array.isArray(input.extraAmenities) ? input.extraAmenities : [];
+    const list = [...new Set(raw.map((a) => str(a, MAX_AMENITY_LENGTH)).filter((a) => a.length >= 2))];
+    if (list.length > MAX_EXTRA_AMENITIES) fail(400, 'BAD_INPUT', `أقصى عدد للمرافق المكتوبة ${MAX_EXTRA_AMENITIES}.`);
+    put('extra_amenities', JSON.stringify(list));
+  }
   if (input.phone !== undefined) put('phone', phoneOf(input.phone) ?? fail(400, 'BAD_PHONE', 'رقم هاتف الصالة غير صحيح.'));
   if (input.whatsapp !== undefined) {
     const w = input.whatsapp ? phoneOf(input.whatsapp) : null;
     if (input.whatsapp && !w) fail(400, 'BAD_PHONE', 'رقم الواتساب غير صحيح.');
     put('whatsapp', w);
   }
-  if (input.capacity !== undefined) put('capacity', int(input.capacity, 1, 100000));
-  if (input.deposit !== undefined) put('deposit', int(input.deposit, 1, 10_000_000));
-  if (input.holdHours !== undefined) put('hold_hours', int(input.holdHours, 1, 168));
+  if (input.capacity !== undefined) put('capacity', num(input.capacity, 0, 100000, 'السعة'));
+  if (input.deposit !== undefined) put('deposit', num(input.deposit, 0, 10_000_000, 'العربون'));
+  if (input.holdHours !== undefined) put('hold_hours', num(input.holdHours, 1, 168, 'مهلة تحويل العربون (ساعات)'));
   if (input.workFrom !== undefined || input.workTo !== undefined) {
     // An end that is not after the start is on the next day (18:00 to 02:00);
     // equal times mean around the clock. 24:00 is stored as 0, like a period's end.
-    const from = input.workFrom === undefined ? h.work_from : int(input.workFrom, 0, 1439);
-    const to = (input.workTo === undefined ? h.work_to : int(input.workTo, 0, 1440)) % 1440;
+    const from = input.workFrom === undefined ? h.work_from : num(input.workFrom, 0, 1439, 'بداية ساعات العمل');
+    const to = (input.workTo === undefined ? h.work_to : num(input.workTo, 0, 1440, 'نهاية ساعات العمل')) % 1440;
     // The hall's hour to answer a paid request runs only inside this window: a
     // window of a few minutes a day would stretch that hour over weeks.
     if (workSpan(from, to) < MIN_WORK_MINUTES) fail(400, 'SHORT_HOURS', 'ساعات عمل الصالة يجب ألا تقل عن 4 ساعات في اليوم، حتى يصل ردّكم على الحجوزات في وقته.');
@@ -96,11 +110,15 @@ export async function applyHallSettings(env: Env, actor: User, b: HallBundle, in
   if (input.bookingMode !== undefined) put('booking_mode', mode);
 
   const hourly = (input.hourly ?? {}) as Record<string, unknown>;
-  if (hourly.openFrom !== undefined) put('open_from', int(hourly.openFrom, 0, 1380));
-  if (hourly.openTo !== undefined) put('open_to', int(hourly.openTo, 0, 1440));
-  if (hourly.price !== undefined) put('hour_price', int(hourly.price, 0, 1_000_000));
-  if (hourly.specialPrice !== undefined) put('special_hour_price', int(hourly.specialPrice, 0, 1_000_000));
-  if (hourly.minHours !== undefined) put('min_hours', int(hourly.minHours, 1, 24));
+  // Hourly rules only matter for a hall sold by the hour; a hall sold by periods
+  // keeps whatever they were, so blank hourly boxes in a form cannot block its save.
+  if (mode === 'hourly') {
+    if (hourly.openFrom !== undefined) put('open_from', num(hourly.openFrom, 0, 1380, 'بداية ساعات الحجز'));
+    if (hourly.openTo !== undefined) put('open_to', num(hourly.openTo, 0, 1440, 'نهاية ساعات الحجز'));
+    if (hourly.price !== undefined) put('hour_price', num(hourly.price, 0, 1_000_000, 'سعر الساعة'));
+    if (hourly.specialPrice !== undefined) put('special_hour_price', num(hourly.specialPrice, 0, 1_000_000, 'سعر الساعة في الأيام الخاصة'));
+    if (hourly.minHours !== undefined) put('min_hours', num(hourly.minHours, 1, 24, 'أقل مدة للحجز'));
+  }
 
   const stmts: D1PreparedStatement[] = [];
 
@@ -113,10 +131,10 @@ export async function applyHallSettings(env: Env, actor: User, b: HallBundle, in
     list.forEach((p, i) => {
       const name = str(p.name, 30);
       if (!name) fail(400, 'BAD_INPUT', 'اكتب اسماً لكل فترة.');
-      const from = int(p.from, 0, 1439);
-      const to = int(p.to, 0, 1440);
-      const price = int(p.price, 1, 10_000_000);
-      const special = int(p.specialPrice ?? p.price, 1, 10_000_000);
+      const from = num(p.from, 0, 1439, `بداية فترة «${name}»`);
+      const to = num(p.to, 0, 1440, `نهاية فترة «${name}»`);
+      const price = num(p.price, 1, 10_000_000, `سعر فترة «${name}»`);
+      const special = num(p.specialPrice || p.price, 1, 10_000_000, `سعر الأيام الخاصة لفترة «${name}»`);
       const existing = b.periods.find((x) => x.id === p.id);
       if (existing) {
         kept.add(existing.id);
@@ -160,6 +178,8 @@ export async function applyHallSettings(env: Env, actor: User, b: HallBundle, in
     if (paymentCount === 0) fail(400, 'NO_PAYMENT', 'أضف طريقة دفع واحدة على الأقل حتى يستطيع الزبائن تحويل العربون.');
     const deposit = input.deposit !== undefined ? Number(input.deposit) : h.deposit;
     if (deposit <= 0) fail(400, 'NO_DEPOSIT', 'حدّد قيمة العربون قبل إظهار الصالة للزبائن.');
+    const capacity = input.capacity !== undefined ? Number(input.capacity) : h.capacity;
+    if (capacity <= 0) fail(400, 'NO_CAPACITY', 'حدّد سعة الصالة (عدد الضيوف) قبل إظهارها للزبائن.');
   }
 
   if (set.length) stmts.unshift(db.prepare(`UPDATE halls SET ${set.join(', ')} WHERE id = ?`).bind(...binds, h.id));

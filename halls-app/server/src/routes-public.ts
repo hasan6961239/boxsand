@@ -37,7 +37,7 @@ const MAX_HALLS_REVEALED_PER_DAY = 15;
 /** A hall for someone allowed to look at it: customers when it is open to them, its staff and admins always. */
 async function visibleHall(c: Ctx, id: string): Promise<HallBundle> {
   const b = await loadHall(c.env, id);
-  if (!openToCustomers(b.hall) && !(await managesHall(c.env, c.get('user'), b.hall.id))) fail(404, 'NOT_FOUND', 'هذه الصالة غير موجودة.');
+  if (!openToCustomers(b.hall, localClock(Date.now(), c.env.TIMEZONE).date) && !(await managesHall(c.env, c.get('user'), b.hall.id))) fail(404, 'NOT_FOUND', 'هذه الصالة غير موجودة.');
   return b;
 }
 
@@ -67,7 +67,7 @@ export function publicRoutes(app: App) {
     if (date !== undefined && !isISO(date)) fail(400, 'BAD_DATE', 'تاريخ غير صالح.');
 
     const where = [OPEN_TO_CUSTOMERS];
-    const binds: unknown[] = [];
+    const binds: unknown[] = [today];
     if (city) (where.push('city_id = ?'), binds.push(city));
     if (audience === 'women' || audience === 'men') (where.push("(audience = ? OR audience = 'both')"), binds.push(audience));
     let halls = await loadHalls(c.env, where.join(' AND '), binds);
@@ -116,7 +116,7 @@ export function publicRoutes(app: App) {
     if (dates.length === 0) return c.json({});
     const now = Date.now();
     const today = localClock(now, c.env.TIMEZONE).date;
-    const halls = await loadHalls(c.env, `${OPEN_TO_CUSTOMERS} AND city_id = ?`, [str(c.req.query('city'), 40)]);
+    const halls = await loadHalls(c.env, `${OPEN_TO_CUSTOMERS} AND city_id = ?`, [today, str(c.req.query('city'), 40)]);
     const ids = halls.map((b) => b.hall.id);
     const [bookings, blocks] = await Promise.all([
       liveBookings(c.env, ids, dates[0], dates[dates.length - 1], now),
@@ -287,7 +287,7 @@ export function publicRoutes(app: App) {
     const hall = (await loadHall(c.env, c.req.param('id'))).hall;
     const db = c.env.DB;
     // A hall customers cannot see gives its number only to those already dealing with it.
-    if (!openToCustomers(hall) && !(await managesHall(c.env, u, hall.id))) {
+    if (!openToCustomers(hall, localClock(Date.now(), c.env.TIMEZONE).date) && !(await managesHall(c.env, u, hall.id))) {
       const mine = await db.prepare('SELECT 1 AS ok FROM bookings WHERE hall_id = ? AND user_id = ? LIMIT 1').bind(hall.id, u.id).first();
       if (!mine) fail(404, 'NOT_FOUND', 'هذه الصالة غير موجودة.');
     }

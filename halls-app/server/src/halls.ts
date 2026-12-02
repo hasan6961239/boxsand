@@ -37,6 +37,8 @@ export type HallRow = {
   created_at: number;
   photo_uploads: number;
   photo_uploads_day: string;
+  plan_price: number;
+  extra_amenities: string;
 };
 
 export type PeriodRow = {
@@ -69,14 +71,17 @@ export const openWindow = (h: HallRow): [number, number] => [h.open_from, h.open
 
 export const isSpecialDay = (h: HallRow, date: ISO) => jsonArray<number>(h.special_days, [4, 5]).includes(weekday(date));
 
+/** The hall's subscription ran out: its "valid until" date is before today. A plan with no date does not run out. */
+export const planEnded = (h: Pick<HallRow, 'plan_until'>, today: ISO): boolean => !!h.plan_until && h.plan_until < today;
+
 /**
  * The one rule for "customers may see this hall, book it and call it": its
- * owner shows it, and the app's team has not switched it off. Its own staff
- * and admins reach it either way.
+ * owner shows it, the app's team has not switched it off, and its
+ * subscription has not run out. Its own staff and admins reach it either way.
  */
-export const openToCustomers = (h: HallRow): boolean => !!h.published && h.plan !== 'suspended';
-/** The same rule for queries that list halls. */
-export const OPEN_TO_CUSTOMERS = "published = 1 AND plan != 'suspended'";
+export const openToCustomers = (h: HallRow, today: ISO): boolean => !!h.published && h.plan !== 'suspended' && !planEnded(h, today);
+/** The same rule for queries that list halls. Binds one value: today. */
+export const OPEN_TO_CUSTOMERS = "published = 1 AND plan != 'suspended' AND (plan_until IS NULL OR plan_until = '' OR plan_until >= ?)";
 
 /** SQL condition for "this booking still occupies its time". Binds one value: now. */
 export const LIVE = "(b.status IN ('review', 'confirmed') OR (b.status = 'tentative' AND b.expires_at > ?))";
@@ -134,6 +139,7 @@ export function publicHall(b: HallBundle) {
     notes: h.notes,
     accent: h.accent,
     amenities: jsonArray<string>(h.amenities, []),
+    extraAmenities: jsonArray<string>(h.extra_amenities, []).filter((a) => typeof a === 'string'),
     photos: b.photos.map((p) => ({ id: p.id, url: photoUrl(p.file_key) })),
     bookingMode: h.booking_mode,
     periods: b.periods
@@ -165,7 +171,8 @@ export function ownerHall(b: HallBundle) {
     whatsapp: b.hall.whatsapp,
     payments: b.payments.map(paymentOut),
     plan: b.hall.plan,
-    planUntil: b.hall.plan_until,
+    planUntil: b.hall.plan_until || null,
+    planPrice: b.hall.plan_price,
   };
 }
 

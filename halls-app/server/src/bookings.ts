@@ -117,7 +117,7 @@ export async function noticeHall(env: Env, hallId: string, title: string, body: 
  * was switched off, or that nobody manages, could only ever come back.
  */
 export async function takesDeposits(env: Env, hall: HallRow): Promise<boolean> {
-  return openToCustomers(hall) && (await staffOf(env, hall.id)).length > 0;
+  return openToCustomers(hall, localClock(Date.now(), env.TIMEZONE).date) && (await staffOf(env, hall.id)).length > 0;
 }
 
 /** Who did something: null is the system itself (the every-minute sweep). */

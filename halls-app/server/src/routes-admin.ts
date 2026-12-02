@@ -1,10 +1,10 @@
 import { admin, body, type App } from './app';
 import { listedAdmin } from './auth';
 import { audit, bookingOut, ifUnstaffed } from './bookings';
-import { loadHall, loadHalls, ownerHall } from './halls';
+import { loadHall, loadHalls, ownerHall, planEnded } from './halls';
 import { sendPush } from './push';
 import { applyHallSettings, refusePhones } from './routes-owner';
-import { fail, int, isISO, localClock, str, uid } from './util';
+import { fail, int, isISO, localClock, num, str, uid } from './util';
 
 const PLANS = ['trial', 'monthly', 'yearly', 'commission', 'suspended'];
 const PAGE = 50;
@@ -113,7 +113,7 @@ export function adminRoutes(app: App) {
     const halls = await loadHalls(c.env, '1 = 1', [], true);
     const now = Date.now();
     const today = localClock(now, c.env.TIMEZONE).date;
-    const [members, counts] = await c.env.DB.batch([
+    const [members, counts, invites] = await c.env.DB.batch([
       c.env.DB.prepare('SELECT m.hall_id, u.id, u.name, u.email FROM hall_members m JOIN users u ON u.id = m.user_id'),
       c.env.DB
         .prepare(
@@ -123,6 +123,7 @@ export function adminRoutes(app: App) {
            FROM bookings GROUP BY hall_id`,
         )
         .bind(today),
+      c.env.DB.prepare('SELECT hall_id, email, created_at FROM hall_invites ORDER BY created_at'),
     ]);
     return c.json(
       halls.map((b) => ({
@@ -132,6 +133,11 @@ export function adminRoutes(app: App) {
         members: (members.results as { hall_id: string; id: string; name: string; email: string | null }[])
           .filter((m) => m.hall_id === b.hall.id)
           .map((m) => ({ id: m.id, name: m.name, email: m.email })),
+        // E-mails invited to manage the hall, waiting for their first sign-in.
+        invites: (invites.results as { hall_id: string; email: string; created_at: number }[])
+          .filter((i) => i.hall_id === b.hall.id)
+          .map((i) => ({ email: i.email, at: i.created_at })),
+        planEnded: planEnded(b.hall, today),
         stats: (counts.results as Record<string, unknown>[]).find((x) => x.hall_id === b.hall.id) ?? { confirmed: 0, upcoming: 0, open: 0, refunds: 0, value: 0 },
       })),
     );
@@ -175,6 +181,7 @@ export function adminRoutes(app: App) {
     if (input.featured !== undefined) put('featured', input.featured ? 1 : 0);
     if (input.plan !== undefined) put('plan', PLANS.includes(input.plan as string) ? input.plan : fail(400, 'BAD_INPUT', 'خطة غير معروفة.'));
     if (input.planUntil !== undefined) put('plan_until', input.planUntil === null || input.planUntil === '' ? null : isISO(input.planUntil) ? input.planUntil : fail(400, 'BAD_DATE', 'تاريخ غير صالح.'));
+    if (input.planPrice !== undefined) put('plan_price', num(input.planPrice, 0, 1_000_000, 'قيمة الاشتراك'));
     if (input.commissionPct !== undefined) {
       const pct = Number(input.commissionPct);
       if (!(pct >= 0 && pct <= 50)) fail(400, 'BAD_INPUT', 'نسبة غير صالحة.');
@@ -194,6 +201,45 @@ export function adminRoutes(app: App) {
     if (used) fail(409, 'HAS_BOOKINGS', 'لهذه الصالة حجوزات مسجّلة فلا تُحذف. أخفِها أو أوقف اشتراكها بدلاً من ذلك.');
     await c.env.DB.batch([c.env.DB.prepare('DELETE FROM halls WHERE id = ?').bind(hall.hall.id), audit(c.env, me, 'hall.delete', hall.hall.id, hall.hall.name)]);
     for (const p of hall.photos) await c.env.FILES.delete(p.file_key);
+    return c.json({ ok: true });
+  });
+
+  /**
+   * Invites an e-mail to manage a hall. An account that already has this
+   * e-mail is linked at once; otherwise the first sign-in with it is.
+   */
+  app.post('/api/admin/halls/:id/invites', async (c) => {
+    const me = admin(c);
+    const hall = await loadHall(c.env, c.req.param('id'));
+    const email = str((await body(c)).email, 120).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) fail(400, 'BAD_EMAIL', 'اكتب بريداً إلكترونياً صحيحاً.');
+    const now = Date.now();
+    const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first<{ id: string }>();
+    if (existing) {
+      await c.env.DB.batch([
+        c.env.DB.prepare('INSERT OR IGNORE INTO hall_members (hall_id, user_id, created_at) VALUES (?, ?, ?)').bind(hall.hall.id, existing.id, now),
+        c.env.DB
+          .prepare('INSERT INTO notices (id, user_id, kind, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .bind(uid(), existing.id, 'info', 'أصبحت مديراً لصالة', `تم ربط حسابك بـ ${hall.hall.name}. افتح «حسابي» لتجد إدارة الصالة.`, now),
+        audit(c.env, me, 'hall.member.add', hall.hall.id, email),
+      ]);
+      await sendPush(c.env, [existing.id], { title: 'أصبحت مديراً لصالة', body: `تم ربط حسابك بـ ${hall.hall.name}.` });
+      return c.json({ linked: true });
+    }
+    await c.env.DB.batch([
+      c.env.DB.prepare('INSERT OR REPLACE INTO hall_invites (hall_id, email, invited_by, created_at) VALUES (?, ?, ?, ?)').bind(hall.hall.id, email, me.id, now),
+      audit(c.env, me, 'hall.invite', hall.hall.id, email),
+    ]);
+    return c.json({ invited: true });
+  });
+
+  app.delete('/api/admin/halls/:id/invites/:email', async (c) => {
+    const me = admin(c);
+    const email = decodeURIComponent(c.req.param('email')).toLowerCase();
+    await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM hall_invites WHERE hall_id = ? AND email = ?').bind(c.req.param('id'), email),
+      audit(c.env, me, 'hall.invite.remove', c.req.param('id'), email),
+    ]);
     return c.json({ ok: true });
   });
 

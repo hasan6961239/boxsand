@@ -99,6 +99,38 @@ export const listedAdmin = (env: Env, email: string | null): boolean =>
   !!email && csv(env.ADMIN_EMAILS).some((e) => e.toLowerCase() === email.toLowerCase());
 
 async function findOrCreateUser(env: Env, provider: string, who: Identity): Promise<User> {
+  const user = await accountFor(env, provider, who);
+  if (who.email) await acceptInvites(env, user, who.email);
+  return user;
+}
+
+/**
+ * Halls this e-mail was invited to manage before it had an account (from the
+ * dashboard): the account is linked to them now. Only an address the provider
+ * has just vouched for counts.
+ */
+async function acceptInvites(env: Env, user: User, email: string): Promise<void> {
+  const db = env.DB;
+  const invites = (
+    await db.prepare('SELECT i.hall_id, h.name FROM hall_invites i JOIN halls h ON h.id = i.hall_id WHERE i.email = ?').bind(email).all<{ hall_id: string; name: string }>()
+  ).results;
+  if (invites.length === 0) return;
+  const now = Date.now();
+  await db.batch([
+    ...invites.flatMap((i) => [
+      db.prepare('INSERT OR IGNORE INTO hall_members (hall_id, user_id, created_at) VALUES (?, ?, ?)').bind(i.hall_id, user.id, now),
+      db
+        .prepare('INSERT INTO notices (id, user_id, kind, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(uid(), user.id, 'info', 'أصبحت مديراً لصالة', `تم ربط حسابك بـ ${i.name}. افتح «حسابي» لتجد إدارة الصالة.`, now),
+      db
+        .prepare("INSERT INTO audit_log (id, actor_id, actor_email, action, target, detail, created_at) VALUES (?, ?, ?, 'hall.member.invited', ?, ?, ?)")
+        .bind(uid(), user.id, email, i.hall_id, 'قبول دعوة بالبريد عند أول دخول', now),
+    ]),
+    db.prepare('DELETE FROM hall_invites WHERE email = ?').bind(email),
+  ]);
+}
+
+async function accountFor(env: Env, provider: string, who: Identity): Promise<User> {
   const now = Date.now();
   const db = env.DB;
   // The first admins are named in configuration; everyone else is promoted from

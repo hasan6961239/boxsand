@@ -9,6 +9,7 @@ import { useAct, useAuth, useContacts, useOwnerHall } from '@/data/hooks';
 import { messageOf } from '@/data/model';
 import { PhotoView } from '@/features/hall';
 import { Banner } from '@/features/ownerside/Banner';
+import { PlanEnded } from '@/features/ownerside/PlanEnded';
 import { AreaRow } from '@/features/settings/fields';
 import {
   asksText,
@@ -18,6 +19,7 @@ import {
   moneyStatus,
   pageStatus,
   photosStatus,
+  planEnded,
   planText,
 } from '@/features/settings/words';
 import { useOverlays } from '@/state/overlays';
@@ -81,6 +83,7 @@ export default function HallHub() {
     >
       <T v="h1">الصالة</T>
 
+      {planEnded(hall) ? <PlanEnded hall={hall} /> : null}
       {suspended ? (
         <Banner
           tone="red"

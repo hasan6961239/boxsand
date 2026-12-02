@@ -756,7 +756,7 @@ await check('a receipt rings the hall’s phones on the loud channel; a dead pho
   ringHall = await good('POST', '/api/admin/halls', { token: admin, json: { name: 'صالة الرنّة' } });
   ringHall = await good('PATCH', `/api/admin/halls/${ringHall.id}`, {
     token: admin,
-    json: { deposit: 500, phone: '0910000009', workFrom: 0, workTo: 1440, periods: [{ name: 'يوم كامل', from: 840, to: 0, price: 4000, specialPrice: 5000 }], payments: [{ kind: 'bank', provider: 'مصرف', holder: 'الصالة', number: '1' }], published: true },
+    json: { deposit: 500, capacity: 300, phone: '0910000009', workFrom: 0, workTo: 1440, periods: [{ name: 'يوم كامل', from: 840, to: 0, price: 4000, specialPrice: 5000 }], payments: [{ kind: 'bank', provider: 'مصرف', holder: 'الصالة', number: '1' }], published: true },
   });
   await good('POST', `/api/admin/halls/${ringHall.id}/members`, { token: admin, json: { userId: await idOf(ringOwner) } });
   await good('POST', '/api/devices', { token: ringOwner, json: { installId: 'owner-install-1', platform: 'android', appVersion: '0.2.0', pushToken: 'owner-phone' } });
@@ -809,7 +809,7 @@ async function openHall(name, ownerToken) {
   let h = await good('POST', '/api/admin/halls', { token: admin, json: { name } });
   h = await good('PATCH', `/api/admin/halls/${h.id}`, {
     token: admin,
-    json: { deposit: 500, phone: '0910000009', periods: [{ name: 'يوم كامل', from: 840, to: 0, price: 4000, specialPrice: 5000 }], payments: [{ kind: 'bank', provider: 'مصرف', holder: 'الصالة', number: '1' }], published: true },
+    json: { deposit: 500, capacity: 300, phone: '0910000009', periods: [{ name: 'يوم كامل', from: 840, to: 0, price: 4000, specialPrice: 5000 }], payments: [{ kind: 'bank', provider: 'مصرف', holder: 'الصالة', number: '1' }], published: true },
   });
   if (ownerToken) await good('POST', `/api/admin/halls/${h.id}/members`, { token: admin, json: { userId: await idOf(ownerToken) } });
   return h;
@@ -951,6 +951,65 @@ await check('an admin named in the server configuration cannot be demoted from t
   const audit = await good('GET', '/api/admin/audit', { token: admin });
   ok(audit.some((a) => a.actor === 'account' && a.email === 'admin@example.com'), 'actors are named by e-mail');
   ok(audit.every((a) => a.actor !== 'system' || a.by === 'النظام'), 'the system is only ever the system');
+});
+
+console.log('\nSubscriptions, invites and amenities');
+let pHall;
+await check('a new hall saves with an empty deposit and capacity while hidden; a refusal names the field', async () => {
+  pHall = await good('POST', '/api/admin/halls', { token: admin, json: { name: 'صالة الاشتراك' } });
+  const saved = await good('PATCH', `/api/admin/halls/${pHall.id}`, { token: admin, json: { deposit: 0, capacity: 0, holdHours: 24, hourly: { minHours: 0, price: '' } } });
+  eq(saved.deposit, 0, 'deposit');
+  const bad = await api('PATCH', `/api/admin/halls/${pHall.id}`, { token: admin, json: { holdHours: 0 } });
+  eq(bad.status, 400, 'status');
+  ok(bad.data.error.message.includes('مهلة تحويل العربون'), `message names the field: ${bad.data.error.message}`);
+  const noCapacity = await api('PATCH', `/api/admin/halls/${pHall.id}`, {
+    token: admin,
+    json: { deposit: 300, phone: '0910000009', payments: [{ kind: 'bank', provider: 'مصرف', holder: 'الصالة', number: '1' }], periods: [{ name: 'يوم كامل', from: 840, to: 0, price: 3000 }], published: true },
+  });
+  eq(noCapacity.data?.error?.code, 'NO_CAPACITY', 'capacity is needed to publish');
+  // One save is one transaction: the refused one stored nothing, so everything is sent again.
+  pHall = await good('PATCH', `/api/admin/halls/${pHall.id}`, {
+    token: admin,
+    json: { capacity: 250, deposit: 300, phone: '0910000009', payments: [{ kind: 'bank', provider: 'مصرف', holder: 'الصالة', number: '1' }], periods: [{ name: 'يوم كامل', from: 840, to: 0, price: 3000 }], published: true },
+  });
+  eq(pHall.published, true, 'published');
+});
+await check('a monthly plan has a price; when its date passes the hall disappears until it is renewed', async () => {
+  const yesterday = iso(new Date(tripoli().getTime() - 86_400_000));
+  const nextMonth = iso(new Date(tripoli().getTime() + 30 * 86_400_000));
+  const h = await good('PATCH', `/api/admin/halls/${pHall.id}`, { token: admin, json: { plan: 'monthly', planPrice: 150, planUntil: yesterday } });
+  eq(h.planPrice, 150, 'price');
+  const listed = async () => (await good('GET', '/api/halls?city=misrata')).some((x) => x.id === pHall.id);
+  eq(await listed(), false, 'gone from the list');
+  eq((await api('GET', `/api/halls/${pHall.id}`)).status, 404, 'page closed to visitors');
+  const someone = await login('p.customer@example.com', 'زبون الاشتراك');
+  await refused('POST', '/api/bookings', { token: someone, json: { hallId: pHall.id, date: WED, periodId: pHall.periods[0].id, ...person } }, 404, 'NOT_FOUND');
+  const row = (await good('GET', '/api/admin/halls', { token: admin })).find((x) => x.id === pHall.id);
+  eq(row.planEnded, true, 'the dashboard sees it ended');
+  await good('PATCH', `/api/admin/halls/${pHall.id}`, { token: admin, json: { planUntil: nextMonth } });
+  eq(await listed(), true, 'back after renewal');
+});
+await check('an e-mail invited before it has an account becomes the hall\'s manager at its first sign-in', async () => {
+  eq((await good('POST', `/api/admin/halls/${pHall.id}/invites`, { token: admin, json: { email: 'New.Owner@Example.com' } })).invited, true, 'invited');
+  eq((await good('GET', '/api/admin/halls', { token: admin })).find((x) => x.id === pHall.id).invites[0].email, 'new.owner@example.com', 'pending, lower-case');
+  const token = await login('new.owner@example.com', 'صاحب جديد');
+  eq((await good('GET', '/api/me', { token })).hallIds.includes(pHall.id), true, 'linked at sign-in');
+  eq((await good('GET', '/api/admin/halls', { token: admin })).find((x) => x.id === pHall.id).invites.length, 0, 'invite used up');
+  // An address that already has an account is linked at once.
+  const known = await login('p.known@example.com', 'صاحب حساب');
+  const r = await good('POST', `/api/admin/halls/${pHall.id}/invites`, { token: admin, json: { email: 'p.known@example.com' } });
+  eq(r.linked, true, 'linked now');
+  eq((await good('GET', '/api/me', { token: known })).hallIds.includes(pHall.id), true, 'that account manages it');
+  await refused('POST', `/api/admin/halls/${pHall.id}/invites`, { token: admin, json: { email: 'not-an-email' } }, 400, 'BAD_EMAIL');
+  await refused('POST', `/api/admin/halls/${pHall.id}/invites`, { token: known, json: { email: 'x@example.com' } }, 403);
+});
+await check('more amenities, and amenities a hall writes itself', async () => {
+  const h = await good('PATCH', `/api/admin/halls/${pHall.id}`, { token: admin, json: { amenities: ['wifi', 'stage', 'women_staff', 'made-up'], extraAmenities: ['  شاشة LED عملاقة ', 'شاشة LED عملاقة', 'x', 'نافورة'] } });
+  eq(JSON.stringify(h.amenities), JSON.stringify(['wifi', 'stage', 'women_staff']), 'known ids only');
+  eq(JSON.stringify(h.extraAmenities), JSON.stringify(['شاشة LED عملاقة', 'نافورة']), 'trimmed, short ones and repeats dropped');
+  eq(JSON.stringify((await good('GET', `/api/halls/${pHall.id}`)).extraAmenities), JSON.stringify(['شاشة LED عملاقة', 'نافورة']), 'customers see them');
+  await refused('PATCH', `/api/admin/halls/${pHall.id}`, { token: admin, json: { extraAmenities: ['اتصل 0912345678'] } }, 400, 'PHONE_IN_TEXT');
+  await refused('PATCH', `/api/admin/halls/${pHall.id}`, { token: admin, json: { extraAmenities: Array.from({ length: 13 }, (_, i) => `مرفق ${i + 1}`) } }, 400, 'BAD_INPUT');
 });
 
 console.log('\nThe developers\' dashboard');

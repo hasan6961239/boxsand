@@ -212,3 +212,15 @@ dialog .in { padding: 20px; display: grid; gap: 14px; }
   transition: opacity 0.2s;
 }
 #toast.on { opacity: 1; }
+
+/* The hall's colour, as swatches with their names */
+.swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+.swatch { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 8px; border: 1px solid transparent; border-radius: 12px; background: none; color: var(--ink2); font: inherit; font-size: 13px; cursor: pointer; }
+.swatch .dot { width: 34px; height: 34px; border-radius: 50%; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.25); }
+.swatch.on { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+
+/* Amenities written by hand */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--sand); color: var(--ink); font-size: 13px; }
+.chip button { border: 0; background: none; color: var(--ink3); font-size: 16px; line-height: 1; cursor: pointer; padding: 0 4px; }
+.red-text { color: var(--red); font-weight: 600; }

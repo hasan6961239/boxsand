@@ -104,10 +104,19 @@ const STATUS = {
 };
 const PLAN = { trial: 'تجربة مجانية', monthly: 'اشتراك شهري', yearly: 'اشتراك سنوي', commission: 'نسبة على الحجز', suspended: 'موقوفة' };
 const AUDIENCE = { women: 'نسائية', men: 'رجالية', both: 'رجال ونساء' };
-const ACCENTS = { wine: 'نبيذي', emerald: 'زمردي', navy: 'كحلي', plum: 'برقوقي', terracotta: 'طيني', teal: 'فيروزي', charcoal: 'فحمي', gold: 'ذهبي' };
+// The hall's colour as the app draws it (the light theme's fill), and its name.
+const ACCENTS = {
+  wine: ['نبيذي', '#8C2F45'], emerald: ['زمردي', '#1F6B4F'], navy: ['كحلي', '#24406B'], plum: ['برقوقي', '#6A3572'],
+  terracotta: ['طيني', '#A8482C'], teal: ['فيروزي', '#1B6A72'], charcoal: ['فحمي', '#3A3633'], gold: ['ذهبي', '#8A6417'],
+};
 const AMENITIES = {
   generator: 'مولّد كهربائي', ac: 'تكييف مركزي', parking: 'موقف سيارات', kitchen: 'مطبخ مجهّز', bridal: 'غرفة العروس', kosha: 'كوشة جاهزة',
   sound: 'نظام صوت', prayer: 'مصلّى', kids: 'ركن أطفال', access: 'مدخل لذوي الإعاقة', security: 'حراسة',
+  lighting: 'إضاءة وتأثيرات', screens: 'شاشات عرض', cctv: 'كاميرات مراقبة', wifi: 'إنترنت (واي فاي)', elevator: 'مصعد',
+  restrooms: 'دورات مياه', stage: 'منصة ومسرح', dj: 'دي جي', flowers: 'تنسيق ورود وديكور', catering: 'ضيافة وبوفيه',
+  tables: 'طاولات وكراسي', cake: 'طاولة الكيك', photo: 'ركن تصوير', dressing: 'غرفة تبديل ملابس', garden: 'ساحة خارجية',
+  heating: 'تدفئة', fire: 'طفايات حريق', cleaning: 'خدمة تنظيف', waiters: 'طاقم خدمة', private_entrance: 'مدخل خاص للعروس',
+  women_staff: 'طاقم نسائي', valet: 'صفّ السيارات',
 };
 const ACTIONS = {
   'booking.confirm': 'تأكيد حجز', 'booking.reject': 'رفض حجز', 'booking.cancel': 'إلغاء حجز', 'booking.manual': 'حجز يدوي',
@@ -115,6 +124,7 @@ const ACTIONS = {
   'hall.delete': 'حذف صالة', 'hall.block': 'إغلاق يوم', 'hall.photo.add': 'إضافة صورة', 'hall.photo.remove': 'حذف صورة',
   'hall.member.add': 'ربط صاحب صالة', 'hall.member.remove': 'فك ربط صاحب صالة', 'user.update': 'تعديل حساب',
   'booking.account_deleted': 'حذف الزبون حسابه وله عربون', 'hall.unstaffed': 'صالة بلا مدير',
+  'hall.invite': 'دعوة صاحب صالة بالبريد', 'hall.invite.remove': 'إلغاء دعوة', 'hall.member.invited': 'قبول دعوة',
 };
 
 const statusTag = (b) => {
@@ -398,10 +408,9 @@ async function hallEditor(id) {
     address: input('text', x.address),
     audience: h('select', {}, Object.entries(AUDIENCE).map(([k, v]) => h('option', { value: k, selected: k === x.audience }, v))),
     capacity: input('number', x.capacity, { min: 0 }),
-    about: h('textarea', { value: x.about }),
-    notes: h('textarea', { value: x.notes, placeholder: 'ملاحظات تظهر للزبون في صفحة الصالة' }),
-    cancellation: h('textarea', { value: x.cancellation }),
-    accent: h('select', {}, Object.entries(ACCENTS).map(([k, v]) => h('option', { value: k, selected: k === x.accent }, v))),
+    about: h('textarea', { value: x.about, placeholder: 'ما الذي يميّز الصالة؟ المساحة، الديكور، التجهيزات، الخدمة…' }),
+    notes: h('textarea', { value: x.notes, placeholder: 'معلومات عملية قبل الحجز: مثل «الدخول من البوابة الشرقية» أو «يُسمح بإحضار الضيافة»' }),
+    cancellation: h('textarea', { value: x.cancellation, placeholder: 'ماذا يحدث للعربون إن ألغى الزبون بعد التأكيد؟' }),
     deposit: input('number', x.deposit, { min: 0 }),
     holdHours: input('number', x.holdHours, { min: 1, max: 168 }),
     workFrom: input('time', toTime(x.workFrom)),
@@ -417,6 +426,7 @@ async function hallEditor(id) {
     featured: h('input', { type: 'checkbox', checked: x.featured }),
     plan: h('select', {}, Object.entries(PLAN).map(([k, v]) => h('option', { value: k, selected: k === x.plan }, v))),
     planUntil: input('date', x.planUntil ?? ''),
+    planPrice: input('number', x.planPrice || '', { min: 0, placeholder: 'مثال: 150' }),
     commissionPct: input('number', x.commissionPct, { min: 0, max: 50, step: 0.5 }),
   };
 
@@ -450,6 +460,61 @@ async function hallEditor(id) {
   const dayBoxes = [6, 0, 1, 2, 3, 4, 5].map((d) => h('label', {}, h('input', { type: 'checkbox', value: d, checked: x.specialDays.includes(d) }), h('span', {}, DAYS[d])));
   const amenityBoxes = Object.entries(AMENITIES).map(([k, v]) => h('label', {}, h('input', { type: 'checkbox', value: k, checked: x.amenities.includes(k) }), h('span', {}, v)));
 
+  // Amenities the hall writes in its own words, beside the list above.
+  const extras = [...(x.extraAmenities ?? [])];
+  const extraChips = h('div', { class: 'chips' });
+  const drawExtras = () => extraChips.replaceChildren(...extras.map((a, i) =>
+    h('span', { class: 'chip' }, a, h('button', { type: 'button', 'aria-label': `حذف ${a}`, onclick: () => { extras.splice(i, 1); drawExtras(); } }, '×'))));
+  drawExtras();
+  const extraInput = h('input', { type: 'text', maxlength: 30, placeholder: 'مرفق غير موجود في القائمة، مثل: نافورة' });
+  const addExtra = () => {
+    const v = extraInput.value.trim();
+    if (v.length < 2) return;
+    if (extras.length >= 12) return toast('أقصى عدد للمرافق المكتوبة 12.');
+    if (!extras.includes(v)) extras.push(v);
+    extraInput.value = '';
+    drawExtras();
+  };
+  extraInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addExtra(); } });
+
+  // The hall's colour: swatches with their names.
+  let accent = x.accent;
+  const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'لون صفحة الصالة' });
+  const drawSwatches = () => swatches.replaceChildren(...Object.entries(ACCENTS).map(([k, [label, color]]) =>
+    h('button', { type: 'button', class: `swatch${k === accent ? ' on' : ''}`, role: 'radio', 'aria-checked': String(k === accent), onclick: () => { accent = k; drawSwatches(); } },
+      h('span', { class: 'dot', style: `background:${color}` }), h('span', {}, label))));
+  drawSwatches();
+
+  // The subscription: what is paid depends on the plan.
+  const planNote = h('p', { class: 'small' });
+  const priceField = field('قيمة الاشتراك (د.ل)', f.planPrice);
+  const pctField = field('نسبة العمولة على كل حجز %', f.commissionPct);
+  const drawPlan = () => {
+    const p = f.plan.value;
+    priceField.style.display = p === 'monthly' || p === 'yearly' ? '' : 'none';
+    pctField.style.display = p === 'commission' ? '' : 'none';
+    const until = f.planUntil.value;
+    const today = new Date(Date.now() + 2 * 3_600_000).toISOString().slice(0, 10);
+    planNote.className = 'small';
+    if (p === 'suspended') { planNote.textContent = 'الصالة موقوفة: لا يراها الزبائن ولا تستقبل حجوزات.'; planNote.classList.add('red-text'); }
+    else if (until && until < today) { planNote.textContent = `انتهى الاشتراك في ${fmtDay(until)}: الصالة مخفية عن الزبائن حتى يُجدَّد.`; planNote.classList.add('red-text'); }
+    else if (until) planNote.textContent = `ساري حتى ${fmtDay(until)}. بعد هذا التاريخ تختفي الصالة تلقائياً حتى يُجدَّد.`;
+    else planNote.textContent = 'بلا تاريخ انتهاء.';
+  };
+  f.plan.addEventListener('change', drawPlan);
+  f.planUntil.addEventListener('change', drawPlan);
+  drawPlan();
+  // Renewing adds a month or a year from the later of today and the current end date, and saves at once.
+  const renew = async (months) => {
+    const today = new Date(Date.now() + 2 * 3_600_000).toISOString().slice(0, 10);
+    const from = f.planUntil.value && f.planUntil.value > today ? f.planUntil.value : today;
+    const d = new Date(`${from}T00:00:00Z`);
+    d.setUTCMonth(d.getUTCMonth() + months);
+    const until = d.toISOString().slice(0, 10);
+    const plan = f.plan.value === 'suspended' || f.plan.value === 'trial' || f.plan.value === 'commission' ? (months === 12 ? 'yearly' : 'monthly') : f.plan.value;
+    if (await run(() => api('PATCH', `/api/admin/halls/${id}`, { plan, planUntil: until }), `جُدِّد الاشتراك حتى ${fmtDay(until)}`)) route();
+  };
+
   const payRows = h('div', { class: 'grid' });
   const addPay = (p) => {
     const row = h('div', { class: 'card cols', 'data-id': p.id ?? '' },
@@ -476,8 +541,9 @@ async function hallEditor(id) {
     const saved = await run(() =>
       api('PATCH', `/api/admin/halls/${id}`, {
         name: f.name.value, cityId: f.cityId.value, area: f.area.value, address: f.address.value, audience: f.audience.value,
-        capacity: Number(f.capacity.value), about: f.about.value, notes: f.notes.value, cancellation: f.cancellation.value, accent: f.accent.value,
+        capacity: Number(f.capacity.value), about: f.about.value, notes: f.notes.value, cancellation: f.cancellation.value, accent,
         amenities: amenityBoxes.map((l) => l.firstChild).filter((i) => i.checked).map((i) => i.value),
+        extraAmenities: extras,
         bookingMode: mode,
         periods: collect(periodRows),
         hourly: { openFrom: fromTime(f.openFrom.value), openTo: fromTime(f.openTo.value), price: Number(f.hourPrice.value), specialPrice: Number(f.hourSpecial.value), minHours: Number(f.minHours.value) },
@@ -485,7 +551,7 @@ async function hallEditor(id) {
         deposit: Number(f.deposit.value), holdHours: Number(f.holdHours.value), workFrom: fromTime(f.workFrom.value), workTo: fromTime(f.workTo.value),
         phone: f.phone.value, whatsapp: f.whatsapp.value,
         payments: collect(payRows),
-        published: f.published.checked, featured: f.featured.checked, plan: f.plan.value, planUntil: f.planUntil.value || null, commissionPct: Number(f.commissionPct.value),
+        published: f.published.checked, featured: f.featured.checked, plan: f.plan.value, planUntil: f.planUntil.value || null, planPrice: Number(f.planPrice.value) || 0, commissionPct: Number(f.commissionPct.value) || 0,
       }), 'حُفظت الصالة');
     if (saved) route();
   };
@@ -509,18 +575,33 @@ async function hallEditor(id) {
   const ownerList = h('div', { class: 'grid' }, x.members.length === 0 ? h('p', { class: 'muted small' }, 'لا يوجد صاحب مربوط بهذه الصالة بعد.') : x.members.map((m) =>
     h('div', { class: 'row card', style: 'justify-content:space-between' }, h('div', {}, h('b', {}, m.name || '—'), h('div', { class: 'small muted num' }, m.email ?? '')),
       h('button', { class: 'btn sm danger', onclick: async () => { if (await run(() => api('DELETE', `/api/admin/halls/${id}/members/${m.id}`), 'أُزيل الربط')) route(); } }, 'إزالة'))));
+  const inviteList = (x.invites ?? []).length === 0 ? null : h('div', { class: 'grid' },
+    h('span', { class: 'small muted' }, 'دعوات بانتظار أول دخول'),
+    ...x.invites.map((i) => h('div', { class: 'row card', style: 'justify-content:space-between' },
+      h('div', {}, h('b', { class: 'num' }, i.email), h('div', { class: 'small muted' }, `دُعي ${fmtWhen(i.at)}`)),
+      h('button', { class: 'btn sm danger', onclick: async () => { if (await run(() => api('DELETE', `/api/admin/halls/${id}/invites/${encodeURIComponent(i.email)}`), 'أُلغيت الدعوة')) route(); } }, 'إلغاء الدعوة'))));
   const found = h('div', { class: 'grid' });
   let timer;
-  const findUser = h('input', { type: 'search', placeholder: 'ابحث عن حساب بالاسم أو البريد لربطه', 'aria-label': 'بحث عن حساب', oninput: (e) => {
+  const findUser = h('input', { type: 'search', placeholder: 'ابحث بالاسم أو البريد، أو اكتب بريد صاحب الصالة لدعوته', 'aria-label': 'بحث عن حساب', oninput: (e) => {
     clearTimeout(timer);
     const q = e.target.value.trim();
     timer = setTimeout(async () => {
       if (q.length < 2) return found.replaceChildren();
       const r = await run(() => api('GET', `/api/admin/users?q=${encodeURIComponent(q)}`));
       if (!r) return;
+      const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(q);
+      const invite = async () => {
+        const res = await run(() => api('POST', `/api/admin/halls/${id}/invites`, { email: q }));
+        if (!res) return;
+        toast(res.linked ? 'كان له حساب، فرُبط بالصالة الآن' : 'أُرسلت الدعوة: يُربط تلقائياً عند أول دخول له بهذا البريد');
+        route();
+      };
       found.replaceChildren(...(r.users.length ? r.users.slice(0, 6).map((u) =>
         h('div', { class: 'row card', style: 'justify-content:space-between' }, h('div', {}, h('b', {}, u.name || '—'), h('div', { class: 'small muted num' }, u.email ?? '')),
-          h('button', { class: 'btn sm primary', onclick: async () => { if (await run(() => api('POST', `/api/admin/halls/${id}/members`, { userId: u.id }), 'تم الربط')) route(); } }, 'ربط'))) : [h('p', { class: 'muted small' }, 'لا نتائج. يجب أن يسجّل الشخص دخوله في التطبيق مرة واحدة أولاً.')]));
+          h('button', { class: 'btn sm primary', onclick: async () => { if (await run(() => api('POST', `/api/admin/halls/${id}/members`, { userId: u.id }), 'تم الربط')) route(); } }, 'ربط'))) : isEmail
+        ? [h('div', { class: 'row card', style: 'justify-content:space-between' }, h('div', {}, h('b', { class: 'num' }, q), h('div', { class: 'small muted' }, 'لم يدخل للتطبيق بعد. ادعُه، ويُربط بالصالة تلقائياً عند أول دخول بحساب Google بهذا البريد.')),
+            h('button', { class: 'btn sm primary', onclick: invite }, 'دعوة'))]
+        : [h('p', { class: 'muted small' }, 'لا نتائج. اكتب البريد كاملاً لدعوة صاحب الصالة قبل أن يدخل للتطبيق.')]));
     }, 300);
   } });
 
@@ -541,16 +622,21 @@ async function hallEditor(id) {
     ),
     section('الأساسيات', h('div', { class: 'cols' }, field('الاسم', f.name), field('المدينة', f.cityId), field('المنطقة', f.area), field('التصنيف', f.audience), field('السعة (ضيف)', f.capacity)), field('العنوان', f.address)),
     section('الصور', photoGrid, picker),
-    section('الوصف', field('عن الصالة', f.about), field('ملاحظات للزبون', f.notes), field('سياسة الإلغاء', f.cancellation), h('div', { class: 'cols' }, field('لون صفحة الصالة', f.accent))),
-    section('المرافق', h('div', { class: 'days' }, amenityBoxes)),
+    section('الوصف',
+      h('p', { class: 'muted small' }, 'تظهر هذه النصوص في صفحة الصالة التي يراها الزبون. لا يُكتب فيها رقم هاتف: الرقم يظهر من زر «إظهار رقم الصالة».'),
+      field('عن الصالة (يظهر تحت «عن الصالة»)', f.about), field('ملاحظات للزبون (تظهر تحت «ملاحظات الصالة»)', f.notes), field('سياسة الإلغاء', f.cancellation),
+      h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'لون صفحة الصالة'), swatches)),
+    section('المرافق', h('div', { class: 'days' }, amenityBoxes),
+      h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'مرافق أخرى (تُكتب)'), extraChips, h('div', { class: 'row' }, extraInput, h('button', { class: 'btn sm', type: 'button', onclick: addExtra }, 'إضافة')))),
     section('نظام الحجز', h('div', { class: 'row' }, modeRadio('periods', 'فترات'), modeRadio('hourly', 'بالساعة')), modeBox,
       h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'الأيام ذات السعر الخاص'), h('div', { class: 'days' }, dayBoxes))),
-    section('العربون والردّ', h('div', { class: 'cols' }, field('العربون (د.ل)', f.deposit), field('مهلة الحجز المبدئي (ساعة)', f.holdHours), field('الدوام يبدأ', f.workFrom), field('الدوام ينتهي', f.workTo)),
-      h('p', { class: 'muted small' }, 'بعد رفع الإيصال أمام الصالة ساعة واحدة من وقت الدوام لتقبل أو ترفض، وإلا يُلغى الحجز ويُعلَّم العربون للإرجاع. الدوام 4 ساعات على الأقل؛ إن كانت النهاية قبل البداية فهو يمتد بعد منتصف الليل، ونفس الوقت في الخانتين يعني على مدار الساعة.')),
+    section('العربون والردّ', h('div', { class: 'cols' }, field('العربون (د.ل)', f.deposit), field('مهلة تحويل العربون (ساعات)', f.holdHours), field('الدوام يبدأ', f.workFrom), field('الدوام ينتهي', f.workTo)),
+      h('p', { class: 'muted small' }, 'مهلة تحويل العربون: مدة يبقى فيها الموعد محفوظاً للزبون حتى يحوّل العربون ويرسل الإيصال، وإلا يُلغى ويعود متاحاً (24 أو 48 ساعة مناسبة للتحويل المصرفي). بعد وصول الإيصال أمام الصالة ساعة واحدة من وقت الدوام لتقبل أو ترفض، وإلا يُلغى الحجز (لا يُقبل تلقائياً) ويُعلَّم العربون للإرجاع. الدوام 4 ساعات على الأقل؛ إن كانت النهاية قبل البداية فهو يمتد بعد منتصف الليل، ونفس الوقت في الخانتين يعني على مدار الساعة.')),
     section('التواصل', h('div', { class: 'cols' }, field('الهاتف', f.phone), field('واتساب', f.whatsapp))),
     section('طرق استلام العربون', payRows, h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => addPay({}) }, 'إضافة حساب أو محفظة'))),
-    section('أصحاب الصالة', ownerList, findUser, found),
-    section('الاشتراك', h('div', { class: 'cols' }, field('الخطة', f.plan), field('سارية حتى', f.planUntil), field('نسبة العمولة %', f.commissionPct))),
+    section('أصحاب الصالة', ownerList, inviteList, findUser, found),
+    section('الاشتراك', h('div', { class: 'cols' }, field('الخطة', f.plan), field('سارية حتى', f.planUntil), priceField, pctField), planNote,
+      h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', onclick: () => renew(1) }, 'تجديد شهر'), h('button', { class: 'btn sm', type: 'button', onclick: () => renew(12) }, 'تجديد سنة'))),
     h('div', { class: 'section row', style: 'justify-content:space-between' }, h('button', { class: 'btn danger', onclick: remove }, 'حذف الصالة'), h('button', { class: 'btn primary', onclick: save }, 'حفظ')),
   ];
 }

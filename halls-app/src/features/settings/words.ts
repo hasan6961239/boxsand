@@ -3,6 +3,7 @@
  * time as the hall's staff would say them, and each area of the settings in
  * one line for the hub.
  */
+import { todayISO } from '@/data/dates';
 import { fmtClock, fmtDateLong, fmtPhone, fmtRange, hoursText, money, num } from '@/data/format';
 import type { OwnedHall } from '@/data/model';
 
@@ -60,9 +61,15 @@ export const PLAN_LABEL: Record<OwnedHall['plan'], string> = {
   suspended: 'موقوف',
 };
 
-/** "اشتراك شهري · حتى الجمعة 15 يناير 2027" */
-export const planText = (hall: Pick<OwnedHall, 'plan' | 'planUntil'>): string =>
-  hall.planUntil && hall.plan !== 'suspended' ? `${PLAN_LABEL[hall.plan]} · حتى ${fmtDateLong(hall.planUntil)}` : PLAN_LABEL[hall.plan];
+/** The subscription's last day has passed: the hall is hidden from customers until it is renewed. */
+export const planEnded = (hall: Pick<OwnedHall, 'plan' | 'planUntil'>): boolean => hall.plan !== 'suspended' && !!hall.planUntil && hall.planUntil < todayISO();
+
+/** "اشتراك شهري (150 د.ل) · حتى الجمعة 15 يناير 2027" */
+export function planText(hall: Pick<OwnedHall, 'plan' | 'planUntil' | 'planPrice'>): string {
+  const priced = (hall.plan === 'monthly' || hall.plan === 'yearly') && hall.planPrice > 0 ? `${PLAN_LABEL[hall.plan]} (${money(hall.planPrice)})` : PLAN_LABEL[hall.plan];
+  if (!hall.planUntil || hall.plan === 'suspended') return priced;
+  return planEnded(hall) ? `${priced} · انتهى في ${fmtDateLong(hall.planUntil)}` : `${priced} · حتى ${fmtDateLong(hall.planUntil)}`;
+}
 
 /** What a hall still lacks before customers can book it and pay it. Mirrors what the server asks for when publishing. */
 export function missingToPublish(hall: OwnedHall): { prices: boolean; payment: boolean; deposit: boolean } {
