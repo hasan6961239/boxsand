@@ -1,0 +1,101 @@
+# Builds the iPhone app of halls-app («صالتي») as an UNSIGNED .ipa on a GitHub
+# macOS machine, and commits it to halls-app/builds/ on the same branch.
+# The .ipa is signed afterwards by whoever installs it (their own certificate,
+# e.g. in a signing app on the phone).
+#
+# To build: change halls-app/tools/ios-build-request.txt and push.
+# The server's address comes from the repository variable EXPO_PUBLIC_API_URL
+# (Settings → Secrets and variables → Actions → Variables).
+name: iOS IPA (صالتي)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/wedding-hall-booking-app-q7b595]
+    paths: [halls-app/tools/ios-build-request.txt]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: halls-app
+    env:
+      EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL }}
+      EXPO_NO_TELEMETRY: '1'
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The server's address is set
+        run: |
+          case "$EXPO_PUBLIC_API_URL" in
+            https://*) echo "OK" ;;
+            *) echo "::error::Set the repository variable EXPO_PUBLIC_API_URL to the server's https address."; exit 1 ;;
+          esac
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: halls-app/package-lock.json
+
+      - name: Use the newest Xcode on the machine
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - run: npm ci
+
+      # Generates ios/ from app.json and installs the CocoaPods.
+      - run: npx expo prebuild -p ios --clean
+
+      - name: Archive, without signing
+        run: |
+          cd ios
+          WORKSPACE=$(ls -d *.xcworkspace | head -1)
+          SCHEME="${WORKSPACE%.xcworkspace}"
+          set -o pipefail
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/app.xcarchive" archive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|warning: .*deprecated|\*\* ARCHIVE" || true
+          test -d "$RUNNER_TEMP/app.xcarchive/Products/Applications" || { tail -120 "$RUNNER_TEMP/xcodebuild.log"; exit 1; }
+
+      - name: Package the .ipa
+        run: |
+          VERSION=$(node -p "require('./app.json').expo.version")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP"/app.xcarchive/Products/Applications/*.app "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "salati-$VERSION.ipa" Payload)
+          ls -la "$RUNNER_TEMP/ipa"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: salati-ipa
+          path: ${{ runner.temp }}/ipa/*.ipa
+          retention-days: 30
+
+      - name: Commit the .ipa to the branch
+        run: |
+          cp "$RUNNER_TEMP/ipa/salati-$VERSION.ipa" "builds/salati-$VERSION.ipa"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "builds/salati-$VERSION.ipa"
+          git commit -m "IPA $VERSION (unsigned), built on GitHub Actions"
+          for i in 1 2 3 4; do
+            git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && exit 0
+            sleep $((i * 5))
+          done
+          exit 1
