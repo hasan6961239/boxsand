@@ -175,7 +175,8 @@ export type Booking = {
   expiresAt: number | null;
   /** Review: when the hall's time to answer runs out. */
   respondBy: number | null;
-  receipt: { reference: string | null; hasImage: boolean; methodId: string | null; at: number } | null;
+  /** `hasImage` is true for any attached file; `file` says whether it is a photo or a PDF. */
+  receipt: { reference: string | null; hasImage: boolean; file?: 'image' | 'pdf' | null; methodId: string | null; at: number } | null;
   decisionNote: string | null;
   /** A deposit was sent and the booking did not go through: the hall owes it back. */
   refundDue: boolean;
@@ -294,6 +295,12 @@ export type ServerConfig = {
 /** An image that needs the session to load, ready to hand to an <Image>. */
 export type PrivateImage = { uri: string; headers: Record<string, string> };
 
+/** A receipt picked on this phone and not sent yet: a photo, or a PDF from the bank's app. */
+export type ReceiptFile = { uri: string; kind: 'image' | 'pdf'; name?: string; size?: number };
+
+/** The server's limit for one receipt file. */
+export const MAX_RECEIPT_BYTES = 3 * 1024 * 1024;
+
 /** Errors whose message is written for the person using the app. */
 export class ApiError extends Error {
   code: string;
@@ -343,8 +350,8 @@ export interface Api {
   createBooking(input: NewBooking): Promise<Booking>;
   listMyBookings(): Promise<Booking[]>;
   getBooking(id: string): Promise<BookingDetail>;
-  submitReceipt(id: string, receipt: { reference?: string; imageUri?: string; methodId?: string }): Promise<Booking>;
-  /** The receipt photo. `version` (the receipt's `at`) keeps a replaced photo from being served out of a cache. */
+  submitReceipt(id: string, receipt: { reference?: string; file?: ReceiptFile; methodId?: string }): Promise<Booking>;
+  /** The receipt file (photo or PDF). `version` (the receipt's `at`) keeps a replaced one from being served out of a cache. */
   receiptImage(id: string, version?: number): Promise<PrivateImage>;
   cancelBooking(id: string): Promise<Booking>;
   rateBooking(id: string, stars: number): Promise<Booking>;

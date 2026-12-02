@@ -1,16 +1,14 @@
 import { Tabs } from 'expo-router/js-tabs';
 
-import { useHallBookings, useOwnerHall } from '@/data/hooks';
+import { useWaitingByHall } from '@/data/hooks';
 import { TabBar, type TabMeta } from '@/features/TabBar';
 import { useColors } from '@/theme';
 import { CalendarDots, Gear, House, ListChecks } from '@/ui/icons';
 
 export default function OwnerTabs() {
   const colors = useColors();
-  const { hallId } = useOwnerHall();
-  const bookings = useHallBookings(hallId);
-  // Requests waiting for the hall's answer are the one thing worth a badge.
-  const waiting = bookings.data?.filter((b) => b.status === 'review').length ?? 0;
+  // Requests waiting for an answer are the one thing worth a badge, whichever hall they are for.
+  const waiting = useWaitingByHall().reduce((n, w) => n + w.waiting.length, 0);
 
   const meta: TabMeta = {
     index: { label: 'اليوم', icon: House },

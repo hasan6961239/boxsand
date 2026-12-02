@@ -14,6 +14,8 @@ type Props = {
   variant?: Variant;
   size?: Size;
   icon?: Icon;
+  /** Puts `icon` after the label: an arrow that leads on to the next step. */
+  iconAfter?: boolean;
   /** Custom leading element (e.g. a brand logo) instead of `icon`. */
   leading?: ReactNode;
   loading?: boolean;
@@ -41,6 +43,7 @@ export function Button({
   variant = 'primary',
   size = 'lg',
   icon: IconCmp,
+  iconAfter,
   leading,
   loading,
   disabled,
@@ -79,10 +82,11 @@ export function Button({
       ) : (
         <View style={styles.row}>
           {leading}
-          {IconCmp ? <IconCmp size={size === 'sm' ? 17 : 20} color={colors[p.fg]} weight="bold" /> : null}
+          {IconCmp && !iconAfter ? <IconCmp size={size === 'sm' ? 17 : 20} color={colors[p.fg]} weight="bold" /> : null}
           <T v={size === 'sm' ? 'smallM' : 'btn'} color={p.fg} numberOfLines={1}>
             {label}
           </T>
+          {IconCmp && iconAfter ? <IconCmp size={size === 'sm' ? 17 : 20} color={colors[p.fg]} weight="bold" /> : null}
         </View>
       )}
     </Pressable>

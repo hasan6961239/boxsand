@@ -86,6 +86,25 @@ export async function readImage(c: Ctx): Promise<Upload> {
   return { bytes, type };
 }
 
+const PDF = 'application/pdf';
+
+/**
+ * Reads a receipt from the request: a photo, or a PDF (a bank's app often
+ * exports the transfer as one). Nothing is stored yet.
+ */
+export async function readReceipt(c: Ctx): Promise<Upload> {
+  const type = (c.req.header('content-type') ?? '').split(';')[0].trim().toLowerCase();
+  if (type !== PDF && !IMAGE_TYPES.includes(type)) fail(415, 'BAD_FILE', 'الإيصال يجب أن يكون صورة (JPG أو PNG أو WebP) أو ملف PDF.');
+  const tooLarge = () => fail(413, 'TOO_LARGE', 'حجم ملف الإيصال أكبر من 3 ميغابايت. صوّر الإيصال بدلاً منه، أو أرسل رقم الحوالة.');
+  if (Number(c.req.header('content-length')) > MAX_IMAGE_BYTES) tooLarge();
+  const bytes = await c.req.arrayBuffer();
+  if (bytes.byteLength === 0) fail(400, 'BAD_FILE', 'ملف الإيصال فارغ.');
+  if (bytes.byteLength > MAX_IMAGE_BYTES) tooLarge();
+  // A PDF starts with these five bytes; anything else sent as one is not.
+  if (type === PDF && new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') fail(415, 'BAD_FILE', 'هذا الملف ليس ملف PDF صالحاً.');
+  return { bytes, type };
+}
+
 /** Stores an image under `key`, replacing whatever was there. */
 export async function storeImage(env: Env, key: string, image: Upload): Promise<void> {
   try {
@@ -100,11 +119,9 @@ export async function storeImage(env: Env, key: string, image: Upload): Promise<
 export async function serveImage(env: Env, key: string, cache: string): Promise<Response> {
   const hit = await env.FILES.getWithMetadata<{ type?: string }>(key, 'arrayBuffer');
   if (!hit.value) return new Response('Not found', { status: 404 });
-  return new Response(hit.value, {
-    headers: {
-      'content-type': hit.metadata?.type ?? 'image/jpeg',
-      'cache-control': cache,
-      'x-content-type-options': 'nosniff',
-    },
-  });
+  const type = hit.metadata?.type ?? 'image/jpeg';
+  const headers: Record<string, string> = { 'content-type': type, 'cache-control': cache, 'x-content-type-options': 'nosniff' };
+  // A PDF is offered to be saved or opened by the viewer, never shown as a page of this site.
+  if (type === PDF) headers['content-disposition'] = 'attachment; filename="receipt.pdf"';
+  return new Response(hit.value, { headers });
 }

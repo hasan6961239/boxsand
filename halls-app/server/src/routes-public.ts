@@ -1,4 +1,4 @@
-import { body, member, readImage, serveImage, storeImage, type App, type Ctx } from './app';
+import { body, member, readReceipt, serveImage, storeImage, type App, type Ctx } from './app';
 import { exchangeGrant, finishGoogleFlow, hallIdsOf, managesHall, publicUser, signIn, signOut, startGoogleFlow, verifyGoogleIdToken } from './auth';
 import {
   bookingOut,
@@ -350,16 +350,17 @@ export function publicRoutes(app: App) {
     const b = await getBooking(c.env, c.req.param('id'));
     if (b.user_id !== u.id) fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
     if (b.status !== 'tentative' && b.status !== 'review') fail(409, 'STATE', 'لا يمكن إرفاق إيصال لهذا الحجز.');
-    const tooMany = () => fail(429, 'TOO_MANY', `رُفعت صورة إيصال هذا الحجز ${MAX_RECEIPT_UPLOADS} مرات، وهو الحد الأقصى. أرسل رقم الحوالة، أو تواصل مع الصالة.`);
+    const tooMany = () => fail(429, 'TOO_MANY', `رُفع ملف إيصال هذا الحجز ${MAX_RECEIPT_UPLOADS} مرات، وهو الحد الأقصى. أرسل رقم الحوالة، أو تواصل مع الصالة.`);
     if (b.receipt_uploads >= MAX_RECEIPT_UPLOADS) tooMany();
-    const image = await readImage(c);
+    const image = await readReceipt(c);
     // Counted before it is stored: every upload is a write against a small daily quota that all halls share.
+    // The one object per booking is about to become this file, so its type is this file's.
     const counted = await c.env.DB
-      .prepare("UPDATE bookings SET receipt_uploads = receipt_uploads + 1 WHERE id = ? AND receipt_uploads < ? AND status IN ('tentative', 'review')")
-      .bind(b.id, MAX_RECEIPT_UPLOADS)
+      .prepare("UPDATE bookings SET receipt_uploads = receipt_uploads + 1, receipt_file = ? WHERE id = ? AND receipt_uploads < ? AND status IN ('tentative', 'review')")
+      .bind(image.type, b.id, MAX_RECEIPT_UPLOADS)
       .run();
     if (counted.meta.changes !== 1) tooMany();
-    // One object per booking: a new photo replaces the old one instead of piling up.
+    // One object per booking: a new file replaces the old one instead of piling up.
     await storeImage(c.env, receiptKey(b.id), image);
     return c.json({ key: receiptKey(b.id) });
   });
@@ -368,7 +369,7 @@ export function publicRoutes(app: App) {
   app.get('/api/bookings/:id/receipt-image', async (c) => {
     const u = member(c);
     const b = await getBooking(c.env, c.req.param('id'));
-    if ((b.user_id !== u.id && !(await managesHall(c.env, u, b.hall_id))) || !b.receipt_key) fail(404, 'NOT_FOUND', 'لا توجد صورة إيصال.');
+    if ((b.user_id !== u.id && !(await managesHall(c.env, u, b.hall_id))) || !b.receipt_key) fail(404, 'NOT_FOUND', 'لا يوجد ملف إيصال.');
     // For the person who asked only: never to be kept by a cache that others share.
     return serveImage(c.env, b.receipt_key!, 'private, max-age=600');
   });

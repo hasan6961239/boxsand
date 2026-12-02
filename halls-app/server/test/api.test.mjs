@@ -336,13 +336,15 @@ await check('an empty receipt is refused', async () => {
   await refused('POST', `/api/bookings/${bookingA.id}/receipt`, { token: A, json: { reference: '  ' } }, 400, 'EMPTY');
 });
 await check('a receipt photo can be attached by the customer and read by the hall, nobody else', async () => {
-  await refused('POST', `/api/bookings/${bookingA.id}/receipt-image`, { token: A, bytes: new Uint8Array([1, 2, 3]), type: 'application/pdf' }, 415, 'BAD_IMAGE');
+  await refused('POST', `/api/bookings/${bookingA.id}/receipt-image`, { token: A, bytes: new Uint8Array([1, 2, 3]), type: 'application/pdf' }, 415, 'BAD_FILE');
+  await refused('POST', `/api/bookings/${bookingA.id}/receipt-image`, { token: A, bytes: jpeg, type: 'text/html' }, 415, 'BAD_FILE');
   const up = await good('POST', `/api/bookings/${bookingA.id}/receipt-image`, { token: A, bytes: jpeg, type: 'image/jpeg' });
   eq(up.key, `receipts/${bookingA.id}`, 'one fixed place per booking');
   bookingA = await good('POST', `/api/bookings/${bookingA.id}/receipt`, { token: A, json: { reference: '884512', imageKey: up.key } });
   const img = await api('GET', `/api/bookings/${bookingA.id}/receipt-image`, { token: owner });
   eq(img.status, 200, 'hall reads image');
   eq(new Uint8Array(img.data).length, jpeg.length, 'bytes');
+  eq(bookingA.receipt.file, 'image', 'said to be a photo');
   eq((await api('GET', `/api/bookings/${bookingA.id}/receipt-image`, { token: B })).status, 404, 'stranger');
   eq((await api('GET', `/files/${up.key}`)).status, 404, 'receipts are not on the public file route');
 });
@@ -896,6 +898,22 @@ await check('a receipt photo has one place, replaced on re-upload, and a limit',
   await refused('POST', `/api/bookings/${paidHold.id}/receipt`, { token: sStranger, json: { imageKey: `receipts/${bookingA.id}` } }, 400, 'BAD_IMAGE');
   const files = await (await mf.getKVNamespace('FILES')).list({ prefix: `receipts/${paidHold.id}` });
   eq(files.keys.length, 1, 'stored objects for this booking');
+});
+await check('a receipt can be a PDF, kept and served as one, and only to the hall', async () => {
+  const payer = await login('s.pdf@example.com', 'زبون بملف');
+  const b = await hold(payer, sHall, MON);
+  const pdf = new TextEncoder().encode('%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n');
+  const up = await good('POST', `/api/bookings/${b.id}/receipt-image`, { token: payer, bytes: pdf, type: 'application/pdf' });
+  const sent = await good('POST', `/api/bookings/${b.id}/receipt`, { token: payer, json: { imageKey: up.key } });
+  eq(sent.status, 'review', 'the PDF alone is enough');
+  eq(sent.receipt.file, 'pdf', 'said to be a PDF');
+  eq(sent.receipt.hasImage, true, 'older apps still see an attachment');
+  const file = await api('GET', `/api/bookings/${b.id}/receipt-image`, { token: sOwner });
+  eq(file.status, 200, 'the hall reads it');
+  eq(file.headers.get('content-type'), 'application/pdf', 'type');
+  ok((file.headers.get('content-disposition') ?? '').startsWith('attachment'), 'never shown as a page of the site');
+  eq(new Uint8Array(file.data).length, pdf.length, 'bytes');
+  eq((await api('GET', `/api/bookings/${b.id}/receipt-image`, { token: sStranger })).status, 404, 'stranger');
 });
 await check('the contact log records each customer once an hour, and only their own booking', async () => {
   const before = (await good('GET', `/api/owner/halls/${sHall.id}/contacts`, { token: sOwner })).length;

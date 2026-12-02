@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { money } from '@/data/format';
 import { useReceiptImage } from '@/data/hooks';
 import type { BookingDetail } from '@/data/model';
+import { PdfReceipt } from '@/features/bookingflow/PdfReceipt';
 import { PhotoView } from '@/features/hall';
 import { useOverlays } from '@/state/overlays';
 import { fonts, makeStyles, radius, space, useColors } from '@/theme';
@@ -67,7 +68,7 @@ export function ReceiptCard({ booking: b }: { booking: BookingDetail }) {
         </View>
       ) : (
         <T v="small" color="ink2" style={{ paddingVertical: 6 }}>
-          لم يكتب الزبون رقم الحوالة، وأرسل صورة الإيصال فقط.
+          {r.file === 'pdf' ? 'لم يكتب الزبون رقم الحوالة، وأرسل الإيصال ملف PDF فقط.' : 'لم يكتب الزبون رقم الحوالة، وأرسل صورة الإيصال فقط.'}
         </T>
       )}
 
@@ -91,7 +92,14 @@ export function ReceiptCard({ booking: b }: { booking: BookingDetail }) {
         </>
       ) : null}
 
-      {r.hasImage ? (
+      {r.hasImage && r.file === 'pdf' ? (
+        <View style={{ paddingTop: 10, gap: 6 }}>
+          <T v="caption" color="ink3">
+            ملف الإيصال
+          </T>
+          <PdfReceipt booking={b} />
+        </View>
+      ) : r.hasImage ? (
         <View style={{ paddingTop: 10, gap: 6 }}>
           <T v="caption" color="ink3">
             صورة الإيصال
@@ -120,7 +128,7 @@ export function ReceiptCard({ booking: b }: { booking: BookingDetail }) {
         </View>
       ) : (
         <T v="small" color="ink2" style={{ paddingTop: 8 }}>
-          لم يرفق الزبون صورة للإيصال.
+          لم يرفق الزبون صورة ولا ملفاً للإيصال.
         </T>
       )}
 

@@ -1,3 +1,4 @@
+import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { FlatList, Platform, Pressable, RefreshControl, ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -6,6 +7,7 @@ import { todayISO } from '@/data/dates';
 import { useHallBookings, useOwnerHall } from '@/data/hooks';
 import type { Booking } from '@/data/model';
 import { OwnerBookingRow } from '@/features/owner';
+import { WaitingElsewhere } from '@/features/ownerside/WaitingElsewhere';
 import { matchesSearch } from '@/features/ownerside/words';
 import { fonts, makeStyles, radius, space, useColors, useScheme } from '@/theme';
 import { ListChecks, MagnifyingGlass, X } from '@/ui/icons';
@@ -13,6 +15,7 @@ import { Chip, Empty, Loading, LoadError } from '@/ui/kit';
 import { T } from '@/ui/T';
 
 type Filter = 'review' | 'tentative' | 'confirmed' | 'closed';
+const FILTERS: readonly Filter[] = ['review', 'tentative', 'confirmed', 'closed'];
 
 const EMPTY: Record<Filter, { title: string; text: string }> = {
   review: { title: 'لا طلبات بانتظار ردّك', text: 'حين يرسل زبون إيصال العربون يظهر طلبه هنا ويرنّ هاتفك حتى تقبله أو ترفضه.' },
@@ -49,9 +52,17 @@ export default function OwnerBookings() {
   const scheme = useScheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-  const { hallId } = useOwnerHall();
+  const { hallId, halls } = useOwnerHall();
   const bookings = useHallBookings(hallId);
-  const [picked, setPicked] = useState<Filter | null>(null);
+  // Another screen (the ring's "later") can send the list to a group; `at` tells one visit from the next.
+  const params = useLocalSearchParams<{ show?: string; at?: string }>();
+  const asked = FILTERS.find((f) => f === params.show) ?? null;
+  const [picked, setPicked] = useState<Filter | null>(asked);
+  const [seenAt, setSeenAt] = useState(params.at);
+  if (params.at !== seenAt) {
+    setSeenAt(params.at);
+    if (asked) setPicked(asked);
+  }
   const [text, setText] = useState('');
   const [refreshing, setRefreshing] = useState(false);
 
@@ -65,7 +76,7 @@ export default function OwnerBookings() {
   const owed = found.some((b) => b.refundDue);
   // Lands on whatever needs the hall first; while searching, on the first group that has a match.
   const first: Filter =
-    (['review', 'tentative', 'confirmed', 'closed'] as const).find((f) => (searching || f !== 'closed') && counts[f] > 0) ?? (owed ? 'closed' : 'confirmed');
+    FILTERS.find((f) => (searching || f !== 'closed') && counts[f] > 0) ?? (owed ? 'closed' : 'confirmed');
   const filter = picked && (!searching || counts[picked] > 0) ? picked : first;
   const items = itemsFor(filter, found, today);
 
@@ -82,7 +93,7 @@ export default function OwnerBookings() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top + space.md }}>
       <T v="h1" style={{ paddingHorizontal: space.xl }}>
-        الحجوزات
+        حجوزاتي
       </T>
 
       {!all ? (
@@ -93,6 +104,12 @@ export default function OwnerBookings() {
         )
       ) : (
         <>
+          {halls.length > 1 ? (
+            <View style={{ paddingHorizontal: space.xl, marginTop: space.md }}>
+              <WaitingElsewhere />
+            </View>
+          ) : null}
+
           <View style={styles.search}>
             <MagnifyingGlass size={19} color={colors.ink3} />
             <TextInput

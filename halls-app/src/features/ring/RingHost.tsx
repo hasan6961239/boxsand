@@ -3,7 +3,7 @@ import { router, usePathname } from 'expo-router';
 import { useEffect, useState } from 'react';
 
 import { api } from '@/data/api';
-import { LIVE_MS, useOwnedHalls, useSession } from '@/data/hooks';
+import { LIVE_MS, useOwnedHalls, useOwnerHall, useSession } from '@/data/hooks';
 import type { Booking } from '@/data/model';
 import { configureNotifications, onNotificationTap, onPushToken, registerForPush, type PushData } from '@/data/push';
 import { useOverlays } from '@/state/overlays';
@@ -55,6 +55,7 @@ async function openFromNotification(data: PushData, userId: string): Promise<voi
 function RingWatch() {
   const pathname = usePathname();
   const { toast } = useOverlays();
+  const { select } = useOwnerHall();
   const halls = useOwnedHalls().data ?? [];
   // The same keys the owner screens use, so each hall's list is fetched once for everyone.
   const lists = useQueries({
@@ -96,7 +97,11 @@ function RingWatch() {
       }}
       onLater={(id) => {
         hush(id, LATER_QUIET_MS);
-        toast('الطلب في «حجوزاتي» بانتظار ردّك، ويرنّ من جديد بعد قليل');
+        // The request stays in plain sight: its hall's list, on the requests waiting for an answer.
+        const w = waiting.find((x) => x.booking.id === id);
+        if (w) select(w.booking.hallId);
+        router.navigate({ pathname: '/owner/bookings', params: { show: 'review', at: String(Date.now()) } });
+        toast('الطلب هنا في «حجوزاتي» بانتظار ردّك، ويرنّ من جديد بعد قليل');
       }}
     />
   );

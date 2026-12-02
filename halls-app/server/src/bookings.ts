@@ -46,6 +46,8 @@ export type BookingRow = {
   rating: number | null;
   receipt_uploads: number;
   receipt_sends: number;
+  /** The media type of the stored receipt file; null for photos sent before PDFs were taken. */
+  receipt_file: string | null;
 };
 
 /** Where a booking's receipt photo is kept: one object per booking, replaced on re-upload. */
@@ -75,7 +77,14 @@ export const bookingOut = (b: BookingRow) => ({
   expiresAt: b.expires_at,
   respondBy: b.respond_by,
   receipt: b.receipt_at
-    ? { reference: b.receipt_ref, hasImage: !!b.receipt_key, methodId: b.receipt_method, at: b.receipt_at }
+    ? {
+        reference: b.receipt_ref,
+        // `hasImage` is any attached file, as older apps read it; `file` says which kind.
+        hasImage: !!b.receipt_key,
+        file: b.receipt_key ? (b.receipt_file === 'application/pdf' ? 'pdf' : 'image') : null,
+        methodId: b.receipt_method,
+        at: b.receipt_at,
+      }
     : null,
   decisionNote: b.decision_note,
   refundDue: !!b.refund_due,
@@ -200,7 +209,7 @@ type NewBooking = {
  * insert are one statement, and D1 runs writes one at a time, so two people
  * booking the same slot at the same instant cannot both get it.
  */
-async function insertIfFree(env: Env, row: Omit<BookingRow, 'closed_by' | 'respond_by' | 'receipt_ref' | 'receipt_key' | 'receipt_method' | 'receipt_at' | 'decision_note' | 'refund_due' | 'refunded_at' | 'rating' | 'receipt_uploads' | 'receipt_sends'>, now: number) {
+async function insertIfFree(env: Env, row: Omit<BookingRow, 'closed_by' | 'respond_by' | 'receipt_ref' | 'receipt_key' | 'receipt_method' | 'receipt_at' | 'decision_note' | 'refund_due' | 'refunded_at' | 'rating' | 'receipt_uploads' | 'receipt_sends' | 'receipt_file'>, now: number) {
   const db = env.DB;
   const results = await db.batch([
     // Lapsed holds on this hall stop counting first (and free the unique index).
@@ -355,9 +364,9 @@ export async function submitReceipt(env: Env, user: User, id: string, body: Reco
   const reference = str(body.reference, 60);
   const imageKey = str(body.imageKey, 200);
   // The photo has one fixed place per booking; nothing else can be attached, and only once it was uploaded.
-  if (imageKey && (imageKey !== receiptKey(id) || !b.receipt_uploads)) fail(400, 'BAD_IMAGE', 'صورة الإيصال غير صالحة.');
+  if (imageKey && (imageKey !== receiptKey(id) || !b.receipt_uploads)) fail(400, 'BAD_IMAGE', 'ملف الإيصال غير صالح. أرفقه من جديد.');
   const key = imageKey || b.receipt_key;
-  if (!reference && !key) fail(400, 'EMPTY', 'أدخل رقم الحوالة أو أرفق صورة الإيصال.');
+  if (!reference && !key) fail(400, 'EMPTY', 'أدخل رقم الحوالة أو أرفق الإيصال (صورة أو ملف PDF).');
 
   const hall = await loadHall(env, b.hall_id);
   if (!(await takesDeposits(env, hall.hall))) {

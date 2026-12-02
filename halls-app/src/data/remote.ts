@@ -4,12 +4,13 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
+import { File, UploadType } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
 import { APP } from '@/config';
-import { ApiError, type Api, type Hall, type HallPhoto, type HallSummary, type OwnedHall, type User } from './model';
+import { ApiError, MAX_RECEIPT_BYTES, type Api, type Hall, type HallPhoto, type HallSummary, type OwnedHall, type ReceiptFile, type User } from './model';
 
 /** Set at build time, e.g. EXPO_PUBLIC_API_URL=https://farahna.example.workers.dev */
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
@@ -79,6 +80,50 @@ async function request<T>(method: string, path: string, body?: Body): Promise<T>
     throw new ApiError(err?.code ?? `HTTP_${res.status}`, err?.message ?? 'حدث خطأ غير متوقع. حاول مرة أخرى.');
   }
   return data as T;
+}
+
+/** What the server said, from a response read elsewhere than `request` (a native upload). */
+function answer<T>(status: number, text: string): T {
+  let data: unknown = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    // Handled by the status check below.
+  }
+  if (status < 200 || status >= 300) {
+    const err = (data as { error?: { code?: string; message?: string } } | null)?.error;
+    throw new ApiError(err?.code ?? `HTTP_${status}`, err?.message ?? 'حدث خطأ غير متوقع. حاول مرة أخرى.');
+  }
+  return data as T;
+}
+
+const TOO_LARGE_PDF = 'حجم ملف PDF أكبر من 3 ميغابايت. صوّر الإيصال بدلاً منه، أو اكتب رقم الحوالة فقط.';
+
+/**
+ * Sends a receipt file to its one place on the server. A photo is shrunk first;
+ * a PDF goes as it is. On a phone a picked PDF may be a content:// address that
+ * only the file system can read, so the file system sends it.
+ */
+async function uploadReceipt(bookingId: string, file: ReceiptFile): Promise<string> {
+  const path = `/api/bookings/${bookingId}/receipt-image`;
+  if (file.kind === 'image') return (await request<{ key: string }>('POST', path, { blob: await imageBlob(file.uri) })).key;
+  if (file.size && file.size > MAX_RECEIPT_BYTES) throw new ApiError('TOO_LARGE', TOO_LARGE_PDF);
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(file.uri)).blob();
+    if (blob.size > MAX_RECEIPT_BYTES) throw new ApiError('TOO_LARGE', TOO_LARGE_PDF);
+    return (await request<{ key: string }>('POST', path, { blob: new Blob([blob], { type: 'application/pdf' }) })).key;
+  }
+  if (!API_URL) throw new ApiError('NOT_CONFIGURED', 'عنوان الخادم غير مضبوط في هذه النسخة.');
+  const headers: Record<string, string> = { 'content-type': 'application/pdf' };
+  const token = await getToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  let res;
+  try {
+    res = await new File(file.uri).upload(`${API_URL}${path}`, { httpMethod: 'POST', uploadType: UploadType.BINARY_CONTENT, headers, mimeType: 'application/pdf' });
+  } catch {
+    throw new ApiError('NETWORK', 'تعذّر رفع ملف الإيصال. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.');
+  }
+  return answer<{ key: string }>(res.status, res.body).key;
 }
 
 const get = <T,>(path: string) => request<T>('GET', path);
@@ -181,10 +226,7 @@ export const remoteApi: Api = {
   listMyBookings: () => get('/api/bookings'),
   getBooking: (id) => get(`/api/bookings/${id}`),
   async submitReceipt(id, receipt) {
-    let imageKey: string | undefined;
-    if (receipt.imageUri) {
-      imageKey = (await request<{ key: string }>('POST', `/api/bookings/${id}/receipt-image`, { blob: await imageBlob(receipt.imageUri) })).key;
-    }
+    const imageKey = receipt.file ? await uploadReceipt(id, receipt.file) : undefined;
     return post(`/api/bookings/${id}/receipt`, { reference: receipt.reference, methodId: receipt.methodId, imageKey });
   },
   async receiptImage(id, version) {
@@ -195,7 +237,7 @@ export const remoteApi: Api = {
     if (Platform.OS === 'web') {
       // An <img> cannot send the session with its request, so the picture is fetched here and handed over as a local link.
       const res = await fetch(uri, { headers });
-      if (!res.ok) throw new ApiError(`HTTP_${res.status}`, 'تعذّر تحميل صورة الإيصال.');
+      if (!res.ok) throw new ApiError(`HTTP_${res.status}`, 'تعذّر تحميل ملف الإيصال.');
       return { uri: URL.createObjectURL(await res.blob()), headers: {} };
     }
     return { uri, headers };

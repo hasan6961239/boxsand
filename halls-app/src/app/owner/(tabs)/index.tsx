@@ -13,6 +13,7 @@ import { PlanEnded } from '@/features/ownerside/PlanEnded';
 import { planEnded } from '@/features/settings/words';
 import { RefundDueRow, RequestCard, TodayEvent } from '@/features/ownerside/cards';
 import { HallSwitcher } from '@/features/ownerside/HallSwitcher';
+import { WaitingElsewhere } from '@/features/ownerside/WaitingElsewhere';
 import { RefundSheet } from '@/features/ownerside/RefundSheet';
 import { requestsText } from '@/features/ownerside/words';
 import { fonts, makeStyles, radius, space, useColors } from '@/theme';
@@ -108,6 +109,12 @@ export default function OwnerHome() {
             <Banner tone="amber" icon={EyeSlash} title="الصالة غير ظاهرة للزبائن" text="لا يراها أحد في التطبيق ولا تُحجز منه إلى أن تُظهرها من إعدادات الصالة.">
               <Button label="إعدادات الصالة" variant="outline" size="md" onPress={() => router.push('/owner/hall')} />
             </Banner>
+          </View>
+        ) : null}
+
+        {several ? (
+          <View style={styles.block}>
+            <WaitingElsewhere />
           </View>
         ) : null}
 

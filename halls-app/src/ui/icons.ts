@@ -8,8 +8,8 @@ export { ArrowCounterClockwiseIcon as ArrowCounterClockwise } from 'phosphor-rea
 export { ArrowDownIcon as ArrowDown } from 'phosphor-react-native/src/icons/ArrowDown';
 export { ArrowLeftIcon as ArrowLeft } from 'phosphor-react-native/src/icons/ArrowLeft';
 export { ArrowRightIcon as ArrowRight } from 'phosphor-react-native/src/icons/ArrowRight';
-export { ArrowUpIcon as ArrowUp } from 'phosphor-react-native/src/icons/ArrowUp';
 export { ArrowsClockwiseIcon as ArrowsClockwise } from 'phosphor-react-native/src/icons/ArrowsClockwise';
+export { ArrowUpIcon as ArrowUp } from 'phosphor-react-native/src/icons/ArrowUp';
 export { BabyIcon as Baby } from 'phosphor-react-native/src/icons/Baby';
 export { BankIcon as Bank } from 'phosphor-react-native/src/icons/Bank';
 export { BellIcon as Bell } from 'phosphor-react-native/src/icons/Bell';
@@ -48,6 +48,7 @@ export { ElevatorIcon as Elevator } from 'phosphor-react-native/src/icons/Elevat
 export { EnvelopeIcon as Envelope } from 'phosphor-react-native/src/icons/Envelope';
 export { EyeIcon as Eye } from 'phosphor-react-native/src/icons/Eye';
 export { EyeSlashIcon as EyeSlash } from 'phosphor-react-native/src/icons/EyeSlash';
+export { FilePdfIcon as FilePdf } from 'phosphor-react-native/src/icons/FilePdf';
 export { FileTextIcon as FileText } from 'phosphor-react-native/src/icons/FileText';
 export { FireExtinguisherIcon as FireExtinguisher } from 'phosphor-react-native/src/icons/FireExtinguisher';
 export { FlowerIcon as Flower } from 'phosphor-react-native/src/icons/Flower';
@@ -80,6 +81,8 @@ export { NavigationArrowIcon as NavigationArrow } from 'phosphor-react-native/sr
 export { NoteIcon as Note } from 'phosphor-react-native/src/icons/Note';
 export { NotePencilIcon as NotePencil } from 'phosphor-react-native/src/icons/NotePencil';
 export { PaletteIcon as Palette } from 'phosphor-react-native/src/icons/Palette';
+export { PaperclipIcon as Paperclip } from 'phosphor-react-native/src/icons/Paperclip';
+export { PaperPlaneTiltIcon as PaperPlaneTilt } from 'phosphor-react-native/src/icons/PaperPlaneTilt';
 export { PencilLineIcon as PencilLine } from 'phosphor-react-native/src/icons/PencilLine';
 export { PencilSimpleIcon as PencilSimple } from 'phosphor-react-native/src/icons/PencilSimple';
 export { PhoneIcon as Phone } from 'phosphor-react-native/src/icons/Phone';

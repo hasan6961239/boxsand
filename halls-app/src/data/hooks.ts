@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 
 import { api } from './api';
@@ -168,8 +168,8 @@ export const useBooking = (id: string | undefined) =>
   });
 
 /**
- * The receipt photo of a booking, for its customer and for the hall. Private:
- * it loads with the session. Idle (no data) for a booking with no photo.
+ * The receipt file of a booking (photo or PDF), for its customer and for the
+ * hall. Private: it loads with the session. Idle for a booking with no file.
  */
 export const useReceiptImage = (booking: Pick<Booking, 'id' | 'receipt'> | undefined) =>
   useQuery({
@@ -242,6 +242,18 @@ export function useOwnerHall() {
     error: q.error,
     refetch: q.refetch,
   };
+}
+
+/**
+ * Requests waiting for an answer in each of the account's halls, the shown one
+ * included. Uses the same lists as the owner screens, so nothing is fetched twice.
+ */
+export function useWaitingByHall() {
+  const halls = useOwnedHalls().data ?? [];
+  const lists = useQueries({
+    queries: halls.map((h) => ({ queryKey: ['hallBookings', h.id], queryFn: () => api.listHallBookings(h.id), refetchInterval: LIVE_MS })),
+  });
+  return halls.map((hall, i) => ({ hall, waiting: (lists[i]?.data ?? []).filter((b) => b.status === 'review') }));
 }
 
 /* ───────────── notices ───────────── */

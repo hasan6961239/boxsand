@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -9,9 +9,10 @@ import { fmtDateLong, fmtPhone, guestsText, money, relDay } from '@/data/format'
 import { useAct, useBooking, useHall, useSession } from '@/data/hooks';
 import { ApiError, messageOf, type BookingDetail, type Hall } from '@/data/model';
 import { bookingSlot } from '@/data/slots';
-import { Progress, Ticket } from '@/features/booking';
+import { Ticket } from '@/features/booking';
 import { AwaitingHall } from '@/features/bookingflow/AwaitingHall';
 import { BookingHall } from '@/features/bookingflow/BookingHall';
+import { FLOW, FlowSteps } from '@/features/bookingflow/FlowSteps';
 import { Outcome } from '@/features/bookingflow/Outcome';
 import { PayDeposit } from '@/features/bookingflow/PayDeposit';
 import { RateBooking } from '@/features/bookingflow/RateBooking';
@@ -94,6 +95,11 @@ function BookingBody({ booking: b, hall, hallGone, fresh, onRefresh }: BodyProps
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  // A new state is a new page: after the receipt is sent the wait for the hall starts at the top.
+  useEffect(() => {
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }, [b.status]);
 
   const past = b.date < todayISO();
   const live = b.status === 'tentative' || b.status === 'review' || b.status === 'confirmed';
@@ -125,22 +131,25 @@ function BookingBody({ booking: b, hall, hallGone, fresh, onRefresh }: BodyProps
   return (
     <>
       <ScrollView
+        ref={scroll}
         contentContainerStyle={{ padding: space.xl, paddingTop: space.sm, gap: space.xl, paddingBottom: space.xxxl + insets.bottom }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primaryText} colors={[colors.primary]} />}
       >
         {fresh && b.status === 'tentative' ? (
-          <Note tone="green" icon={CheckCircle} text="حُفظ الموعد باسمك. بقيت خطوة واحدة: حوّل العربون وأرسل الإيصال قبل انتهاء المهلة." />
+          <Note tone="green" icon={CheckCircle} text="حُفظ الموعد باسمك مبدئياً. حوّل العربون وأرسل الإيصال قبل انتهاء المهلة ليصير طلباً عند الصالة." />
         ) : null}
 
+        {b.status === 'tentative' || b.status === 'review' || b.status === 'confirmed' ? (
+          <FlowSteps at={b.status === 'tentative' ? FLOW.transfer : b.status === 'review' ? FLOW.awaiting : FLOW.accepted} />
+        ) : null}
         <Ticket booking={b} hallName={hallName} />
-        <Progress status={b.status} />
 
         {b.status === 'tentative' && hallGone ? (
           <Note tone="amber" icon={Warning} text="هذه الصالة غير متاحة في التطبيق حالياً، وقد لا يُقبل إيصالك. لا تحوّل العربون قبل أن تعود الصالة إلى التطبيق." />
         ) : null}
-        {b.status === 'tentative' ? <PayDeposit booking={b} onRefused={() => void onRefresh().catch(() => {})} onRebook={toHall} /> : null}
+        {b.status === 'tentative' ? <PayDeposit booking={b} onRebook={toHall} /> : null}
 
         {b.status === 'review' ? <AwaitingHall booking={b} hall={hall} onRefused={() => void onRefresh().catch(() => {})} /> : null}
 

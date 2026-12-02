@@ -44,11 +44,11 @@ export function AwaitingHall({ booking, hall, onRefused }: { booking: BookingDet
       <View style={styles.ring}>
         <BellRinging size={26} color={colors.brass} weight="fill" />
         <View style={{ flex: 1 }}>
-          <T v="small" color="brass">
-            {over ? 'انتهت مهلة الصالة' : 'هاتف الصالة يرنّ بطلبك'}
-          </T>
           <T v="h2" color="brass">
-            {over ? 'لم تردّ بعد' : remaining ? `باقٍ لها ${remaining}` : 'بانتظار ردّها'}
+            في انتظار ردّ الصالة
+          </T>
+          <T v="smallM" color="brass">
+            {over ? 'انتهت مهلتها ولم تردّ بعد' : remaining ? `هاتفها يرنّ بطلبك · باقٍ لها ${remaining}` : 'هاتفها يرنّ بطلبك'}
           </T>
           {booking.respondBy && !over ? (
             <T v="small" color="brass">
@@ -76,7 +76,7 @@ export function AwaitingHall({ booking, hall, onRefused }: { booking: BookingDet
       <Sheet visible={fixing} onClose={() => setFixing(false)} title="تصحيح الإيصال">
         <View style={{ gap: space.lg }}>
           <T v="small" color="ink2">
-            صحّح رقم الحوالة أو أرفق صورة أوضح. التصحيح لا يعيد مهلة الصالة من أولها.
+            صحّح رقم الحوالة أو أرفق صورة أو ملفاً أوضح. التصحيح لا يعيد مهلة الصالة من أولها.
           </T>
           {methods.length > 1 ? (
             <View style={{ gap: 6 }}>

@@ -8,6 +8,7 @@ import { Button } from '@/ui/Button';
 import { ArrowsClockwise } from '@/ui/icons';
 import { Card, Row } from '@/ui/kit';
 import { T } from '@/ui/T';
+import { PdfReceipt } from './PdfReceipt';
 import { momentText } from './words';
 
 /** What the customer sent as proof of the deposit: where it went, its reference, and the photo. */
@@ -26,7 +27,11 @@ export function ReceiptSent({ booking }: { booking: BookingDetail }) {
       {method ? <Row label="حُوّل إلى" value={method.provider} /> : null}
       {r.reference ? <Row label="رقم الحوالة" value={r.reference} /> : null}
       <Row label="أُرسل" value={momentText(r.at)} />
-      {r.hasImage ? (
+      {r.hasImage && r.file === 'pdf' ? (
+        <View style={{ paddingTop: 8 }}>
+          <PdfReceipt booking={booking} />
+        </View>
+      ) : r.hasImage ? (
         <View style={{ paddingTop: 8, gap: 6 }}>
           <T v="small" color="ink2">
             صورة الإيصال
