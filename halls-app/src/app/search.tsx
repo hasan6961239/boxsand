@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { fmtDateLong, hallsText, relDay } from '@/data/format';
+import { fmtDateLong, freeHallsText, relDay } from '@/data/format';
 import { useHalls } from '@/data/hooks';
 import type { Audience } from '@/data/model';
 import { HallCard } from '@/features/hall';
@@ -29,7 +29,7 @@ export default function Search() {
         <T v="h1">{date ? fmtDateLong(date) : ''}</T>
         {halls.data ? (
           <T v="body" color="ink2">
-            {free.length ? `${hallsText(free.length)} متاحة في مصراتة` : 'لا توجد صالات متاحة في هذا اليوم'}
+            {free.length ? `${freeHallsText(free.length)} في مصراتة` : 'لا توجد صالات متاحة في هذا اليوم'}
           </T>
         ) : null}
 

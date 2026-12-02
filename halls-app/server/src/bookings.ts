@@ -1,7 +1,7 @@
 import { purgeAuthFlows, type User } from './auth';
 import { sendPush } from './push';
 import { LIVE, isSpecialDay, loadHall, openToCustomers, openWindow, periodSpan, type HallBundle, type HallRow } from './halls';
-import { addDays, addWorkingMinutes, dayNumber, fail, int, isISO, isWorkingTime, localClock, phoneOf, str, uid, type Env, type ISO } from './util';
+import { addDays, addWorkingMinutes, arDate, arDateSql, dayNumber, fail, int, isISO, isWorkingTime, localClock, phoneOf, str, uid, type Env, type ISO } from './util';
 
 export const MAX_ACTIVE_HOLDS = 2;
 /** New bookings one account may place in a day. Each one rings a hall and may store a photo. */
@@ -286,7 +286,7 @@ export async function createBooking(env: Env, user: User, body: NewBooking): Pro
     env.DB.prepare('UPDATE users SET phone = COALESCE(phone, ?) WHERE id = ?').bind(phone, user.id),
     notice(env, user.id, 'تم حفظ حجزك المبدئي', `${hall.hall.name} — حوّل العربون وارفع الإيصال لتأكيد الحجز.`, id),
   ]);
-  await noticeHall(env, hall.hall.id, 'حجز مبدئي جديد', `${name} حجز مبدئياً يوم ${date}. بانتظار تحويل العربون.`, id);
+  await noticeHall(env, hall.hall.id, 'حجز مبدئي جديد', `${name} حجز مبدئياً يوم ${arDate(date)}. بانتظار تحويل العربون.`, id);
   return getBooking(env, id);
 }
 
@@ -381,17 +381,17 @@ export async function submitReceipt(env: Env, user: User, id: string, body: Reco
   if (res.meta.changes !== 1) fail(409, 'STATE', 'تغيّرت حالة الحجز. حدّث الصفحة.');
   if (first) {
     await notice(env, user.id, 'وصلنا إيصالك', 'أرسلنا الإيصال إلى الصالة. سيصلك إشعار عند ردّها.', id).run();
-    await noticeHall(env, b.hall_id, 'إيصال عربون بانتظار ردّك', `${b.customer_name} حوّل العربون لحجز يوم ${b.date}. اقبل الحجز أو ارفضه.`, id, 'ring');
+    await noticeHall(env, b.hall_id, 'إيصال عربون بانتظار ردّك', `${b.customer_name} حوّل العربون لحجز يوم ${arDate(b.date)}. اقبل الحجز أو ارفضه.`, id, 'ring');
   } else {
     // An ordinary notice: the phones already rang for this request, and keep ringing until it is answered.
-    await noticeHall(env, b.hall_id, 'صحّح الزبون إيصال العربون', `${b.customer_name} عدّل إيصال حجز يوم ${b.date}. راجعه قبل أن تقبل الحجز أو ترفضه.`, id);
+    await noticeHall(env, b.hall_id, 'صحّح الزبون إيصال العربون', `${b.customer_name} عدّل إيصال حجز يوم ${arDate(b.date)}. راجعه قبل أن تقبل الحجز أو ترفضه.`, id);
   }
   return getBooking(env, id);
 }
 
 const CANCELLED = 'ألغى الزبون الحجز';
 /** What the hall is told when a customer backs out. A deposit already sent has to come back. */
-const cancelledText = (name: string, date: ISO, paid: boolean) =>
+const cancelledText = (name: string, date: string, paid: boolean) =>
   paid ? `${name} ألغى حجز يوم ${date} بعد تحويل العربون. يجب إرجاع العربون له.` : `${name} ألغى حجز يوم ${date}.`;
 
 export async function cancelByCustomer(env: Env, user: User, id: string): Promise<BookingRow> {
@@ -406,12 +406,12 @@ export async function cancelByCustomer(env: Env, user: User, id: string): Promis
     .bind(paid, id)
     .run();
   if (res.meta.changes !== 1) fail(409, 'STATE', 'تغيّرت حالة الحجز. حدّث الصفحة.');
-  await noticeHall(env, b.hall_id, CANCELLED, cancelledText(b.customer_name, b.date, !!paid), id);
+  await noticeHall(env, b.hall_id, CANCELLED, cancelledText(b.customer_name, arDate(b.date), !!paid), id);
   return getBooking(env, id);
 }
 
 const LEFT = 'حذف الزبون حسابه: عربون يجب إرجاعه';
-const leftText = (name: string, date: ISO) =>
+const leftText = (name: string, date: string) =>
   `${name} حذف حسابه بعد أن حوّل عربون حجز يوم ${date}، فأُلغي الحجز. يجب إرجاع العربون له، ورقم هاتفه محفوظ في الحجز.`;
 
 /** What a booking keeps of its customer once the account is gone and the hall no longer needs to reach them. */
@@ -462,7 +462,7 @@ export async function deleteAccount(env: Env, user: User): Promise<void> {
     db
       .prepare(
         `INSERT INTO notices (id, user_id, kind, title, body, booking_id, created_at)
-         SELECT lower(hex(randomblob(16))), m.user_id, 'info', ?, replace(replace(?, '{date}', b.date), '{name}', b.customer_name), b.id, ?
+         SELECT lower(hex(randomblob(16))), m.user_id, 'info', ?, replace(replace(?, '{date}', ${arDateSql('b.date')}), '{name}', b.customer_name), b.id, ?
          FROM bookings b JOIN hall_members m ON m.hall_id = b.hall_id JOIN users s ON s.id = m.user_id AND s.blocked = 0
          WHERE b.user_id = ? AND ${which}`,
       )
@@ -502,10 +502,10 @@ export async function deleteAccount(env: Env, user: User): Promise<void> {
   const paid = results[3].results as Gone[];
   const removed = results[4].results as Gone[];
   const pushes = [
-    ...paid.map((b) => ({ b, title: LEFT, body: leftText(b.customer_name, b.date) })),
+    ...paid.map((b) => ({ b, title: LEFT, body: leftText(b.customer_name, arDate(b.date)) })),
     ...removed
       .filter((b) => b.status === 'tentative' && (b.expires_at ?? 0) > now)
-      .map((b) => ({ b, title: CANCELLED, body: cancelledText(b.customer_name, b.date, false) })),
+      .map((b) => ({ b, title: CANCELLED, body: cancelledText(b.customer_name, arDate(b.date), false) })),
   ];
   // The notices above are saved for everyone. Each push costs queries, so only the first few are sent.
   for (const p of pushes.slice(0, 8)) {
@@ -527,7 +527,7 @@ export async function decide(env: Env, actor: User, id: string, decision: unknow
     if (b.status !== 'tentative' && b.status !== 'review') fail(409, 'STATE', 'لا يمكن تأكيد هذا الحجز في حالته الحالية.');
     sql = "UPDATE bookings SET status = 'confirmed', expires_at = NULL, respond_by = NULL WHERE id = ? AND status IN ('tentative', 'review')";
     binds = [id];
-    toCustomer = ['تم تأكيد حجزك', `أكّدت ${hall.hall.name} استلام العربون. موعدكم ${b.date} محفوظ.`];
+    toCustomer = ['تم تأكيد حجزك', `أكّدت ${hall.hall.name} استلام العربون. موعدكم يوم ${arDate(b.date)} محفوظ.`];
   } else if (decision === 'reject') {
     if (b.status !== 'tentative' && b.status !== 'review') fail(409, 'STATE', 'لا يمكن رفض هذا الحجز في حالته الحالية.');
     sql = "UPDATE bookings SET status = 'rejected', closed_by = 'hall', expires_at = NULL, respond_by = NULL, decision_note = ?, refund_due = ? WHERE id = ? AND status IN ('tentative', 'review')";
@@ -538,7 +538,7 @@ export async function decide(env: Env, actor: User, id: string, decision: unknow
     const owed = b.source === 'app' && (sent || b.status === 'confirmed') ? 1 : 0;
     sql = "UPDATE bookings SET status = 'cancelled', closed_by = 'hall', expires_at = NULL, respond_by = NULL, decision_note = ?, refund_due = ? WHERE id = ? AND status IN ('tentative', 'review', 'confirmed')";
     binds = [note, owed, id];
-    toCustomer = ['أُلغي الحجز من طرف الصالة', (note ?? `ألغت ${hall.hall.name} حجز يوم ${b.date}.`) + (owed ? ' سترجّع لك الصالة العربون.' : '')];
+    toCustomer = ['أُلغي الحجز من طرف الصالة', (note ?? `ألغت ${hall.hall.name} حجز يوم ${arDate(b.date)}.`) + (owed ? ' سترجّع لك الصالة العربون.' : '')];
   } else {
     return fail(400, 'BAD_DECISION', 'إجراء غير معروف.');
   }
@@ -614,8 +614,8 @@ export async function sweep(env: Env, now = Date.now()): Promise<{ expired: numb
   for (const b of lapsed) {
     const res = await db.prepare("UPDATE bookings SET status = 'expired', closed_by = 'system' WHERE id = ? AND status = 'tentative'").bind(b.id).run();
     if (res.meta.changes === 1 && b.user_id) {
-      await notice(env, b.user_id, 'انتهت مهلة الحجز المبدئي', `لم يصل العربون في الوقت المحدد، فأُتيح يوم ${b.date} للحجز من جديد.`, b.id).run();
-      await sendPush(env, [b.user_id], { title: 'انتهت مهلة الحجز المبدئي', body: `أُتيح يوم ${b.date} للحجز من جديد.`, bookingId: b.id });
+      await notice(env, b.user_id, 'انتهت مهلة الحجز المبدئي', `لم يصل العربون في الوقت المحدد، فأُتيح يوم ${arDate(b.date)} للحجز من جديد.`, b.id).run();
+      await sendPush(env, [b.user_id], { title: 'انتهت مهلة الحجز المبدئي', body: `أُتيح يوم ${arDate(b.date)} للحجز من جديد.`, bookingId: b.id });
     }
   }
   const silent = (await db.prepare("SELECT id, user_id, hall_id, date, customer_name FROM bookings WHERE status = 'review' AND respond_by <= ? LIMIT 3").bind(now).all<BookingRow>()).results;
@@ -629,7 +629,7 @@ export async function sweep(env: Env, now = Date.now()): Promise<{ expired: numb
     if (b.user_id) extra.push(notice(env, b.user_id, 'أُلغي الحجز: لم تردّ الصالة', 'لم تردّ الصالة على طلبك خلال المهلة. سترجّع لك العربون، وتواصل معها إن تأخرت.', b.id));
     await db.batch(extra);
     await sendPush(env, [b.user_id], { title: 'أُلغي الحجز: لم تردّ الصالة', body: 'سترجّع لك الصالة العربون.', bookingId: b.id });
-    await noticeHall(env, b.hall_id, 'أُلغي حجز لعدم الرد', `لم يُردّ على حجز ${b.customer_name} ليوم ${b.date} خلال المهلة فأُلغي. يجب إرجاع العربون للزبون.`, b.id);
+    await noticeHall(env, b.hall_id, 'أُلغي حجز لعدم الرد', `لم يُردّ على حجز ${b.customer_name} ليوم ${arDate(b.date)} خلال المهلة فأُلغي. يجب إرجاع العربون للزبون.`, b.id);
   }
   await purgeAuthFlows(env).run();
   // On its own: if the photo storage refuses, the rest of the run and the ringing still happen.
@@ -661,7 +661,7 @@ export async function ringPending(env: Env, now = Date.now()): Promise<number> {
   }
   let rung = 0;
   for (const [id, p] of [...pending].slice(0, 6)) {
-    rung += await sendPush(env, p.staff, { title: 'حجز بانتظار ردّك', body: `${p.name} حوّل العربون لحجز يوم ${p.date}. اقبل أو ارفض.`, bookingId: id, ring: true });
+    rung += await sendPush(env, p.staff, { title: 'حجز بانتظار ردّك', body: `${p.name} حوّل العربون لحجز يوم ${arDate(p.date)}. اقبل أو ارفض.`, bookingId: id, ring: true });
   }
   return rung;
 }

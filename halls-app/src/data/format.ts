@@ -54,6 +54,8 @@ export const hoursText = (n: number) => plural(n, 'ساعة', 'ساعتان', '�
 export const daysText = (n: number) => plural(n, 'يوم', 'يومان', 'أيام', 'يوماً');
 export const minutesText = (n: number) => plural(n, 'دقيقة', 'دقيقتان', 'دقائق', 'دقيقة');
 export const hallsText = (n: number) => plural(n, 'صالة', 'صالتان', 'صالات', 'صالة');
+/** "صالة واحدة متاحة"، "صالتان متاحتان"، "3 صالات متاحة" */
+export const freeHallsText = (n: number) => plural(n, 'صالة واحدة متاحة', 'صالتان متاحتان', 'صالات متاحة', 'صالة متاحة');
 export const guestsText = (n: number) => `${group(n)} ضيف`;
 
 /** Time left on a hold: "يوم و6 ساعات" / "5 ساعات و12 دقيقة" / "12 دقيقة". */

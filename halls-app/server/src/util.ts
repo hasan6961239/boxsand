@@ -72,6 +72,21 @@ export const weekday = (date: ISO): number => {
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 };
 
+const AR_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+
+/** A date as notices write it: "الخميس 10 ديسمبر". */
+export function arDate(date: ISO): string {
+  const [, m, d] = date.split('-').map(Number);
+  return `${AR_DAYS[weekday(date)]} ${d} ${AR_MONTHS[m - 1]}`;
+}
+
+/** The same, as an SQL expression over a 'YYYY-MM-DD' column, for notices written by the database itself. */
+export const arDateSql = (column: string): string =>
+  `(CASE strftime('%w', ${column}) ${AR_DAYS.map((n, i) => `WHEN '${i}' THEN '${n}'`).join(' ')} END) || ' ' || ` +
+  `CAST(strftime('%d', ${column}) AS INTEGER) || ' ' || ` +
+  `(CASE strftime('%m', ${column}) ${AR_MONTHS.map((n, i) => `WHEN '${String(i + 1).padStart(2, '0')}' THEN '${n}'`).join(' ')} END)`;
+
 /** The wall clock in the halls' time zone at instant `now`. */
 export function localClock(now: number, timeZone: string): { date: ISO; minutes: number; offsetMs: number } {
   const parts = new Intl.DateTimeFormat('en-CA', {

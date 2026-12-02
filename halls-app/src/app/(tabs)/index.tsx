@@ -4,7 +4,7 @@ import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { addMonths, openingMonth, todayISO, upcomingPeakDays } from '@/data/dates';
-import { dayName, dayNum, hallsText, monthName } from '@/data/format';
+import { dayName, dayNum, freeHallsText, monthName } from '@/data/format';
 import { useCities, useFreeCounts, useHalls, useNotices, useSession } from '@/data/hooks';
 import type { Audience, ISO } from '@/data/model';
 import { HallArch, HallCard } from '@/features/hall';
@@ -118,7 +118,7 @@ export default function Home() {
                   key={d}
                   onPress={() => openDate(d)}
                   accessibilityRole="button"
-                  accessibilityLabel={`${dayName(d)} ${dayNum(d)} ${monthName(d)}${n !== undefined ? `، ${none ? 'لا صالات متاحة' : `${hallsText(n)} متاحة`}` : ''}`}
+                  accessibilityLabel={`${dayName(d)} ${dayNum(d)} ${monthName(d)}${n !== undefined ? `، ${none ? 'لا صالات متاحة' : freeHallsText(n)}` : ''}`}
                   style={({ pressed }) => [styles.night, { opacity: pressed ? 0.8 : 1 }]}
                 >
                   <T v="caption" color="ink2">
@@ -130,7 +130,7 @@ export default function Home() {
                   </T>
                   <View style={[styles.nightFoot, { backgroundColor: none ? colors.sand : colors.greenSoft }]}>
                     <T v="caption" color={none ? 'ink3' : 'green'} center>
-                      {n === undefined ? '…' : none ? 'مكتملة' : `${hallsText(n)} متاحة`}
+                      {n === undefined ? '…' : none ? 'مكتملة' : freeHallsText(n)}
                     </T>
                   </View>
                 </Pressable>
