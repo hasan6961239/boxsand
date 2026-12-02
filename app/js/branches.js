@@ -1797,6 +1797,9 @@ var Stock = (function () {
   /* الكود نفسه مدمج في الملف التنفيذي باسم worker.js، فيُقرأ من هنا
      ولا تُكتب منه نسخة ثانية تتخلّف عن الأصل. */
   function workerSetup() {
+    /* النسخة العامة: «عندي العنوان وكلمة السر» يرجع لتبويب «تطبيق الهاتف»، وبلا لقطات الفروع */
+    var one = !!(App.feat && App.feat("single"));
+    var have = one ? "App.closeTop();Rep.setTab('devices');setTimeout(function(){var e=document.getElementById('phUrl');if(e)e.focus();},300)" : "Stock.setupLink()";
     var steps =
       '<p class="muted small" style="line-height:1.9;margin:0 0 14px">' +
       "لتشاهد مخزونك من التلفون تحتاج «صندوق بريد» على الإنترنت يرفع إليه " +
@@ -1833,7 +1836,7 @@ var Stock = (function () {
 
       '<div style="margin-bottom:12px">' +
       '<button class="btn primary" onclick="Stock.copyWorker()">نسخ كود الـWorker</button> ' +
-      '<button class="btn" onclick="Stock.setupLink()">عندي العنوان وكلمة السر</button>' +
+      '<button class="btn" onclick="' + have + '">عندي العنوان وكلمة السر</button>' +
       '<div class="muted small" id="wkNote" style="margin-top:8px"></div>' +
       "</div>" +
 
@@ -1841,9 +1844,11 @@ var Stock = (function () {
       "<b>إن كان workers.dev محجوباً عند مزوّد الإنترنت عندك:</b> اربط نطاقاً " +
       "خاصاً بك على نفس الـWorker من Settings ← Domains، وضع عنوان النطاق بدل " +
       "عنوان workers.dev.</p>" +
+      (one ? '<p class="muted small" style="line-height:1.9;margin:8px 0 0">لكل مكتبة حسابها في Cloudflare وخادمها وحدها ' +
+        "(الحدود المجانية للحساب كله).</p>" :
       '<p class="muted small" style="line-height:1.9;margin:8px 0 0">' +
       "لا تريد إنترنت أصلاً؟ «تصدير لقطة مخزون» يعطيك ملفاً ترسله بواتساب، " +
-      "والفرع الآخر يستورده. يعمل بلا حساب ولا اشتراك، لكن بيدك في كل مرة.</p>";
+      "والفرع الآخر يستورده. يعمل بلا حساب ولا اشتراك، لكن بيدك في كل مرة.</p>");
 
     App.modal({ title: "خطوات الربط — مرة واحدة", size: "wide", body: steps });
   }

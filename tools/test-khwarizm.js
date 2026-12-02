@@ -145,6 +145,12 @@ async function saved(p) {
     console.log('\n== 5. تطبيق الهاتف ==');
     await p.evaluate(() => { location.hash = '#/settings?tab=devices'; App.route(); }); await sleep(800);
     ok(await p.evaluate(() => !!document.getElementById('phUrl') && /خادم ربط/.test(document.getElementById('view').innerText)), 'تبويب «تطبيق الهاتف»: عنوان خادم الربط وكلمة سره');
+    await p.click('button:has-text("كيف أجهّز خادم الربط؟")'); await sleep(500);
+    m = await lastModal(p);
+    ok(/D1/.test(m) && /maktaba_sync/.test(m) && /SHOP_SECRET/.test(m) && !/الفرع الآخر يستورده/.test(m), '«كيف أجهّز خادم الربط؟»: الخطوات فيها قاعدة D1، بلا لقطات الفروع', m.slice(0, 120));
+    await p.click('#modalHost .modal:last-child button:has-text("عندي العنوان وكلمة السر")'); await sleep(800);
+    ok(await p.evaluate(() => !!document.getElementById('phUrl') && !/إعداد ربط الفروع/.test(([...document.querySelectorAll('#modalHost .modal')].pop() || {}).innerText || '')),
+      '«عندي العنوان وكلمة السر» يرجع لتبويب «تطبيق الهاتف» (لا «إعداد ربط الفروع»)');
     await p.fill('#phUrl', cloud.url); await p.fill('#phKey', 'khw-key');
     await p.click('#phGo');
     await p.waitForFunction(() => window.App && App.S && App.S.sync && App.S.sync.url, null, { timeout: 60000 }).catch(() => { });
