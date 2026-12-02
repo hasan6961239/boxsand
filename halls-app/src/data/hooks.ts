@@ -1,7 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
+import { Linking } from 'react-native';
 
+import { APP } from '@/config';
 import { api } from './api';
 import { finishGoogleSignIn, startGoogleSignIn } from './auth';
 import { addMonths, monthEnd, monthStart } from './dates';
@@ -113,6 +115,30 @@ export function useAuth() {
 }
 
 export const useConfig = () => useQuery({ queryKey: ['config'], queryFn: () => api.config(), staleTime: 5 * 60_000 });
+
+/** A Libyan number as wa.me wants it: country code and digits only (0912345678 → 218912345678). */
+const waNumber = (n: string) => n.replace(/\D/g, '').replace(/^00/, '').replace(/^0(?=9)/, '218');
+
+/**
+ * How to reach the app's team. Set from the developers' dashboard (so it can
+ * change without a new build), with the build's own values as a fallback.
+ */
+export function useSupport() {
+  const s = useConfig().data?.support;
+  const whatsapp = s?.whatsapp || APP.supportWhatsapp;
+  const phone = s?.phone || '';
+  const email = s?.email || APP.supportEmail;
+  return {
+    whatsapp,
+    phone,
+    email,
+    any: !!(whatsapp || phone || email),
+    openWhatsApp: (text?: string) =>
+      Linking.openURL(`https://wa.me/${waNumber(whatsapp)}${text ? `?text=${encodeURIComponent(text)}` : ''}`).catch(() => {}),
+    call: () => Linking.openURL(`tel:${phone}`).catch(() => {}),
+    mail: () => Linking.openURL(`mailto:${email}`).catch(() => {}),
+  };
+}
 
 /* ───────────── catalogue ───────────── */
 

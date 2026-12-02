@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { APP } from '@/config';
 import { API_URL } from '@/data/api';
 import { fmtPhone } from '@/data/format';
-import { useAuth, useNotices, useSession } from '@/data/hooks';
+import { useAuth, useNotices, useSession, useSupport } from '@/data/hooks';
 import { AppearanceRow } from '@/features/AppearanceRow';
 import { PhotoView } from '@/features/hall';
 import { fonts, makeStyles, radius, space, useColors } from '@/theme';
@@ -22,6 +22,8 @@ import {
   SignOut,
   Storefront,
   Trash,
+  WhatsappLogo,
+  Phone,
   type Icon,
 } from '@/ui/icons';
 import { Card } from '@/ui/kit';
@@ -35,6 +37,7 @@ export default function Account() {
   const { user, isMember, isOwner, isAdmin } = useSession();
   const auth = useAuth();
   const notices = useNotices();
+  const support = useSupport();
   const unread = notices.data?.filter((n) => !n.read).length ?? 0;
   const [ownerInfo, setOwnerInfo] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -149,8 +152,10 @@ export default function Account() {
           <T v="body" color="ink2">
             يفعّلها فريق التطبيق بربط حسابك بصالتك. سجّل دخولك أولاً بحساب Google الذي تريده لإدارة الصالة، ثم أخبرنا به، وبعد الربط تظهر لك إدارة الصالة هنا تلقائياً.
           </T>
-          {APP.supportWhatsapp ? (
-            <Button label="تواصل معنا لإضافة صالتك" onPress={() => Linking.openURL(`https://wa.me/${APP.supportWhatsapp}`)} />
+          {support.whatsapp ? (
+            <Button label="تواصل معنا لإضافة صالتك" icon={WhatsappLogo} onPress={() => support.openWhatsApp('السلام عليكم، أريد إضافة صالتي إلى تطبيق صالتي.')} />
+          ) : support.phone ? (
+            <Button label="اتصل بنا لإضافة صالتك" icon={Phone} onPress={support.call} />
           ) : null}
         </View>
       </Sheet>

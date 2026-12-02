@@ -79,7 +79,7 @@ export const planEnded = (h: Pick<HallRow, 'plan_until'>, today: ISO): boolean =
  * owner shows it, the app's team has not switched it off, and its
  * subscription has not run out. Its own staff and admins reach it either way.
  */
-export const openToCustomers = (h: HallRow, today: ISO): boolean => !!h.published && h.plan !== 'suspended' && !planEnded(h, today);
+export const openToCustomers = (h: Pick<HallRow, 'published' | 'plan' | 'plan_until'>, today: ISO): boolean => !!h.published && h.plan !== 'suspended' && !planEnded(h, today);
 /** The same rule for queries that list halls. Binds one value: today. */
 export const OPEN_TO_CUSTOMERS = "published = 1 AND plan != 'suspended' AND (plan_until IS NULL OR plan_until = '' OR plan_until >= ?)";
 

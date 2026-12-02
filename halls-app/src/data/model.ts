@@ -290,6 +290,8 @@ export type ServerConfig = {
   googleReady: boolean;
   /** True only on a local development server: sign-in by e-mail alone, no Google. */
   devLogin: boolean;
+  /** The app team's contacts, set from the developers' dashboard (empty strings when not set). */
+  support?: { whatsapp: string; phone: string; email: string } | null;
 };
 
 /** An image that needs the session to load, ready to hand to an <Image>. */

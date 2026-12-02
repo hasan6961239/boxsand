@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { monthEnd, monthStart, todayISO } from '@/data/dates';
 import { monthName, num } from '@/data/format';
-import { useHallBookings, useNotices, useOwnerHall } from '@/data/hooks';
+import { useHallBookings, useNotices, useOwnerHall, useSupport } from '@/data/hooks';
 import type { Booking } from '@/data/model';
 import { OwnerBookingRow } from '@/features/owner';
 import { Banner } from '@/features/ownerside/Banner';
@@ -18,7 +18,7 @@ import { RefundSheet } from '@/features/ownerside/RefundSheet';
 import { requestsText } from '@/features/ownerside/words';
 import { fonts, makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
-import { Bell, CalendarDots, CaretDown, CheckCircle, EyeSlash, Prohibit } from '@/ui/icons';
+import { Bell, CalendarDots, CaretDown, CheckCircle, EyeSlash, Prohibit, WhatsappLogo } from '@/ui/icons';
 import { IconButton, Loading, LoadError, SectionTitle } from '@/ui/kit';
 import { T } from '@/ui/T';
 
@@ -34,6 +34,7 @@ export default function OwnerHome() {
   const owner = useOwnerHall();
   const bookings = useHallBookings(owner.hallId);
   const notices = useNotices();
+  const support = useSupport();
   const [switching, setSwitching] = useState(false);
   const [refund, setRefund] = useState<Booking | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -102,7 +103,17 @@ export default function OwnerHome() {
               icon={Prohibit}
               title="الصالة موقوفة من إدارة التطبيق"
               text="لا تظهر صالتك للزبائن الآن، ولا يستطيعون حجزها أو تحويل عربون لها أو طلب رقمها، إلى أن ترفع إدارة التطبيق الإيقاف. حجوزاتك السابقة باقية هنا. للاستفسار تواصل مع إدارة التطبيق."
-            />
+            >
+              {support.whatsapp ? (
+                <Button
+                  label="تواصل مع إدارة التطبيق"
+                  variant="outline"
+                  size="md"
+                  icon={WhatsappLogo}
+                  onPress={() => support.openWhatsApp(`السلام عليكم، بخصوص إيقاف «${h.name}» في تطبيق صالتي.`)}
+                />
+              ) : null}
+            </Banner>
           </View>
         ) : !h.published ? (
           <View style={styles.block}>

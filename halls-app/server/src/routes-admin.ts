@@ -4,7 +4,7 @@ import { audit, bookingOut, ifUnstaffed } from './bookings';
 import { loadHall, loadHalls, ownerHall, planEnded } from './halls';
 import { sendPush } from './push';
 import { applyHallSettings, refusePhones } from './routes-owner';
-import { fail, int, isISO, localClock, num, str, uid } from './util';
+import { addDays, fail, int, isISO, localClock, num, str, uid } from './util';
 
 const PLANS = ['trial', 'monthly', 'yearly', 'commission', 'suspended'];
 const PAGE = 50;
@@ -16,13 +16,21 @@ export function adminRoutes(app: App) {
     const now = Date.now();
     const db = c.env.DB;
     const monthAgo = now - 30 * 86_400_000;
-    const [users, devices, halls, bookings, refunds, contacts] = await db.batch([
+    const today = localClock(now, c.env.TIMEZONE).date;
+    const [users, devices, halls, bookings, refunds, contacts, plans] = await db.batch([
       db.prepare('SELECT COUNT(*) AS total, SUM(created_at > ?) AS recent FROM users').bind(monthAgo),
       db.prepare('SELECT COUNT(*) AS total, SUM(first_seen > ?) AS recent, SUM(user_id IS NULL) AS guests FROM devices').bind(monthAgo),
       db.prepare('SELECT COUNT(*) AS total, SUM(published) AS published FROM halls'),
       db.prepare('SELECT status, COUNT(*) AS n FROM bookings GROUP BY status'),
       db.prepare('SELECT COUNT(*) AS n FROM bookings WHERE refund_due = 1'),
       db.prepare('SELECT COUNT(*) AS n FROM contact_events WHERE created_at > ?').bind(monthAgo),
+      // Subscriptions that ran out, and those that run out within two weeks.
+      db
+        .prepare(
+          `SELECT COALESCE(SUM(plan != 'suspended' AND plan_until IS NOT NULL AND plan_until != '' AND plan_until < ?), 0) AS ended,
+                  COALESCE(SUM(plan != 'suspended' AND plan_until >= ? AND plan_until <= ?), 0) AS soon FROM halls`,
+        )
+        .bind(today, today, addDays(today, 14)),
     ]);
     const one = (r: D1Result) => (r.results[0] ?? {}) as Record<string, number | null>;
     const byStatus: Record<string, number> = {};
@@ -34,6 +42,7 @@ export function adminRoutes(app: App) {
       bookings: byStatus,
       refundsDue: one(refunds).n ?? 0,
       contactsLast30Days: one(contacts).n ?? 0,
+      subscriptions: { ended: one(plans).ended ?? 0, endingSoon: one(plans).soon ?? 0 },
     });
   });
 
@@ -44,16 +53,26 @@ export function adminRoutes(app: App) {
     const q = str(c.req.query('q'), 40);
     const offset = int(c.req.query('offset'), 0, 1_000_000, 0);
     const like = `%${q.replace(/[%_]/g, '')}%`;
+    // Digits typed as a phone number match however the number was stored (09…, 9…, +2189…).
+    const digits = q.replace(/\D/g, '').replace(/^(00218|218|0)/, '');
+    const phoneLike = digits.length >= 3 ? `%${digits}%` : '\u0000';
+    const owner = 'EXISTS (SELECT 1 FROM hall_members m WHERE m.user_id = u.id)';
+    const filter = {
+      admins: "u.role = 'admin'",
+      owners: owner,
+      customers: `u.role != 'admin' AND NOT ${owner}`,
+      blocked: 'u.blocked = 1',
+    }[str(c.req.query('filter'), 20)] ?? '1 = 1';
     const rows = await c.env.DB
       .prepare(
         `SELECT u.id, u.name, u.email, u.phone, u.provider, u.role, u.blocked, u.created_at, u.last_seen_at,
                 (SELECT COUNT(*) FROM bookings b WHERE b.user_id = u.id) AS bookings,
                 (SELECT GROUP_CONCAT(h.name, '، ') FROM hall_members m JOIN halls h ON h.id = m.hall_id WHERE m.user_id = u.id) AS halls
          FROM users u
-         WHERE (? = '' OR u.name LIKE ? OR u.email LIKE ? OR u.phone LIKE ?)
+         WHERE (? = '' OR u.name LIKE ? OR u.email LIKE ? OR u.phone LIKE ? OR u.phone LIKE ?) AND ${filter}
          ORDER BY u.created_at DESC LIMIT ? OFFSET ?`,
       )
-      .bind(q, like, like, like, PAGE + 1, offset)
+      .bind(q, like, like, like, phoneLike, PAGE + 1, offset)
       .all<Record<string, unknown>>();
     const list = rows.results.slice(0, PAGE).map((u) => ({
       id: u.id,
@@ -281,13 +300,23 @@ export function adminRoutes(app: App) {
     const status = str(c.req.query('status'), 20);
     const refund = c.req.query('refund') === '1';
     const offset = int(c.req.query('offset'), 0, 1_000_000, 0);
+    const from = isISO(c.req.query('from')) ? (c.req.query('from') as string) : '';
+    const to = isISO(c.req.query('to')) ? (c.req.query('to') as string) : '';
+    // The booking's number, the customer's name or phone.
+    const q = str(c.req.query('q'), 40);
+    const like = `%${q.replace(/[%_]/g, '')}%`;
+    const digits = q.replace(/\D/g, '').replace(/^(00218|218|0)/, '');
+    const phoneLike = digits.length >= 3 ? `%${digits}%` : '\u0000';
+    const sort = c.req.query('sort') === 'date' ? 'b.date ASC, b.start_min ASC' : 'b.created_at DESC';
     const rows = await c.env.DB
       .prepare(
         `SELECT b.*, h.name AS hall_name FROM bookings b JOIN halls h ON h.id = b.hall_id
          WHERE (? = '' OR b.hall_id = ?) AND (? = '' OR b.status = ?) AND (? = 0 OR b.refund_due = 1)
-         ORDER BY b.created_at DESC LIMIT ? OFFSET ?`,
+           AND (? = '' OR b.date >= ?) AND (? = '' OR b.date <= ?)
+           AND (? = '' OR b.code LIKE ? OR b.customer_name LIKE ? OR b.customer_phone LIKE ?)
+         ORDER BY ${sort} LIMIT ? OFFSET ?`,
       )
-      .bind(hall, hall, status, status, refund ? 1 : 0, PAGE + 1, offset)
+      .bind(hall, hall, status, status, refund ? 1 : 0, from, from, to, to, q, like, like, phoneLike, PAGE + 1, offset)
       .all<Record<string, unknown>>();
     return c.json({
       bookings: rows.results.slice(0, PAGE).map((r) => ({ ...bookingOut(r as never), hallName: r.hall_name })),

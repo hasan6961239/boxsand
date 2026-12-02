@@ -148,6 +148,8 @@ const login = async (email, name) => (await good('POST', '/api/auth/dev', { json
 // Dates in the halls' time zone (UTC+2, no daylight saving).
 const tripoli = () => new Date(Date.now() + 2 * 3_600_000);
 const iso = (d) => d.toISOString().slice(0, 10);
+const tripoliIso = () => iso(tripoli());
+const addDaysIso = (day, n) => iso(new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000));
 const today = iso(tripoli());
 function nextDow(dow, afterDays = 2) {
   const d = tripoli();
@@ -1055,6 +1057,95 @@ await check('the dashboard is served by the Worker; unknown API paths stay JSON'
   const missing = await api('GET', '/api/no-such-thing');
   eq(missing.status, 404, 'unknown API path');
   eq(missing.data?.error?.code, 'NOT_FOUND', 'answered as JSON');
+});
+
+console.log('\nThe dashboard: figures, money, corrections, settings and messages');
+const dOwner = await login('d.owner@example.com', 'صاحب صالة اللوحة');
+const dHall = await openHall('صالة اللوحة', dOwner);
+const dCustomer = await login('d.customer@example.com', 'زبون اللوحة');
+await check('figures and charts cover each day of the period, for admins only', async () => {
+  const s = await good('GET', '/api/admin/stats?days=30', { token: admin });
+  eq(s.series.length, 30, 'one point per day');
+  eq(s.series.at(-1).date, s.to, 'ends today');
+  ok(s.totals.users >= 3, 'accounts counted');
+  ok(s.halls.total >= 2 && s.halls.open >= 1, 'halls counted');
+  ok(s.series.reduce((n, d) => n + d.bookings, 0) >= 1, 'bookings drawn on their days');
+  eq(s.revenue.length, 12, 'a year of months');
+  await refused('GET', '/api/admin/stats', { token: dOwner }, 403, 'FORBIDDEN');
+});
+let payment;
+await check('renewing records the money and extends the subscription from its end', async () => {
+  await good('PATCH', `/api/admin/halls/${dHall.id}`, { token: admin, json: { planUntil: addDaysIso(tripoliIso(), 10) } });
+  const r = await good('POST', `/api/admin/halls/${dHall.id}/renew`, { token: admin, json: { months: 1, amount: 150, note: 'نقداً' } });
+  const expected = new Date(`${addDaysIso(tripoliIso(), 10)}T00:00:00Z`);
+  expected.setUTCMonth(expected.getUTCMonth() + 1);
+  eq(r.until, expected.toISOString().slice(0, 10), 'a month after the current end, not after today');
+  eq(r.hall.plan, 'monthly', 'plan');
+  const p = await good('GET', '/api/admin/payments', { token: admin });
+  payment = p.payments.find((x) => x.hallId === dHall.id);
+  ok(payment && payment.amount === 150 && payment.note === 'نقداً', 'the payment is in the log');
+  ok((await good('GET', '/api/admin/stats', { token: admin })).money.revenueAll >= 150, 'counted as revenue');
+  await refused('POST', `/api/admin/halls/${dHall.id}/renew`, { token: admin, json: { months: 5, amount: 1 } }, 400, 'BAD_INPUT');
+  await refused('POST', `/api/admin/halls/${dHall.id}/renew`, { token: dOwner, json: { months: 1, amount: 1 } }, 403, 'FORBIDDEN');
+});
+await check('a payment recorded by mistake can be taken out of the log', async () => {
+  await good('DELETE', `/api/admin/payments/${payment.id}`, { token: admin });
+  ok(!(await good('GET', '/api/admin/payments', { token: admin })).payments.some((x) => x.id === payment.id), 'gone');
+});
+await check('an admin moves a booking only to a free time, and both sides are told', async () => {
+  const d1 = nextDow(1, 30);
+  const d2 = nextDow(2, 30);
+  const d3 = nextDow(3, 30);
+  const a = await hold(dCustomer, dHall, d1);
+  await hold(dCustomer, dHall, d2);
+  await refused('PATCH', `/api/admin/bookings/${a.id}`, { token: admin, json: { date: d2 } }, 409, 'SLOT_TAKEN');
+  const moved = await good('PATCH', `/api/admin/bookings/${a.id}`, { token: admin, json: { date: d3, price: 3500 } });
+  eq(moved.date, d3, 'moved');
+  eq(moved.price, 3500, 'repriced');
+  ok((await good('GET', '/api/notices', { token: dCustomer })).some((n) => n.title === 'تعديل على حجزك'), 'the customer is told');
+  ok((await good('GET', '/api/notices', { token: dOwner })).some((n) => n.title === 'تعديل على حجز'), 'the hall is told');
+  await refused('PATCH', `/api/admin/bookings/${a.id}`, { token: admin, json: { date: '2020-01-01' } }, 400, 'PAST');
+  const found = await good('GET', `/api/admin/bookings?q=${encodeURIComponent(moved.code)}`, { token: admin });
+  eq(found.bookings.length, 1, 'found by its number');
+  const byPhone = await good('GET', `/api/admin/bookings?q=${person.customerPhone.slice(1)}&hall=${dHall.id}`, { token: admin });
+  eq(byPhone.bookings.length, 2, 'found by the phone, typed without its 0');
+  await refused('PATCH', `/api/admin/bookings/${a.id}`, { token: dOwner, json: { date: d1 } }, 403, 'FORBIDDEN');
+});
+await check('accounts can be filtered, looked at in full, and deleted (not one\'s own)', async () => {
+  const owners = (await good('GET', '/api/admin/users?filter=owners', { token: admin })).users;
+  ok(owners.length >= 1 && owners.every((u) => u.halls), 'owners only');
+  const leaving = await login('d.leaving@example.com', 'يغادر');
+  const id = await idOf(leaving);
+  await hold(leaving, dHall, nextDow(4, 30));
+  const full = await good('GET', `/api/admin/users/${id}`, { token: admin });
+  eq(full.bookings.length, 1, 'their bookings');
+  await good('DELETE', `/api/admin/users/${id}`, { token: admin });
+  eq((await api('GET', `/api/admin/users/${id}`, { token: admin })).status, 404, 'gone');
+  eq((await api('GET', '/api/me', { token: leaving })).data, null, 'signed out');
+  await refused('DELETE', `/api/admin/users/${await idOf(admin)}`, { token: admin }, 409, 'SELF');
+});
+await check('support contacts set in the dashboard reach the app through its configuration', async () => {
+  await refused('PUT', '/api/admin/settings', { token: admin, json: { supportWhatsapp: '12ab' } }, 400, 'BAD_PHONE');
+  await good('PUT', '/api/admin/settings', { token: admin, json: { supportWhatsapp: '0912345670', supportEmail: 'Help@Example.com' } });
+  const cfg = await good('GET', '/api/config');
+  eq(cfg.support.whatsapp, '0912345670', 'whatsapp');
+  eq(cfg.support.email, 'help@example.com', 'email');
+  await refused('PUT', '/api/admin/settings', { token: dOwner, json: { supportPhone: '0912345670' } }, 403, 'FORBIDDEN');
+});
+await check('a city can be prepared hidden and then opened to customers', async () => {
+  await good('POST', '/api/admin/cities', { token: admin, json: { id: 'sabha', name: 'سبها' } });
+  eq((await good('GET', '/api/cities')).find((x) => x.id === 'sabha')?.live, false, 'hidden at first');
+  await good('PATCH', '/api/admin/cities/sabha', { token: admin, json: { live: true } });
+  eq((await good('GET', '/api/cities')).find((x) => x.id === 'sabha')?.live, true, 'open');
+  await refused('POST', '/api/admin/cities', { token: admin, json: { id: 'sabha', name: 'سبها' } }, 409, 'EXISTS');
+});
+await check('a message to hall owners reaches owners only', async () => {
+  const r = await good('POST', '/api/admin/broadcasts', { token: admin, json: { audience: 'owners', title: 'تحديث للصالات', body: 'نسخة جديدة من التطبيق متاحة.' } });
+  ok(r.sent >= 1, 'sent to owners');
+  ok((await good('GET', '/api/notices', { token: dOwner })).some((n) => n.title === 'تحديث للصالات'), 'an owner has it');
+  ok(!(await good('GET', '/api/notices', { token: dCustomer })).some((n) => n.title === 'تحديث للصالات'), 'a customer does not');
+  eq((await good('GET', '/api/admin/broadcasts', { token: admin }))[0].sent, r.sent, 'logged with its count');
+  await refused('POST', '/api/admin/broadcasts', { token: admin, json: { audience: 'all', title: '', body: 'x' } }, 400, 'BAD_INPUT');
 });
 
 console.log('\nProduction configuration');

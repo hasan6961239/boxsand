@@ -125,7 +125,13 @@ const ACTIONS = {
   'hall.member.add': 'ربط صاحب صالة', 'hall.member.remove': 'فك ربط صاحب صالة', 'user.update': 'تعديل حساب',
   'booking.account_deleted': 'حذف الزبون حسابه وله عربون', 'hall.unstaffed': 'صالة بلا مدير',
   'hall.invite': 'دعوة صاحب صالة بالبريد', 'hall.invite.remove': 'إلغاء دعوة', 'hall.member.invited': 'قبول دعوة',
+  'plan.renew': 'تجديد اشتراك', 'plan.payment.remove': 'حذف دفعة اشتراك', 'booking.admin_edit': 'تعديل حجز من اللوحة',
+  'user.delete': 'حذف حساب', 'settings.update': 'تعديل إعدادات التطبيق', 'city.create': 'إضافة مدينة', 'city.update': 'تعديل مدينة',
+  'broadcast.send': 'رسالة جماعية',
 };
+const AUDIENCES = { all: 'كل الحسابات', customers: 'الزبائن فقط', owners: 'أصحاب الصالات فقط' };
+const num = (n) => Math.round(n ?? 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+const todayLocal = () => new Date(Date.now() + 2 * 3_600_000).toISOString().slice(0, 10);
 
 const statusTag = (b) => {
   const [label, tone] = STATUS[b.status] ?? [b.status, ''];
@@ -199,7 +205,7 @@ async function finishGoogle() {
 }
 
 function renderLogin(message) {
-  const box = h('div', { class: 'card' }, MARK(), h('h1', {}, 'لوحة المطورين'), h('p', { class: 'muted' }, 'للمشرفين على تطبيق فرحنا فقط.'));
+  const box = h('div', { class: 'card' }, MARK(), h('h1', {}, 'لوحة المطورين'), h('p', { class: 'muted' }, 'للمشرفين على تطبيق صالتي فقط.'));
   if (message) box.append(h('p', { class: 'tag red', style: 'justify-self:center' }, message));
 
   const finish = async (path, body) => {
@@ -230,106 +236,390 @@ function renderLogin(message) {
 
 /* ───────────── shell and routing ───────────── */
 
+const ICONS = {
+  overview: 'M4 20V11M10 20V5M16 20v-6M21 20H3',
+  bookings: 'M4 5h16v15H4zM4 9.5h16M8.5 3v4M15.5 3v4',
+  halls: 'M4 20V7l8-4 8 4v13M9.5 20v-5h5v5M8.5 10h.01M12 10h.01M15.5 10h.01',
+  money: 'M3 7h18v11H3zM3 11h18M7 15h3',
+  users: 'M15 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 3 18.5V20M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M21 20v-1.5a3.5 3.5 0 0 0-2.5-3.35M15.5 4.6a3.5 3.5 0 0 1 0 6.8',
+  messages: 'M21 3 10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5z',
+  settings: 'M5 20v-6M5 10V4M12 20v-8M12 8V4M19 20v-4M19 12V4M2.5 14h5M9.5 8h5M16.5 16h5',
+  contacts: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2',
+  audit: 'M12 8v4l3 2M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5M3.5 3.5v5h5',
+};
+const icon = (name, size = 18) => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('d', ICONS[name]);
+  svg.append(p);
+  return svg;
+};
+
+// [id, label, icon, group]
 const ROUTES = [
-  ['overview', 'نظرة عامة'],
-  ['users', 'الحسابات'],
-  ['halls', 'الصالات'],
-  ['bookings', 'الحجوزات'],
-  ['contacts', 'سجل الأرقام'],
-  ['audit', 'سجل التغييرات'],
+  ['overview', 'نظرة عامة', 'overview', 'main'],
+  ['bookings', 'الحجوزات', 'bookings', 'main'],
+  ['halls', 'الصالات', 'halls', 'main'],
+  ['subscriptions', 'الاشتراكات والإيرادات', 'money', 'main'],
+  ['users', 'الحسابات', 'users', 'main'],
+  ['messages', 'الرسائل', 'messages', 'app'],
+  ['settings', 'إعدادات التطبيق', 'settings', 'app'],
+  ['contacts', 'سجل الأرقام', 'contacts', 'logs'],
+  ['audit', 'سجل التغييرات', 'audit', 'logs'],
 ];
+const GROUPS = { main: 'الإدارة', app: 'التطبيق', logs: 'السجلات' };
+
+/** Counts beside the sections that need attention, kept fresh on every page change. */
+store.badges = {};
+async function refreshBadges() {
+  const o = await api('GET', '/api/admin/overview').catch(() => null);
+  if (!o) return;
+  store.badges = {
+    bookings: (o.bookings.review ?? 0) + (o.refundsDue ?? 0),
+    subscriptions: (o.subscriptions?.ended ?? 0) + (o.subscriptions?.endingSoon ?? 0),
+  };
+  document.querySelectorAll('.nav a[data-id]').forEach((a) => {
+    const n = store.badges[a.dataset.id];
+    a.querySelector('.badge')?.remove();
+    if (n) a.append(h('span', { class: 'badge', 'aria-label': `${n} تحتاج انتباهك` }, String(n)));
+  });
+}
 
 function shell(active, content) {
+  const groups = Object.entries(GROUPS).map(([g, title]) =>
+    h('div', { class: 'navgroup' }, h('div', { class: 'navtitle' }, title),
+      ROUTES.filter((r) => r[3] === g).map(([id, label, ic]) =>
+        h('a', { href: `#/${id}`, 'data-id': id, 'aria-current': id === active ? 'page' : null }, icon(ic), h('span', {}, label),
+          store.badges[id] ? h('span', { class: 'badge' }, String(store.badges[id])) : null))));
   app.replaceChildren(
     h('div', { class: 'shell' },
       h('aside', { class: 'side' },
-        h('div', { class: 'brand' }, MARK(), h('b', {}, 'صالتي')),
-        h('nav', { class: 'nav', 'aria-label': 'الأقسام' }, ROUTES.map(([id, label]) => h('a', { href: `#/${id}`, 'aria-current': id === active ? 'page' : null }, label))),
-        h('div', { class: 'who' }, h('div', { class: 'small' }, store.me.name || store.me.email), h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: signOut }, 'خروج')),
+        h('div', { class: 'brand' }, MARK(), h('div', {}, h('b', {}, 'صالتي'), h('div', { class: 'small muted' }, 'لوحة المطورين'))),
+        h('nav', { class: 'nav', 'aria-label': 'الأقسام' }, groups),
+        h('div', { class: 'who' },
+          h('div', { class: 'avatar', 'aria-hidden': 'true' }, (store.me.name || store.me.email || '؟').trim().charAt(0)),
+          h('div', { style: 'min-width:0' }, h('div', { class: 'small ellipsis' }, store.me.name || '—'), h('div', { class: 'small muted ellipsis num' }, store.me.email ?? '')),
+          h('button', { class: 'btn sm ghost', onclick: signOut, title: 'تسجيل الخروج' }, 'خروج')),
       ),
       h('main', { class: 'main' }, content),
     ),
   );
 }
 
-const pageHead = (title, ...right) => h('div', { class: 'head' }, h('h1', {}, title), h('div', { class: 'row' }, right));
-const loading = () => h('div', { class: 'empty' }, 'جارٍ التحميل…');
+const pageHead = (title, sub, ...right) =>
+  h('div', { class: 'head' }, h('div', {}, h('h1', {}, title), sub ? h('p', { class: 'muted small', style: 'margin:2px 0 0' }, sub) : null), h('div', { class: 'row' }, right));
+const loading = () => h('div', { class: 'empty' }, h('div', { class: 'spinner', 'aria-hidden': 'true' }), 'جارٍ التحميل…');
 
 async function route() {
   if (!store.me) return;
+  // A dialog belongs to the page it was opened on (the browser's Back button changes the page under it).
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+  hideTip();
   const [, name = 'overview', arg] = location.hash.split('/');
-  const view = { overview, users, halls: arg ? hallEditor : halls, bookings, contacts, audit }[name] ?? overview;
-  shell(name, loading());
+  const views = { overview, users, halls: arg ? hallEditor : halls, bookings, subscriptions, settings, messages, contacts, audit };
+  const view = views[name] ?? overview;
+  const id = views[name] ? name : 'overview';
+  shell(id, loading());
+  refreshBadges();
   const content = await run(() => view(arg));
-  if (content) shell(name, content);
+  if (content) {
+    shell(id, content);
+    window.scrollTo(0, 0);
+  }
 }
+
+/* ───────────── charts (inline SVG, single series in the brand colour) ───────────── */
+
+const SVG = 'http://www.w3.org/2000/svg';
+function s_(tag, attrs, ...children) {
+  const el = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) if (v !== undefined && v !== null) el.setAttribute(k, v);
+  for (const c of children.flat()) if (c) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+
+/** Clean axis steps: 0, step, 2·step… reaching at least `max`. */
+function niceTicks(max, count = 4) {
+  if (max <= 0) return [0, 1];
+  const raw = max / count;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((x) => x >= raw);
+  const ticks = [];
+  for (let v = 0; v < max + step * 0.001; v += step) ticks.push(Math.round(v * 100) / 100);
+  if (ticks[ticks.length - 1] < max) ticks.push(ticks[ticks.length - 1] + step);
+  return ticks;
+}
+const compact = (v) => (v >= 1_000_000 ? `${Math.round(v / 100_000) / 10}M` : v >= 10_000 ? `${Math.round(v / 100) / 10}K` : num(v));
+
+// One floating label for every chart: what is under the pointer or the keyboard focus.
+const tip = h('div', { id: 'tip', role: 'tooltip' });
+document.body.append(tip);
+function showTip(target, lines) {
+  tip.replaceChildren(...lines.map((l, i) => h('div', { class: i === 0 ? 'small muted' : '' }, l)));
+  const r = target.getBoundingClientRect();
+  tip.classList.add('on');
+  const w = tip.offsetWidth;
+  tip.style.left = `${Math.min(window.innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2))}px`;
+  tip.style.top = `${Math.max(8, r.top - tip.offsetHeight - 8)}px`;
+}
+const hideTip = () => tip.classList.remove('on');
+function hoverable(el, lines) {
+  el.setAttribute('tabindex', '0');
+  el.setAttribute('aria-label', lines.join('، '));
+  el.addEventListener('pointerenter', () => showTip(el, lines));
+  el.addEventListener('pointerleave', hideTip);
+  el.addEventListener('focus', () => showTip(el, lines));
+  el.addEventListener('blur', hideTip);
+}
+
+/** The same numbers as a table, for screen readers and for copying. */
+function dataTable(head, rows) {
+  return h('details', { class: 'datatable' }, h('summary', { class: 'small' }, 'عرض البيانات كجدول'),
+    h('div', { class: 'tablewrap' }, h('table', { class: 'compact' },
+      h('thead', {}, h('tr', {}, head.map((t) => h('th', {}, t)))),
+      h('tbody', {}, rows.map((r) => h('tr', {}, r.map((v, i) => h('td', { class: i ? 'num' : '' }, v))))))));
+}
+
+/** A rounded-top column, square at the baseline. */
+function columnPath(x, y, w, hgt) {
+  if (hgt <= 0) return '';
+  const r = Math.min(4, w / 2, hgt);
+  return `M${x} ${y + hgt}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + hgt}Z`;
+}
+
+/**
+ * Columns over time. Arabic reads from the right, so the oldest point is on
+ * the right and the newest on the left, with the values' axis on the right.
+ */
+function columnChart(points, { format = num, unit = '', every = 1, line = false } = {}) {
+  const W = 640, H = 210, top = 14, bottom = 26, axis = 44;
+  const plotW = W - axis - 8, plotH = H - top - bottom;
+  const max = Math.max(...points.map((p) => p.value), 0);
+  const ticks = niceTicks(max);
+  const scaleMax = ticks[ticks.length - 1] || 1;
+  const band = plotW / points.length;
+  const barW = Math.min(24, Math.max(2, band - 2));
+  const y = (v) => top + plotH - (v / scaleMax) * plotH;
+  const xOf = (i) => 8 + plotW - (i + 1) * band; // index 0 (oldest) at the right
+  const svg = s_('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img' });
+  for (const t of ticks) {
+    svg.append(s_('line', { x1: 8, x2: 8 + plotW, y1: y(t), y2: y(t), class: 'grid' }));
+    svg.append(s_('text', { x: W - 4, y: y(t) + 4, class: 'tick', 'text-anchor': 'end' }, compact(t)));
+  }
+  if (line) {
+    const pts = points.map((p, i) => [xOf(i) + band / 2, y(p.value)]);
+    const d = pts.map(([px, py], i) => `${i ? 'L' : 'M'}${px} ${py}`).join('');
+    svg.append(s_('path', { d: `${d}L${pts[pts.length - 1][0]} ${y(0)}L${pts[0][0]} ${y(0)}Z`, class: 'area' }));
+    svg.append(s_('path', { d, class: 'line' }));
+    const [lx, ly] = pts[pts.length - 1];
+    svg.append(s_('circle', { cx: lx, cy: ly, r: 4, class: 'dot' }));
+    svg.append(s_('text', { x: lx - 8, y: ly - 8, class: 'endlabel', 'text-anchor': 'end' }, format(points[points.length - 1].value)));
+  } else {
+    points.forEach((p, i) => {
+      const bh = (p.value / scaleMax) * plotH;
+      if (p.value > 0) svg.append(s_('path', { d: columnPath(xOf(i) + (band - barW) / 2, top + plotH - bh, barW, bh), class: 'bar' }));
+    });
+  }
+  svg.append(s_('line', { x1: 8, x2: 8 + plotW, y1: y(0), y2: y(0), class: 'base' }));
+  points.forEach((p, i) => {
+    if (i % every === 0 || i === points.length - 1) svg.append(s_('text', { x: xOf(i) + band / 2, y: H - 6, class: 'tick', 'text-anchor': 'middle' }, p.short ?? p.label));
+    // Hit areas cover the whole band, taller and wider than the mark.
+    const hit = s_('rect', { x: xOf(i), y: top, width: band, height: plotH, class: 'hit' });
+    hoverable(hit, [p.label, `${format(p.value)}${unit ? ` ${unit}` : ''}`]);
+    svg.append(hit);
+  });
+  return svg;
+}
+
+/** Horizontal bars for a few named amounts, each value at the bar's tip. */
+function barList(rows, { format = num, max } = {}) {
+  const top = Math.max(max ?? 0, ...rows.map((r) => r.value), 1);
+  return h('div', { class: 'barlist' }, rows.map((r) => {
+    const row = h('div', { class: 'barrow' },
+      h('span', { class: 'small barlabel' }, r.label),
+      h('span', { class: 'bartrack' }, h('span', { class: 'barfill', style: `width:${r.value > 0 ? Math.max(1.5, (r.value / top) * 100) : 0}%` })),
+      h('span', { class: 'small num barvalue' }, format(r.value), r.note ? h('span', { class: 'muted' }, ` ${r.note}`) : null));
+    hoverable(row, [r.label, `${format(r.value)}${r.note ? ` ${r.note}` : ''}`]);
+    return row;
+  }));
+}
+
+const chartCard = (title, sub, ...kids) => h('section', { class: 'card chartcard' }, h('h2', {}, title), sub ? h('p', { class: 'muted small', style: 'margin:0' }, sub) : null, ...kids);
 
 /* ───────────── overview ───────────── */
 
+const SHORT_MONTHS = ['ينا', 'فبر', 'مار', 'أبر', 'ماي', 'يون', 'يول', 'أغس', 'سبت', 'أكت', 'نوف', 'ديس'];
+const dayLabel = (iso) => { const [, m, d] = iso.split('-').map(Number); return `${d} ${MONTHS[m - 1]}`; };
+const monthLabel = (ym) => { const [y, m] = ym.split('-').map(Number); return `${MONTHS[m - 1]} ${y}`; };
+const pct = (part, whole) => (whole ? `${Math.round((part / whole) * 100)}%` : '—');
+
 async function overview() {
-  const [o, recent] = await Promise.all([api('GET', '/api/admin/overview'), api('GET', '/api/admin/bookings')]);
-  const tile = (value, label, extra) => h('div', { class: `card tile ${extra ?? ''}` }, h('b', { class: 'num' }, value), h('span', { class: 'muted small' }, label));
-  const b = o.bookings;
+  const days = Number(sessionStorage.getItem('farahna.days')) || 30;
+  const [s, recent] = await Promise.all([api('GET', `/api/admin/stats?days=${days}`), api('GET', '/api/admin/bookings')]);
+  const t = s.totals;
+  const st = s.bookingsByStatus;
+  const period = h('div', { class: 'seg', role: 'group', 'aria-label': 'الفترة' },
+    [7, 30, 90].map((d) => h('button', { type: 'button', 'aria-pressed': String(d === days), onclick: () => { sessionStorage.setItem('farahna.days', d); route(); } }, `${d} يوماً`)));
+
+  // What needs someone today, each with the way to it.
+  const alerts = [
+    st.review ? { tone: 'brass', n: st.review, text: 'طلب بانتظار ردّ الصالة', href: '#/bookings', key: 'status', value: 'review' } : null,
+    s.money.refunds ? { tone: 'red', n: s.money.refunds, text: `عربون يجب إرجاعه للزبائن (${money(s.money.refundsAmount)})`, href: '#/bookings', key: 'refund', value: '1' } : null,
+    s.halls.ended ? { tone: 'red', n: s.halls.ended, text: 'صالة انتهى اشتراكها وهي مخفية', href: '#/subscriptions' } : null,
+    s.halls.expiringSoon ? { tone: 'amber', n: s.halls.expiringSoon, text: 'اشتراك ينتهي خلال 14 يوماً', href: '#/subscriptions' } : null,
+  ].filter(Boolean);
+  const alertRow = alerts.length
+    ? h('div', { class: 'alerts' }, alerts.map((x) => h('a', { class: `alert ${x.tone}`, href: x.href, onclick: () => x.key && sessionStorage.setItem('farahna.filter', JSON.stringify({ [x.key]: x.value })) },
+        h('b', {}, num(x.n)), h('span', {}, x.text), h('span', { class: 'go', 'aria-hidden': 'true' }, '←'))))
+    : h('div', { class: 'alerts' }, h('div', { class: 'alert green' }, h('b', {}, '✓'), h('span', {}, 'لا شيء ينتظر تدخّلك الآن')));
+
+  const tile = (label, value, sub) => h('div', { class: 'card tile' }, h('span', { class: 'muted small' }, label), h('b', {}, value), sub ? h('span', { class: 'small muted' }, sub) : null);
+  const series = s.series;
+  const every = Math.max(1, Math.ceil(series.length / 7));
+  const point = (key) => series.map((d) => ({ value: d[key], label: fmtDay(d.date), short: dayLabel(d.date) }));
+
   return [
-    pageHead('نظرة عامة'),
+    pageHead('نظرة عامة', `من ${fmtDay(s.from)} إلى اليوم`, period),
+    alertRow,
     h('div', { class: 'grid tiles' },
-      o.refundsDue ? h('a', { href: '#/bookings', style: 'text-decoration:none', onclick: () => sessionStorage.setItem('farahna.refund', '1') }, tile(o.refundsDue, 'عربون يجب إرجاعه للزبائن', 'alert')) : null,
-      tile(o.users.total, `حساب مسجّل · ${o.users.last30Days} في آخر 30 يوماً`),
-      tile(o.devices.total, `جهاز فتح التطبيق · ${o.devices.notSignedIn} بدون تسجيل دخول`),
-      tile(`${o.halls.published} / ${o.halls.total}`, 'صالة ظاهرة للزبائن'),
-      tile(b.review ?? 0, 'حجز بانتظار ردّ الصالة'),
-      tile(b.tentative ?? 0, 'حجز مبدئي بانتظار العربون'),
-      tile(b.confirmed ?? 0, 'حجز مؤكد'),
-      tile(o.contactsLast30Days, 'مرة فُتح فيها رقم صالة (30 يوماً)'),
+      tile('حجوزات من التطبيق', num(t.bookings), `${num(t.confirmed)} تأكدت منها`),
+      tile('نسبة التأكيد', pct(t.confirmed, t.bookings), `${num(t.receipts)} أرسلوا الإيصال`),
+      tile('حسابات جديدة', num(t.newUsers), `من ${num(t.users)} حساباً`),
+      tile('مرات إظهار رقم صالة', num(t.contacts), 'زبائن جاء بهم التطبيق'),
+      tile('إيراد الاشتراكات هذا الشهر', money(s.money.revenueThisMonth), `هذه السنة ${money(s.money.revenueYear)}`),
+      tile('قيمة المناسبات المؤكدة القادمة', money(s.money.upcomingValue), 'إيجار الصالات، لا يمرّ بالتطبيق'),
+      tile('أجهزة نشطة (30 يوماً)', num(t.activeDevices), `من ${num(t.devices)} جهازاً`),
+      tile('صالات ظاهرة للزبائن', `${num(s.halls.open)} / ${num(s.halls.total)}`, s.halls.hidden ? `${num(s.halls.hidden)} مخفية` : 'كلها ظاهرة'),
     ),
-    h('div', { class: 'section' }, h('h2', {}, 'آخر الحجوزات'), bookingsTable(recent.bookings.slice(0, 8))),
+    h('div', { class: 'charts' },
+      chartCard('الحجوزات الجديدة يومياً', 'حجوزات أنشأها الزبائن من التطبيق، بيوم إنشائها', columnChart(point('bookings'), { every }),
+        dataTable(['اليوم', 'حجوزات', 'أرسلوا الإيصال', 'تأكدت'], series.map((d) => [fmtDay(d.date), num(d.bookings), num(d.receipts), num(d.confirmed)]))),
+      chartCard('الحسابات الجديدة يومياً', 'من سجّل دخوله أول مرة', columnChart(point('users'), { every, line: true }),
+        dataTable(['اليوم', 'حسابات جديدة', 'إظهار أرقام'], series.map((d) => [fmtDay(d.date), num(d.users), num(d.contacts)]))),
+      chartCard('مسار الحجز في الفترة', 'من الحجز المبدئي إلى التأكيد',
+        barList([
+          { label: 'حجز مبدئي', value: t.bookings },
+          { label: 'أُرسل الإيصال', value: t.receipts, note: `(${pct(t.receipts, t.bookings)})` },
+          { label: 'أكّدته الصالة', value: t.confirmed, note: `(${pct(t.confirmed, t.bookings)})` },
+        ]),
+        h('p', { class: 'small muted', style: 'margin:0' }, t.manual ? `وأضافت الصالات ${num(t.manual)} حجزاً يدوياً (بالهاتف) في الفترة نفسها.` : 'لا حجوزات يدوية في الفترة.')),
+      chartCard('إيرادات الاشتراكات', 'آخر 12 شهراً، كما سُجّلت عند التجديد',
+        columnChart(s.revenue.map((m) => ({ value: m.amount, label: monthLabel(m.month), short: SHORT_MONTHS[Number(m.month.slice(5)) - 1] })), { format: money }),
+        dataTable(['الشهر', 'المبلغ', 'دفعات'], s.revenue.map((m) => [monthLabel(m.month), money(m.amount), num(m.payments)]))),
+      chartCard('أكثر الصالات نشاطاً', 'في الفترة المختارة',
+        s.topHalls.length === 0 ? h('p', { class: 'muted small' }, 'لا صالات بعد.') : h('div', { class: 'tablewrap' }, h('table', { class: 'compact' },
+          h('thead', {}, h('tr', {}, ['الصالة', 'حجوزات', 'مؤكدة', 'إظهار رقم'].map((x) => h('th', {}, x)))),
+          h('tbody', {}, s.topHalls.map((x) => h('tr', { class: 'click', onclick: () => (location.hash = `#/halls/${x.id}`) },
+            h('td', {}, x.name), h('td', { class: 'num' }, num(x.bookings)), h('td', { class: 'num' }, num(x.confirmed)), h('td', { class: 'num' }, num(x.contacts)))))))),
+      chartCard('الحجوزات حسب الحالة', 'كل الحجوزات المسجّلة',
+        barList(Object.entries(STATUS).map(([k, [label]]) => ({ label, value: st[k] ?? 0 })))),
+      chartCard('حالة الصالات', null,
+        barList([
+          { label: 'ظاهرة للزبائن', value: s.halls.open },
+          { label: 'مخفية', value: s.halls.hidden },
+          { label: 'انتهى اشتراكها', value: s.halls.ended },
+          { label: 'تنتهي خلال 14 يوماً', value: s.halls.expiringSoon },
+          { label: 'موقوفة', value: s.halls.suspended },
+        ], { max: s.halls.total })),
+      chartCard('الأجهزة حسب النظام', 'كل من فتح التطبيق، بحساب أو بدونه',
+        s.platforms.length ? barList(s.platforms.map((x) => ({ label: { android: 'أندرويد', ios: 'آيفون', web: 'متصفح', other: 'غير معروف' }[x.platform] ?? x.platform, value: x.n }))) : h('p', { class: 'muted small' }, 'لا أجهزة بعد.')),
+    ),
+    h('div', { class: 'section' }, h('div', { class: 'row', style: 'justify-content:space-between' }, h('h2', {}, 'آخر الحجوزات'), h('a', { href: '#/bookings', class: 'small' }, 'كل الحجوزات')), bookingsTable(recent.bookings.slice(0, 8))),
   ];
 }
 
 /* ───────────── accounts ───────────── */
 
+const ROLE_FILTERS = [['', 'الكل'], ['customers', 'زبائن'], ['owners', 'أصحاب صالات'], ['admins', 'مشرفون'], ['blocked', 'موقوفون']];
+const roleTag = (u) => (u.role === 'admin' ? h('span', { class: 'tag primary' }, 'مشرف') : u.halls ? h('span', { class: 'tag brass' }, `صاحب: ${u.halls}`) : h('span', { class: 'tag' }, 'زبون'));
+
 async function users() {
-  const state = { q: '', offset: 0 };
+  const state = { q: '', offset: 0, filter: '' };
   const body = h('div', {});
+  const chips = h('div', { class: 'seg', role: 'group', 'aria-label': 'نوع الحساب' });
+  const drawChips = () => chips.replaceChildren(...ROLE_FILTERS.map(([k, label]) =>
+    h('button', { type: 'button', 'aria-pressed': String(state.filter === k), onclick: () => { state.filter = k; state.offset = 0; drawChips(); load(); } }, label)));
   const load = async () => {
-    const r = await run(() => api('GET', `/api/admin/users?q=${encodeURIComponent(state.q)}&offset=${state.offset}`));
+    const r = await run(() => api('GET', `/api/admin/users?q=${encodeURIComponent(state.q)}&filter=${state.filter}&offset=${state.offset}`));
     if (!r) return;
-    body.replaceChildren(
+    body.replaceChildren(...[
       r.users.length === 0
-        ? h('div', { class: 'card empty' }, state.q ? 'لا نتائج لهذا البحث.' : 'لا حسابات بعد. تظهر هنا حسابات كل من يسجّل دخوله في التطبيق.')
+        ? h('div', { class: 'card empty' }, state.q || state.filter ? 'لا حسابات مطابقة.' : 'لا حسابات بعد. تظهر هنا حسابات كل من يسجّل دخوله في التطبيق.')
         : h('div', { class: 'tablewrap' },
-            h('table', { class: 'wide' },
-              h('thead', {}, h('tr', {}, ['الاسم', 'البريد', 'الهاتف', 'الدور', 'حجوزات', 'سجّل في', 'آخر ظهور', ''].map((t) => h('th', {}, t)))),
-              h('tbody', {}, r.users.map(userRow)),
+            h('table', {},
+              h('thead', {}, h('tr', {}, ['الاسم', 'البريد', 'الهاتف', 'النوع', 'حجوزات', 'سجّل في', 'آخر ظهور'].map((x) => h('th', {}, x)))),
+              h('tbody', {}, r.users.map((u) =>
+                h('tr', { class: 'click', onclick: () => userDialog(u.id, load) },
+                  h('td', {}, h('b', {}, u.name || '—'), u.blocked ? [' ', h('span', { class: 'tag red' }, 'موقوف')] : null),
+                  h('td', { class: 'num small' }, u.email ?? '—'),
+                  h('td', { class: 'num small' }, u.phone ?? '—'),
+                  h('td', {}, roleTag(u)),
+                  h('td', { class: 'num' }, u.bookings),
+                  h('td', { class: 'small nowrap' }, fmtWhen(u.createdAt)),
+                  h('td', { class: 'small nowrap' }, fmtWhen(u.lastSeenAt)),
+                ))),
             ),
           ),
-      h('div', { class: 'row', style: 'margin-top:12px' },
-        state.offset > 0 ? h('button', { class: 'btn sm', onclick: () => ((state.offset -= 50), load()) }, 'السابق') : null,
-        r.more ? h('button', { class: 'btn sm', onclick: () => ((state.offset += 50), load()) }, 'التالي') : null,
-      ),
-    );
+      pager(state, r.more, load),
+    ].filter(Boolean));
   };
-  const userRow = (u) =>
-    h('tr', {},
-      h('td', {}, u.name || '—', u.blocked ? [' ', h('span', { class: 'tag red' }, 'موقوف')] : null),
-      h('td', { class: 'num' }, u.email ?? '—'),
-      h('td', { class: 'num' }, u.phone ?? '—'),
-      h('td', {}, u.role === 'admin' ? h('span', { class: 'tag primary' }, 'مشرف') : u.halls ? h('span', { class: 'tag brass' }, `صاحب: ${u.halls}`) : h('span', { class: 'tag' }, 'زبون')),
-      h('td', { class: 'num' }, u.bookings),
-      h('td', { class: 'small nowrap' }, fmtWhen(u.createdAt)),
-      h('td', { class: 'small nowrap' }, fmtWhen(u.lastSeenAt)),
-      h('td', { class: 'nowrap' },
-        h('div', { class: 'row' },
-          h('button', { class: 'btn sm', onclick: () => makeOwner(u, load) }, 'ربطه بصالة'),
-          u.id === store.me.id ? null : h('button', { class: 'btn sm', onclick: async () => (await run(() => api('PATCH', `/api/admin/users/${u.id}`, { blocked: !u.blocked }), u.blocked ? 'أُعيد تفعيل الحساب' : 'أُوقف الحساب'), load()) }, u.blocked ? 'تفعيل' : 'إيقاف'),
-          u.id === store.me.id ? null : h('button', { class: 'btn sm', onclick: async () => (await run(() => api('PATCH', `/api/admin/users/${u.id}`, { role: u.role === 'admin' ? 'customer' : 'admin' }), 'تم تغيير الدور'), load()) }, u.role === 'admin' ? 'إلغاء المشرف' : 'جعله مشرفاً'),
-        ),
-      ),
-    );
   let timer;
-  const search = h('input', { type: 'search', placeholder: 'ابحث بالاسم أو البريد أو الهاتف', 'aria-label': 'بحث في الحسابات', style: 'width:min(320px,100%)', oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => { state.q = e.target.value.trim(); state.offset = 0; load(); }, 300); } });
+  const search = h('input', { type: 'search', placeholder: 'ابحث بالاسم أو البريد أو رقم الهاتف', 'aria-label': 'بحث في الحسابات', class: 'searchbox', oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => { state.q = e.target.value.trim(); state.offset = 0; load(); }, 300); } });
+  drawChips();
   await load();
-  return [pageHead('الحسابات', search), body];
+  return [pageHead('الحسابات', 'اضغط على حساب لترى تفاصيله وتتحكم به'), h('div', { class: 'card toolbar' }, search, chips), body];
+}
+
+/** Previous / next under a list of 50. */
+function pager(state, more, load) {
+  if (state.offset === 0 && !more) return null;
+  return h('div', { class: 'row', style: 'margin-top:12px' },
+    state.offset > 0 ? h('button', { class: 'btn sm', onclick: () => ((state.offset -= 50), load()) }, 'السابق') : null,
+    h('span', { class: 'small muted' }, `${state.offset + 1} – ${state.offset + 50}`),
+    more ? h('button', { class: 'btn sm', onclick: () => ((state.offset += 50), load()) }, 'التالي') : null);
+}
+
+/** One account: who, what it booked, its phones; and everything that can be done to it. */
+async function userDialog(id, after) {
+  const r = await run(() => api('GET', `/api/admin/users/${id}`));
+  if (!r) return;
+  const u = r.user;
+  const line = (k, v) => h('div', { class: 'kv' }, h('span', { class: 'muted small' }, k), h('span', {}, v));
+  const self = u.id === store.me.id;
+  const act = async (fn, msg) => { if (await run(fn, msg)) { d.close(); after(); } };
+  const confirmDelete = () => {
+    const c = dialog('حذف الحساب نهائياً؟', h('div', { class: 'grid' },
+      h('p', { class: 'muted', style: 'margin:0' }, 'كما لو حذفه صاحبه من التطبيق: تُلغى حجوزاته المبدئية ويعود موعدها متاحاً، وما أرسل عربونه يبقى عند الصالة مع تنبيه بإرجاع العربون، وتُحذف بياناته الشخصية. لا يمكن التراجع.'),
+      h('p', { class: 'small', style: 'margin:0' }, `الحساب: ${u.name || '—'} ${u.email ? `(${u.email})` : ''}`)),
+      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', `/api/admin/users/${u.id}`), 'حُذف الحساب'); c.close(); if (ok) { d.close(); after(); } } }, 'حذف نهائي')]);
+  };
+  const d = dialog(u.name || u.email || 'حساب',
+    h('div', { class: 'grid' },
+      h('div', { class: 'row', style: 'gap:6px' }, roleTag({ role: u.role, halls: r.halls.map((x) => x.name).join('، ') }), u.blocked ? h('span', { class: 'tag red' }, 'موقوف') : null),
+      h('div', { class: 'kvs' },
+        line('البريد', h('span', { class: 'num' }, u.email ?? '—')),
+        line('الهاتف', h('span', { class: 'num' }, u.phone ?? '—')),
+        line('طريقة الدخول', u.provider === 'google' ? 'Google' : u.provider === 'apple' ? 'Apple' : u.provider),
+        line('سجّل في', fmtWhen(u.createdAt)),
+        line('آخر ظهور', fmtWhen(u.lastSeenAt)),
+        line('أظهر أرقام صالات', `${num(r.contacts)} مرة`),
+        line('الأجهزة', r.devices.length ? r.devices.map((x) => `${{ android: 'أندرويد', ios: 'آيفون', web: 'متصفح' }[x.platform] ?? (x.platform || 'جهاز')} ${x.version || ''}${x.push ? ' · إشعارات' : ''}`).join('، ') : 'لا أجهزة مسجّلة'),
+      ),
+      r.halls.length ? h('div', { class: 'grid', style: 'gap:6px' }, h('b', { class: 'small' }, 'يدير'), h('div', { class: 'row' }, r.halls.map((x) => h('a', { class: 'tag brass', href: `#/halls/${x.id}`, onclick: () => d.close() }, x.name)))) : null,
+      h('div', { class: 'grid', style: 'gap:6px' }, h('b', { class: 'small' }, `حجوزاته (${r.bookings.length})`),
+        r.bookings.length ? h('div', { class: 'minilist' }, r.bookings.slice(0, 12).map((b) => h('button', { type: 'button', class: 'mini', onclick: () => { d.close(); bookingDialog(b, after); } },
+          h('span', { class: 'num small' }, b.code), h('span', { class: 'small' }, `${b.hallName} · ${fmtDay(b.date)}`), h('span', { class: 'row', style: 'gap:4px' }, statusTag(b))))) : h('p', { class: 'muted small', style: 'margin:0' }, 'لا حجوزات.')),
+    ),
+    [
+      self ? null : h('button', { class: 'btn sm danger', onclick: confirmDelete }, 'حذف الحساب'),
+      self ? null : h('button', { class: 'btn sm', onclick: () => act(() => api('PATCH', `/api/admin/users/${u.id}`, { blocked: !u.blocked }), u.blocked ? 'أُعيد تفعيل الحساب' : 'أُوقف الحساب') }, u.blocked ? 'تفعيل الحساب' : 'إيقاف الحساب'),
+      self ? null : h('button', { class: 'btn sm', onclick: () => act(() => api('PATCH', `/api/admin/users/${u.id}`, { role: u.role === 'admin' ? 'customer' : 'admin' }), 'تم تغيير الصلاحية') }, u.role === 'admin' ? 'إلغاء صلاحية المشرف' : 'جعله مشرفاً'),
+      h('button', { class: 'btn sm', onclick: () => { d.close(); makeOwner(u, after); } }, 'ربطه بصالة'),
+      h('button', { class: 'btn sm primary', onclick: () => d.close() }, 'إغلاق'),
+    ],
+  );
 }
 
 /** Turns a customer into a hall owner by attaching the account to a hall. */
@@ -363,7 +653,7 @@ async function halls() {
     );
   };
   return [
-    pageHead('الصالات', h('button', { class: 'btn primary', onclick: add }, 'إضافة صالة')),
+    pageHead('الصالات', 'اضغط على صالة لتعديل بياناتها وصورها وأصحابها واشتراكها', h('button', { class: 'btn primary', onclick: add }, 'إضافة صالة')),
     list.length === 0
       ? h('div', { class: 'card empty' }, 'لا صالات بعد. أضف أول صالة لتبدأ.')
       : h('div', { class: 'tablewrap' },
@@ -397,7 +687,7 @@ async function shrink(file) {
 async function hallEditor(id) {
   const all = await api('GET', '/api/admin/halls');
   const x = all.find((v) => v.id === id);
-  if (!x) return [pageHead('الصالة غير موجودة'), h('a', { href: '#/halls' }, 'رجوع إلى الصالات')];
+  if (!x) return [pageHead('الصالة غير موجودة', null), h('a', { href: '#/halls' }, 'رجوع إلى الصالات')];
   if (store.cities.length === 0) store.cities = await api('GET', '/api/cities');
 
   const input = (type, value, extra) => h('input', { type, value: value ?? '', ...extra });
@@ -504,16 +794,8 @@ async function hallEditor(id) {
   f.plan.addEventListener('change', drawPlan);
   f.planUntil.addEventListener('change', drawPlan);
   drawPlan();
-  // Renewing adds a month or a year from the later of today and the current end date, and saves at once.
-  const renew = async (months) => {
-    const today = new Date(Date.now() + 2 * 3_600_000).toISOString().slice(0, 10);
-    const from = f.planUntil.value && f.planUntil.value > today ? f.planUntil.value : today;
-    const d = new Date(`${from}T00:00:00Z`);
-    d.setUTCMonth(d.getUTCMonth() + months);
-    const until = d.toISOString().slice(0, 10);
-    const plan = f.plan.value === 'suspended' || f.plan.value === 'trial' || f.plan.value === 'commission' ? (months === 12 ? 'yearly' : 'monthly') : f.plan.value;
-    if (await run(() => api('PATCH', `/api/admin/halls/${id}`, { plan, planUntil: until }), `جُدِّد الاشتراك حتى ${fmtDay(until)}`)) route();
-  };
+  // Renewing records the money received and extends from the current end date.
+  const renew = () => renewDialog(x, route);
 
   const payRows = h('div', { class: 'grid' });
   const addPay = (p) => {
@@ -614,7 +896,7 @@ async function hallEditor(id) {
 
   const section = (title, ...kids) => h('section', { class: 'section' }, h('h2', {}, title), ...kids);
   return [
-    pageHead(x.name, h('a', { class: 'btn', href: '#/halls' }, 'كل الصالات'), h('button', { class: 'btn primary', onclick: save }, 'حفظ')),
+    pageHead(x.name, `${x.area || '—'} · ${AUDIENCE[x.audience]}`, h('a', { class: 'btn', href: '#/halls' }, 'كل الصالات'), h('button', { class: 'btn primary', onclick: save }, 'حفظ')),
     h('div', { class: 'card row' },
       h('label', { class: 'check' }, f.published, 'ظاهرة للزبائن'),
       h('label', { class: 'check' }, f.featured, 'صالة مميزة'),
@@ -636,7 +918,7 @@ async function hallEditor(id) {
     section('طرق استلام العربون', payRows, h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => addPay({}) }, 'إضافة حساب أو محفظة'))),
     section('أصحاب الصالة', ownerList, inviteList, findUser, found),
     section('الاشتراك', h('div', { class: 'cols' }, field('الخطة', f.plan), field('سارية حتى', f.planUntil), priceField, pctField), planNote,
-      h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', onclick: () => renew(1) }, 'تجديد شهر'), h('button', { class: 'btn sm', type: 'button', onclick: () => renew(12) }, 'تجديد سنة'))),
+      h('div', { class: 'row' }, h('button', { class: 'btn sm primary', type: 'button', onclick: renew }, 'تسجيل دفعة وتجديد'), h('a', { class: 'small', href: '#/subscriptions' }, 'سجل الدفعات'))),
     h('div', { class: 'section row', style: 'justify-content:space-between' }, h('button', { class: 'btn danger', onclick: remove }, 'حذف الصالة'), h('button', { class: 'btn primary', onclick: save }, 'حفظ')),
   ];
 }
@@ -663,63 +945,319 @@ function bookingsTable(list, reload) {
   );
 }
 
-function bookingDialog(b, reload) {
-  const line = (k, v) => h('div', { class: 'row', style: 'justify-content:space-between' }, h('span', { class: 'muted small' }, k), h('span', {}, v));
-  const receipt = h('div', {});
-  if (b.receipt?.hasImage) {
-    // The image needs the session header, so it is fetched and shown from memory.
-    fetch(`/api/bookings/${b.id}/receipt-image`, { headers: { authorization: `Bearer ${store.token}` } })
-      .then((r) => (r.ok ? r.blob() : null))
-      .then((blob) => blob && receipt.append(h('img', { src: URL.createObjectURL(blob), alt: 'صورة الإيصال', style: 'max-width:100%;border-radius:10px' })));
+/** The receipt's file, fetched with the session: a photo shown here, a PDF opened in a new tab. */
+function receiptView(b) {
+  const box = h('div', { class: 'grid', style: 'gap:6px' });
+  if (!b.receipt?.hasImage) return box;
+  const get = () => fetch(`/api/bookings/${b.id}/receipt-image`, { headers: { authorization: `Bearer ${store.token}` } }).then((r) => (r.ok ? r.blob() : null));
+  if (b.receipt.file === 'pdf') {
+    box.append(h('button', { class: 'btn sm', type: 'button', onclick: async () => {
+      const blob = await get();
+      if (!blob) return toast('تعذّر تحميل ملف الإيصال.');
+      const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+      window.open(url, '_blank', 'noopener');
+    } }, 'فتح إيصال PDF'));
+  } else {
+    get().then((blob) => blob && box.append(h('a', { href: URL.createObjectURL(blob), target: '_blank', rel: 'noopener' }, h('img', { src: URL.createObjectURL(blob), alt: 'صورة الإيصال', class: 'receipt' }))));
   }
+  return box;
+}
+
+function bookingDialog(b, reload) {
+  const line = (k, v) => h('div', { class: 'kv' }, h('span', { class: 'muted small' }, k), h('span', {}, v));
   const act = async (fn, msg) => { if (await run(fn, msg)) { d.close(); (reload ?? route)(); } };
   const decide = (decision, label, cls) => h('button', { class: `btn sm ${cls}`, onclick: () => act(() => api('POST', `/api/owner/bookings/${b.id}/decision`, { decision }), 'تم') }, label);
   const live = ['tentative', 'review', 'confirmed'].includes(b.status);
   const d = dialog(`حجز ${b.code}`,
     h('div', { class: 'grid' },
-      h('div', { class: 'row', style: 'gap:6px' }, statusTag(b)),
-      line('الصالة', b.hallName), line('الزبون', `${b.customerName} · ${b.customerPhone}`), line('الموعد', `${fmtDay(b.date)} · ${slotText(b)}`),
-      line('المناسبة', `${b.eventType || '—'}${b.guests ? ` · ${b.guests} ضيف` : ''}`), line('السعر / العربون', `${money(b.price)} / ${money(b.deposit)}`),
-      b.respondBy ? line('مهلة ردّ الصالة', fmtWhen(b.respondBy)) : null,
-      b.expiresAt ? line('مهلة العربون', fmtWhen(b.expiresAt)) : null,
-      b.receipt ? line('رقم الحوالة', b.receipt.reference ?? '—') : null,
-      b.refundedAt ? line('أُرجع العربون', fmtWhen(b.refundedAt)) : null,
-      b.decisionNote ? line('ملاحظة', b.decisionNote) : null,
-      b.notes ? line('ملاحظات الزبون', b.notes) : null,
-      receipt,
+      h('div', { class: 'row', style: 'gap:6px' }, statusTag(b), b.source === 'manual' ? h('span', { class: 'tag' }, 'حجز يدوي') : null),
+      h('div', { class: 'kvs' },
+        line('الصالة', b.hallName),
+        line('الزبون', `${b.customerName} · ${b.customerPhone}`),
+        line('الموعد', `${fmtDay(b.date)} · ${slotText(b)}`),
+        line('المناسبة', `${b.eventType || '—'}${b.guests ? ` · ${b.guests} ضيف` : ''}`),
+        line('السعر / العربون', `${money(b.price)} / ${money(b.deposit)}`),
+        b.expiresAt ? line('مهلة العربون', fmtWhen(b.expiresAt)) : null,
+        b.respondBy ? line('مهلة ردّ الصالة', fmtWhen(b.respondBy)) : null,
+        b.receipt ? line('رقم الحوالة', b.receipt.reference ?? '—') : null,
+        b.receipt ? line('أُرسل الإيصال', fmtWhen(b.receipt.at)) : null,
+        b.refundedAt ? line('أُرجع العربون', fmtWhen(b.refundedAt)) : null,
+        b.decisionNote ? line('ملاحظة', b.decisionNote) : null,
+        b.notes ? line('ملاحظات الزبون', b.notes) : null,
+        line('أُنشئ', fmtWhen(b.createdAt)),
+      ),
+      receiptView(b),
     ),
     [
+      live ? h('button', { class: 'btn sm', onclick: () => { d.close(); editBooking(b, reload); } }, 'تعديل الحجز') : null,
       b.refundDue ? h('button', { class: 'btn sm primary', onclick: () => act(() => api('POST', `/api/owner/bookings/${b.id}/refunded`), 'سُجّل إرجاع العربون') }, 'تم إرجاع العربون') : null,
       b.status === 'tentative' || b.status === 'review' ? decide('confirm', 'تأكيد', 'primary') : null,
       b.status === 'tentative' || b.status === 'review' ? decide('reject', 'رفض', 'danger') : null,
-      live ? decide('cancel', 'إلغاء', 'danger') : null,
+      live ? decide('cancel', 'إلغاء الحجز', 'danger') : null,
       h('button', { class: 'btn sm', onclick: () => d.close() }, 'إغلاق'),
     ],
   );
 }
 
+/** Another date or time (only if free), the customer's details, the money. The customer and the hall are told. */
+async function editBooking(b, reload) {
+  const all = await run(() => api('GET', '/api/admin/halls'));
+  const hall = all?.find((x) => x.id === b.hallId);
+  if (!hall) return;
+  const input = (type, value, extra) => h('input', { type, value: value ?? '', ...extra });
+  const f = {
+    date: input('date', b.date, { min: todayLocal() }),
+    period: hall.bookingMode === 'periods' ? h('select', {}, hall.periods.map((p) => h('option', { value: p.id, selected: p.id === b.periodId }, `${p.name} (${clock(p.from)} – ${clock(p.to)})`))) : null,
+    from: hall.bookingMode === 'hourly' ? input('time', toTime(b.from), { step: 3600 }) : null,
+    to: hall.bookingMode === 'hourly' ? input('time', toTime(b.to), { step: 3600 }) : null,
+    price: input('number', b.price, { min: 0 }),
+    deposit: input('number', b.deposit, { min: 0 }),
+    name: input('text', b.customerName),
+    phone: input('text', b.customerPhone, { dir: 'ltr' }),
+    note: input('text', b.decisionNote ?? '', { placeholder: 'سبب التعديل (يظهر للصالة)' }),
+  };
+  const save = async () => {
+    const out = {};
+    const moved = f.date.value !== b.date || (f.period && f.period.value !== b.periodId) || (f.from && fromTime(f.from.value) !== b.from) || (f.to && fromTime(f.to.value) % 1440 !== b.to % 1440);
+    if (moved) {
+      out.date = f.date.value;
+      if (f.period) out.periodId = f.period.value;
+      if (f.from) { out.from = fromTime(f.from.value); out.to = fromTime(f.to.value); if (out.to <= out.from) out.to += 1440; }
+    }
+    if (Number(f.price.value) !== b.price) out.price = Number(f.price.value);
+    if (Number(f.deposit.value) !== b.deposit) out.deposit = Number(f.deposit.value);
+    if (f.name.value.trim() !== b.customerName) out.customerName = f.name.value;
+    if (f.phone.value.trim() !== b.customerPhone) out.customerPhone = f.phone.value;
+    if (f.note.value.trim() !== (b.decisionNote ?? '')) out.note = f.note.value;
+    if (!Object.keys(out).length) return d.close();
+    if (await run(() => api('PATCH', `/api/admin/bookings/${b.id}`, out), moved ? 'نُقل الحجز وأُبلغ الطرفان' : 'حُفظ التعديل')) { d.close(); (reload ?? route)(); }
+  };
+  const d = dialog(`تعديل الحجز ${b.code}`,
+    h('div', { class: 'grid' },
+      h('p', { class: 'muted small', style: 'margin:0' }, `${hall.name}. يُنقل الموعد فقط إن كان الوقت الجديد خالياً، ويصل للزبون وللصالة إشعار بالتغيير.`),
+      h('div', { class: 'cols' }, field('التاريخ', f.date), f.period ? field('الفترة', f.period) : [field('من', f.from), field('إلى', f.to)]),
+      h('div', { class: 'cols' }, field('السعر (د.ل)', f.price), field('العربون (د.ل)', f.deposit)),
+      h('div', { class: 'cols' }, field('اسم الزبون', f.name), field('هاتف الزبون', f.phone)),
+      field('ملاحظة', f.note),
+    ),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'), h('button', { class: 'btn primary', onclick: save }, 'حفظ التعديل')],
+  );
+}
+
 async function bookings() {
   const allHalls = await api('GET', '/api/admin/halls');
-  const state = { hall: '', status: '', refund: sessionStorage.getItem('farahna.refund') === '1', offset: 0 };
-  sessionStorage.removeItem('farahna.refund');
+  // A filter handed over from another page (an alert on the overview).
+  let handed = {};
+  try { handed = JSON.parse(sessionStorage.getItem('farahna.filter') ?? '{}'); } catch {}
+  sessionStorage.removeItem('farahna.filter');
+  const state = { q: '', hall: '', status: handed.status ?? '', refund: handed.refund === '1', from: '', to: '', sort: 'created', offset: 0 };
   const body = h('div', {});
+  const count = h('span', { class: 'small muted' });
   const load = async () => {
-    const r = await run(() => api('GET', `/api/admin/bookings?hall=${state.hall}&status=${state.status}&refund=${state.refund ? 1 : 0}&offset=${state.offset}`));
+    const qs = new URLSearchParams({ q: state.q, hall: state.hall, status: state.status, refund: state.refund ? '1' : '0', from: state.from, to: state.to, sort: state.sort === 'date' ? 'date' : '', offset: String(state.offset) });
+    const r = await run(() => api('GET', `/api/admin/bookings?${qs}`));
     if (!r) return;
-    body.replaceChildren(bookingsTable(r.bookings, load), h('div', { class: 'row', style: 'margin-top:12px' },
-      state.offset > 0 ? h('button', { class: 'btn sm', onclick: () => ((state.offset -= 50), load()) }, 'السابق') : null,
-      r.more ? h('button', { class: 'btn sm', onclick: () => ((state.offset += 50), load()) }, 'التالي') : null));
+    count.textContent = r.more ? `أكثر من ${state.offset + 50}` : `${num(state.offset + r.bookings.length)} حجزاً`;
+    body.replaceChildren(...[bookingsTable(r.bookings, load), pager(state, r.more, load)].filter(Boolean));
   };
-  const pick = (key) => (e) => { state[key] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; state.offset = 0; load(); };
+  const set = (key) => (e) => { state[key] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; state.offset = 0; load(); };
+  let timer;
+  const search = h('input', { type: 'search', class: 'searchbox', placeholder: 'رقم الحجز أو اسم الزبون أو هاتفه', 'aria-label': 'بحث في الحجوزات', oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => { state.q = e.target.value.trim(); state.offset = 0; load(); }, 300); } });
   await load();
   return [
-    pageHead('الحجوزات'),
-    h('div', { class: 'card row', style: 'margin-bottom:14px' },
-      h('select', { 'aria-label': 'الصالة', style: 'width:auto', onchange: pick('hall') }, h('option', { value: '' }, 'كل الصالات'), allHalls.map((x) => h('option', { value: x.id }, x.name))),
-      h('select', { 'aria-label': 'الحالة', style: 'width:auto', onchange: pick('status') }, h('option', { value: '' }, 'كل الحالات'), Object.entries(STATUS).map(([k, [v]]) => h('option', { value: k }, v))),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.refund, onchange: pick('refund') }), 'عربون يجب إرجاعه فقط'),
+    pageHead('الحجوزات', 'اضغط على حجز لترى إيصاله، تؤكده أو ترفضه، أو تعدّل موعده', count),
+    h('div', { class: 'card toolbar' },
+      search,
+      h('select', { 'aria-label': 'الصالة', onchange: set('hall') }, h('option', { value: '' }, 'كل الصالات'), allHalls.map((x) => h('option', { value: x.id }, x.name))),
+      h('select', { 'aria-label': 'الحالة', onchange: set('status') }, h('option', { value: '' }, 'كل الحالات'), Object.entries(STATUS).map(([k, [v]]) => h('option', { value: k, selected: k === state.status }, v))),
+      h('label', { class: 'f inline' }, 'من', h('input', { type: 'date', onchange: set('from') })),
+      h('label', { class: 'f inline' }, 'إلى', h('input', { type: 'date', onchange: set('to') })),
+      h('select', { 'aria-label': 'الترتيب', onchange: set('sort') }, h('option', { value: 'created' }, 'الأحدث إنشاءً'), h('option', { value: 'date' }, 'حسب موعد المناسبة')),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.refund, onchange: set('refund') }), 'عربون يجب إرجاعه'),
     ),
     body,
+  ];
+}
+
+/* ───────────── subscriptions and revenue ───────────── */
+
+/** Records money received and extends the subscription by whole months, from its current end. */
+function renewDialog(hall, after) {
+  const months = h('select', {}, [[1, 'شهر'], [2, 'شهران'], [3, '3 أشهر'], [6, '6 أشهر'], [12, 'سنة']].map(([v, l]) => h('option', { value: v, selected: v === (hall.plan === 'yearly' ? 12 : 1) }, l)));
+  const amount = h('input', { type: 'number', min: 0, placeholder: 'المبلغ الذي استلمته' });
+  const note = h('input', { type: 'text', maxlength: 200, placeholder: 'مثال: حوالة مصرفية، أو نقداً' });
+  const preview = h('p', { class: 'small', style: 'margin:0' });
+  const today = todayLocal();
+  const draw = () => {
+    const m = Number(months.value);
+    // The price set for the hall: per month on the monthly plan, per year on the yearly one.
+    if (!amount.dataset.touched && hall.planPrice) amount.value = hall.plan === 'yearly' ? Math.round((hall.planPrice * m) / 12) : hall.planPrice * m;
+    const from = hall.planUntil && hall.planUntil > today ? hall.planUntil : today;
+    const d = new Date(`${from}T00:00:00Z`);
+    const day = d.getUTCDate();
+    d.setUTCDate(1);
+    d.setUTCMonth(d.getUTCMonth() + m);
+    d.setUTCDate(Math.min(day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()));
+    preview.textContent = `يصبح الاشتراك سارياً حتى ${fmtDay(d.toISOString().slice(0, 10))}${hall.planUntil && hall.planUntil > today ? ' (يُضاف بعد تاريخ انتهائه الحالي)' : ''}.`;
+  };
+  amount.addEventListener('input', () => (amount.dataset.touched = '1'));
+  months.addEventListener('change', draw);
+  draw();
+  const d = dialog(`تجديد اشتراك ${hall.name}`,
+    h('div', { class: 'grid' },
+      h('div', { class: 'cols' }, field('المدة', months), field('المبلغ المستلم (د.ل)', amount)),
+      field('ملاحظة', note),
+      preview,
+      h('p', { class: 'muted small', style: 'margin:0' }, 'تُسجَّل الدفعة في سجل الإيرادات، وتعود الصالة للظهور للزبائن تلقائياً إن كانت مخفية بسبب انتهاء الاشتراك.'),
+    ),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const r = await run(() => api('POST', `/api/admin/halls/${hall.id}/renew`, { months: Number(months.value), amount: Number(amount.value) || 0, note: note.value }));
+        if (r) { toast(`جُدِّد الاشتراك حتى ${fmtDay(r.until)}`); d.close(); after(); }
+      } }, 'تسجيل الدفعة والتجديد')],
+  );
+}
+
+async function subscriptions() {
+  const r = await api('GET', '/api/admin/payments');
+  const month = r.today.slice(0, 7);
+  const year = r.today.slice(0, 4);
+  const lastMonth = (() => { const d = new Date(`${month}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); })();
+  const monthOf = (ms) => new Date(ms + 2 * 3_600_000).toISOString().slice(0, 7);
+  const sum = (pred) => r.payments.filter(pred).reduce((n, p) => n + p.amount, 0);
+  const ended = r.halls.filter((x) => x.ended && x.plan !== 'suspended');
+  const soon = r.halls.filter((x) => !x.ended && x.daysLeft !== null && x.daysLeft <= 14 && x.plan !== 'suspended');
+  const tile = (label, value, sub, tone) => h('div', { class: `card tile ${tone ?? ''}` }, h('span', { class: 'muted small' }, label), h('b', {}, value), sub ? h('span', { class: 'small muted' }, sub) : null);
+  const state = (x) => {
+    if (x.plan === 'suspended') return h('span', { class: 'tag red' }, 'موقوفة');
+    if (x.ended) return h('span', { class: 'tag red' }, `انتهى منذ ${num(-x.daysLeft)} يوماً`);
+    if (x.daysLeft === null) return h('span', { class: 'tag' }, 'بلا تاريخ انتهاء');
+    if (x.daysLeft <= 14) return h('span', { class: 'tag amber' }, x.daysLeft === 0 ? 'ينتهي اليوم' : `باقٍ ${num(x.daysLeft)} يوماً`);
+    return h('span', { class: 'tag green' }, `باقٍ ${num(x.daysLeft)} يوماً`);
+  };
+  const reload = () => route();
+  return [
+    pageHead('الاشتراكات والإيرادات', 'ما تدفعه الصالات للتطبيق. سجّل كل دفعة عند التجديد لتظهر هنا وفي الرسوم.'),
+    h('div', { class: 'grid tiles' },
+      tile('إيراد هذا الشهر', money(sum((p) => monthOf(p.at) === month)), `الشهر الماضي ${money(sum((p) => monthOf(p.at) === lastMonth))}`),
+      tile(`إيراد ${year}`, money(sum((p) => monthOf(p.at).startsWith(year))), `${num(r.payments.filter((p) => monthOf(p.at).startsWith(year)).length)} دفعة`),
+      tile('كل الإيرادات المسجّلة', money(sum(() => true)), `${num(r.payments.length)} دفعة`),
+      tile('انتهى اشتراكها', num(ended.length), ended.length ? 'مخفية عن الزبائن حتى التجديد' : 'لا شيء', ended.length ? 'alert' : ''),
+      tile('تنتهي خلال 14 يوماً', num(soon.length), soon.length ? 'ذكّرها بالتجديد' : 'لا شيء'),
+    ),
+    h('section', { class: 'section' }, h('h2', {}, 'اشتراك كل صالة'),
+      h('div', { class: 'tablewrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['الصالة', 'الخطة', 'القيمة', 'الحالة', 'سارٍ حتى', 'آخر دفعة', 'مجموع ما دفعته', ''].map((x) => h('th', {}, x)))),
+        h('tbody', {}, r.halls.map((x) => h('tr', {},
+          h('td', {}, h('a', { href: `#/halls/${x.id}` }, h('b', {}, x.name)), h('div', { class: 'small muted' }, x.area || '—')),
+          h('td', {}, PLAN[x.plan] ?? x.plan),
+          h('td', { class: 'num' }, x.plan === 'commission' ? `${x.commissionPct}%` : x.planPrice ? money(x.planPrice) : '—'),
+          h('td', {}, state(x)),
+          h('td', { class: 'small nowrap' }, x.planUntil ? fmtDay(x.planUntil) : '—'),
+          h('td', { class: 'small nowrap' }, x.lastPaid ? fmtWhen(x.lastPaid) : '—'),
+          h('td', { class: 'num' }, money(x.paidTotal)),
+          h('td', {}, h('button', { class: 'btn sm primary', onclick: () => renewDialog(x, reload) }, 'تجديد')),
+        )))))),
+    h('section', { class: 'section' }, h('h2', {}, 'سجل الدفعات'),
+      r.payments.length === 0
+        ? h('div', { class: 'card empty' }, 'لا دفعات مسجّلة بعد. عند تجديد اشتراك صالة سجّل المبلغ الذي استلمته، فيظهر هنا.')
+        : h('div', { class: 'tablewrap' }, h('table', {},
+            h('thead', {}, h('tr', {}, ['التاريخ', 'الصالة', 'الخطة', 'المبلغ', 'الفترة', 'ملاحظة', 'سجّلها', ''].map((x) => h('th', {}, x)))),
+            h('tbody', {}, r.payments.map((p) => h('tr', {},
+              h('td', { class: 'small nowrap' }, fmtWhen(p.at)),
+              h('td', {}, p.hallName),
+              h('td', { class: 'small' }, PLAN[p.plan] ?? p.plan),
+              h('td', { class: 'num' }, h('b', {}, money(p.amount))),
+              h('td', { class: 'small nowrap' }, p.from && p.until ? `${fmtDay(p.from)} ← ${fmtDay(p.until)}` : '—'),
+              h('td', { class: 'small muted' }, p.note || '—'),
+              h('td', { class: 'small muted num' }, p.by),
+              h('td', {}, h('button', { class: 'btn sm ghost', title: 'حذف الدفعة من السجل', onclick: () => {
+                const c = dialog('حذف هذه الدفعة من السجل؟', h('p', { class: 'muted', style: 'margin:0' }, `${p.hallName}: ${money(p.amount)}. تاريخ انتهاء الاشتراك لا يتغيّر؛ عدّله من صفحة الصالة إن لزم.`),
+                  [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'), h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', `/api/admin/payments/${p.id}`), 'حُذفت الدفعة'); c.close(); if (ok) reload(); } }, 'حذف')]);
+              } }, 'حذف')),
+            )))))),
+  ];
+}
+
+/* ───────────── the app's settings ───────────── */
+
+async function settings() {
+  const [r, allHalls] = await Promise.all([api('GET', '/api/admin/settings'), api('GET', '/api/admin/halls')]);
+  const st = r.settings;
+  const f = {
+    supportWhatsapp: h('input', { type: 'text', dir: 'ltr', value: st.supportWhatsapp, placeholder: '0912345678' }),
+    supportPhone: h('input', { type: 'text', dir: 'ltr', value: st.supportPhone, placeholder: '0912345678' }),
+    supportEmail: h('input', { type: 'email', dir: 'ltr', value: st.supportEmail, placeholder: 'support@example.com' }),
+  };
+  const saveSupport = async () => {
+    if (await run(() => api('PUT', '/api/admin/settings', { supportWhatsapp: f.supportWhatsapp.value, supportPhone: f.supportPhone.value, supportEmail: f.supportEmail.value }), 'حُفظت بيانات الدعم')) route();
+  };
+  const cityRows = r.cities.map((c) => {
+    const name = h('input', { type: 'text', value: c.name, 'aria-label': `اسم ${c.name}` });
+    return h('div', { class: 'cityrow card' },
+      h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: c.live, onchange: async (e) => { if (!(await run(() => api('PATCH', `/api/admin/cities/${c.id}`, { live: e.target.checked }), e.target.checked ? `${c.name} ظاهرة للزبائن` : `أُخفيت ${c.name}`))) e.target.checked = !e.target.checked; } }), h('span', { class: 'slider', 'aria-hidden': 'true' }), h('span', { class: 'sr' }, 'ظاهرة للزبائن')),
+      name,
+      h('span', { class: 'small muted nowrap' }, `${num(c.halls)} صالة · ${c.id}`),
+      h('button', { class: 'btn sm', onclick: async () => { if (name.value.trim() !== c.name && (await run(() => api('PATCH', `/api/admin/cities/${c.id}`, { name: name.value }), 'حُفظ الاسم'))) route(); } }, 'حفظ الاسم'));
+  });
+  const newCity = { name: h('input', { type: 'text', placeholder: 'اسم المدينة، مثل: سبها' }), id: h('input', { type: 'text', dir: 'ltr', placeholder: 'sabha' }) };
+  const featured = allHalls.map((x) => h('label', { class: 'check card', style: 'padding:10px 14px' },
+    h('input', { type: 'checkbox', checked: x.featured, onchange: async (e) => { if (!(await run(() => api('PATCH', `/api/admin/halls/${x.id}`, { featured: e.target.checked }), e.target.checked ? `${x.name} مميزة` : `${x.name} لم تعد مميزة`))) e.target.checked = !e.target.checked; } }),
+    h('span', {}, x.name, h('span', { class: 'small muted' }, ` · ${x.area || '—'}`))));
+  const section = (title, sub, ...kids) => h('section', { class: 'section' }, h('div', {}, h('h2', {}, title), sub ? h('p', { class: 'muted small', style: 'margin:2px 0 0' }, sub) : null), ...kids);
+  return [
+    pageHead('إعدادات التطبيق', 'تصل للتطبيق مباشرة دون إصدار نسخة جديدة'),
+    section('التواصل مع إدارة التطبيق', 'يظهر في التطبيق لأصحاب الصالات (لتجديد الاشتراك) وللزبائن في «حسابي». اترك الخانة فارغة لإخفائها.',
+      h('div', { class: 'card grid' }, h('div', { class: 'cols' }, field('واتساب', f.supportWhatsapp), field('هاتف', f.supportPhone), field('البريد الإلكتروني', f.supportEmail)),
+        h('div', {}, h('button', { class: 'btn primary', onclick: saveSupport }, 'حفظ')))),
+    section('المدن', 'المدينة الظاهرة يختارها الزبائن في التطبيق. جهّز مدينة مخفية ثم أظهرها حين تضيف صالاتها.',
+      h('div', { class: 'grid' }, cityRows),
+      h('div', { class: 'card newcity' }, field('مدينة جديدة', newCity.name), field('المعرّف بالإنجليزية', newCity.id),
+        h('button', { class: 'btn sm primary', onclick: async () => { if (await run(() => api('POST', '/api/admin/cities', { name: newCity.name.value, id: newCity.id.value }), 'أُضيفت المدينة (مخفية)')) route(); } }, 'إضافة مدينة'))),
+    section('الصالات المميزة', 'تظهر أولاً في التطبيق وعليها شارة «مميزة».',
+      allHalls.length ? h('div', { class: 'featured' }, featured) : h('div', { class: 'card empty' }, 'لا صالات بعد.')),
+  ];
+}
+
+/* ───────────── messages to many accounts ───────────── */
+
+async function messages() {
+  const history = await api('GET', '/api/admin/broadcasts');
+  const audience = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'إلى من' });
+  let to = 'all';
+  const drawAudience = () => audience.replaceChildren(...Object.entries(AUDIENCES).map(([k, l]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(to === k), 'aria-pressed': String(to === k), onclick: () => { to = k; drawAudience(); } }, l)));
+  drawAudience();
+  const title = h('input', { type: 'text', maxlength: 60, placeholder: 'مثال: نسخة جديدة من التطبيق' });
+  const body = h('textarea', { maxlength: 500, placeholder: 'نص الرسالة كما يظهر في إشعارات التطبيق' });
+  const preview = h('div', { class: 'notice-preview' }, h('b', {}, 'العنوان'), h('span', { class: 'small muted' }, 'نص الرسالة'));
+  const draw = () => preview.replaceChildren(h('b', {}, title.value || 'العنوان'), h('span', { class: 'small muted' }, body.value || 'نص الرسالة'));
+  title.addEventListener('input', draw);
+  body.addEventListener('input', draw);
+  const send = () => {
+    if (title.value.trim().length < 3 || body.value.trim().length < 3) return toast('اكتب العنوان والنص.');
+    const c = dialog('إرسال الرسالة؟', h('p', { class: 'muted', style: 'margin:0' }, `تصل إلى ${AUDIENCES[to]} في إشعارات التطبيق، ولا يمكن سحبها بعد الإرسال.`),
+      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn primary', onclick: async () => {
+          const r = await run(() => api('POST', '/api/admin/broadcasts', { audience: to, title: title.value, body: body.value }));
+          c.close();
+          if (r) { toast(`أُرسلت إلى ${num(r.sent)} حساباً`); route(); }
+        } }, 'إرسال')]);
+  };
+  return [
+    pageHead('الرسائل', 'رسالة واحدة إلى كل الحسابات أو إلى فئة منها، تظهر في إشعارات التطبيق'),
+    h('div', { class: 'compose' },
+      h('div', { class: 'card grid' }, h('div', { class: 'grid', style: 'gap:6px' }, h('span', { class: 'small muted' }, 'إلى'), audience), field('العنوان', title), field('النص', body),
+        h('div', {}, h('button', { class: 'btn primary', onclick: send }, 'إرسال'))),
+      h('div', { class: 'card grid' }, h('span', { class: 'small muted' }, 'كما تظهر في التطبيق'), preview)),
+    h('section', { class: 'section' }, h('h2', {}, 'ما أُرسل'),
+      history.length === 0 ? h('div', { class: 'card empty' }, 'لم تُرسل رسائل بعد.') : h('div', { class: 'tablewrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['الوقت', 'إلى', 'الرسالة', 'وصلت إلى', 'أرسلها'].map((x) => h('th', {}, x)))),
+        h('tbody', {}, history.map((m) => h('tr', {},
+          h('td', { class: 'small nowrap' }, fmtWhen(m.at)),
+          h('td', {}, h('span', { class: 'tag' }, AUDIENCES[m.audience] ?? m.audience)),
+          h('td', {}, h('b', {}, m.title), h('div', { class: 'small muted' }, m.body)),
+          h('td', { class: 'num' }, `${num(m.sent)} حساب`),
+          h('td', { class: 'small muted num' }, m.by))))))),
   ];
 }
 
@@ -729,7 +1267,7 @@ async function contacts() {
   const list = await api('GET', '/api/admin/contacts');
   const KIND = { reveal: 'أظهر الرقم', call: 'ضغط اتصال', whatsapp: 'ضغط واتساب' };
   return [
-    pageHead('سجل الأرقام'),
+    pageHead('سجل الأرقام', null),
     h('p', { class: 'muted' }, 'كل مرة فتح فيها زبون رقم صالة أو ضغط زر الاتصال. هذا ما يثبت الزبائن الذين جاء بهم التطبيق لكل صالة.'),
     list.length === 0
       ? h('div', { class: 'card empty' }, 'لا شيء بعد.')
@@ -743,7 +1281,7 @@ async function contacts() {
 async function audit() {
   const list = await api('GET', '/api/admin/audit');
   return [
-    pageHead('سجل التغييرات'),
+    pageHead('سجل التغييرات', null),
     list.length === 0
       ? h('div', { class: 'card empty' }, 'لا شيء بعد.')
       : h('div', { class: 'tablewrap' }, h('table', {},

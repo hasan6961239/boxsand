@@ -677,3 +677,92 @@ export async function ringPending(env: Env, now = Date.now()): Promise<number> {
   }
   return rung;
 }
+
+/**
+ * The developers correcting a booking from the dashboard: another date or
+ * time (only if it is free), the customer's name and number, the price and
+ * deposit, a note. The customer and the hall are told what changed.
+ */
+export async function adminEdit(env: Env, actor: User, id: string, input: Record<string, unknown>): Promise<BookingRow> {
+  const now = Date.now();
+  const b = await getBooking(env, id);
+  const hall = await loadHall(env, b.hall_id, true);
+  const set: string[] = [];
+  const binds: unknown[] = [];
+  const put = (col: string, v: unknown) => (set.push(`${col} = ?`), binds.push(v));
+  const changes: string[] = [];
+
+  let move: { date: ISO; slot: Slot } | null = null;
+  if (input.date !== undefined || input.periodId !== undefined || input.from !== undefined) {
+    if (b.status !== 'tentative' && b.status !== 'review' && b.status !== 'confirmed') fail(409, 'STATE', 'لا يُغيَّر موعد حجز مغلق.');
+    const date = input.date === undefined ? b.date : input.date;
+    if (!isISO(date)) fail(400, 'BAD_DATE', 'تاريخ غير صالح.');
+    if ((date as ISO) < localClock(now, env.TIMEZONE).date) fail(400, 'PAST', 'لا يُنقل حجز إلى تاريخ مضى.');
+    const slot = resolveSlot(hall, date as ISO, {
+      periodId: input.periodId ?? b.period_id,
+      from: input.from ?? b.start_min,
+      to: input.to ?? b.end_min,
+    });
+    move = { date: date as ISO, slot };
+    const base = dayNumber(move.date) * 1440;
+    put('date', move.date);
+    put('period_id', slot.periodId);
+    put('slot_label', slot.label);
+    put('start_min', slot.startMin);
+    put('end_min', slot.endMin);
+    put('start_abs', base + slot.startMin);
+    put('end_abs', base + slot.endMin);
+    changes.push(`الموعد: ${arDate(move.date)}${slot.label ? ` (${slot.label})` : ''}`);
+  }
+  if (input.customerName !== undefined) {
+    const name = str(input.customerName, 80);
+    if (name.length < 3) fail(400, 'BAD_NAME', 'اكتب اسم صاحب الحجز.');
+    put('customer_name', name);
+  }
+  if (input.customerPhone !== undefined) {
+    const phone = phoneOf(input.customerPhone);
+    if (!phone) fail(400, 'BAD_PHONE', 'اكتب رقم هاتف ليبي صحيح، مثل 0912345678.');
+    put('customer_phone', phone);
+  }
+  if (input.price !== undefined) {
+    const price = int(input.price, 0, 10_000_000, -1);
+    if (price < 0) fail(400, 'BAD_INPUT', 'قيمة غير صالحة في «السعر».');
+    put('price', price);
+    changes.push(`السعر: ${price} د.ل`);
+  }
+  if (input.deposit !== undefined) {
+    const deposit = int(input.deposit, 0, 10_000_000, -1);
+    if (deposit < 0) fail(400, 'BAD_INPUT', 'قيمة غير صالحة في «العربون».');
+    put('deposit', deposit);
+  }
+  if (input.note !== undefined) put('decision_note', str(input.note, 200) || null);
+  if (set.length === 0) return b;
+
+  const db = env.DB;
+  // Like a new booking, a move happens only if nothing live overlaps the new hours, in one statement.
+  const free = move
+    ? ` AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.hall_id = ? AND b.id <> ? AND b.start_abs < ? AND b.end_abs > ? AND ${LIVE})
+        AND NOT EXISTS (SELECT 1 FROM blocks k WHERE k.hall_id = ? AND k.date = ? AND (k.period_id IS NULL OR k.period_id = ?))`
+    : '';
+  const freeBinds = move
+    ? (() => {
+        const base = dayNumber(move.date) * 1440;
+        return [b.hall_id, b.id, base + move.slot.endMin, base + move.slot.startMin, now, b.hall_id, move.date, move.slot.periodId];
+      })()
+    : [];
+  const res = await db.batch([
+    db.prepare(`UPDATE bookings SET ${set.join(', ')} WHERE id = ?${free}`).bind(...binds, b.id, ...freeBinds),
+    audit(env, actor, 'booking.admin_edit', b.id, JSON.stringify(input)),
+  ]);
+  if (res[0].meta.changes !== 1) fail(409, 'SLOT_TAKEN', 'الموعد الجديد غير متاح: فيه حجز آخر أو أغلقته الصالة.');
+
+  if (changes.length) {
+    const text = `عدّلت إدارة التطبيق حجز ${b.code} في ${hall.hall.name}. ${changes.join('، ')}.`;
+    if (b.user_id) {
+      await notice(env, b.user_id, 'تعديل على حجزك', text, b.id).run();
+      await sendPush(env, [b.user_id], { title: 'تعديل على حجزك', body: text, bookingId: b.id });
+    }
+    await noticeHall(env, b.hall_id, 'تعديل على حجز', text, b.id);
+  }
+  return getBooking(env, id);
+}

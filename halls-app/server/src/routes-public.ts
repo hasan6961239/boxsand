@@ -1,4 +1,5 @@
 import { body, member, readReceipt, serveImage, storeImage, type App, type Ctx } from './app';
+import { readSettings } from './settings';
 import { exchangeGrant, finishGoogleFlow, hallIdsOf, managesHall, publicUser, signIn, signOut, startGoogleFlow, verifyGoogleIdToken } from './auth';
 import {
   bookingOut,
@@ -43,12 +44,15 @@ async function visibleHall(c: Ctx, id: string): Promise<HallBundle> {
 
 export function publicRoutes(app: App) {
   /** What a client needs to know before it can offer sign-in. */
-  app.get('/api/config', (c) =>
-    c.json({
+  app.get('/api/config', async (c) => {
+    // The developers' contacts are set from the dashboard; a failure here must not stop sign-in.
+    const support = await readSettings(c.env).catch(() => null);
+    return c.json({
       googleReady: !!c.env.GOOGLE_WEB_CLIENT_ID,
       devLogin: c.env.DEV_LOGIN === 'true',
-    }),
-  );
+      support: support ? { whatsapp: support.supportWhatsapp, phone: support.supportPhone, email: support.supportEmail } : null,
+    });
+  });
 
   /* ───────────── catalogue (no account needed) ───────────── */
 

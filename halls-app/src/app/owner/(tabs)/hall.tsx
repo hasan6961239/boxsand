@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
 import { audienceLabel } from '@/data/format';
-import { useAct, useAuth, useContacts, useOwnerHall, useSession } from '@/data/hooks';
+import { useAct, useAuth, useContacts, useOwnerHall, useSession, useSupport } from '@/data/hooks';
 import { AppearanceRow } from '@/features/AppearanceRow';
 import { messageOf } from '@/data/model';
 import { PhotoView } from '@/features/hall';
@@ -26,7 +26,7 @@ import {
 import { useOverlays } from '@/state/overlays';
 import { makeStyles, radius, space } from '@/theme';
 import { Button } from '@/ui/Button';
-import { AddressBook, Clock, Eye, HandCoins, Images, NotePencil, Phone, Prohibit, ShieldCheck, SignOut, Trash, User, Warning } from '@/ui/icons';
+import { AddressBook, Clock, Eye, HandCoins, Images, NotePencil, Phone, Prohibit, ShieldCheck, SignOut, Trash, User, Warning, WhatsappLogo } from '@/ui/icons';
 import { Card, Note, Toggle } from '@/ui/kit';
 import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
@@ -40,6 +40,7 @@ export default function HallHub() {
   const insets = useSafeAreaInsets();
   const { hall } = useOwnerHall();
   const { user } = useSession();
+  const support = useSupport();
   const auth = useAuth();
   const { toast } = useOverlays();
   const publish = useAct(api.updateHall);
@@ -144,6 +145,21 @@ export default function HallHub() {
         </T>
         <T v="body">{planText(hall)}</T>
       </View>
+
+      {support.whatsapp || support.phone ? (
+        <View style={{ gap: space.sm }}>
+          <T v="h2">إدارة التطبيق</T>
+          <View style={styles.group}>
+            <AreaRow
+              icon={support.whatsapp ? WhatsappLogo : Phone}
+              title="تواصل مع إدارة التطبيق"
+              text="لتجديد الاشتراك، أو أي استفسار عن صالتك في التطبيق"
+              onPress={() => (support.whatsapp ? support.openWhatsApp(`السلام عليكم، بخصوص «${hall.name}» في تطبيق صالتي: `) : support.call())}
+              last
+            />
+          </View>
+        </View>
+      ) : null}
 
       <View style={{ gap: space.sm }}>
         <T v="h2">الحساب</T>
