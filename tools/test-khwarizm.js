@@ -8,7 +8,8 @@
         تحويل ولا جهاز ثانٍ ولا تخصصات ولا مؤلفين، و«منظومة رقم…» لا تظهر.
      3) البيع والحفظ بالفرق في القاعدة، وstore.json مرآتها.
      4) رمز الأرباح: لا رمز افتراضي (الرمز القديم لا يفتح)، صاحب المحل يعيّنه أول مرة.
-     5) «تطبيق الهاتف»: ربط بخادم ربط خاص بالمكتبة (خادم الربط الحقيقي على fake-cloud)، ورابط التطبيق.
+     5) «تطبيق الهاتف»: ربط بخادم ربط خاص بالمكتبة (خادم الربط الحقيقي على fake-cloud)، ورابط التطبيق، والتطبيق
+        العام (site/ بلا فرع في config.js) يفتح من الرابط: فرعه واسم المكتبة وكتبها، وبيعة منه تصل المنظومة.
      6) إعادة التشغيل: كل شيء كما هو، و«أهلاً بك» لا تعود.
      7) جهاز عليه store.json (نسخة احتياطية نُقلت إليه): يُؤخذ للقاعدة من أول تشغيل.
      8) مصراتة وطرابلس كما كانتا: ما تفعّله كل نسخة.
@@ -17,14 +18,31 @@
        node tools/test-khwarizm.js
    ============================================================ */
 'use strict';
-const fs = require('fs'), os = require('os'), path = require('path');
-const { chromium } = require('playwright-core');
+process.env.QIRTASIYA_SYNC_MS = '3000';
+process.env.QIRTASIYA_SYNC_FAST_MS = '1000';
+process.env.QIRTASIYA_DELTA_MS = '1500';
+const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
+const { chromium, devices } = require('playwright-core');
 const E = require('./engine');
 const C = require('./fake-cloud');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const ok = (c, n, d) => { if (c) { pass++; console.log('  PASS  ' + n); } else { fail++; console.log('  FAIL  ' + n + (d === undefined ? '' : ' — ' + JSON.stringify(d).slice(0, 500))); } };
+/* موقع تطبيق الهاتف (site/) كما يُرفع: config.js بلا فرع ولا اسم (التطبيق العام) */
+const SITE = path.join(__dirname, '..', 'site');
+const MIME = { '.html': 'text/html;charset=utf-8', '.js': 'text/javascript;charset=utf-8', '.css': 'text/css;charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
+function siteServer() {
+  const cfg = { url: '', key: '', branch: '', theme: '', name: '', city: '', logo: '' };
+  const srv = http.createServer((q, res) => {
+    const u = new URL(q.url, 'http://x');
+    if (u.pathname === '/config.js') { res.writeHead(200, { 'content-type': MIME['.js'] }); return res.end('window.MAKTABA_CONFIG = ' + JSON.stringify(cfg) + ';'); }
+    const f = path.join(SITE, u.pathname === '/' ? 'index.html' : decodeURIComponent(u.pathname.slice(1)));
+    if (!f.startsWith(SITE) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(fs.readFileSync(f));
+  });
+  return new Promise(r => srv.listen(0, '127.0.0.1', () => r({ srv, url: 'http://127.0.0.1:' + srv.address().port + '/' })));
+}
 const lastModal = p => p.evaluate(() => { const m = [...document.querySelectorAll('#modalHost .modal')].pop(); return m ? m.innerText : ''; });
 async function saved(p) {
   const t0 = Date.now(); let saw = false, okAt = 0;
@@ -52,6 +70,7 @@ async function saved(p) {
   const cloud = await C.start({ secret: 'khw-key' });
   const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox'] });
   const errs = [];
+  let site = null;
   const open = async port => {
     const p = await browser.newPage({ viewport: { width: 1366, height: 768 } });
     p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => d.accept().catch(() => { }));
@@ -166,6 +185,41 @@ async function saved(p) {
     await p.evaluate(() => { location.hash = '#/settings?tab=devices'; App.route(); }); await sleep(1500);
     const link = await p.evaluate(() => (document.getElementById('phLink') || {}).value || '');
     ok(/^https:\/\/khwarizm-app\.netlify\.app\/#u=/.test(link) && link.includes(encodeURIComponent(cloud.url)) && /&b=shop$/.test(link), 'رابط التطبيق: الموقع العام، وفيه الخادم والفرع', link);
+    /* التطبيق العام على الهاتف، من الرابط نفسه */
+    await p.evaluate(() => Stock.sync(true)); await sleep(1500);
+    let cat = null;
+    for (let i = 0; i < 60 && !cat; i++) {
+      const c = await (await fetch(cloud.url + '/v2/catalogs?branch=shop', { headers: { 'X-Shop-Key': 'khw-key' } })).json();
+      cat = (c.catalogs || []).find(x => x.branch === 'shop');
+      if (!cat) await sleep(500);
+    }
+    ok(cat && cat.n === 2, 'المنظومة نشرت قائمة كتبها على خادم المكتبة', cat);
+    site = await siteServer();
+    const ctx = await browser.newContext({ ...devices['iPhone 13'] });
+    const ph = await ctx.newPage();
+    ph.on('pageerror', e => errs.push('phone: ' + e.message));
+    await ph.goto(site.url + link.slice(link.indexOf('#')));
+    await ph.waitForSelector('#pw2', { timeout: 60000 });
+    await ph.fill('#pw', '2468'); await ph.fill('#pw2', '2468'); await ph.click('[data-a="pinSet"]');
+    await ph.waitForSelector('.menu', { timeout: 60000 });
+    await sleep(1500);
+    await ph.evaluate(() => { const x = document.getElementById('sheet'); if (x) { x.hidden = true; x.innerHTML = ''; } });
+    const pi = await ph.evaluate(() => ({ b: Core.branchId(), name: Core.shop().name, n: Core.info().n, g: (Core.byCode('9789950000013') || {}).n }));
+    ok(pi.b === 'shop' && pi.name === 'مكتبة النور (تجربة)' && pi.n === 2 && pi.g === 'كتاب خوارزم للتجربة', 'الهاتف: الفرع من الرابط، واسم المكتبة وكتبها من المنظومة', pi);
+    const q0 = await p.evaluate(() => App.findItem('book', 'k1').qty);
+    await ph.evaluate(() => { UI.go('sell'); UI.onScan('9789950000013'); });
+    await sleep(400);
+    await ph.click('[data-a="checkout"]'); await ph.waitForSelector('#donePop'); await ph.click('[data-a="rcSkip"]');
+    await sleep(1500);
+    await p.evaluate(() => Stock.sync(false, true));
+    let pinv = null;
+    for (let i = 0; i < 40 && !pinv; i++) {
+      pinv = await p.evaluate(() => App.S.invoices.find(v => v.source === 'phone') || null);
+      if (!pinv) await sleep(400);
+    }
+    const q1 = await p.evaluate(() => App.findItem('book', 'k1').qty);
+    ok(pinv && pinv.items.length === 1 && q1 === q0 - 1, 'بيعة من الهاتف وصلت المنظومة فاتورةً، والكمية نقصت', [pinv && pinv.items, q0, q1]);
+    await ctx.close();
 
     console.log('\n== 6. إعادة التشغيل ==');
     await p.close();
@@ -237,7 +291,7 @@ async function saved(p) {
   } catch (e) { fail++; console.log('  FAIL  خطأ: ' + String(e && e.message).split('\n')[0]); }
   finally {
     console.log('\n' + '='.repeat(50) + '\n  نجح: ' + pass + '    فشل: ' + fail + '\n' + '='.repeat(50));
-    await browser.close().catch(() => { }); if (eng) E.stopEngine(eng); cloud.close().catch(() => { }); await sleep(600);
+    await browser.close().catch(() => { }); if (eng) E.stopEngine(eng); cloud.close().catch(() => { }); if (site) site.srv.close(); await sleep(600);
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { }
     process.exit(fail ? 1 : 0);
   }
