@@ -336,7 +336,7 @@ await check('an empty receipt is refused', async () => {
 await check('a receipt photo can be attached by the customer and read by the hall, nobody else', async () => {
   await refused('POST', `/api/bookings/${bookingA.id}/receipt-image`, { token: A, bytes: new Uint8Array([1, 2, 3]), type: 'application/pdf' }, 415, 'BAD_IMAGE');
   const up = await good('POST', `/api/bookings/${bookingA.id}/receipt-image`, { token: A, bytes: jpeg, type: 'image/jpeg' });
-  ok(up.key.startsWith(`receipts/${bookingA.id}/`), 'key');
+  eq(up.key, `receipts/${bookingA.id}`, 'one fixed place per booking');
   bookingA = await good('POST', `/api/bookings/${bookingA.id}/receipt`, { token: A, json: { reference: '884512', imageKey: up.key } });
   const img = await api('GET', `/api/bookings/${bookingA.id}/receipt-image`, { token: owner });
   eq(img.status, 200, 'hall reads image');
@@ -353,16 +353,14 @@ await check('sending the receipt starts the hall’s one-hour clock and rings it
   ok(ring && ring.bookingId === bookingA.id, 'no ring notice for the hall');
 });
 await check('outside working hours the one-hour clock waits for the hall to open', async () => {
-  // A working window that opens two hours from now; late in the evening there is
-  // no room left today, so it opens at 01:00 tomorrow instead.
+  // A working window that opens two hours from now. Late in the evening that
+  // window starts after midnight or runs across it, which is allowed.
   const nowMin = tripoli().getUTCHours() * 60 + tripoli().getUTCMinutes();
-  const fitsToday = nowMin <= 1260;
-  const from = fitsToday ? nowMin + 120 : 60;
-  await good('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { workFrom: from, workTo: Math.min(from + 180, 1440) } });
+  const from = (nowMin + 120) % 1440;
+  await good('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { workFrom: from, workTo: (from + 240) % 1440 } });
   const mine = (await good('GET', '/api/bookings', { token: B })).find((b) => b.date === MON);
   const sent = await good('POST', `/api/bookings/${mine.id}/receipt`, { token: B, json: { reference: '55' } });
-  const opensIn = fitsToday ? 120 : 1440 - nowMin + 60;
-  const expected = opensIn + 60;
+  const expected = 120 + 60;
   const actual = (sent.respondBy - Date.now()) / 60_000;
   ok(Math.abs(actual - expected) < 2, `clock ends in ${actual.toFixed(1)} min, expected about ${expected}`);
   await good('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { workFrom: 0, workTo: 1440 } });
@@ -776,8 +774,8 @@ await check('the ring repeats every minute while the request waits', async () =>
 });
 await check('outside the hall’s working hours its phones stay quiet', async () => {
   const nowMin = tripoli().getUTCHours() * 60 + tripoli().getUTCMinutes();
-  const from = nowMin <= 1260 ? nowMin + 120 : 60;
-  await good('PATCH', `/api/owner/halls/${ringHall.id}`, { token: ringOwner, json: { workFrom: from, workTo: Math.min(from + 60, 1440) } });
+  const from = (nowMin + 120) % 1440;
+  await good('PATCH', `/api/owner/halls/${ringHall.id}`, { token: ringOwner, json: { workFrom: from, workTo: (from + 240) % 1440 } });
   const before = fcm.sent.length;
   await (await mf.getWorker()).scheduled({ cron: '* * * * *' });
   eq(fcm.sent.length, before, 'messages');
@@ -792,6 +790,156 @@ await check('once the hall answers, the customer’s phone is told and the ringi
   fcm.sent.length = 0;
   await (await mf.getWorker()).scheduled({ cron: '* * * * *' });
   eq(fcm.sent.length, 0, 'rings after the answer');
+});
+
+console.log('\nAfter the security review');
+/** A hall customers can see and book, managed by the given account. */
+async function openHall(name, ownerToken) {
+  let h = await good('POST', '/api/admin/halls', { token: admin, json: { name } });
+  h = await good('PATCH', `/api/admin/halls/${h.id}`, {
+    token: admin,
+    json: { deposit: 500, phone: '0910000009', periods: [{ name: 'يوم كامل', from: 840, to: 0, price: 4000, specialPrice: 5000 }], payments: [{ kind: 'bank', provider: 'مصرف', holder: 'الصالة', number: '1' }], published: true },
+  });
+  if (ownerToken) await good('POST', `/api/admin/halls/${h.id}/members`, { token: admin, json: { userId: await idOf(ownerToken) } });
+  return h;
+}
+const hold = (token, h, date) => good('POST', '/api/bookings', { token, json: { hallId: h.id, date, periodId: h.periods[0].id, ...person } });
+
+await check('a sign-in can only return to the app link or the dashboard, spelled exactly', async () => {
+  for (const bad of ['/\t/evil.example', '/\n/evil.example', '/\r/evil.example', '/%09/evil.example', '/admin', '/?x=1', ' /', '/ ', 'farahna://auth/', 'farahna://auth?x=1', 'FARAHNA://auth', '/\\evil.example', '/@evil.example', '/.evil.example', 'farahna://auth\t']) {
+    const { start } = await browserFlow({ returnTo: bad });
+    eq(start.status, 400, `return=${JSON.stringify(bad)}`);
+  }
+});
+await check('a code tried without its secret is burned as well', async () => {
+  const { location } = await browserFlow({ claims: { sub: 'g-burn', email: 'burn@gmail.com' } });
+  const code = new URL(location).searchParams.get('code');
+  await refused('POST', '/api/auth/exchange', { json: { code } }, 400, 'BAD_CODE');
+  await refused('POST', '/api/auth/exchange', { json: { code, verifier: VERIFIER } }, 400, 'BAD_CODE');
+});
+
+const sOwner = await login('s.owner@example.com', 'مدير الصالة الموقوفة');
+const sCustomer = await login('s.customer@example.com', 'زبون قديم');
+const sStranger = await login('s.stranger@example.com', 'زبون جديد');
+let sHall;
+await check('a hall the admin suspends is closed to customers by every door, not only the list', async () => {
+  sHall = await openHall('صالة ستُوقف', sOwner);
+  const held = await hold(sCustomer, sHall, TUE);
+  await good('POST', `/api/favorites/${sHall.id}`, { token: sCustomer });
+  await good('PATCH', `/api/admin/halls/${sHall.id}`, { token: admin, json: { plan: 'suspended' } });
+  eq((await api('GET', `/api/halls/${sHall.id}`)).status, 404, 'page');
+  eq((await api('GET', `/api/halls/${sHall.id}/availability?from=${TUE}&to=${WED}`)).status, 404, 'calendar');
+  await refused('POST', '/api/bookings', { token: sStranger, json: { hallId: sHall.id, date: WED, periodId: sHall.periods[0].id, ...person } }, 404, 'NOT_FOUND');
+  await refused('POST', `/api/halls/${sHall.id}/contact`, { token: sStranger, json: {} }, 404, 'NOT_FOUND');
+  await refused('POST', `/api/favorites/${sHall.id}`, { token: sStranger }, 404, 'NOT_FOUND');
+  // Its own staff still reach it, and a customer keeps what they already have.
+  eq((await api('GET', `/api/halls/${sHall.id}`, { token: sOwner })).status, 200, 'staff');
+  eq((await good('GET', `/api/bookings/${held.id}`, { token: sCustomer })).payments.length, 0, 'no account to pay into while it is off');
+  await refused('POST', `/api/bookings/${held.id}/receipt`, { token: sCustomer, json: { reference: '1' } }, 409, 'HALL_CLOSED');
+  ok((await good('POST', `/api/halls/${sHall.id}/contact`, { token: sCustomer, json: {} })).phone, 'someone with a booking there may still call');
+  eq((await good('POST', `/api/favorites/${sHall.id}`, { token: sCustomer })).includes(sHall.id), false, 'taking it off the list still works');
+  await good('PATCH', `/api/admin/halls/${sHall.id}`, { token: admin, json: { plan: 'trial' } });
+  eq((await api('GET', `/api/halls/${sHall.id}`)).status, 200, 'back');
+  eq((await good('GET', `/api/bookings/${held.id}`, { token: sCustomer })).payments.length, 1, 'accounts shown again');
+});
+await check('a hidden hall keeps its calendar and its number to itself', async () => {
+  await good('PATCH', `/api/owner/halls/${sHall.id}`, { token: sOwner, json: { published: false } });
+  eq((await api('GET', `/api/halls/${sHall.id}/availability?from=${TUE}&to=${WED}`)).status, 404, 'calendar');
+  await refused('POST', `/api/halls/${sHall.id}/contact`, { token: sStranger, json: {} }, 404, 'NOT_FOUND');
+  await good('PATCH', `/api/owner/halls/${sHall.id}`, { token: sOwner, json: { published: true } });
+});
+await check('a phone number is refused in any text customers read; prices, dates and times are not', async () => {
+  const patch = (json) => api('PATCH', `/api/owner/halls/${sHall.id}`, { token: sOwner, json });
+  for (const about of ['للحجز اتصل على 0910000001', 'واتساب ٠٩١٠٠٠٠٠٠١', 'هاتف 091-000 00 01', 'رقمنا +218 91 000 0001', 'أرضي 051 261 2345', 'اتصل 910000001']) {
+    eq((await patch({ about })).data?.error?.code, 'PHONE_IN_TEXT', about);
+  }
+  eq((await patch({ notes: 'جوال 0 9 2 1 2 3 4 5 6 7' })).data?.error?.code, 'PHONE_IN_TEXT', 'notes');
+  eq((await patch({ periods: [{ name: 'اتصل 0921234567', from: 840, to: 0, price: 4000 }] })).data?.error?.code, 'PHONE_IN_TEXT', 'period name');
+  const fine = 'السعر من 9500 - 11500 د.ل، والسعة 1200 ضيف. مغلق من 2026-12-10 إلى 10/12/2027، والدوام 10:00-22:00.';
+  eq((await patch({ about: fine })).status, 200, 'ordinary numbers');
+});
+await check('working hours may cross midnight, but not be shorter than four hours', async () => {
+  await refused('PATCH', `/api/owner/halls/${sHall.id}`, { token: sOwner, json: { workFrom: 600, workTo: 839 } }, 400, 'SHORT_HOURS');
+  await refused('PATCH', `/api/owner/halls/${sHall.id}`, { token: sOwner, json: { workFrom: 1380, workTo: 120 } }, 400, 'SHORT_HOURS');
+  const h = await good('PATCH', `/api/owner/halls/${sHall.id}`, { token: sOwner, json: { workFrom: 960, workTo: 120 } });
+  eq(h.workFrom, 960, 'from');
+  eq(h.workTo, 120, 'to, on the next day');
+  eq((await good('PATCH', `/api/owner/halls/${sHall.id}`, { token: sOwner, json: { workFrom: 0, workTo: 1440 } })).workTo, 0, 'around the clock');
+});
+
+let paidHold;
+await check('a corrected receipt does not restart the hall’s hour and does not ring again', async () => {
+  paidHold = await hold(sStranger, sHall, WED);
+  const first = await good('POST', `/api/bookings/${paidHold.id}/receipt`, { token: sStranger, json: { reference: '100' } });
+  const rings = async () => (await good('GET', '/api/notices', { token: sOwner })).filter((n) => n.kind === 'ring' && n.bookingId === paidHold.id).length;
+  eq(await rings(), 1, 'rang once');
+  const again = await good('POST', `/api/bookings/${paidHold.id}/receipt`, { token: sStranger, json: { reference: '101' } });
+  eq(again.respondBy, first.respondBy, 'the deadline did not move');
+  eq(again.receipt.reference, '101', 'the correction is stored');
+  eq(await rings(), 1, 'no second ring');
+});
+await check('a receipt photo has one place, replaced on re-upload, and a limit', async () => {
+  const up = () => api('POST', `/api/bookings/${paidHold.id}/receipt-image`, { token: sStranger, bytes: jpeg, type: 'image/jpeg' });
+  for (let i = 0; i < 5; i++) eq((await up()).status, 200, `upload ${i + 1}`);
+  eq((await up()).data?.error?.code, 'TOO_MANY', 'the sixth');
+  await refused('POST', `/api/bookings/${paidHold.id}/receipt`, { token: sStranger, json: { imageKey: `receipts/${bookingA.id}` } }, 400, 'BAD_IMAGE');
+  const files = await (await mf.getKVNamespace('FILES')).list({ prefix: `receipts/${paidHold.id}` });
+  eq(files.keys.length, 1, 'stored objects for this booking');
+});
+await check('the contact log records each customer once an hour, and only their own booking', async () => {
+  const before = (await good('GET', `/api/owner/halls/${sHall.id}/contacts`, { token: sOwner })).length;
+  const fresh = await login('s.caller@example.com', 'متصل');
+  await good('POST', `/api/halls/${sHall.id}/contact`, { token: fresh, json: { kind: 'reveal', bookingId: paidHold.id } });
+  await good('POST', `/api/halls/${sHall.id}/contact`, { token: fresh, json: { kind: 'reveal' } });
+  await good('POST', `/api/halls/${sHall.id}/contact`, { token: fresh, json: { kind: 'call' } });
+  eq((await good('GET', `/api/owner/halls/${sHall.id}/contacts`, { token: sOwner })).length, before + 2, 'one reveal and one call');
+  const row = await db.prepare("SELECT booking_id FROM contact_events WHERE user_id = ? AND kind = 'reveal'").bind(await idOf(fresh)).first();
+  eq(row.booking_id, null, 'a booking that is not theirs is not attached');
+});
+await check('a phone hears about an account only while it is signed in', async () => {
+  const pushed = () => fcm.sent.filter((m) => m.token === 's-phone').length;
+  const token = await login('s.phone@example.com', 'صاحب هاتف');
+  await good('POST', '/api/devices', { token, json: { installId: 's-install-0001', platform: 'android', appVersion: '0.2.0', pushToken: 's-phone' } });
+  // Without a session, an install's name alone changes nothing about who it belongs to.
+  await good('POST', '/api/devices', { json: { installId: 's-install-0001', platform: 'android', appVersion: '0.2.0', pushToken: 'someone-elses-phone' } });
+  eq((await db.prepare("SELECT push_token FROM devices WHERE install_id = 's-install-0001'").first()).push_token, 's-phone', 'token kept');
+  const b1 = await hold(token, sHall, SAT);
+  const before = pushed();
+  await good('POST', `/api/owner/bookings/${b1.id}/decision`, { token: sOwner, json: { decision: 'confirm' } });
+  eq(pushed(), before + 1, 'told while signed in');
+  const b2 = await hold(token, sHall, SUN);
+  await good('POST', '/api/auth/logout', { token });
+  await good('POST', `/api/owner/bookings/${b2.id}/decision`, { token: sOwner, json: { decision: 'reject' } });
+  eq(pushed(), before + 1, 'silent after signing out');
+});
+await check('deleting an account tells the hall about a deposit it now owes back', async () => {
+  const leaver = await login('s.leaver@example.com', 'راحل');
+  const b = await hold(leaver, sHall, THU);
+  await good('POST', `/api/bookings/${b.id}/receipt`, { token: leaver, json: { reference: '77' } });
+  await good('DELETE', '/api/me', { token: leaver });
+  const kept = (await good('GET', `/api/owner/halls/${sHall.id}/bookings`, { token: sOwner })).find((x) => x.id === b.id);
+  eq(kept.status, 'cancelled', 'status');
+  eq(kept.refundDue, true, 'deposit owed back');
+  eq(kept.customerPhone, '0912345678', 'the hall can still reach them');
+  ok((await good('GET', '/api/notices', { token: sOwner })).some((n) => n.bookingId === b.id && n.title.includes('حذف الزبون حسابه')), 'the hall was not told');
+  ok((await good('GET', '/api/admin/audit', { token: admin })).some((a) => a.action === 'booking.account_deleted' && a.target === b.id && a.actor === 'deleted' && a.email === 's.leaver@example.com'), 'audit');
+});
+await check('the only manager of a visible hall cannot vanish; a hall left with nobody is hidden', async () => {
+  await refused('DELETE', '/api/me', { token: sOwner }, 409, 'SOLE_MANAGER');
+  const r = await good('DELETE', `/api/admin/halls/${sHall.id}/members/${await idOf(sOwner)}`, { token: admin });
+  eq(r.hidden, true, 'hidden');
+  eq((await api('GET', `/api/halls/${sHall.id}`)).status, 404, 'gone for customers');
+});
+await check('an admin named in the server configuration cannot be demoted from the dashboard', async () => {
+  // (Nobody can demote themselves, so a second admin, made by hand, tries.)
+  const second = await login('s.admin2@example.com', 'مشرف ثانٍ');
+  await good('PATCH', `/api/admin/users/${await idOf(second)}`, { token: admin, json: { role: 'admin' } });
+  await refused('PATCH', `/api/admin/users/${await idOf(admin)}`, { token: second, json: { role: 'customer' } }, 409, 'ADMIN_BY_CONFIG');
+  // The one made by hand can be: the list has no say over that account.
+  await good('PATCH', `/api/admin/users/${await idOf(second)}`, { token: admin, json: { role: 'customer' } });
+  const audit = await good('GET', '/api/admin/audit', { token: admin });
+  ok(audit.some((a) => a.actor === 'account' && a.email === 'admin@example.com'), 'actors are named by e-mail');
+  ok(audit.every((a) => a.actor !== 'system' || a.by === 'النظام'), 'the system is only ever the system');
 });
 
 console.log('\nProduction configuration');

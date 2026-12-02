@@ -114,6 +114,7 @@ const ACTIONS = {
   'booking.refunded': 'إرجاع عربون', 'booking.unanswered': 'إلغاء لعدم الرد', 'hall.update': 'تعديل صالة', 'hall.create': 'إضافة صالة',
   'hall.delete': 'حذف صالة', 'hall.block': 'إغلاق يوم', 'hall.photo.add': 'إضافة صورة', 'hall.photo.remove': 'حذف صورة',
   'hall.member.add': 'ربط صاحب صالة', 'hall.member.remove': 'فك ربط صاحب صالة', 'user.update': 'تعديل حساب',
+  'booking.account_deleted': 'حذف الزبون حسابه وله عربون', 'hall.unstaffed': 'صالة بلا مدير',
 };
 
 const statusTag = (b) => {

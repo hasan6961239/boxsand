@@ -151,15 +151,20 @@ export function phoneOf(v: unknown): string | null {
  * description would go around that.
  */
 export function hasPhone(text: string): boolean {
-  const digits = text
+  const normal = text
     // Arabic-Indic and Persian digits count like 0-9.
-    .replace(/[٠-٩۰-۹]/g, (d) => String(d.charCodeAt(0) & 15))
+    .replace(/[٠-٩۰-۹]/g, (d) => String(d.charCodeAt(0) & 15));
+  const joined = normal
     // "091-234 56 78" and "(091) 2345678" are the same number as "0912345678":
     // spaces (also the invisible ones), dashes, dots, slashes and brackets between digits are dropped.
     .replace(/(?<=\d)[\s​-‏‪-‮⁦-⁩\-‐-―_ـ.·•\/\\()[\]{}]+(?=\d)/g, '');
-  // Eight digits in a row is more than any price, capacity, year or time. A
-  // Libyan mobile (9X and seven more, with or without 0, +218 or 00218) is nine or more.
-  return /\d{8,}/.test(digits);
+  // A Libyan mobile (9X and seven more) or a landline with its area code (0XX
+  // and seven more). Written in one piece the leading 0 or 218 may be missing;
+  // pieced together from groups it must be there, or "9500 - 11500 د.ل" and a
+  // date like 2026-12-10 would be taken for numbers.
+  const whole = /(?<!\d)(?:(?:00218|218|0)?9[1-5]\d{7}|0[2-8]\d{8})(?!\d)/;
+  const pieced = /(?<!\d)(?:(?:00218|218|0)9[1-5]\d{7}|0[2-8]\d{8})(?!\d)/;
+  return whole.test(normal) || pieced.test(joined);
 }
 
 export const jsonArray = <T,>(s: string | null | undefined, fallback: T[]): T[] => {
