@@ -23,7 +23,8 @@ concurrency:
 
 jobs:
   ipa:
-    runs-on: macos-15
+    # Expo SDK 58 needs Xcode 27 (Swift 6.4); Xcode 26 fails to compile expo-modules-jsi.
+    runs-on: macos-26
     timeout-minutes: 120
     defaults:
       run:
@@ -50,9 +51,14 @@ jobs:
 
       - name: Use the newest Xcode on the machine
         run: |
+          ls -d /Applications/Xcode*.app
           XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
+          case "$(xcodebuild -version | head -1)" in
+            "Xcode 2"[7-9]*|"Xcode "[3-9]*) ;;
+            *) echo "::error::Expo SDK 58 needs Xcode 27 or newer; this machine's newest is $(xcodebuild -version | head -1)."; exit 1 ;;
+          esac
 
       - run: npm ci
 
