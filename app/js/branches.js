@@ -621,7 +621,8 @@ var Stock = (function () {
     var e = document.getElementById("syncState");
     if (!e) return;
     if (txt) { e.innerHTML = '<span class="muted small">' + txt + "</span>"; return; }
-    if (!configured()) { e.innerHTML = '<span class="badge">الربط غير مفعّل</span>'; return; }
+    /* النسخة العامة: «تطبيق الهاتف غير مربوط» مكتوبة تحت الصفحة، فلا تتكرر هنا */
+    if (!configured()) { e.innerHTML = App.feat && App.feat("single") ? "" : '<span class="badge">الربط غير مفعّل</span>'; return; }
     if (!S().sync.lastAt) { e.innerHTML = '<span class="badge warn">لم تتم أي مزامنة بعد</span>'; return; }
     var cls = S().sync.lastOk ? "ok" : "warn";
     e.innerHTML = '<span class="badge ' + cls + '">آخر تحديث: ' + App.esc(S().sync.lastAt) + "</span>" +
