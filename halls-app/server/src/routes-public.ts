@@ -1,8 +1,44 @@
-import { body, member, saveImage, serveImage, type App } from './app';
-import { exchangeGrant, finishGoogleFlow, hallIdsOf, publicUser, signIn, signOut, startGoogleFlow, verifyGoogleIdToken } from './auth';
-import { bookingOut, cancelByCustomer, createBooking, getBooking, noticeHall, rate, submitReceipt } from './bookings';
-import { blocksFor, dayOf, hasFree, liveBookings, loadHall, loadHalls, LOOKAHEAD_DAYS, nextFree, paymentOut, publicHall } from './halls';
+import { body, member, readImage, serveImage, storeImage, type App, type Ctx } from './app';
+import { exchangeGrant, finishGoogleFlow, hallIdsOf, managesHall, publicUser, signIn, signOut, startGoogleFlow, verifyGoogleIdToken } from './auth';
+import {
+  bookingOut,
+  cancelByCustomer,
+  createBooking,
+  deleteAccount,
+  getBooking,
+  MAX_RECEIPT_UPLOADS,
+  noticeHall,
+  rate,
+  receiptKey,
+  submitReceipt,
+  takesDeposits,
+} from './bookings';
+import {
+  blocksFor,
+  dayOf,
+  hasFree,
+  liveBookings,
+  loadHall,
+  loadHalls,
+  LOOKAHEAD_DAYS,
+  nextFree,
+  OPEN_TO_CUSTOMERS,
+  openToCustomers,
+  paymentOut,
+  publicHall,
+  type HallBundle,
+} from './halls';
 import { addDays, ApiError, fail, isISO, localClock, phoneOf, str, uid, type ISO } from './util';
+
+/** How many different halls one account may open the number of in a day. */
+const MAX_HALLS_REVEALED_PER_DAY = 15;
+
+/** A hall for someone allowed to look at it: customers when it is open to them, its staff and admins always. */
+async function visibleHall(c: Ctx, id: string): Promise<HallBundle> {
+  const b = await loadHall(c.env, id);
+  if (!openToCustomers(b.hall) && !(await managesHall(c.env, c.get('user'), b.hall.id))) fail(404, 'NOT_FOUND', 'هذه الصالة غير موجودة.');
+  return b;
+}
 
 export function publicRoutes(app: App) {
   /** What a client needs to know before it can offer sign-in. */
@@ -29,7 +65,7 @@ export function publicRoutes(app: App) {
     const date = c.req.query('date');
     if (date !== undefined && !isISO(date)) fail(400, 'BAD_DATE', 'تاريخ غير صالح.');
 
-    const where = ['published = 1', "plan != 'suspended'"];
+    const where = [OPEN_TO_CUSTOMERS];
     const binds: unknown[] = [];
     if (city) (where.push('city_id = ?'), binds.push(city));
     if (audience === 'women' || audience === 'men') (where.push("(audience = ? OR audience = 'both')"), binds.push(audience));
@@ -49,16 +85,7 @@ export function publicRoutes(app: App) {
     return c.json(out);
   });
 
-  app.get('/api/halls/:id', async (c) => {
-    const b = await loadHall(c.env, c.req.param('id'));
-    const u = c.get('user');
-    if (!b.hall.published) {
-      // Only its staff may preview a hidden hall.
-      const allowed = u && (u.role === 'admin' || (await hallIdsOf(c.env, u.id)).includes(b.hall.id));
-      if (!allowed) fail(404, 'NOT_FOUND', 'هذه الصالة غير موجودة.');
-    }
-    return c.json(publicHall(b));
-  });
+  app.get('/api/halls/:id', async (c) => c.json(publicHall(await visibleHall(c, c.req.param('id')))));
 
   app.get('/api/halls/:id/availability', async (c) => {
     const from = c.req.query('from');
@@ -66,7 +93,7 @@ export function publicRoutes(app: App) {
     if (!isISO(from) || !isISO(to) || to < from || to > addDays(from, 100)) fail(400, 'BAD_RANGE', 'نطاق تواريخ غير صالح.');
     const now = Date.now();
     const today = localClock(now, c.env.TIMEZONE).date;
-    const b = await loadHall(c.env, c.req.param('id'));
+    const b = await visibleHall(c, c.req.param('id'));
     const [bookings, blocks] = await Promise.all([
       liveBookings(c.env, [b.hall.id], from as ISO, to as ISO, now),
       blocksFor(c.env, [b.hall.id], from as ISO, to as ISO),
@@ -82,7 +109,7 @@ export function publicRoutes(app: App) {
     if (dates.length === 0) return c.json({});
     const now = Date.now();
     const today = localClock(now, c.env.TIMEZONE).date;
-    const halls = await loadHalls(c.env, "published = 1 AND plan != 'suspended' AND city_id = ?", [str(c.req.query('city'), 40)]);
+    const halls = await loadHalls(c.env, `${OPEN_TO_CUSTOMERS} AND city_id = ?`, [str(c.req.query('city'), 40)]);
     const ids = halls.map((b) => b.hall.id);
     const [bookings, blocks] = await Promise.all([
       liveBookings(c.env, ids, dates[0], dates[dates.length - 1], now),
@@ -97,7 +124,13 @@ export function publicRoutes(app: App) {
     serveImage(c.env, `halls/${c.req.param('hall')}/${c.req.param('file')}`, 'public, max-age=31536000, immutable'),
   );
 
-  /** First launch of an install, and every later launch: lets the dashboard count devices. */
+  /**
+   * First launch of an install, and every later launch: lets the dashboard
+   * count devices. With a session it also ties the phone to that session, which
+   * is what lets the account's notifications reach it (see sendPush). Without
+   * one, whoever knows an install's name can do no more than say it was seen:
+   * the account, the session and the notification address are left as they are.
+   */
   app.post('/api/devices', async (c) => {
     const b = await body(c);
     const installId = str(b.installId, 64);
@@ -106,11 +139,12 @@ export function publicRoutes(app: App) {
     const u = c.get('user');
     await c.env.DB
       .prepare(
-        `INSERT INTO devices (install_id, platform, app_version, user_id, push_token, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO devices (install_id, platform, app_version, user_id, session_hash, push_token, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (install_id) DO UPDATE SET platform = excluded.platform, app_version = excluded.app_version, last_seen = excluded.last_seen,
-           user_id = COALESCE(excluded.user_id, devices.user_id), push_token = COALESCE(excluded.push_token, devices.push_token)`,
+           user_id = COALESCE(excluded.user_id, devices.user_id), session_hash = COALESCE(excluded.session_hash, devices.session_hash),
+           push_token = COALESCE(excluded.push_token, devices.push_token)`,
       )
-      .bind(installId, str(b.platform, 20), str(b.appVersion, 20), u?.id ?? null, str(b.pushToken, 300) || null, now, now)
+      .bind(installId, str(b.platform, 20), str(b.appVersion, 20), u?.id ?? null, u ? c.get('session') : null, u ? str(b.pushToken, 300) || null : null, now, now)
       .run();
     return c.json({ ok: true });
   });
@@ -129,7 +163,8 @@ export function publicRoutes(app: App) {
    * Google software on the phone and no client secret on the server.
    */
   app.get('/api/auth/google/start', async (c) => {
-    const url = await startGoogleFlow(c.env, new URL(c.req.url).origin, str(c.req.query('challenge'), 64), str(c.req.query('return'), 200) || '/');
+    // `return` is passed on untouched (not even trimmed): it has to BE one of the two allowed targets.
+    const url = await startGoogleFlow(c.env, new URL(c.req.url).origin, str(c.req.query('challenge'), 64), c.req.query('return') || '/');
     return c.redirect(url, 302);
   });
 
@@ -187,20 +222,8 @@ export function publicRoutes(app: App) {
     return c.json(publicUser({ ...u, name, phone }, await hallIdsOf(c.env, u.id)));
   });
 
-  /** Account deletion: personal data goes; confirmed bookings stay in the hall's ledger, detached. */
   app.delete('/api/me', async (c) => {
-    const u = member(c);
-    const db = c.env.DB;
-    await db.batch([
-      // Dates being held are released; a deposit already sent is flagged for return.
-      db.prepare("UPDATE bookings SET refund_due = 1, status = 'cancelled', closed_by = 'customer', respond_by = NULL WHERE user_id = ? AND status = 'review'").bind(u.id),
-      db.prepare("UPDATE bookings SET status = 'cancelled', closed_by = 'customer', expires_at = NULL WHERE user_id = ? AND status = 'tentative'").bind(u.id),
-      db.prepare("DELETE FROM bookings WHERE user_id = ? AND status IN ('expired', 'rejected') AND refund_due = 0").bind(u.id),
-      db.prepare("DELETE FROM bookings WHERE user_id = ? AND status = 'cancelled' AND refund_due = 0").bind(u.id),
-      db.prepare('UPDATE bookings SET user_id = NULL WHERE user_id = ?').bind(u.id),
-      db.prepare('UPDATE devices SET user_id = NULL, push_token = NULL WHERE user_id = ?').bind(u.id),
-      db.prepare('DELETE FROM users WHERE id = ?').bind(u.id), // cascades: sessions, favourites, notices, memberships
-    ]);
+    await deleteAccount(c.env, member(c));
     return c.json({ ok: true });
   });
 
@@ -216,9 +239,10 @@ export function publicRoutes(app: App) {
   app.post('/api/favorites/:hall', async (c) => {
     const u = member(c);
     const hall = c.req.param('hall');
+    // Taking a hall off the list always works; adding one needs a hall the caller may see.
     const del = await c.env.DB.prepare('DELETE FROM favorites WHERE user_id = ? AND hall_id = ?').bind(u.id, hall).run();
     if (del.meta.changes === 0) {
-      await loadHall(c.env, hall);
+      await visibleHall(c, hall);
       await c.env.DB.prepare('INSERT INTO favorites (user_id, hall_id, created_at) VALUES (?, ?, ?)').bind(u.id, hall, Date.now()).run();
     }
     const rows = await c.env.DB.prepare('SELECT hall_id FROM favorites WHERE user_id = ? ORDER BY created_at DESC').bind(u.id).all<{ hall_id: string }>();
@@ -252,17 +276,37 @@ export function publicRoutes(app: App) {
     const b = await body(c);
     const kind = b.kind === 'call' || b.kind === 'whatsapp' ? b.kind : 'reveal';
     const hall = (await loadHall(c.env, c.req.param('id'))).hall;
+    const db = c.env.DB;
+    // A hall customers cannot see gives its number only to those already dealing with it.
+    if (!openToCustomers(hall) && !(await managesHall(c.env, u, hall.id))) {
+      const mine = await db.prepare('SELECT 1 AS ok FROM bookings WHERE hall_id = ? AND user_id = ? LIMIT 1').bind(hall.id, u.id).first();
+      if (!mine) fail(404, 'NOT_FOUND', 'هذه الصالة غير موجودة.');
+    }
     const now = Date.now();
-    const recent = await c.env.DB
-      .prepare('SELECT 1 AS seen FROM contact_events WHERE hall_id = ? AND user_id = ? AND created_at > ? LIMIT 1')
-      .bind(hall.id, u.id, now - 86_400_000)
-      .first();
-    await c.env.DB
-      .prepare('INSERT INTO contact_events (id, hall_id, user_id, kind, booking_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(uid(), hall.id, u.id, kind, str(b.bookingId, 60) || null, now)
-      .run();
+    const dayAgo = now - 86_400_000;
+    // The log is what shows a hall the customers the app brought it, so it is
+    // kept honest in one transaction: one row per account, hall and kind in an
+    // hour, a booking id only if it is the caller's own at this hall, and a new
+    // hall only while the account has opened fewer than the day's limit.
+    const [before, added] = await db.batch([
+      db.prepare('SELECT COUNT(*) AS n FROM contact_events WHERE user_id = ? AND hall_id = ? AND created_at > ?').bind(u.id, hall.id, dayAgo),
+      db
+        .prepare(
+          `INSERT INTO contact_events (id, hall_id, user_id, kind, booking_id, created_at)
+           SELECT ?1, ?2, ?3, ?4, (SELECT id FROM bookings WHERE id = ?5 AND user_id = ?3 AND hall_id = ?2), ?6
+           WHERE NOT EXISTS (SELECT 1 FROM contact_events WHERE user_id = ?3 AND hall_id = ?2 AND kind = ?4 AND created_at > ?7)
+             AND (EXISTS (SELECT 1 FROM contact_events WHERE user_id = ?3 AND hall_id = ?2 AND created_at > ?8)
+                  OR (SELECT COUNT(DISTINCT hall_id) FROM contact_events WHERE user_id = ?3 AND created_at > ?8) < ?9)`,
+        )
+        .bind(uid(), hall.id, u.id, kind, str(b.bookingId, 60), now, now - 3_600_000, dayAgo, MAX_HALLS_REVEALED_PER_DAY),
+    ]);
+    const seenToday = (before.results[0] as { n: number }).n > 0;
+    // Nothing recorded and nothing there from earlier: the day's limit stopped it.
+    if (!seenToday && added.meta.changes !== 1) {
+      fail(429, 'TOO_MANY', `فتحت أرقام ${MAX_HALLS_REVEALED_PER_DAY} صالة خلال يوم واحد، وهو الحد الأقصى. حاول غداً.`);
+    }
     // One notice a day per customer is enough to know who is calling.
-    if (!recent) {
+    if (!seenToday) {
       await noticeHall(c.env, hall.id, 'زبون أظهر رقم الصالة', `${u.name || 'زبون'}${u.phone ? ` (${u.phone})` : ''} فتح رقم الصالة وقد يتصل بكم.`, null);
     }
     return c.json({ phone: hall.phone, whatsapp: hall.whatsapp });
@@ -283,10 +327,13 @@ export function publicRoutes(app: App) {
   app.get('/api/bookings/:id', async (c) => {
     const u = member(c);
     const b = await getBooking(c.env, c.req.param('id'));
-    const staff = u.role === 'admin' || (await hallIdsOf(c.env, u.id)).includes(b.hall_id);
+    const staff = await managesHall(c.env, u, b.hall_id);
     if (b.user_id !== u.id && !staff) fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
     const hall = await loadHall(c.env, b.hall_id, true);
-    return c.json({ ...bookingOut(b), payments: hall.payments.map(paymentOut) });
+    // A customer still holding an unpaid date is shown no account to pay into
+    // while the hall cannot take deposits; the receipt would be refused anyway.
+    const closed = !staff && b.status === 'tentative' && !(await takesDeposits(c.env, hall.hall));
+    return c.json({ ...bookingOut(b), payments: closed ? [] : hall.payments.map(paymentOut) });
   });
 
   app.post('/api/bookings/:id/receipt-image', async (c) => {
@@ -294,14 +341,26 @@ export function publicRoutes(app: App) {
     const b = await getBooking(c.env, c.req.param('id'));
     if (b.user_id !== u.id) fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
     if (b.status !== 'tentative' && b.status !== 'review') fail(409, 'STATE', 'لا يمكن إرفاق إيصال لهذا الحجز.');
-    return c.json({ key: await saveImage(c, `receipts/${b.id}`) });
+    const tooMany = () => fail(429, 'TOO_MANY', `رُفعت صورة إيصال هذا الحجز ${MAX_RECEIPT_UPLOADS} مرات، وهو الحد الأقصى. أرسل رقم الحوالة، أو تواصل مع الصالة.`);
+    if (b.receipt_uploads >= MAX_RECEIPT_UPLOADS) tooMany();
+    const image = await readImage(c);
+    // Counted before it is stored: every upload is a write against a small daily quota that all halls share.
+    const counted = await c.env.DB
+      .prepare("UPDATE bookings SET receipt_uploads = receipt_uploads + 1 WHERE id = ? AND receipt_uploads < ? AND status IN ('tentative', 'review')")
+      .bind(b.id, MAX_RECEIPT_UPLOADS)
+      .run();
+    if (counted.meta.changes !== 1) tooMany();
+    // One object per booking: a new photo replaces the old one instead of piling up.
+    await storeImage(c.env, receiptKey(b.id), image);
+    return c.json({ key: receiptKey(b.id) });
   });
 
+  /** The client may add ?v=<time of the receipt> so a replaced photo is fetched afresh; the server has no use for it. */
   app.get('/api/bookings/:id/receipt-image', async (c) => {
     const u = member(c);
     const b = await getBooking(c.env, c.req.param('id'));
-    const staff = u.role === 'admin' || (await hallIdsOf(c.env, u.id)).includes(b.hall_id);
-    if ((b.user_id !== u.id && !staff) || !b.receipt_key) fail(404, 'NOT_FOUND', 'لا توجد صورة إيصال.');
+    if ((b.user_id !== u.id && !(await managesHall(c.env, u, b.hall_id))) || !b.receipt_key) fail(404, 'NOT_FOUND', 'لا توجد صورة إيصال.');
+    // For the person who asked only: never to be kept by a cache that others share.
     return serveImage(c.env, b.receipt_key!, 'private, max-age=600');
   });
 

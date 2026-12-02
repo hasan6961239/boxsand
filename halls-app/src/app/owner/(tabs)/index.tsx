@@ -21,6 +21,8 @@ import { T } from '@/ui/T';
 
 /** How many of a kind the dashboard lists before pointing to the full list. */
 const SHOWN = 4;
+/** Requests are tall cards; past three the list of bookings serves better. */
+const REQUESTS_SHOWN = 3;
 
 export default function OwnerHome() {
   const colors = useColors();
@@ -143,11 +145,11 @@ function Sections({ all, onRefund, toBookings }: { all: Booking[]; onRefund: (b:
           <>
             <SectionTitle
               title={`بانتظار ردّك: ${requestsText(waiting.length)}`}
-              action={waiting.length > SHOWN ? 'عرض الكل' : undefined}
+              action={waiting.length > REQUESTS_SHOWN ? 'عرض الكل' : undefined}
               onAction={toBookings}
             />
             <View style={styles.list}>
-              {waiting.slice(0, SHOWN).map((b) => (
+              {waiting.slice(0, REQUESTS_SHOWN).map((b) => (
                 <RequestCard key={b.id} booking={b} />
               ))}
             </View>

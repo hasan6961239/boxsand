@@ -1,5 +1,5 @@
 import { daysBetween, toISO, todayISO } from '@/data/dates';
-import { fmtClockAt, fmtDate } from '@/data/format';
+import { fmtClockAt, fmtDate, fmtRemaining } from '@/data/format';
 import type { Booking, ISO } from '@/data/model';
 
 /** The calendar day a moment falls on, on this phone's clock. */
@@ -12,6 +12,12 @@ export function momentText(at: number): string {
   const name = n === 0 ? 'اليوم' : n === 1 ? 'غداً' : n === -1 ? 'أمس' : fmtDate(day);
   return `${name} ${fmtClockAt(at)}`;
 }
+
+/**
+ * Whether a countdown from useRemaining has run out. The hook hands back
+ * words only, so this compares them with the words it uses for "over".
+ */
+export const isOver = (remaining: string | null): boolean => remaining === fmtRemaining(0);
 
 /** Still holding its time: waiting for a deposit, waiting for the hall, or confirmed. */
 export const isLive = (b: Pick<Booking, 'status'>): boolean => b.status === 'tentative' || b.status === 'review' || b.status === 'confirmed';

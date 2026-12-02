@@ -14,8 +14,8 @@ import { Banner } from '@/features/ownerside/Banner';
 import { DecisionSheet, type Decision } from '@/features/ownerside/DecisionSheet';
 import { ReceiptCard } from '@/features/ownerside/ReceiptCard';
 import { RefundSheet } from '@/features/ownerside/RefundSheet';
-import { momentText } from '@/features/ownerside/words';
-import { space, useColors } from '@/theme';
+import { isOver, momentText } from '@/features/ownerside/words';
+import { makeStyles, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { BellRinging, CheckCircle, ClockCountdown, HandCoins, ListChecks, XCircle } from '@/ui/icons';
 import { Card, Divider, Empty, Header, Loading, LoadError, Note, Row } from '@/ui/kit';
@@ -52,6 +52,7 @@ export default function OwnerBooking() {
 
 function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: () => Promise<unknown> }) {
   const colors = useColors();
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const answerLeft = useRemaining(b.status === 'review' ? b.respondBy : null);
   const holdLeft = useRemaining(b.status === 'tentative' ? b.expiresAt : null);
@@ -59,6 +60,7 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
   const [refunding, setRefunding] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
+  const late = isOver(answerLeft);
   const manual = b.source === 'manual';
   const upcoming = b.date >= todayISO();
   const rest = Math.max(0, b.price - b.deposit);
@@ -75,7 +77,7 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
   return (
     <>
       <ScrollView
-        contentContainerStyle={{ padding: space.xl, paddingTop: space.sm, gap: space.xl, paddingBottom: space.xxxl + insets.bottom }}
+        contentContainerStyle={{ padding: space.xl, paddingTop: space.sm, gap: space.xl, paddingBottom: b.status === 'review' ? space.xl : space.xxxl + insets.bottom }}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primaryText} colors={[colors.primary]} />}
       >
@@ -86,8 +88,12 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
           <Banner
             tone="red"
             icon={BellRinging}
-            title={answerLeft ? `بانتظار ردّك · باقي ${answerLeft}` : 'بانتظار ردّك'}
-            text={`أرسل الزبون إيصال العربون وينتظر جوابك${b.respondBy ? ` قبل ${momentText(b.respondBy)}` : ''}. إن انتهت المهلة دون ردّ يُلغى الطلب تلقائياً، ويبقى العربون ديناً على الصالة حتى تُرجعه.`}
+            title={late ? 'بانتظار ردّك · انتهت مهلة الردّ' : answerLeft ? `بانتظار ردّك · باقي ${answerLeft}` : 'بانتظار ردّك'}
+            text={
+              late
+                ? 'أرسل الزبون إيصال العربون وانتهت مهلة الردّ عليه. يُلغى الطلب تلقائياً في أي لحظة، ويبقى العربون ديناً على الصالة حتى تُرجعه. ردّ الآن إن أردت قبوله.'
+                : `أرسل الزبون إيصال العربون وينتظر جوابك${b.respondBy ? ` قبل ${momentText(b.respondBy)}` : ''}. إن انتهت المهلة دون ردّ يُلغى الطلب تلقائياً، ويبقى العربون ديناً على الصالة حتى تُرجعه.`
+            }
           />
         ) : null}
 
@@ -149,10 +155,7 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
             <T v="caption" color="ink3">
               {manual ? 'زبون أدخلت الصالة حجزه' : 'زبون حجز عبر التطبيق'}
             </T>
-            <T v="h2" numberOfLines={1}>
-              {b.customerName}
-            </T>
-            <T v="small" color="ink2" selectable>
+            <T v="h2" selectable>
               {fmtPhone(b.customerPhone)}
             </T>
           </View>
@@ -173,7 +176,8 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
           <Divider style={{ marginVertical: 6 }} />
           <Row label="الإيجار" value={money(b.price)} />
           <Row label="العربون" value={money(b.deposit)} />
-          <Row label="الباقي على الزبون" value={money(rest)} strong />
+          {/* Only while the booking stands: nothing is left to pay on one that is over. */}
+          {ended ? null : <Row label="الباقي على الزبون" value={money(rest)} strong />}
           {b.notes ? (
             <View style={{ paddingTop: 8 }}>
               <T v="small" color="ink2">
@@ -185,13 +189,6 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
           <Divider style={{ marginVertical: 6 }} />
           <Row label="أُنشئ الحجز" value={momentText(b.createdAt)} />
         </Card>
-
-        {b.status === 'review' ? (
-          <View style={{ gap: space.sm }}>
-            <Button label="قبول وتأكيد الحجز" icon={CheckCircle} onPress={() => setDecision('confirm')} />
-            <Button label="رفض الطلب" variant="danger" onPress={() => setDecision('reject')} />
-          </View>
-        ) : null}
 
         {b.status === 'tentative' ? (
           <View style={{ gap: space.sm }}>
@@ -206,8 +203,28 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
         {b.status === 'confirmed' && upcoming ? <Button label="إلغاء الحجز" variant="danger" onPress={() => setDecision('cancel')} /> : null}
       </ScrollView>
 
+      {/* A request that is ringing is answered without scrolling for the buttons. */}
+      {b.status === 'review' ? (
+        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
+          <Button label="رفض الطلب" variant="danger" style={{ flex: 1 }} onPress={() => setDecision('reject')} />
+          <Button label="قبول وتأكيد الحجز" icon={CheckCircle} style={{ flex: 2 }} onPress={() => setDecision('confirm')} />
+        </View>
+      ) : null}
+
       <DecisionSheet booking={b} decision={decision} onClose={() => setDecision(null)} onRefused={() => void onRefresh().catch(() => {})} />
       <RefundSheet booking={refunding ? b : null} onClose={() => setRefunding(false)} />
     </>
   );
 }
+
+const useStyles = makeStyles((colors) => ({
+  footer: {
+    flexDirection: 'row',
+    gap: space.sm,
+    paddingHorizontal: space.xl,
+    paddingTop: space.md,
+    backgroundColor: colors.bg,
+    borderTopWidth: 1,
+    borderTopColor: colors.line,
+  },
+}));

@@ -54,8 +54,9 @@ export default function OwnerCalendar() {
   if (!hall) return null;
 
   const today = todayISO();
-  const past = date < today;
   const day = days?.[date];
+  // The server's clock decides which days are over; the phone's only fills in until its answer arrives.
+  const past = date < today || day?.state === 'past';
   const dayBookings = (bookings.data ?? []).filter((b) => b.date === date && isLive(b)).sort((a, b) => a.from - b.from);
   const dayBlocks = (blocks.data ?? []).filter((x) => x.date === date);
   const failed = bookings.isError ? bookings : blocks.isError ? blocks : avail.isError && !standIn ? avail : null;

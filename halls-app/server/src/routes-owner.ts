@@ -1,13 +1,42 @@
-import { body, member, saveImage, type App, type Ctx } from './app';
+import { body, member, readImage, storeImage, type App, type Ctx } from './app';
 import { hallIdsOf, requireHallAccess, type User } from './auth';
 import { audit, bookingOut, createManualBooking, decide, getBooking, markRefunded } from './bookings';
 import { LIVE, loadHall, loadHalls, ownerHall, photoUrl, type HallBundle } from './halls';
-import { fail, int, isISO, phoneOf, str, uid, type Env } from './util';
+import { fail, hasPhone, int, isISO, localClock, phoneOf, str, uid, workSpan, type Env } from './util';
 
 export const ACCENTS = ['wine', 'emerald', 'navy', 'plum', 'terracotta', 'teal', 'charcoal', 'gold'];
 export const AMENITIES = ['generator', 'ac', 'parking', 'kitchen', 'bridal', 'kosha', 'sound', 'prayer', 'kids', 'access', 'security'];
 const MAX_PHOTOS = 12;
+/** Photo uploads per hall in one day. Each is a write against a small daily storage quota that all halls share. */
+const MAX_PHOTO_UPLOADS_PER_DAY = 30;
 const MAX_PERIODS = 6;
+/** The shortest working day a hall may set. Its hour to answer a request only runs inside that window. */
+const MIN_WORK_MINUTES = 240;
+
+/** Text that every visitor can read, with the name each field goes by in a message. */
+const PUBLIC_TEXT = [
+  ['name', 'اسم الصالة'],
+  ['area', 'المنطقة'],
+  ['address', 'العنوان'],
+  ['about', 'وصف الصالة'],
+  ['notes', 'الملاحظات'],
+  ['cancellation', 'سياسة الإلغاء'],
+];
+
+/**
+ * A hall's number reaches customers only through the app's own button, which
+ * records who asked for it: that record is what the hall pays for. A number
+ * written into text that everyone can read would go around it.
+ */
+export function refusePhones(input: Record<string, unknown>) {
+  const texts: [unknown, string][] = PUBLIC_TEXT.map(([key, label]) => [input[key], label]);
+  if (Array.isArray(input.periods)) for (const p of input.periods) texts.push([(p as Record<string, unknown> | null)?.name, 'اسم الفترة']);
+  for (const [text, label] of texts) {
+    if (typeof text === 'string' && hasPhone(text)) {
+      fail(400, 'PHONE_IN_TEXT', `لا يُكتب رقم هاتف في ${label}. رقم الصالة يظهر للزبائن من زر «إظهار رقم الصالة» داخل التطبيق، ويُسجَّل لكم كل من طلبه.`);
+    }
+  }
+}
 
 /** The hall in the URL, after checking the caller may manage it. */
 async function hallOf(c: Ctx): Promise<{ user: User; hall: HallBundle }> {
@@ -19,14 +48,16 @@ async function hallOf(c: Ctx): Promise<{ user: User; hall: HallBundle }> {
 
 /**
  * Applies the settings a hall's own staff may change. Admin-only fields
- * (featured, plan, city, name…) are handled separately in the admin routes.
+ * (featured, plan, city, name…) are worked out in the admin routes and handed
+ * in as `also`, so that one save is one transaction: a refused field saves nothing.
  */
-export async function applyHallSettings(env: Env, actor: User, b: HallBundle, input: Record<string, unknown>) {
+export async function applyHallSettings(env: Env, actor: User, b: HallBundle, input: Record<string, unknown>, also: D1PreparedStatement[] = []) {
   const h = b.hall;
   const db = env.DB;
   const set: string[] = [];
   const binds: unknown[] = [];
   const put = (col: string, v: unknown) => (set.push(`${col} = ?`), binds.push(v));
+  refusePhones(input);
 
   if (input.about !== undefined) put('about', str(input.about, 800));
   if (input.notes !== undefined) put('notes', str(input.notes, 400));
@@ -45,8 +76,17 @@ export async function applyHallSettings(env: Env, actor: User, b: HallBundle, in
   if (input.capacity !== undefined) put('capacity', int(input.capacity, 1, 100000));
   if (input.deposit !== undefined) put('deposit', int(input.deposit, 1, 10_000_000));
   if (input.holdHours !== undefined) put('hold_hours', int(input.holdHours, 1, 168));
-  if (input.workFrom !== undefined) put('work_from', int(input.workFrom, 0, 1439));
-  if (input.workTo !== undefined) put('work_to', int(input.workTo, 1, 1440));
+  if (input.workFrom !== undefined || input.workTo !== undefined) {
+    // An end that is not after the start is on the next day (18:00 to 02:00);
+    // equal times mean around the clock. 24:00 is stored as 0, like a period's end.
+    const from = input.workFrom === undefined ? h.work_from : int(input.workFrom, 0, 1439);
+    const to = (input.workTo === undefined ? h.work_to : int(input.workTo, 0, 1440)) % 1440;
+    // The hall's hour to answer a paid request runs only inside this window: a
+    // window of a few minutes a day would stretch that hour over weeks.
+    if (workSpan(from, to) < MIN_WORK_MINUTES) fail(400, 'SHORT_HOURS', 'ساعات عمل الصالة يجب ألا تقل عن 4 ساعات في اليوم، حتى يصل ردّكم على الحجوزات في وقته.');
+    put('work_from', from);
+    put('work_to', to);
+  }
   if (input.specialDays !== undefined) {
     const days = Array.isArray(input.specialDays) ? input.specialDays.filter((d) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6) : [];
     put('special_days', JSON.stringify([...new Set(days)].sort()));
@@ -123,7 +163,7 @@ export async function applyHallSettings(env: Env, actor: User, b: HallBundle, in
   }
 
   if (set.length) stmts.unshift(db.prepare(`UPDATE halls SET ${set.join(', ')} WHERE id = ?`).bind(...binds, h.id));
-  stmts.push(audit(env, actor.id, 'hall.update', h.id, Object.keys(input).join(',')));
+  stmts.push(...also, audit(env, actor, 'hall.update', h.id, Object.keys(input).join(',')));
   await db.batch(stmts);
 }
 
@@ -202,7 +242,7 @@ export function ownerRoutes(app: App) {
     await db.batch([
       db.prepare('DELETE FROM blocks WHERE hall_id = ? AND date = ? AND (? IS NULL OR period_id = ?)').bind(hallId, date, periodId, periodId),
       db.prepare('INSERT INTO blocks (id, hall_id, date, period_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(uid(), hallId, date, periodId, str(input.reason, 100) || null, now),
-      audit(c.env, user.id, 'hall.block', hallId, `${date} ${period?.name ?? 'اليوم كله'}`),
+      audit(c.env, user, 'hall.block', hallId, `${date} ${period?.name ?? 'اليوم كله'}`),
     ]);
     return c.json({ ok: true });
   });
@@ -212,11 +252,24 @@ export function ownerRoutes(app: App) {
   app.post('/api/owner/halls/:id/photos', async (c) => {
     const { user, hall } = await hallOf(c);
     if (hall.photos.length >= MAX_PHOTOS) fail(409, 'TOO_MANY', `أقصى عدد للصور ${MAX_PHOTOS}. احذف صورة أولاً.`);
-    const key = await saveImage(c, `halls/${hall.hall.id}`);
+    const image = await readImage(c);
+    // Counted before it is stored, per hall and per day in the halls' time zone:
+    // adding and deleting in a loop would otherwise use up the storage quota for everyone.
+    const today = localClock(Date.now(), c.env.TIMEZONE).date;
+    const counted = await c.env.DB
+      .prepare(
+        `UPDATE halls SET photo_uploads = CASE WHEN photo_uploads_day = ?1 THEN photo_uploads + 1 ELSE 1 END, photo_uploads_day = ?1
+         WHERE id = ?2 AND (photo_uploads_day != ?1 OR photo_uploads < ?3)`,
+      )
+      .bind(today, hall.hall.id, MAX_PHOTO_UPLOADS_PER_DAY)
+      .run();
+    if (counted.meta.changes !== 1) fail(429, 'TOO_MANY', `رُفعت ${MAX_PHOTO_UPLOADS_PER_DAY} صورة لهذه الصالة اليوم، وهو الحد اليومي. أكمل غداً.`);
+    const key = `halls/${hall.hall.id}/${uid()}`;
+    await storeImage(c.env, key, image);
     const id = uid();
     await c.env.DB.batch([
       c.env.DB.prepare('INSERT INTO hall_photos (id, hall_id, file_key, position) VALUES (?, ?, ?, ?)').bind(id, hall.hall.id, key, (hall.photos.at(-1)?.position ?? -1) + 1),
-      audit(c.env, user.id, 'hall.photo.add', hall.hall.id),
+      audit(c.env, user, 'hall.photo.add', hall.hall.id),
     ]);
     return c.json({ id, url: photoUrl(key) });
   });
@@ -227,7 +280,7 @@ export function ownerRoutes(app: App) {
     if (!photo) fail(404, 'NOT_FOUND', 'الصورة غير موجودة.');
     await c.env.DB.batch([
       c.env.DB.prepare('DELETE FROM hall_photos WHERE id = ?').bind(photo!.id),
-      audit(c.env, user.id, 'hall.photo.remove', hall.hall.id),
+      audit(c.env, user, 'hall.photo.remove', hall.hall.id),
     ]);
     await c.env.FILES.delete(photo!.file_key);
     return c.json({ ok: true });

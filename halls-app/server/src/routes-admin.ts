@@ -1,8 +1,9 @@
 import { admin, body, type App } from './app';
-import { audit, bookingOut } from './bookings';
+import { listedAdmin } from './auth';
+import { audit, bookingOut, ifUnstaffed } from './bookings';
 import { loadHall, loadHalls, ownerHall } from './halls';
 import { sendPush } from './push';
-import { applyHallSettings } from './routes-owner';
+import { applyHallSettings, refusePhones } from './routes-owner';
 import { fail, int, isISO, localClock, str, uid } from './util';
 
 const PLANS = ['trial', 'monthly', 'yearly', 'commission', 'suspended'];
@@ -61,6 +62,8 @@ export function adminRoutes(app: App) {
       phone: u.phone,
       provider: u.provider,
       role: u.role,
+      // Named in ADMIN_EMAILS: the role cannot be taken away from the dashboard while it is.
+      adminByConfig: listedAdmin(c.env, u.email as string | null),
       blocked: !!u.blocked,
       createdAt: u.created_at,
       lastSeenAt: u.last_seen_at,
@@ -74,20 +77,31 @@ export function adminRoutes(app: App) {
     const me = admin(c);
     const id = c.req.param('id');
     const input = await body(c);
-    const target = await c.env.DB.prepare('SELECT id, role FROM users WHERE id = ?').bind(id).first<{ id: string; role: string }>();
+    const target = await c.env.DB.prepare('SELECT id, role, email FROM users WHERE id = ?').bind(id).first<{ id: string; role: string; email: string | null }>();
     if (!target) fail(404, 'NOT_FOUND', 'الحساب غير موجود.');
     const stmts: D1PreparedStatement[] = [];
     if (input.role !== undefined) {
       if (input.role !== 'customer' && input.role !== 'admin') fail(400, 'BAD_INPUT', 'دور غير معروف.');
       if (id === me.id && input.role !== 'admin') fail(409, 'SELF', 'لا يمكنك إزالة صلاحية المشرف عن حسابك أنت.');
-      stmts.push(c.env.DB.prepare('UPDATE users SET role = ? WHERE id = ?').bind(input.role, id));
+      // The list would only hand the role back at this account's next sign-in.
+      if (input.role !== 'admin' && listedAdmin(c.env, target!.email)) {
+        fail(409, 'ADMIN_BY_CONFIG', 'هذا الحساب مشرف بحكم إعدادات الخادم (ADMIN_EMAILS). احذف بريده من إعدادات الخادم أولاً، ثم ألغِ صلاحيته من هنا.');
+      }
+      // Set by hand from here on: the list in the configuration no longer takes it away.
+      stmts.push(c.env.DB.prepare('UPDATE users SET role = ?, admin_by_env = 0 WHERE id = ?').bind(input.role, id));
     }
     if (input.blocked !== undefined) {
       if (id === me.id) fail(409, 'SELF', 'لا يمكنك إيقاف حسابك أنت.');
       stmts.push(c.env.DB.prepare('UPDATE users SET blocked = ? WHERE id = ?').bind(input.blocked ? 1 : 0, id));
-      if (input.blocked) stmts.push(c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id));
+      if (input.blocked) {
+        stmts.push(
+          c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id),
+          // Its phones stop being this account's phones.
+          c.env.DB.prepare('UPDATE devices SET user_id = NULL, session_hash = NULL WHERE user_id = ?').bind(id),
+        );
+      }
     }
-    stmts.push(audit(c.env, me.id, 'user.update', id, JSON.stringify(input)));
+    stmts.push(audit(c.env, me, 'user.update', id, JSON.stringify(input)));
     await c.env.DB.batch(stmts);
     return c.json({ ok: true });
   });
@@ -126,6 +140,7 @@ export function adminRoutes(app: App) {
   app.post('/api/admin/halls', async (c) => {
     const me = admin(c);
     const input = await body(c);
+    refusePhones(input);
     const name = str(input.name, 80);
     if (name.length < 2) fail(400, 'BAD_INPUT', 'اكتب اسم الصالة.');
     const city = str(input.cityId, 40) || 'misrata';
@@ -140,7 +155,7 @@ export function adminRoutes(app: App) {
       c.env.DB
         .prepare("INSERT INTO hall_periods (id, hall_id, name, start_min, end_min, price, special_price, position) VALUES (?, ?, 'اليوم كامل', 840, 0, 1, 1, 0)")
         .bind(uid(), id),
-      audit(c.env, me.id, 'hall.create', id, name),
+      audit(c.env, me, 'hall.create', id, name),
     ]);
     return c.json(ownerHall(await loadHall(c.env, id, true)));
   });
@@ -165,9 +180,10 @@ export function adminRoutes(app: App) {
       if (!(pct >= 0 && pct <= 50)) fail(400, 'BAD_INPUT', 'نسبة غير صالحة.');
       put('commission_pct', pct);
     }
-    if (set.length) await c.env.DB.prepare(`UPDATE halls SET ${set.join(', ')} WHERE id = ?`).bind(...binds, hall.hall.id).run();
-    // Everything an owner may change, an admin may change on their behalf.
-    await applyHallSettings(c.env, me, await loadHall(c.env, hall.hall.id, true), input);
+    // Everything an owner may change, an admin may change on their behalf, in the
+    // same transaction as the fields above: when any field is refused, none is saved.
+    const adminOnly = set.length ? [c.env.DB.prepare(`UPDATE halls SET ${set.join(', ')} WHERE id = ?`).bind(...binds, hall.hall.id)] : [];
+    await applyHallSettings(c.env, me, hall, input, adminOnly);
     return c.json(ownerHall(await loadHall(c.env, hall.hall.id, true)));
   });
 
@@ -176,7 +192,7 @@ export function adminRoutes(app: App) {
     const hall = await loadHall(c.env, c.req.param('id'));
     const used = await c.env.DB.prepare('SELECT 1 FROM bookings WHERE hall_id = ? LIMIT 1').bind(hall.hall.id).first();
     if (used) fail(409, 'HAS_BOOKINGS', 'لهذه الصالة حجوزات مسجّلة فلا تُحذف. أخفِها أو أوقف اشتراكها بدلاً من ذلك.');
-    await c.env.DB.batch([c.env.DB.prepare('DELETE FROM halls WHERE id = ?').bind(hall.hall.id), audit(c.env, me.id, 'hall.delete', hall.hall.id, hall.hall.name)]);
+    await c.env.DB.batch([c.env.DB.prepare('DELETE FROM halls WHERE id = ?').bind(hall.hall.id), audit(c.env, me, 'hall.delete', hall.hall.id, hall.hall.name)]);
     for (const p of hall.photos) await c.env.FILES.delete(p.file_key);
     return c.json({ ok: true });
   });
@@ -193,7 +209,7 @@ export function adminRoutes(app: App) {
       c.env.DB
         .prepare('INSERT INTO notices (id, user_id, kind, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?)')
         .bind(uid(), userId, 'info', 'أصبحت مديراً لصالة', `تم ربط حسابك بـ ${hall.hall.name}. افتح «حسابي» لتجد لوحة إدارة الصالة.`, Date.now()),
-      audit(c.env, me.id, 'hall.member.add', hall.hall.id, userId),
+      audit(c.env, me, 'hall.member.add', hall.hall.id, userId),
     ]);
     await sendPush(c.env, [userId], { title: 'أصبحت مديراً لصالة', body: `تم ربط حسابك بـ ${hall.hall.name}.` });
     return c.json({ ok: true });
@@ -201,11 +217,14 @@ export function adminRoutes(app: App) {
 
   app.delete('/api/admin/halls/:id/members/:user', async (c) => {
     const me = admin(c);
-    await c.env.DB.batch([
-      c.env.DB.prepare('DELETE FROM hall_members WHERE hall_id = ? AND user_id = ?').bind(c.req.param('id'), c.req.param('user')),
-      audit(c.env, me.id, 'hall.member.remove', c.req.param('id'), c.req.param('user')),
+    const hallId = c.req.param('id');
+    const results = await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM hall_members WHERE hall_id = ? AND user_id = ?').bind(hallId, c.req.param('user')),
+      audit(c.env, me, 'hall.member.remove', hallId, c.req.param('user')),
+      ...ifUnstaffed(c.env, me, hallId),
     ]);
-    return c.json({ ok: true });
+    // `hidden`: that was the last manager, so the hall was taken out of the customers' view.
+    return c.json({ ok: true, hidden: results[3].meta.changes === 1 });
   });
 
   /* ───────────── bookings, contacts, history ───────────── */
@@ -247,8 +266,30 @@ export function adminRoutes(app: App) {
   app.get('/api/admin/audit', async (c) => {
     admin(c);
     const rows = await c.env.DB
-      .prepare('SELECT a.id, a.action, a.target, a.detail, a.created_at, u.name FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id ORDER BY a.created_at DESC LIMIT 200')
-      .all<Record<string, unknown>>();
-    return c.json(rows.results.map((r) => ({ id: r.id, action: r.action, target: r.target, detail: r.detail, at: r.created_at, by: r.name ?? 'النظام' })));
+      .prepare(
+        `SELECT a.id, a.action, a.target, a.detail, a.created_at, a.actor_id, a.actor_email, u.id AS user_id, u.name, u.email
+         FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id ORDER BY a.created_at DESC LIMIT 200`,
+      )
+      .all<{ id: string; action: string; target: string; detail: string; created_at: number; actor_id: string | null; actor_email: string | null; user_id: string | null; name: string | null; email: string | null }>();
+    return c.json(
+      rows.results.map((r) => {
+        // Three different things, never to be mistaken for one another: the system
+        // itself, an account that still exists, and one that has since been deleted.
+        const actor = r.actor_id === null ? 'system' : r.user_id ? 'account' : 'deleted';
+        // The e-mail as it was when the row was written; a name is whatever its owner last typed.
+        const email = r.actor_email ?? r.email;
+        return {
+          id: r.id,
+          action: r.action,
+          target: r.target,
+          detail: r.detail,
+          at: r.created_at,
+          actor,
+          email,
+          name: r.name,
+          by: actor === 'system' ? 'النظام' : actor === 'deleted' ? `حساب محذوف${email ? ` (${email})` : ''}` : (email ?? r.name ?? ''),
+        };
+      }),
+    );
   });
 }
