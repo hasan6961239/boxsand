@@ -12,8 +12,14 @@ adminRoutes(app);
 
 export default {
   fetch: app.fetch,
-  /** Every minute: unpaid holds lapse, unanswered requests are closed, and waiting ones ring again. */
+  /**
+   * Every minute: waiting requests ring again, unpaid holds lapse and
+   * unanswered requests are closed. The ring goes first because a hall must
+   * hear it on time; each part runs even if the other fails, and whatever one
+   * run leaves undone (the free plan allows 50 queries per run) the next takes up.
+   */
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(sweep(env).then(() => ringPending(env)));
+    const log = (what: string) => (e: unknown) => console.error(`${what} failed`, e);
+    ctx.waitUntil(ringPending(env).catch(log('ring')).then(() => sweep(env).catch(log('sweep'))));
   },
 } satisfies ExportedHandler<Env>;
