@@ -64,7 +64,23 @@
       ],
       "expo-secure-store",
       "expo-web-browser",
-      "expo-audio"
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#8C2F45",
+          "sounds": [
+            "./assets/sounds/ring.wav"
+          ]
+        }
+      ]
     ]
   }
 }

@@ -39,3 +39,6 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Firebase configuration for phone notifications (see app.config.js)
+google-services.json
