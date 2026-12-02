@@ -3,7 +3,6 @@
 export type Env = {
   DB: D1Database;
   FILES: KVNamespace;
-  ASSETS: Fetcher;
   TIMEZONE: string;
   /** The Google "Web application" OAuth client id. Public, not a secret. Enables Google sign-in. */
   GOOGLE_WEB_CLIENT_ID?: string;

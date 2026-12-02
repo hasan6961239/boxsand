@@ -3,24 +3,23 @@
   "name": "farahna",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-01",
-  // The developers' dashboard is served by the same Worker, next to the API.
-  "assets": {
-    "directory": "./admin",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/files/*"]
-  },
+  // Served on https://farahna.<account>.workers.dev, the address the app is built with.
+  "workers_dev": true,
+  // No extra preview addresses per upload: there is one server, and it is this one.
+  "preview_urls": false,
+  // The developers' dashboard (admin/) is bundled into the Worker as text and
+  // served next to the API (src/dashboard.ts).
+  "rules": [{ "type": "Text", "globs": ["**/*.html", "**/*.css", "**/*.js.txt"], "fallthrough": false }],
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "farahna",
-      // Filled in by `wrangler d1 create farahna` on first deploy.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "2fbba7e2-f8a2-48b0-a182-0ffb5457f85e",
       "migrations_dir": "migrations"
     }
   ],
   // Photos and receipts. KV needs no payment method on the free plan (R2 does).
-  "kv_namespaces": [{ "binding": "FILES", "id": "00000000000000000000000000000000" }],
+  "kv_namespaces": [{ "binding": "FILES", "id": "756be9ffdb4345738e4bace21853330d" }],
   // Every minute: close lapsed holds and unanswered requests, and ring again
   // for requests still waiting on a hall.
   "triggers": { "crons": ["* * * * *"] },

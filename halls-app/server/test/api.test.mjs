@@ -60,6 +60,8 @@ function runtime(bindings) {
   return new Miniflare({
     modules: true,
     scriptPath: join(here, '../dist/index.js'),
+    // The dashboard's files sit next to the bundle as text modules (see wrangler.jsonc).
+    modulesRules: [{ type: 'Text', include: ['**/*.html', '**/*.css', '**/*.js.txt'] }],
     compatibilityDate: '2026-08-01',
     d1Databases: ['DB'],
     kvNamespaces: ['FILES'],
@@ -949,6 +951,25 @@ await check('an admin named in the server configuration cannot be demoted from t
   const audit = await good('GET', '/api/admin/audit', { token: admin });
   ok(audit.some((a) => a.actor === 'account' && a.email === 'admin@example.com'), 'actors are named by e-mail');
   ok(audit.every((a) => a.actor !== 'system' || a.by === 'النظام'), 'the system is only ever the system');
+});
+
+console.log('\nThe developers\' dashboard');
+await check('the dashboard is served by the Worker; unknown API paths stay JSON', async () => {
+  const page = await mf.dispatchFetch('http://farahna.test/');
+  eq(page.status, 200, 'page');
+  ok((await page.text()).includes('<script type="module" src="/app.js">'), 'the page loads its script');
+  const deep = await mf.dispatchFetch('http://farahna.test/halls/123');
+  eq(deep.headers.get('content-type'), 'text/html; charset=utf-8', 'any other path is the page');
+  await deep.arrayBuffer();
+  const js = await mf.dispatchFetch('http://farahna.test/app.js');
+  ok(js.headers.get('content-type').startsWith('text/javascript'), 'script type');
+  ok((await js.text()).includes('function h(tag'), 'script body');
+  const css = await mf.dispatchFetch('http://farahna.test/styles.css');
+  ok(css.headers.get('content-type').startsWith('text/css'), 'styles type');
+  await css.arrayBuffer();
+  const missing = await api('GET', '/api/no-such-thing');
+  eq(missing.status, 404, 'unknown API path');
+  eq(missing.data?.error?.code, 'NOT_FOUND', 'answered as JSON');
 });
 
 console.log('\nProduction configuration');

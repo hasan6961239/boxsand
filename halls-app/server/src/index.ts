@@ -1,5 +1,6 @@
 import { createApp } from './app';
 import { ringPending, sweep } from './bookings';
+import { dashboardRoutes } from './dashboard';
 import { adminRoutes } from './routes-admin';
 import { ownerRoutes } from './routes-owner';
 import { publicRoutes } from './routes-public';
@@ -9,6 +10,8 @@ const app = createApp();
 publicRoutes(app);
 ownerRoutes(app);
 adminRoutes(app);
+// Last: everything that is not the API is the dashboard.
+dashboardRoutes(app);
 
 export default {
   fetch: app.fetch,
