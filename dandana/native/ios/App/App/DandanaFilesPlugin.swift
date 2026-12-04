@@ -24,7 +24,8 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "request", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "share", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "takeOpenUrl", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "takeOpenUrl", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "nativeLog", returnType: CAPPluginReturnPromise)
     ]
 
     private let fm = FileManager.default
@@ -62,10 +63,20 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
     /// The link the app was launched with, if the web app missed the event.
     @objc func takeOpenUrl(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            let u = self.launchTaken ? nil : ApplicationDelegateProxy.shared.lastURL
+            var u = self.launchTaken ? nil : ApplicationDelegateProxy.shared.lastURL
+            // the build machine starts the self-test this way (a link would ask "Open in …?")
+            if u == nil && !self.launchTaken && ProcessInfo.processInfo.arguments.contains("-dandanaSelftest") {
+                u = URL(string: "dandana://selftest")
+            }
             self.launchTaken = true
             call.resolve(["url": u?.absoluteString ?? NSNull()])
         }
+    }
+
+    /// A line in the system log (the self-test's results, read by the build machine).
+    @objc func nativeLog(_ call: CAPPluginCall) {
+        NSLog("DANDANA %@", call.getString("message") ?? "")
+        call.resolve()
     }
 
     private func fileSize(_ u: URL) -> Int64 {

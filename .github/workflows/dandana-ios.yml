@@ -105,11 +105,19 @@ jobs:
           xcrun simctl launch "$DEV" ly.dandana.app
           sleep 15
           xcrun simctl io "$DEV" screenshot "$RUNNER_TEMP/check/1-home.png"
-          xcrun simctl openurl "$DEV" "dandana://selftest"
-          sleep 40
+          # self-test: started by a launch argument (a dandana:// link would ask "Open in …?")
+          xcrun simctl terminate "$DEV" ly.dandana.app || true
+          xcrun simctl launch "$DEV" ly.dandana.app -dandanaSelftest
+          DATA=$(xcrun simctl get_app_container "$DEV" ly.dandana.app data)
+          RESULT="$DATA/Library/Caches/selftest-result.txt"
+          for i in $(seq 1 60); do [ -s "$RESULT" ] && break; sleep 2; done
           xcrun simctl io "$DEV" screenshot "$RUNNER_TEMP/check/2-selftest.png"
+          sleep 7
+          xcrun simctl io "$DEV" screenshot "$RUNNER_TEMP/check/3-settings.png"
           kill $LOGPID || true
-          grep -E "SELFTEST|⚡️|ERROR|Error|error" "$RUNNER_TEMP/check/app.log" | head -300 || true
+          cp "$RESULT" "$RUNNER_TEMP/check/" 2>/dev/null || echo "no self-test result file"
+          echo "---- self-test"; cat "$RESULT" 2>/dev/null || true
+          echo "---- log"; grep -E "SELFTEST|DANDANA|⚡️" "$RUNNER_TEMP/check/app.log" | head -200 || true
 
       - uses: actions/upload-artifact@v4
         if: always()

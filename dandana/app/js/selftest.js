@@ -36,6 +36,7 @@ export async function run() {
     lines.push(line);
     box.textContent = 'Dandana self-test\n' + lines.join('\n');
     console.log('SELFTEST ' + line);
+    native.Files.nativeLog({ message: 'SELFTEST ' + line }).catch(() => {});
   };
   const check = async (name, fn) => {
     try { const r = await fn(); log(r !== false, name, typeof r === 'string' ? r : ''); } catch (e) { log(false, name, e && (e.message || e.code || String(e))); }
@@ -109,8 +110,12 @@ export async function run() {
   } finally {
     try { player.pause(); } catch { /* ignore */ }
     if (made.length) await lib.deleteTracks(made).catch(() => {});
-    console.log(`SELFTEST DONE pass=${pass} fail=${fail}`);
+    const done = `DONE pass=${pass} fail=${fail}`;
+    console.log('SELFTEST ' + done);
+    native.Files.nativeLog({ message: 'SELFTEST ' + done }).catch(() => {});
     box.textContent += `\n\nDONE: ${pass} passed, ${fail} failed`;
-    setTimeout(() => box.remove(), 60000);
+    // the build machine waits for this file, takes a screenshot, then one of the settings
+    await native.writeBlob('selftest-result.txt', new Blob([lines.join('\n') + '\n' + done + '\n']), { root: 'caches' }).catch(() => {});
+    setTimeout(() => { box.remove(); location.hash = '#/settings'; }, 4000);
   }
 }
