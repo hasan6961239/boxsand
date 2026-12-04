@@ -122,7 +122,10 @@ var UI = (function () {
      الهيكل (الشاشة + الشريط السفلي) يُبنى مرة ويبقى: الشريط لا يُعاد رسمه فتتحرّك علامة التبويب
      بسلاسة. وكل شاشة تدخل بحركة حين تتغيّر فقط (fresh)، لا مع كل ضغطة داخلها */
   var SCREENS = null;
-  function gate() { return !C.configured() ? "setup" : !C.mine() ? "wait" : C.locked() ? "lock" : ""; }
+  /* التطبيق العام (منظومة خوارزم: config.js بلا فرع) يسأل أول مرة عن اسم الجهاز أو صاحبه — يظهر في
+     «الأجهزة المربوطة» على كمبيوتر المحل. تطبيقا مصراتة وطرابلس كما كانا */
+  function needName() { var ph = S().phone || {}; return !C.CFG.branch && !ph.named && (!ph.name || ph.name === "هاتف"); }
+  function gate() { return !C.configured() ? "setup" : !C.mine() ? "wait" : needName() ? "name" : C.locked() ? "lock" : ""; }
   function render() {
     var app = el("app"), g = gate();
     if (g) {
@@ -130,6 +133,7 @@ var UI = (function () {
       closeSheet(true);
       if (g === "setup") { app.innerHTML = pSetup(); afterSetup(); }
       else if (g === "wait") app.innerHTML = pWaiting();
+      else if (g === "name") { app.innerHTML = pName(); afterName(); }
       else { app.innerHTML = pLock(); afterLock(); }
       return;
     }
@@ -231,13 +235,15 @@ var UI = (function () {
     return '<div class="login"><div class="brand">' + logo("logo") +
       "<h2>" + esc(sh.name) + "</h2>" + (sh.city ? '<div class="br">فرع ' + esc(sh.city) + "</div>" : "") + "</div>" +
       '<div class="lcard"><div class="t">' + ic("link") + " اربط التطبيق بمنظومة المكتبة</div>" +
-      '<p class="hint">في المنظومة على كمبيوتر المحل: الإعدادات ← الأجهزة والفروع ← «المشاهدة من التلفون». منها تأخذ العنوان وكلمة السر.</p>' +
+      '<p class="hint">' + (C.CFG.branch ? "في المنظومة على كمبيوتر المحل: الإعدادات ← الأجهزة والفروع ← «المشاهدة من التلفون». منها تأخذ العنوان وكلمة السر."
+        : "في المنظومة على الكمبيوتر الرئيسي: الإعدادات ← «الأجهزة وتطبيق الهاتف». منها تأخذ رابط التطبيق، أو العنوان وكلمة السر.") + "</p>" +
       '<label class="fld mt"><span>١) عنوان الربط</span><input class="inp ltr" id="stUrl" inputmode="url" placeholder="https://….workers.dev" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(f.u || "") + '"></label>' +
       '<label class="fld"><span>٢) كلمة السر</span><div class="pwrow"><input class="inp ltr" id="stKey" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(f.k || "") + '">' +
       '<button type="button" class="eye" data-a="eye">إظهار</button></div></label>' +
       '<label class="fld"><span>أو الصق الرابط الجاهز كاملاً (يملأ الخانتين وحده)</span><input class="inp ltr" id="stLink" placeholder="https://…#u=…&amp;k=…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(f.l || "") + '"></label>' +
       /* الاسم يظهر في «الأجهزة المربوطة» على كمبيوتر المحل: مَن هذا الهاتف ومتى آخر ظهور */
-      '<label class="fld"><span>٣) اسمك (يظهر في المنظومة على الكمبيوتر)</span><input class="inp" id="stName" placeholder="مثلاً: عبد الرحمن" autocomplete="off" maxlength="40" value="' + esc(f.n !== undefined ? f.n : (S().phone.name && S().phone.name !== "هاتف" ? S().phone.name : "")) + '"></label>' +
+      '<label class="fld"><span>' + (C.CFG.branch ? "٣) اسمك (يظهر في المنظومة على الكمبيوتر)" : "٣) اسم الجهاز أو اسمك (يظهر في المنظومة على الكمبيوتر)") + "</span>" +
+      '<input class="inp" id="stName" placeholder="مثلاً: عبد الرحمن" autocomplete="off" maxlength="40" value="' + esc(f.n !== undefined ? f.n : (S().phone.name && S().phone.name !== "هاتف" ? S().phone.name : "")) + '"></label>' +
       '<div class="err" id="stErr">' + esc(v.setup) + "</div>" +
       '<button class="btn p" data-a="link">' + ic("check") + " اربط</button></div>" +
       '<p class="lfoot">التطبيق لا يغيّر شيئاً في المنظومة إلا ما تبيعه وتعدّله أنت، وكل شيء يمرّ عليها أولاً.</p></div>';
@@ -318,6 +324,23 @@ var UI = (function () {
     }
     return '<div class="login"><div class="brand">' + logo("logo") + "<h2>" + esc(C.shop().name) + "</h2></div>" +
       '<div class="lcard">' + body + "</div></div>";
+  }
+
+  /* ---------- اسم الجهاز (التطبيق العام، أول مرة) ---------- */
+  function pName() {
+    var sh = C.shop();
+    return '<div class="login"><div class="brand">' + logo("logo") + "<h2>" + esc(sh.name) + "</h2></div>" +
+      '<div class="lcard" id="lcard"><div class="t">' + ic("phone") + " اكتب اسم الجهاز أو اسمك</div>" +
+      '<p class="hint">يظهر في «الأجهزة المربوطة» على كمبيوتر المحل، فيُعرف من أي هاتف جاء البيع والتعديل.</p>' +
+      '<input class="inp mt" id="nmIn" maxlength="40" autocomplete="off" placeholder="مثلاً: هاتف الكاشير، أو أحمد">' +
+      '<div class="err mt" id="lkErr">' + esc(v.err) + "</div>" +
+      '<button class="btn p" data-a="nameSet">متابعة</button></div></div>';
+  }
+  function afterName() {
+    var n = el("nmIn");
+    if (!n) return;
+    n.addEventListener("keydown", function (e) { if (e.key === "Enter") act("nameSet"); });
+    if (!ANDROID) setTimeout(function () { try { n.focus(); } catch (e) { } }, 200);
   }
 
   /* ---------- الدخول ---------- */
@@ -1581,6 +1604,15 @@ var UI = (function () {
         if (!pw) { lockErr("اكتب كلمة السر."); return; }
         var b = t; if (b) b.disabled = true;
         C.login(v.pick, pw).then(function (ok) { if (b) b.disabled = false; if (ok) entered(); else lockErr("كلمة السر غير صحيحة."); });
+        break;
+      }
+      case "nameSet": {
+        var nm = String((el("nmIn") || {}).value || "").trim().slice(0, 40);
+        if (nm.length < 2) { lockErr("اكتب اسماً (حرفين أو أكثر)."); return; }
+        S().phone.name = nm; S().phone.named = true; S().pushedEmpty = false;
+        v.err = "";
+        /* الاسم يصل «الأجهزة المربوطة» على الكمبيوتر الآن، لا في الدقيقة القادمة */
+        C.save(); C.push(); C.quick(); setTimeout(C.quick, 4000); render();
         break;
       }
       case "pinSet": {

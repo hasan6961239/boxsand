@@ -7,7 +7,7 @@
 #   tools/build-phone-app.sh out/darhikma-tripoli.apk ~/logo.jpg "دار الحكمة — طرابلس" "دار الحكمة" tripoli
 # id suffix يجعله تطبيقاً مستقلاً (ly.maktaba.stock.tripoli) يُثبَّت بجانب تطبيق مصراتة.
 # تطبيق عام بلا فرع («منظومة خوارزم»، قرار 0031: الفرع من رابط الربط): PHONE_BRANCH= فارغاً، مثلاً
-#   PHONE_BRANCH= tools/build-phone-app.sh out/khwarizm.apk logo.png "منظومة خوارزم" "خوارزم" khwarizm
+#   PHONE_BRANCH= tools/build-phone-app.sh out/khwarizm.apk app/khwarizm-logo-1024.png "منظومة خوارزم للمكاتب" "خوارزم" khwarizm
 #
 # يحتاج ANDROID_HOME (Android SDK: platform 34 وbuild-tools 34) وgradle وJDK 17+.
 # التوقيع: android/keystore.properties ومفتاحه بجانبه، أو PHONE_KEYSTORE=مسار keystore.properties

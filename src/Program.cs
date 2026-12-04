@@ -27,7 +27,7 @@ namespace Qirtasiya
            يوم، ومعها تطبيق الهاتف بخادم ربط خاص بالزبون. شكل مصراتة وصفحاتها، ومن طرابلس الموظفون والسجلات
            والجرد الأول والسعر عند البيع. باسمها ومجلد بياناتها ومكان تثبيتها */
         static readonly bool General = BuildInfo.Edition == "khwarizm";
-        static readonly string AppTitle = General ? "منظومة خوارزم" : Tripoli ? "منظومة طرابلس" : "منظومة مصراتة";
+        static readonly string AppTitle = General ? "منظومة خوارزم للمكاتب" : Tripoli ? "منظومة طرابلس" : "منظومة مصراتة";
         static readonly string DataName = General ? "Khwarizm" : Tripoli ? "Qirtasiya-Tripoli" : "Qirtasiya";
         /* رمز الفرع الافتراضي ومدينته ورقمه (العامة: محل واحد، بلا مدينة) */
         static readonly string DefBranch = General ? "shop" : Tripoli ? "tripoli" : "misrata";

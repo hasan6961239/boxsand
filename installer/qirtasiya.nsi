@@ -33,7 +33,7 @@ Unicode true
   !define APPICON   "../app/app-tripoli.ico"
   !define SETUPNAME "Qirtasiya-Tripoli-Setup"
 !else if "${EDITION}" == "khwarizm"
-  !define APPNAME   "منظومة خوارزم"
+  !define APPNAME   "منظومة خوارزم للمكاتب"
   !define SHORTNAME "Khwarizm"
   !define EXENAME   "Khwarizm.exe"
   !define SRCEXE    "Qirtasiya-3.exe"

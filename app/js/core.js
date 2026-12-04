@@ -45,7 +45,7 @@ var App = (function () {
         autoPrint: true,
         uiSize: "lg",
         cardName: "البطاقة المصرفية",
-        theme: EDITION === "tripoli" ? "violet" : EDITION === "khwarizm" ? "blue" : "green",
+        theme: EDITION === "tripoli" ? "violet" : EDITION === "khwarizm" ? "teal" : "green",
         lastBook: { lib: "", shelf: "", cat: "", publisher: "", qty: 2, min: 0 },
         lastStat: { cat: "", loc: "", unit: "", qty: 2, min: 0 },
         quickPicks: [],
@@ -3067,7 +3067,7 @@ var App = (function () {
     paintBranchTag();
     try {
       var bl = branchLabel();
-      document.title = (bl ? bl + " — " : "") + (EDITION === "tripoli" ? "منظومة طرابلس" : EDITION === "khwarizm" ? "منظومة خوارزم" : "منظومة المكتبة والقرطاسية");
+      document.title = (bl ? bl + " — " : "") + (EDITION === "tripoli" ? "منظومة طرابلس" : EDITION === "khwarizm" ? "منظومة خوارزم للمكاتب" : "منظومة المكتبة والقرطاسية");
     } catch (e) { }
     var consN = (typeof Consign !== "undefined") ? Consign.activeCount() : 0;
     document.querySelectorAll("[data-conscount]").forEach(function (e) {

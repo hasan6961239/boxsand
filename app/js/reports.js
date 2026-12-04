@@ -911,7 +911,7 @@ var Rep = (function () {
     var h = '<div class="row" style="margin-bottom:16px"><div class="seg set-seg">' +
       tabs.map(function (t) {
         return '<button class="' + (t.k === setTab ? "on" : "") + '" data-tab="' + t.k + '" onclick="Rep.setTab(\'' + t.k + '\')">' +
-          App.esc(one && t.k === "devices" ? "تطبيق الهاتف" : t.t) + "</button>";
+          App.esc(one && t.k === "devices" ? "الأجهزة وتطبيق الهاتف" : t.t) + "</button>";
       }).join("") + "</div></div>";
     if (setTab === "print") return h + setPrint();
     if (setTab === "staff") return h + Staff.page();
@@ -988,10 +988,10 @@ var Rep = (function () {
      و«إعداد الربط» في الشاشة (طلبات البيع والتعديل الآتية من الهاتف) */
   function setPhone() {
     var h = '<div class="grid" style="grid-template-columns:1fr">' +
-      '<div class="card" style="border-inline-start:3px solid var(--accent)"><div class="card-head"><h3>تطبيق الهاتف</h3>' +
+      '<div class="card" style="border-inline-start:3px solid var(--accent)"><div class="card-head"><h3 id="phTitle">الأجهزة وتطبيق الهاتف</h3>' +
       '<div class="spacer"></div><span class="muted small" id="phState"></span></div>' +
       '<div class="card-body" id="phBody"><span class="muted small">…</span></div></div>' +
-      '<div class="card"><div class="card-head"><h3 id="devTitle">الهواتف المربوطة</h3><div class="spacer"></div>' +
+      '<div class="card"><div class="card-head"><h3 id="devTitle">الأجهزة المربوطة</h3><div class="spacer"></div>' +
       '<span class="muted small" id="devCount"></span></div><div class="card-body" id="devList">' +
       '<span class="muted small">…</span></div></div></div>';
     setTimeout(loadPhone, 0);
@@ -1013,23 +1013,45 @@ var Rep = (function () {
     if (!linked) {
       if (st) st.textContent = "غير مربوط";
       var dl = document.getElementById("devList");
-      if (dl) dl.innerHTML = '<span class="muted small">تظهر الهواتف هنا بعد ربط التطبيق.</span>';
+      if (dl) dl.innerHTML = '<span class="muted small">تظهر الأجهزة والهواتف هنا بعد الربط.</span>';
       host.innerHTML =
-        '<p class="muted small" style="line-height:1.9;margin:0 0 14px">المنظومة تعمل كاملة بدون هذا. تطبيق الهاتف يضيف: البيع والبحث في الكتب ' +
-        "والتعديل والجرد من التلفون، وكل ما يُفعل فيه يمرّ على هذه المنظومة أولاً. يحتاج «خادم ربط» خاصاً بمكتبتك على الإنترنت " +
-        "(مجاني، يُجهَّز مرة واحدة) — عنوانه وكلمة سره يُكتبان هنا.</p>" +
+        '<p class="muted small" style="line-height:1.9;margin:0 0 14px">المنظومة تعمل كاملة على كمبيوتر واحد بدون هذا. الربط يضيف: ' +
+        "<b>كمبيوترات ثانية</b> في نفس المكتبة (بلا حد للعدد) تبيع وتضيف وتتزامن مع الكمبيوتر الرئيسي كل دقيقة، " +
+        "و<b>تطبيق الهاتف</b>: البيع والبحث في الكتب والتعديل والجرد من التلفون. كل هذا يمرّ على الكمبيوتر الرئيسي أولاً. " +
+        "يحتاج «خادم ربط» خاصاً بمكتبتك على الإنترنت (يُجهَّز مرة واحدة) — عنوانه وكلمة سره يُكتبان هنا.</p>" +
         '<div class="form-grid">' +
         '<div class="field full"><label>عنوان خادم الربط</label><input class="inp" id="phUrl" dir="ltr" style="text-align:left" placeholder="https://xxxx.workers.dev" value="' + App.esc(sy.url || "") + '"></div>' +
         '<div class="field full"><label>كلمة سر الربط</label><input class="inp" id="phKey" dir="ltr" style="text-align:left" value="' + App.esc(sy.key || "") + '"></div>' +
+        '<div class="field full"><label>اسم هذا الجهاز أو اسمك</label><input class="inp" id="phDev" placeholder="مثلاً: كمبيوتر المحل، أو لابتوب أحمد"></div>' +
         "</div>" +
-        '<div class="row" style="margin-top:12px"><button class="btn primary" id="phGo" onclick="Rep.phoneLink()">اربط تطبيق الهاتف</button>' +
-        '<button class="btn" onclick="Stock.workerSetup()">كيف أجهّز خادم الربط؟</button></div>';
+        '<div class="grid g2" style="margin-top:14px">' +
+        '<div><h4 style="margin:0 0 6px">هذا الكمبيوتر الرئيسي</h4>' +
+        '<p class="muted small" style="line-height:1.7;margin:0 0 10px">كمبيوتر المحل اللي فيه البيانات. يُربط هو أولاً، ومنه رابط تطبيق الهاتف.</p>' +
+        '<button class="btn primary" id="phGo" onclick="Rep.phoneLink()">هذا الكمبيوتر الرئيسي — اربط</button></div>' +
+        '<div><h4 style="margin:0 0 6px">كمبيوتر ثانٍ في نفس المكتبة</h4>' +
+        '<p class="muted small" style="line-height:1.7;margin:0 0 10px">ياخذ نسخة من الكمبيوتر الرئيسي، وما تبيعه أو تضيفه هنا يوصله. ' +
+        "الرئيسي لازم يكون مربوطاً قبله.</p>" +
+        '<button class="btn" id="phSecond" onclick="Rep.phoneSecond()">اربطه كمبيوتراً ثانياً</button></div></div>' +
+        '<div class="row" style="margin-top:12px"><button class="btn ghost" onclick="Stock.workerSetup()">كيف أجهّز خادم الربط؟</button></div>';
       return;
     }
     if (st) st.textContent = L.error ? "يحاول…" : "مربوط";
+    if (L.role !== "main") {
+      /* كمبيوتر ثانٍ: بياناته من الرئيسي، ورابط الهاتف وفك ربط الأجهزة من هناك */
+      var rows = ["<b>هذا كمبيوتر ثانٍ</b>" + (L.main ? " — الكمبيوتر الرئيسي: " + App.esc(L.main) : ""),
+        "آخر مزامنة: " + (L.lastOk ? '<span class="num">' + App.esc(L.lastOk) + "</span>" : "لم تتم بعد")];
+      if (L.waiting) rows.push('ينتظر الكمبيوتر الرئيسي: <b class="num">' + L.waiting + "</b> عملية — تصله في المزامنة القادمة");
+      if (L.failed) rows.push('<span style="color:var(--stamp)">رفض الكمبيوتر الرئيسي ' + L.failed + " عملية</span>");
+      if (L.error) rows.push('<span style="color:var(--stamp)">' + App.esc(L.error) + "</span>");
+      host.innerHTML = '<div style="line-height:2">' + rows.join("<br>") + "</div>" +
+        '<p class="muted small" style="line-height:1.8;margin:10px 0 0">يتزامن مع الكمبيوتر الرئيسي كل دقيقة. رابط تطبيق الهاتف تلقاه في الكمبيوتر الرئيسي.</p>' +
+        '<div class="row" style="margin-top:12px"><button class="btn primary" id="lnkNow" onclick="Rep.syncDevicesNow(this)">↻ حدّث الآن</button></div>';
+      loadDevs();
+      return;
+    }
     var appUrl = (typeof Stock !== "undefined" && Stock.appLink) ? Stock.appLink() : "";
     host.innerHTML =
-      '<div style="line-height:2">خادم الربط: <span class="num" dir="ltr">' + App.esc(sy.url || L.url || "") + "</span><br>" +
+      '<div style="line-height:2"><b>هذا الكمبيوتر الرئيسي</b><br>خادم الربط: <span class="num" dir="ltr">' + App.esc(sy.url || L.url || "") + "</span><br>" +
       "آخر تحديث: " + (L.lastOk ? '<span class="num">' + App.esc(L.lastOk) + "</span>" : "لم يتم بعد") +
       (L.error ? '<br><span style="color:var(--stamp)">' + App.esc(L.error) + "</span>" : "") + "</div>" +
       (appUrl ? '<div style="margin-top:12px"><div class="muted small" style="margin-bottom:5px">رابط التطبيق للهاتف (يفتح مربوطاً)</div>' +
@@ -1038,25 +1060,44 @@ var Rep = (function () {
         '<button class="btn sm" onclick="Stock.copyBox(\'phLink\')">نسخ</button></div>' +
         '<div class="muted small" style="margin-top:6px;line-height:1.8">أرسله للهاتف (واتساب) وافتحه هناك مرة. الآيفون: افتحه في سفاري ← مشاركة ← ' +
         "«إضافة إلى الشاشة الرئيسية». أندرويد: الصقه في أول شاشة من التطبيق. فيه كلمة سر الربط: لهواتف المحل وحدها.</div></div>" : "") +
-      '<details style="margin-top:12px"><summary class="muted small" style="cursor:pointer">موقع التطبيق للآيفون</summary>' +
+      '<details style="margin-top:12px"><summary class="muted small" style="cursor:pointer">كمبيوتر ثانٍ في نفس المكتبة؟</summary>' +
+      '<div class="muted small" style="line-height:1.9;margin-top:6px">ثبّت المنظومة عليه، وفي «أهلاً بك» اضغط «هذا كمبيوتر ثانٍ للمكتبة»، ' +
+      "واكتب عنوان خادم الربط وكلمة سره (نفسهما اللي فوق) ← «اربطه كمبيوتراً ثانياً». بلا حد للعدد، وكلها تظهر في القائمة تحت.</div></details>" +
+      '<details style="margin-top:8px"><summary class="muted small" style="cursor:pointer">موقع التطبيق للآيفون</summary>' +
       '<div style="display:flex;gap:8px;margin-top:8px"><input class="inp" id="phSite" dir="ltr" style="flex:1;text-align:left" value="' +
       App.esc((typeof Stock !== "undefined" && Stock.appSite) ? Stock.appSite() : "") + '">' +
       '<button class="btn sm" onclick="Rep.phoneSite()">حفظ</button></div>' +
       '<div class="muted small" style="margin-top:5px">غيّره فقط إن رُفع التطبيق على موقع آخر.</div></details>' +
       '<div class="row" style="margin-top:14px">' +
-      '<button class="btn primary" id="lnkNow" onclick="Rep.syncDevicesNow(this)">↻ تحديث الهواتف الآن</button>' +
+      '<button class="btn primary" id="lnkNow" onclick="Rep.syncDevicesNow(this)">↻ تحديث الأجهزة والهواتف الآن</button>' +
       '<label class="btn ghost" style="gap:6px"><input type="checkbox" ' + (S().meta.phoneSales !== false ? "checked" : "") +
       ' onchange="Stock.setPhoneSales(this.checked)"> قبول البيع من التلفون</label>' +
       '<div class="spacer"></div><button class="btn" onclick="Rep.phoneStop()">أوقف الربط</button></div>';
     loadDevs();
   }
 
-  function phoneLink() {
-    var u = document.getElementById("phUrl"), k = document.getElementById("phKey");
+  function phoneVals() {
+    var u = document.getElementById("phUrl"), k = document.getElementById("phKey"), n = document.getElementById("phDev");
     var url = String(u ? u.value : "").trim().replace(/\/+$/, ""), key = String(k ? k.value : "").trim();
     if (url && !/^https?:\/\//i.test(url)) url = "https://" + url;
-    if (!url || !key) { App.toast("اكتب عنوان خادم الربط وكلمة سره.", "warn"); return; }
-    doLink("main", { url: url, key: key, name: "كمبيوتر المحل" }, false);
+    if (!url || !key) { App.toast("اكتب عنوان خادم الربط وكلمة سره.", "warn"); return null; }
+    return { url: url, key: key, name: String(n ? n.value : "").trim() };
+  }
+
+  function phoneLink() {
+    var v = phoneVals();
+    if (!v) return;
+    if (!v.name) v.name = "كمبيوتر المحل";
+    doLink("main", v, false);
+  }
+
+  /* كمبيوتر ثانٍ لنفس المكتبة: فرعها واحد («shop») فلا يُسأل عنه */
+  function phoneSecond() {
+    var v = phoneVals();
+    if (!v) return;
+    if (!v.name) v.name = "كمبيوتر ثانٍ";
+    v.branch = (S().branch && S().branch.id) || "shop";
+    doLink("second", v, false);
   }
 
   function phoneSite() {
@@ -1161,7 +1202,7 @@ var Rep = (function () {
       size: "narrow",
       body: '<p style="line-height:1.9;margin-top:0">' + (phone
         ? "الهاتف هذا يطلع من القائمة، وما يقدرش يتحدّث ولا يبيع من جديد إلا لو انربط من الأول."
-        : "الكمبيوتر هذا يطلع من القائمة. لو مازال شغّال ومربوط يرجع يظهر — افصله من عنده (الإعدادات ← ربط الأجهزة).") + "</p>",
+        : "الكمبيوتر هذا يطلع من القائمة. لو مازال شغّال ومربوط يرجع يظهر — افصله من عنده (الإعدادات ← الأجهزة).") + "</p>",
       actions: [{ label: "فك الربط", kind: "danger", click: function (close) {
         App.apiWrite("/api/link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "unlink", device: id }) })
           .then(function () { close(); App.toast("فُكّ ربط «" + name + "».", "ok"); loadDevs(); })
@@ -1170,12 +1211,28 @@ var Rep = (function () {
     });
   }
 
+  /* صلاحيات من على الجهاز: دوره في «الموظفون والصلاحيات». قبل تفعيل الموظفين كل جهاز بكل الصلاحيات */
+  function permOf(name) {
+    var on = typeof Staff !== "undefined" && Staff.on && Staff.on();
+    if (!on) return '<span class="muted small">كل الصلاحيات</span>';
+    if (!name) return '<span class="muted">—</span>';
+    var p = null, roles = (S().roles && S().roles.length) ? S().roles : (Staff.ROLES0 || []);
+    (S().staff || []).forEach(function (x) { if (!p && x.name === name) p = x; });
+    if (!p) return '<span class="muted">—</span>';
+    var r = null;
+    roles.forEach(function (x) { if (x.id === p.role) r = x; });
+    if (!r) return '<span class="muted">—</span>';
+    if (r.admin) return App.esc(r.name) + ' <span class="muted small">(كل الصلاحيات)</span>';
+    var n = (r.perms || []).length;
+    return App.esc(r.name) + ' <span class="muted small">(' + n + " صلاحية)</span>";
+  }
+
   function loadDevs() {
     var host = document.getElementById("devList");
     if (!host) return;
     var one = !!(App.feat && App.feat("single"));
     var t = document.getElementById("devTitle");
-    if (t) t.textContent = one ? "الهواتف المربوطة" : "الأجهزة المربوطة بفرع " + cityName();
+    if (t) t.textContent = one ? "الأجهزة المربوطة" : "الأجهزة المربوطة بفرع " + cityName();
     App.apiJson("/api/link/devices").then(function (r) {
       host = document.getElementById("devList");
       if (!host) return;
@@ -1183,7 +1240,7 @@ var Rep = (function () {
       if (!r || !r.ok) {
         host.innerHTML = '<p class="muted small" style="margin:0;line-height:1.9">' + (r && r.code === "old"
           ? "قائمة الأجهزة تحتاج تحديث كود خادم الربط مرة واحدة: «خطوات الربط» أعلاه ← انسخ الكود ← الصقه في Cloudflare مكان القديم ← Deploy."
-          : (r && r.error ? App.esc(r.error) : one ? "تطبيق الهاتف غير مربوط بعد." : "هذا الجهاز غير مربوط بعد — اربطه من «ربط الأجهزة» تحت.")) + "</p>";
+          : (r && r.error ? App.esc(r.error) : one ? "هذا الجهاز غير مربوط بعد." : "هذا الجهاز غير مربوط بعد — اربطه من «ربط الأجهزة» تحت.")) + "</p>";
         return;
       }
       var d = r.data || {}, now = +d.now || Date.now(), list = d.devices || [];
@@ -1196,7 +1253,8 @@ var Rep = (function () {
         var nm = String(x.name || ""), person = "";
         if (phone) { var p = nm.split("|"); nm = p[0] || "هاتف"; person = p[1] || ""; seenPh[String(x.device).slice(2)] = 1; }
         else if (mine && me) person = me.name || "";
-        return { id: x.device, name: nm || (main ? "جهاز المحل" : "كمبيوتر"), kind: main ? "جهاز المحل" : phone ? "هاتف" : "كمبيوتر",
+        return { id: x.device, name: nm || (main ? (one ? "الكمبيوتر الرئيسي" : "جهاز المحل") : "كمبيوتر"),
+          kind: main ? (one ? "كمبيوتر رئيسي" : "جهاز المحل") : phone ? "هاتف" : one ? "كمبيوتر ثانٍ" : "كمبيوتر",
           person: person, me: mine, phone: phone, main: main, when: seen ? ago(now - seen) : "—",
           at: seen ? new Date(seen).toLocaleString("ar-LY", { hour12: false }) : "", on: now - seen < 150000, seen: seen };
       });
@@ -1214,6 +1272,7 @@ var Rep = (function () {
         { h: "الجهاز", c: function (x) { return (x.phone ? "📱 " : "🖥 ") + "<b>" + App.esc(x.name) + "</b>" + (x.me ? ' <span class="badge info">هذا الجهاز</span>' : ""); } },
         { h: "النوع", c: function (x) { return App.esc(x.kind); } },
         { h: "الشخص", c: function (x) { return x.person ? App.esc(x.person) : '<span class="muted">—</span>'; } },
+        { h: "الصلاحيات", c: function (x) { return permOf(x.person); } },
         { h: "آخر تحديث", c: function (x) { return App.esc(x.when) + (x.at && !x.old ? '<div class="sub num">' + App.esc(x.at) + "</div>" : ""); } },
         { h: "الحالة", c: function (x) {
           if (x.old) return '<span class="badge">نسخة قديمة</span><div class="sub">حدّث التطبيق باش تظهر حالته</div>';
@@ -1723,11 +1782,13 @@ var Rep = (function () {
        الإعدادات ← النسخ الاحتياطي */
     if (App.feat && App.feat("single")) {
       App.modal({
-        title: "أهلاً بك في منظومة خوارزم",
+        title: "أهلاً بك في منظومة خوارزم للمكاتب",
         body: '<p style="line-height:1.95;margin:0 0 8px">منظومة البيع والمخزون لمكتبتك: تعمل على هذا الجهاز وبدون إنترنت.</p>' +
           '<p class="muted small" style="line-height:1.9;margin:0">نبدأ ببيانات المحل (اسمه، وحروف المكتبات وعدد الرفوف)، وتقدر تغيّرها بعدين من «الإعدادات». ' +
           "وإن كانت عندك نسخة احتياطية من قبل: الإعدادات ← «النسخ الاحتياطي والبيانات» ← استعادة.</p>",
-        actions: [{ label: "ابدأ الإعداد", kind: "primary", click: function (close) { close(); setupForm(); } }],
+        actions: [{ label: "ابدأ الإعداد", kind: "primary", click: function (close) { close(); setupForm(); } },
+          /* كمبيوتر ثانٍ لمكتبة عندها المنظومة: لا إعداد، بياناته تأتي من الكمبيوتر الرئيسي */
+          { label: "هذا كمبيوتر ثانٍ للمكتبة", click: function (close) { close(); location.hash = "#/settings?tab=devices"; App.route(); } }],
         cancelLabel: "لاحقاً"
       });
       return;
@@ -1963,7 +2024,7 @@ var Rep = (function () {
 
   return {
     copyDir: copyDir, linkMain: linkMain, linkSecond: linkSecond, linkNow: linkNow, linkStop: linkStop,
-    phoneLink: phoneLink, phoneStop: phoneStop, phoneSite: phoneSite,
+    phoneLink: phoneLink, phoneSecond: phoneSecond, phoneStop: phoneStop, phoneSite: phoneSite,
     dashboard: dashboard, reports: reports, settings: settings, firstRun: firstRun,
     setTab: goSetTab, pickLogo: pickLogo, dropLogo: dropLogo, loadDevs: loadDevs,
     syncDevicesNow: syncDevicesNow, syncBranchesNow: syncBranchesNow, setBranchEvery: setBranchEvery, unlinkDev: unlinkDev,

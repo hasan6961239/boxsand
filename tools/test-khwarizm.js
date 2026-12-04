@@ -8,8 +8,10 @@
         تحويل ولا جهاز ثانٍ ولا تخصصات ولا مؤلفين، و«منظومة رقم…» لا تظهر.
      3) البيع والحفظ بالفرق في القاعدة، وstore.json مرآتها.
      4) رمز الأرباح: لا رمز افتراضي (الرمز القديم لا يفتح)، صاحب المحل يعيّنه أول مرة.
-     5) «تطبيق الهاتف»: ربط بخادم ربط خاص بالمكتبة (خادم الربط الحقيقي على fake-cloud)، ورابط التطبيق، والتطبيق
-        العام (site/ بلا فرع في config.js) يفتح من الرابط: فرعه واسم المكتبة وكتبها، وبيعة منه تصل المنظومة.
+     5) «الأجهزة وتطبيق الهاتف»: ربط بخادم ربط خاص بالمكتبة (خادم الربط الحقيقي على fake-cloud)، ورابط التطبيق، والتطبيق
+        العام (site/ بلا فرع في config.js) يفتح من الرابط ويسأل «اسم الجهاز أو اسمك»: فرعه واسم المكتبة وكتبها، وبيعة
+        منه تصل المنظومة. ثم كمبيوتر ثانٍ حقيقي (محرك آخر) يُربط من «أهلاً بك» ← «هذا كمبيوتر ثانٍ للمكتبة»: ياخذ كتب
+        الرئيسي، وبيعة منه تصله، والقائمة في الرئيسي فيها الكمبيوتر الثاني والهاتف بأسمائهما.
      6) إعادة التشغيل: كل شيء كما هو، و«أهلاً بك» لا تعود.
      7) جهاز عليه store.json (نسخة احتياطية نُقلت إليه): يُؤخذ للقاعدة من أول تشغيل.
      8) مصراتة وطرابلس كما كانتا: ما تفعّله كل نسخة.
@@ -70,7 +72,7 @@ async function saved(p) {
   const cloud = await C.start({ secret: 'khw-key' });
   const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox'] });
   const errs = [];
-  let site = null;
+  let site = null, eng2 = null;
   const open = async port => {
     const p = await browser.newPage({ viewport: { width: 1366, height: 768 } });
     p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => d.accept().catch(() => { }));
@@ -83,13 +85,13 @@ async function saved(p) {
     console.log('\n== 1. جهاز جديد بلا بيانات ==');
     let port = await E.waitPort(A);
     let info = (await E.call(port, '/api/info')).body;
-    ok(info.edition === 'khwarizm' && info.app === 'منظومة خوارزم' && /^1\.0/.test(info.version), 'الاسم «منظومة خوارزم» وإصدارها ' + info.version, info);
+    ok(info.edition === 'khwarizm' && info.app === 'منظومة خوارزم للمكاتب' && /^1\.0/.test(info.version), 'الاسم «منظومة خوارزم» وإصدارها ' + info.version, info);
     ok(info.db === true && info.x3 === true && !info.hasData, 'القاعدة من أول تشغيل، بشاشات 3.x، بلا خادم ربط ولا «هذا جهاز المحل»', info);
     ok(/[\\/]Khwarizm[\\/]data$/.test(info.dataDir) || info.dataDir === data, 'مجلد بياناتها ' + info.dataDir);
     ok(info.profitSet === false, 'ولا رمز أرباح بعد', info);
     let p = await open(port);
-    const look = await p.evaluate(() => ({ ed: document.body.getAttribute('data-edition'), title: document.title, blue: document.body.classList.contains('th-blue'), theme: App.S.meta.theme }));
-    ok(look.ed === 'khwarizm' && /منظومة خوارزم/.test(look.title) && look.blue, 'الصفحة باسمها ولونها الأزرق', look);
+    const look = await p.evaluate(() => ({ ed: document.body.getAttribute('data-edition'), title: document.title, teal: document.body.classList.contains('th-teal'), theme: App.S.meta.theme }));
+    ok(look.ed === 'khwarizm' && /منظومة خوارزم للمكاتب/.test(look.title) && look.teal, 'الصفحة باسمها «منظومة خوارزم للمكاتب» ولون اللوجو (فيروزي)', look);
     let m = await lastModal(p);
     ok(/أهلاً بك في منظومة خوارزم/.test(m) && !/نسخة سابقة|أنقل بياناتي/.test(m), '«أهلاً بك» لزبون جديد، بلا حديث عن نسخة سابقة', m.slice(0, 200));
     await p.click('#modalHost .modal:last-child button:has-text("ابدأ الإعداد")'); await sleep(500);
@@ -116,7 +118,7 @@ async function saved(p) {
     ok(await p.evaluate(() => /الجرد الأول/.test(document.getElementById('view').innerText)), 'الجرد: «الجرد الأول» موجود');
     await p.evaluate(() => { location.hash = '#/settings'; App.route(); }); await sleep(400);
     const tabs = await p.evaluate(() => [...document.querySelectorAll('.set-seg button')].map(b => b.textContent));
-    ok(tabs.includes('تطبيق الهاتف') && tabs.includes('الموظفون والصلاحيات') && !tabs.includes('الأجهزة والفروع'), 'الإعدادات: «تطبيق الهاتف» و«الموظفون والصلاحيات»', tabs);
+    ok(tabs.includes('الأجهزة وتطبيق الهاتف') && tabs.includes('الموظفون والصلاحيات') && !tabs.includes('الأجهزة والفروع'), 'الإعدادات: «الأجهزة وتطبيق الهاتف» و«الموظفون والصلاحيات»', tabs);
     await p.evaluate(() => Rep.setTab('staff')); await sleep(400);
     ok(await p.evaluate(() => /موظف/.test(document.getElementById('view').innerText)), 'وصفحة الموظفين تعمل');
 
@@ -161,15 +163,16 @@ async function saved(p) {
     r = await E.call(port, '/api/profit-unlock', { code: '4826' });
     ok(info.profitSet === true && r.body.ok === true, 'والرمز الجديد يفتحها بعدها', [info.profitSet, r.body]);
 
-    console.log('\n== 5. تطبيق الهاتف ==');
+    console.log('\n== 5. الأجهزة وتطبيق الهاتف ==');
     await p.evaluate(() => { location.hash = '#/settings?tab=devices'; App.route(); }); await sleep(800);
-    ok(await p.evaluate(() => !!document.getElementById('phUrl') && /خادم ربط/.test(document.getElementById('view').innerText)), 'تبويب «تطبيق الهاتف»: عنوان خادم الربط وكلمة سره');
+    ok(await p.evaluate(() => !!document.getElementById('phUrl') && !!document.getElementById('phDev') && !!document.getElementById('phGo') && !!document.getElementById('phSecond') && /خادم ربط/.test(document.getElementById('view').innerText)),
+      'التبويب: عنوان خادم الربط وكلمة سره واسم الجهاز، و«هذا الكمبيوتر الرئيسي» و«كمبيوتر ثانٍ»');
     await p.click('button:has-text("كيف أجهّز خادم الربط؟")'); await sleep(500);
     m = await lastModal(p);
     ok(/D1/.test(m) && /maktaba_sync/.test(m) && /SHOP_SECRET/.test(m) && !/الفرع الآخر يستورده/.test(m), '«كيف أجهّز خادم الربط؟»: الخطوات فيها قاعدة D1، بلا لقطات الفروع', m.slice(0, 120));
     await p.click('#modalHost .modal:last-child button:has-text("عندي العنوان وكلمة السر")'); await sleep(800);
     ok(await p.evaluate(() => !!document.getElementById('phUrl') && !/إعداد ربط الفروع/.test(([...document.querySelectorAll('#modalHost .modal')].pop() || {}).innerText || '')),
-      '«عندي العنوان وكلمة السر» يرجع لتبويب «تطبيق الهاتف» (لا «إعداد ربط الفروع»)');
+      '«عندي العنوان وكلمة السر» يرجع لتبويب «الأجهزة وتطبيق الهاتف» (لا «إعداد ربط الفروع»)');
     await p.fill('#phUrl', cloud.url); await p.fill('#phKey', 'khw-key');
     await p.click('#phGo');
     await p.waitForFunction(() => window.App && App.S && App.S.sync && App.S.sync.url, null, { timeout: 60000 }).catch(() => { });
@@ -199,6 +202,9 @@ async function saved(p) {
     const ph = await ctx.newPage();
     ph.on('pageerror', e => errs.push('phone: ' + e.message));
     await ph.goto(site.url + link.slice(link.indexOf('#')));
+    await ph.waitForSelector('#nmIn', { timeout: 60000 });
+    ok(await ph.evaluate(() => /اكتب اسم الجهاز أو اسمك/.test(document.getElementById('app').innerText)), 'الهاتف أول مرة: «اكتب اسم الجهاز أو اسمك»');
+    await ph.fill('#nmIn', 'هاتف الكاشير'); await ph.click('[data-a="nameSet"]');
     await ph.waitForSelector('#pw2', { timeout: 60000 });
     await ph.fill('#pw', '2468'); await ph.fill('#pw2', '2468'); await ph.click('[data-a="pinSet"]');
     await ph.waitForSelector('.menu', { timeout: 60000 });
@@ -221,6 +227,55 @@ async function saved(p) {
     ok(pinv && pinv.items.length === 1 && q1 === q0 - 1, 'بيعة من الهاتف وصلت المنظومة فاتورةً، والكمية نقصت', [pinv && pinv.items, q0, q1]);
     await ctx.close();
 
+    console.log('\n== 5ب. كمبيوتر ثانٍ ==');
+    const P2 = path.join(tmp, 'pc2');
+    fs.mkdirSync(path.join(P2, 'data'), { recursive: true }); fs.mkdirSync(P2 + '-home', { recursive: true });
+    E.copyEngine(tpl, P2);
+    eng2 = E.startEngine(P2, P2 + '-home');
+    const port2 = await E.waitPort(P2);
+    let p2 = await open(port2);
+    m = await lastModal(p2);
+    ok(/هذا كمبيوتر ثانٍ للمكتبة/.test(m), '«أهلاً بك» على الكمبيوتر الثاني فيها «هذا كمبيوتر ثانٍ للمكتبة»', m.slice(0, 200));
+    await p2.click('#modalHost .modal:last-child button:has-text("هذا كمبيوتر ثانٍ للمكتبة")'); await sleep(1000);
+    ok(await p2.evaluate(() => !!document.getElementById('phSecond')), 'ويفتح تبويب الأجهزة مباشرة');
+    await p2.fill('#phUrl', cloud.url); await p2.fill('#phKey', 'khw-key'); await p2.fill('#phDev', 'لابتوب أحمد');
+    await p2.click('#phSecond');
+    let l2 = null;
+    for (let i = 0; i < 120 && !(l2 && l2.role); i++) { await sleep(500); l2 = ((await E.call(port2, '/api/link')).body || {}).data; }
+    ok(l2 && l2.linked && l2.role === 'second' && l2.branch === 'shop', 'رُبط كمبيوتراً ثانياً لنفس المكتبة («shop»)', l2);
+    await sleep(2500);
+    if (!p2.isClosed()) await p2.close();
+    p2 = await open(port2);
+    const s2 = await p2.evaluate(() => ({ n: App.S.books.length, name: App.S.meta.shopName, sec: App.isSecond(), q: (App.findItem('book', 'k1') || {}).qty }));
+    ok(s2.n === 2 && s2.name === 'مكتبة النور (تجربة)' && s2.sec && s2.q === q1, 'وفيه كتب الرئيسي واسم المكتبة (نسخة منه)', s2);
+    await p2.evaluate(() => { document.querySelectorAll('#modalHost .overlay').forEach(o => o.remove()); location.hash = '#/settings?tab=devices'; App.route(); }); await sleep(1500);
+    ok(await p2.evaluate(() => /هذا كمبيوتر ثانٍ/.test(document.getElementById('view').innerText) && !document.getElementById('phLink')), 'تبويبه يقول «هذا كمبيوتر ثانٍ»، ورابط الهاتف من الرئيسي');
+    await p2.evaluate(() => { location.hash = '#/pos'; App.route(); }); await sleep(400);
+    await p2.evaluate(() => Sales.add('book', 'k1'));
+    await p2.click('button:has-text("إتمام البيع")'); await sleep(400);
+    await p2.click('#modalHost button:has-text("نقداً")'); await sleep(300);
+    ok(await saved(p2), 'بيعة على الكمبيوتر الثاني حُفظت');
+    let mainInv = 0;
+    for (let i = 0; i < 60 && mainInv < 3; i++) {
+      await E.call(port2, '/api/link', { action: 'now' }).catch(() => { });
+      const ld2 = (await E.call(port, '/api/load')).body;
+      mainInv = ld2 && ld2.invoices ? ld2.invoices.length : (ld2 && ld2.data && ld2.data.invoices ? ld2.data.invoices.length : 0);
+      if (mainInv < 3) await sleep(1000);
+    }
+    ok(mainInv === 3, 'والبيعة وصلت الكمبيوتر الرئيسي (3 فواتير)', mainInv);
+    await p.evaluate(() => { location.hash = '#/settings?tab=devices'; App.route(); }); await sleep(2500);
+    let dv = '';
+    for (let i = 0; i < 20 && !(/لابتوب أحمد/.test(dv) && /هاتف الكاشير/.test(dv)); i++) {
+      dv = await p.evaluate(() => (document.getElementById('devList') || {}).innerText || '');
+      if (!(/لابتوب أحمد/.test(dv) && /هاتف الكاشير/.test(dv))) { await sleep(1000); await p.evaluate(() => Rep.setTab('devices')); await sleep(800); }
+    }
+    ok(/لابتوب أحمد/.test(dv) && /كمبيوتر ثانٍ/.test(dv) && /هاتف الكاشير/.test(dv) && /كمبيوتر رئيسي/.test(dv) && /الصلاحيات/.test(dv),
+      'الرئيسي: «الأجهزة المربوطة» فيها الكمبيوتر الثاني والهاتف بأسمائهما ونوعهما وصلاحياتهما', dv.slice(0, 400));
+    const cnt = await p.evaluate(() => (document.getElementById('devCount') || {}).textContent || '');
+    ok(/2 كمبيوتر/.test(cnt) && /هاتف/.test(cnt), 'وعددها: ' + cnt, cnt);
+    await p2.close();
+    E.stopEngine(eng2); eng2 = null;
+
     console.log('\n== 6. إعادة التشغيل ==');
     await p.close();
     E.stopEngine(eng); await sleep(1500);
@@ -230,8 +285,8 @@ async function saved(p) {
     p = await open(port);
     m = await lastModal(p);
     const st2 = await p.evaluate(() => ({ inv: App.S.invoices.length, qty: App.findItem('book', 'k1').qty, name: App.S.meta.shopName }));
-    /* بيعة الكمبيوتر وبيعة الهاتف */
-    ok(!/أهلاً بك/.test(m) && st2.inv === 2 && st2.qty === 2 && st2.name === 'مكتبة النور (تجربة)', 'كل شيء كما هو (بيعتان)، و«أهلاً بك» لا تعود', [m.slice(0, 80), st2]);
+    /* بيعة الكمبيوتر وبيعة الهاتف وبيعة الكمبيوتر الثاني */
+    ok(!/أهلاً بك/.test(m) && st2.inv === 3 && st2.qty === 1 && st2.name === 'مكتبة النور (تجربة)', 'كل شيء كما هو (ثلاث بيعات)، و«أهلاً بك» لا تعود', [m.slice(0, 80), st2]);
     await p.close();
     E.stopEngine(eng); eng = null; await sleep(800);
 
@@ -292,7 +347,7 @@ async function saved(p) {
   } catch (e) { fail++; console.log('  FAIL  خطأ: ' + String(e && e.message).split('\n')[0]); }
   finally {
     console.log('\n' + '='.repeat(50) + '\n  نجح: ' + pass + '    فشل: ' + fail + '\n' + '='.repeat(50));
-    await browser.close().catch(() => { }); if (eng) E.stopEngine(eng); cloud.close().catch(() => { }); if (site) site.srv.close(); await sleep(600);
+    await browser.close().catch(() => { }); if (eng) E.stopEngine(eng); if (eng2) E.stopEngine(eng2); cloud.close().catch(() => { }); if (site) site.srv.close(); await sleep(600);
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { }
     process.exit(fail ? 1 : 0);
   }
