@@ -167,6 +167,9 @@ var App = (function () {
 
   /* خانة الرمز: مخفية بنقاط (اللي واقف ما يقراهاش)، و«إظهار» للتأكد منها */
   function actField(id) {
+    /* منظومة خوارزم: كود قصير ظاهر (XXXX-XXXX-XXXX)، لا رمز سري */
+    if (act.general) return '<div class="act-in"><input id="' + id + '" class="inp act-code" type="text" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="XXXX-XXXX-XXXX"></div>' +
+      '<p class="muted small act-ar" data-ar="' + id + '" hidden>⚠️ الكيبورد على العربي — بدّله للإنجليزي (Alt + Shift)</p>';
     return '<div class="act-in"><input id="' + id + '" class="inp act-code" type="password" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="اكتب الرمز هنا">' +
       '<button type="button" class="btn act-eye" data-eye="' + id + '">إظهار</button></div>' +
       '<p class="muted small act-ar" data-ar="' + id + '" hidden>⚠️ الكيبورد على العربي — بدّله للإنجليزي (Alt + Shift)</p>';
@@ -191,7 +194,95 @@ var App = (function () {
     });
   }
 
+  /* ---------- ترخيص منظومة خوارزم (قرار 0032) ----------
+     رقم ترخيص المكتبة وزر واتساب لصاحب المنظومة، وكود التفعيل يُكتب على أي كمبيوتر فيتفعّل الكل.
+     كمبيوتر جديد لمكتبة مفعّلة يُربط كمبيوتراً ثانياً من هنا نفسه فيأخذ ترخيصها */
+  function waNum() { return String(act.contact || "").replace(/\D/g, ""); }
+  function waShow() {
+    var n = waNum();
+    if (!/^218\d{9}$/.test(n)) return n;
+    var l = "0" + n.slice(3);
+    return l.slice(0, 3) + "-" + l.slice(3, 6) + "-" + l.slice(6, 9) + "-" + l.slice(9);
+  }
+  function waLink() {
+    var n = waNum();
+    if (!n) return "";
+    var t = "السلام عليكم، نبي " + (act.expired || act.active ? "تجديد اشتراك" : "تفعيل") + " منظومة خوارزم للمكاتب.\nرقم الترخيص: " + (act.licNo || "");
+    return "https://wa.me/" + n + "?text=" + encodeURIComponent(t);
+  }
+  function waBtn() {
+    var u = waLink();
+    return u ? '<a class="btn lic-wa" href="' + esc(u) + '" target="_blank" rel="noopener">💬 تواصل عبر واتساب' +
+      (waShow() ? ' <bdi dir="ltr">' + esc(waShow()) + "</bdi>" : "") + "</a>" : "";
+  }
+
+  function licScreen() {
+    actOn = true;
+    var exp = !!act.expired;
+    document.body.innerHTML =
+      '<div class="act-screen"><div class="card act-card">' +
+      '<img class="lic-logo" src="icon.png" alt="">' +
+      "<h2>" + (exp ? "يرجى التواصل لتجديد الاشتراك" : "تفعيل منظومة خوارزم للمكاتب") + "</h2>" +
+      '<p class="muted act-lead">' + (exp
+        ? "انتهى الاشتراك يوم <b dir=\"ltr\">" + esc(act.until || "") + "</b>، والمنظومة مقفولة على كل أجهزة المكتبة.<br>بعد التجديد اكتب الكود هنا."
+        : act.second ? "هذا كمبيوتر ثانٍ: يتفعّل وحده لما يتفعّل الكمبيوتر الرئيسي، أو اكتب كود المكتبة هنا."
+        : "المنظومة تحتاج كود تفعيل لهذه المكتبة.<br>أرسل رقم الترخيص لصاحب المنظومة، ويرسلك الكود.") + "</p>" +
+      '<div class="lic-no"><span class="muted small">رقم الترخيص</span><b dir="ltr" id="licNo">' + esc(act.licNo || "—") + "</b></div>" +
+      waBtn() +
+      '<div class="field"><label for="actCode">كود التفعيل</label>' + actField("actCode") + "</div>" +
+      '<p class="act-msg" hidden></p>' +
+      '<button type="button" class="btn primary lg act-go" data-act="go">تفعيل</button>' +
+      (act.second ? "" : '<details class="lic-join"' + (exp ? "" : "") + '><summary>هذا كمبيوتر ثانٍ لمكتبة عندها المنظومة؟</summary>' +
+        '<p class="muted small">يأخذ ترخيص المكتبة وبياناتها من الكمبيوتر الرئيسي، بلا كود. العنوان وكلمة السر تلقاهم في الكمبيوتر الرئيسي: ' +
+        "الإعدادات ← «الأجهزة وتطبيق الهاتف».</p>" +
+        '<input class="inp" id="ljUrl" dir="ltr" placeholder="https://xxxx.workers.dev" autocomplete="off">' +
+        '<input class="inp" id="ljKey" dir="ltr" placeholder="كلمة سر الربط" autocomplete="off">' +
+        '<input class="inp" id="ljName" placeholder="اسم هذا الجهاز أو اسمك" autocomplete="off">' +
+        '<button type="button" class="btn" data-act="join">اربطه كمبيوتراً ثانياً</button>' +
+        '<p class="act-msg lj-msg" hidden></p></details>') +
+      '<p class="muted small act-foot">الكود يُكتب على أي كمبيوتر في المكتبة فيتفعّل الكل، والهواتف معها.</p>' +
+      "</div></div>";
+    document.body.className = "act-body";
+    actWatch(document.body);
+    document.body.addEventListener("click", function (e) {
+      var b = e.target.closest ? e.target.closest("[data-act]") : null;
+      if (!b) return;
+      if (b.getAttribute("data-act") === "go") actGo();
+      else if (b.getAttribute("data-act") === "join") licJoin(b, false);
+    });
+    var inp = document.getElementById("actCode");
+    inp.addEventListener("keydown", function (e) { if (e.key === "Enter") actGo(); });
+    inp.focus();
+    /* تجدّد على كمبيوتر آخر في المكتبة: يصل بالمزامنة، وهذه الشاشة تفتح وحدها */
+    setInterval(function () { actStatus().then(function (d) { if (d && d.ok && d.active) location.reload(); }); }, 20000);
+  }
+
+  function licJoin(btn, replace) {
+    var v = function (id) { var e = document.getElementById(id); return e ? String(e.value || "").trim() : ""; };
+    var m = document.querySelector(".lj-msg");
+    var say = function (t, good) { if (m) { m.textContent = t || ""; m.hidden = !t; m.className = "act-msg lj-msg" + (good ? " good" : ""); } };
+    if (!v("ljUrl") || !v("ljKey")) { say("اكتب عنوان خادم الربط وكلمة سره."); return; }
+    btn.disabled = true; say("يحمّل نسخة الكمبيوتر الرئيسي… قد يأخذ دقيقة.", true);
+    fetch("/api/act/join", {
+      method: "POST", headers: { "X-Qirtasiya": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ url: v("ljUrl"), key: v("ljKey"), name: v("ljName") || "كمبيوتر ثانٍ", replace: !!replace })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      btn.disabled = false;
+      if (d && d.ok) {
+        if (d.active) { say("رُبط وتفعّل مع الكمبيوتر الرئيسي ✓ لحظة وتفتح المنظومة…", true); setTimeout(function () { location.reload(); }, 1200); }
+        else say("رُبط بالكمبيوتر الرئيسي، لكن المكتبة غير مفعّلة بعد: اكتب كود المكتبة فوق.");
+        return;
+      }
+      if (d && d.code === "has-data" && !replace) {
+        if (window.confirm(d.error + " متأكد؟")) licJoin(btn, true); else say("");
+        return;
+      }
+      say((d && d.error) || "تعذّر الربط.");
+    }).catch(function () { btn.disabled = false; say("ما قدرناش نوصلو لمحرك المنظومة — سكّرها وافتحها مرة تانية."); });
+  }
+
   function actScreen() {
+    if (act.general) { licScreen(); return; }
     actOn = true;
     var exp = !!act.expired;
     document.body.innerHTML =
@@ -253,6 +344,14 @@ var App = (function () {
   /* بطاقة في الإعدادات: الحالة، ورمز جديد (تمديد المدة أو مدى الحياة) */
   function actCard() {
     if (!act.required) return "";
+    if (act.general) {
+      var gs = act.forever ? "مفعّلة مدى الحياة" : act.active ? "الاشتراك حتى <b dir=\"ltr\">" + esc(act.until) + "</b>" : "غير مفعّلة";
+      return '<div class="card"><div class="card-head"><h3>الاشتراك</h3></div><div class="card-body act-set">' +
+        '<p style="margin-top:0;line-height:1.9">' + gs + '<br>رقم الترخيص: <b dir="ltr">' + esc(act.licNo || "—") + "</b></p>" +
+        (act.forever ? "" : '<div class="field"><label for="actNew">كود جديد (تجديد أو مدى الحياة)</label>' + actField("actNew") + "</div>" +
+          '<div class="row" style="gap:8px;margin-top:10px"><button class="btn primary" onclick="App.actRenew()">تفعيل الكود</button>' + waBtn() + "</div>") +
+        "</div></div>";
+    }
     var st = act.forever ? (act.kind === "upgrade" ? "مفعّلة للأبد (كانت تعمل على هذا الجهاز قبل التفعيل)" : "مفعّلة مدى الحياة")
       : act.active ? "مفعّلة حتى <b dir=\"ltr\">" + esc(act.until) + "</b>" : "غير مفعّلة";
     return '<div class="card"><div class="card-head"><h3>التفعيل</h3></div><div class="card-body act-set">' +
@@ -267,7 +366,7 @@ var App = (function () {
     var inp = document.getElementById("actNew");
     apiJson("/api/act/activate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: inp ? inp.value : "" }) })
       .then(function (d) {
-        if (d && d.ok) { act = d; toast(d.forever ? "تم التفعيل مدى الحياة." : "تم التفعيل حتى " + d.until + ".", "ok"); rerender(); paintActBar(); }
+        if (d && d.ok) { act = d; toast(d.forever ? "تم التفعيل مدى الحياة." : (act.general ? "تم التجديد: الاشتراك حتى " : "تم التفعيل حتى ") + d.until + ".", "ok"); rerender(); paintActBar(); }
         else toast((d && d.error) || "ما قدرناش نفعّلو الرمز.", "bad");
       }).catch(function () { toast("ما قدرناش نوصلو لمحرك المنظومة.", "bad"); });
   }
@@ -283,6 +382,11 @@ var App = (function () {
     var bar = document.createElement("div");
     bar.id = "actBar";
     bar.className = "act-bar";
+    if (act.general) {
+      bar.innerHTML = "⏳ اشتراك المنظومة ينتهي بعد <b>" + left + '</b> (آخر يوم <span dir="ltr">' + esc(act.until) + "</span>) — بعدها تقفل على كل الأجهزة. " +
+        "تواصل لتجديد الاشتراك. " + (waLink() ? '<a href="' + esc(waLink()) + '" target="_blank" rel="noopener">واتساب</a>' : "") +
+        '<a href="#/settings?tab=data">إدخال كود جديد</a>';
+    } else
     bar.innerHTML = "⏳ التفعيل على هذا الجهاز ينتهي بعد <b>" + left + '</b> (<span dir="ltr">' + esc(act.until) + "</span>). " +
       "كلّم صاحب المنظومة يدخل رمز جديد قبل ما تقفل. " +
       '<a href="#/settings?tab=data">إدخال رمز جديد</a>';
@@ -3368,7 +3472,7 @@ var App = (function () {
     actCheck().then(function (go) {
       if (!go) return;
       bootApp();
-      setInterval(function () { actStatus().then(function (d) { if (d && d.ok) { act = d; paintActBar(); } }); }, 1800000);
+      setInterval(function () { actStatus().then(function (d) { if (d && d.ok) { act = d; paintActBar(); } }); }, act.general ? 600000 : 1800000);
     });
   }
 
@@ -3462,6 +3566,8 @@ var App = (function () {
     money: money, money0: money0, norm: norm, match: match, rank: rank, nearLabel: nearLabel, fold: fold, exactCount: exactCount, sugHead: sugHead,
     api: api, apiJson: apiJson, apiWrite: apiWrite, ensureWriteToken: ensureWriteToken,
     actCard: actCard, actRenew: actRenew,
+    /* منظومة خوارزم: آخر يوم في الاشتراك للهواتف (لقطة المحل)، فتقفل وحدها بتاريخها لما ينتهي */
+    lic: function () { return act.general && act.required ? { until: act.until || "", lockDay: act.lockDay || "", forever: !!act.forever, no: act.licNo || "", wa: waNum() } : null; },
     outboundHeld: outboundHeld, claimHome: claimHome, holdBanner: holdBanner, deviceFp: function () { return dev.fp; },
     isSecond: function () { return !!dev.second; },
     /* على الأساس الجديد (قرار 0025): النواة تعطي رقم ما رأته الشاشة مع كل تحميل */

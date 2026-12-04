@@ -32,6 +32,42 @@ function actSecret(code, iter) {
   return 'P1:' + iter + ':' + salt.toString('base64') + ':' + crypto.pbkdf2Sync(Buffer.from(norm, 'utf8'), salt, iter, 32, 'sha1').toString('base64');
 }
 
+/* ترخيص منظومة خوارزم (src/License.cs، قرار 0032): الختم Base32، وشكله في ملف البناء، وكود لرقم ترخيص ويوم */
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567', CROCK = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+function b32dec(s) {
+  let bits = 0, val = 0; const out = [];
+  for (const ch of String(s).trim().toUpperCase().replace(/=+$/, '')) {
+    const i = B32.indexOf(ch); if (i < 0) throw new Error('ختم غير صالح');
+    val = (val << 5) | i; bits += 5;
+    if (bits >= 8) { out.push((val >> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(out);
+}
+function b32enc(buf) {
+  let bits = 0, val = 0, out = '';
+  for (const b of buf) { val = (val << 8) | b; bits += 8; while (bits >= 5) { out += B32[(val >> (bits - 5)) & 31]; bits -= 5; } }
+  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
+  return out;
+}
+function licKey(seal) {
+  const crypto = require('crypto');
+  const raw = b32dec(seal), pad = crypto.createHash('sha256').update('خوارزم|منظومة المكاتب|' + raw.length, 'utf8').digest();
+  return b32enc(Buffer.from(raw.map((b, i) => b ^ pad[i % pad.length])));
+}
+function licBits(key, msg, n) {
+  const d = require('crypto').createHmac('sha256', key).update(msg, 'utf8').digest();
+  return d.readBigUInt64BE(0) >> BigInt(64 - n);
+}
+function licCode(seal, no8, day) {
+  const key = b32dec(seal);
+  const mask = licBits(key, 'khw-mask|' + no8, 14), mac = licBits(key, 'khw-code|' + no8 + '|' + day, 46);
+  let v = ((BigInt(day) ^ mask) << 46n) | mac, out = '';
+  for (let i = 0; i < 12; i++) { out = CROCK[Number(v & 31n)] + out; v >>= 5n; }
+  return out.slice(0, 4) + '-' + out.slice(4, 8) + '-' + out.slice(8);
+}
+/* يوم بتقويم 2026-01-01 = 0 (كما في License.DayOf) */
+function licDay(date) { return Math.floor((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(2026, 0, 1)) / 86400000); }
+
 /* البرنامج المثبَّت على ويندوز: ملفاته كلها، والملف التنفيذي باسم Qirtasiya.exe */
 function copyInstalled(src, dir) {
   for (const f of fs.readdirSync(src)) {
@@ -52,7 +88,8 @@ function copyEngine(src, dir) {
 }
 
 /* edition: misrata (الافتراضي) أو tripoli — تطبيقان منفصلان (قرار 0022)، أو khwarizm (النسخة العامة، قرار 0031)
-   opts.actCode: رمز تفعيل للتجربة (يُبنى ببصمته)، أو opts.actSecret بصمة جاهزة؛ بدونهما التفعيل معطّل في نسخة الاختبار */
+   opts.actCode: رمز تفعيل للتجربة (يُبنى ببصمته)، أو opts.actSecret بصمة جاهزة؛ بدونهما التفعيل معطّل في نسخة الاختبار
+   opts.licSeal: ختم تراخيص للتجربة (منظومة خوارزم، قرار 0032) — يعمل الترخيص كملف التثبيت، وopts.contact رقم واتساب */
 function buildEngine(dir, edition, opts) {
   edition = edition || 'misrata';
   opts = opts || {};
@@ -66,10 +103,11 @@ function buildEngine(dir, edition, opts) {
   const codeRe = /const string ActCode = "[^"]*";/, clockRe = /const bool ActTestClock = false;/;
   if (!codeRe.test(prog) || !clockRe.test(prog)) throw new Error('Program.cs: سطر ActCode أو ActTestClock تغيّر');
   prog = prog.replace(codeRe, 'const string ActCode = "' + (opts.actSecret || (opts.actCode ? actSecret(opts.actCode) : '')) + '";');
-  if (opts.actCode || opts.actSecret) prog = prog.replace(clockRe, 'const bool ActTestClock = true;');
+  if (opts.actCode || opts.actSecret || opts.licSeal) prog = prog.replace(clockRe, 'const bool ActTestClock = true;');
   fs.writeFileSync(path.join(dir, 'Program.cs'), prog);
   fs.writeFileSync(path.join(dir, 'BuildInfo.cs'),
-    'namespace Qirtasiya { static class BuildInfo { public const string Stamp = "test"; public const string Edition = "' + edition + '"; } }');
+    'namespace Qirtasiya { static class BuildInfo { public const string Stamp = "test"; public const string Edition = "' + edition + '"; public const string LicKey = "' +
+    (opts.licSeal ? licKey(opts.licSeal) : '') + '"; public const string Contact = "' + (opts.contact || '') + '"; } }');
   const res = [];
   const png = edition === 'tripoli' ? 'app/icon-tripoli.png' : edition === 'khwarizm' ? 'app/icon-khwarizm.png' : 'app/icon.png';
   for (const [f, n] of [['app/index.html', 'index.html'], ['app/styles.css', 'styles.css'], [png, 'icon.png'], ['cloud/worker.js', 'worker.js']]) {
@@ -87,7 +125,7 @@ function buildEngine(dir, edition, opts) {
   execFileSync('mcs', ['-nologo', '-sdk:4.8-api', '-target:winexe', '-optimize+', '-out:' + path.join(dir, 'Qirtasiya.exe'),
     '-r:System.dll', '-r:System.Drawing.dll', '-r:System.Windows.Forms.dll', '-r:System.Core.dll', '-r:System.Numerics.dll',
     '-r:' + wv('Microsoft.Web.WebView2.Core.dll'), '-r:' + wv('Microsoft.Web.WebView2.WinForms.dll'),
-    ...res, path.join(dir, 'Program.cs'), path.join(ROOT, 'src', 'AppWindow.cs'), path.join(ROOT, 'src', 'Activation.cs'), path.join(dir, 'BuildInfo.cs'),
+    ...res, path.join(dir, 'Program.cs'), path.join(ROOT, 'src', 'AppWindow.cs'), path.join(ROOT, 'src', 'Activation.cs'), path.join(ROOT, 'src', 'License.cs'), path.join(dir, 'BuildInfo.cs'),
     ...cs('Data'), ...cs('Engine')],
     { stdio: ['ignore', 'ignore', 'inherit'] });
   /* mono يبحث عن libsqlite3.so، وهي موجودة فقط مع حزمة التطوير */
@@ -133,4 +171,4 @@ async function call(port, p, body, headers) {
   return { status: r.status, body: j };
 }
 
-module.exports = { ROOT, WIN, sleep, actSecret, buildEngine, copyEngine, startEngine, waitPort, stopEngine, call };
+module.exports = { ROOT, WIN, sleep, actSecret, licKey, licCode, licDay, buildEngine, copyEngine, startEngine, waitPort, stopEngine, call };

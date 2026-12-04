@@ -209,6 +209,10 @@ var Core = (function () {
     };
   }
   function cur() { var m = mine(); return (m && m.dash && m.dash.cur) || "د.ل"; }
+  /* منظومة خوارزم (قرار 0032): مدة الاشتراك من لقطة المحل. انتهت = الهاتف مقفول بتاريخه هو، حتى لو
+     الكمبيوتر الرئيسي مقفول ولا يرفع لقطة جديدة؛ والتجديد يصل مع أول لقطة بعده */
+  function lic() { var m = mine(); return (m && m.lic) || null; }
+  function licLocked() { var l = lic(); return !!(l && !l.forever && l.lockDay && localToday() >= l.lockDay); }
 
   /* لقطات الفروع: …/all (المخزن القديم KV) */
   /* سبب آخر فشل في التحديث: BADKEY (كلمة السر) | NET (لا اتصال/عنوان خطأ) | TIMEOUT | HTTP nnn. تعرضه
@@ -1142,7 +1146,7 @@ var Core = (function () {
     esc: esc, num: num, r3: r3, money: money, norm: norm, digits: digits, ago: ago, fmtN: fmtN,
     localToday: localToday, nowStamp: nowStamp, rand: rand,
     configured: configured, parseLink: parseLink, setLink: setLink, unlink: unlink, refresh: refresh, quick: quick, applyDelta: applyDelta, isBusy: function () { return busy; }, lastError: function () { return lastErr; }, badKeyChars: badKeyChars,
-    mine: mine, branches: branches, shop: shop, cur: cur, branchId: branchId,
+    mine: mine, branches: branches, shop: shop, cur: cur, branchId: branchId, lic: lic, licLocked: licLocked,
     items: items, info: info, byKey: byKey, byCode: byCode, search: search, invalidate: invalidate,
     proto: proto, lists: lists, byType: byType, shelfMap: shelfMap, pref: pref, setPref: setPref, PREF0: PREF0,
     newItem: newItem, receive: receive, resend: resend, dropEdit: dropEdit, syncState: syncState, resetCatalog: resetCatalog,

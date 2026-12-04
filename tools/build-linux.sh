@@ -31,7 +31,16 @@ case "$EDITION" in
   *) echo "EDITION: misrata أو tripoli أو khwarizm" >&2; exit 1 ;;
 esac
 mkdir -p build
-echo "namespace Qirtasiya { static class BuildInfo { public const string Stamp = \"$STAMP\"; public const string Edition = \"$EDITION\"; } }" > build/BuildInfo.cs
+# منظومة خوارزم (قرار 0032): ختم التراخيص ورقم واتساب صاحب المنظومة من خارج المستودع —
+#   KHW_SEAL (الختم السري نفسه) أو KHW_LICKEY (ناتج tools/lic-key.py)، وKHW_CONTACT (218xxxxxxxxx)
+LICKEY=""; CONTACT=""
+if [ "$EDITION" = khwarizm ]; then
+  if [ -n "${KHW_SEAL:-}" ]; then LICKEY=$(python3 tools/lic-key.py "$KHW_SEAL"); else LICKEY=${KHW_LICKEY:-}; fi
+  CONTACT=${KHW_CONTACT:-}
+  [ -n "$LICKEY" ] || { echo "منظومة خوارزم تحتاج KHW_SEAL (ختم التراخيص) — بدونه تخرج مفتوحة بلا ترخيص" >&2; exit 1; }
+  [[ "$CONTACT" =~ ^218[0-9]{9}$ ]] || { echo "KHW_CONTACT: رقم واتساب صاحب المنظومة بصيغة 218xxxxxxxxx" >&2; exit 1; }
+fi
+echo "namespace Qirtasiya { static class BuildInfo { public const string Stamp = \"$STAMP\"; public const string Edition = \"$EDITION\"; public const string LicKey = \"$LICKEY\"; public const string Contact = \"$CONTACT\"; } }" > build/BuildInfo.cs
 
 RES=(-resource:app/index.html,index.html -resource:app/styles.css,styles.css
      -resource:$PNG,icon.png -resource:cloud/worker.js,worker.js)
@@ -46,7 +55,7 @@ for f in app/v4/*; do RES+=("-resource:$f,v4/$(basename "$f")"); done
 mcs -nologo -sdk:4.8-api -target:winexe -optimize+ -out:build/Qirtasiya-$NUMBER.exe -win32icon:$ICO \
   -r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Core.dll -r:System.Numerics.dll \
   -r:vendor/webview2/Microsoft.Web.WebView2.Core.dll -r:vendor/webview2/Microsoft.Web.WebView2.WinForms.dll \
-  "${RES[@]}" src/Program.cs src/AppWindow.cs src/Activation.cs build/BuildInfo.cs src/Data/*.cs src/Engine/*.cs
+  "${RES[@]}" src/Program.cs src/AppWindow.cs src/Activation.cs src/License.cs build/BuildInfo.cs src/Data/*.cs src/Engine/*.cs
 mkdir -p build/x64 build/x86
 cp vendor/sqlite/x64/sqlite3.dll build/x64/
 cp vendor/sqlite/x86/sqlite3.dll build/x86/

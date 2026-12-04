@@ -15,5 +15,9 @@ namespace Qirtasiya
         public const string Stamp = "2026-09-30";
         /* misrata أو tripoli: تطبيقان منفصلان (قرار 0022) */
         public const string Edition = "misrata";
+        /* منظومة خوارزم وحدها (قرار 0032): ختم التراخيص ورقم واتساب صاحب المنظومة — يكتبهما ملف البناء
+           من خارج المستودع. فارغان هنا: الترخيص معطّل (نسخة تطوير) */
+        public const string LicKey = "";
+        public const string Contact = "";
     }
 }

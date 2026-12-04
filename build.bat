@@ -68,7 +68,12 @@ for %%f in (app\v4\*) do set RES=!RES! /resource:%%f,v4/%%~nxf
 
 REM --- ختم تاريخ البناء، ليعرف صاحب المحل أي نسخة يشغّل ---
 for /f %%d in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd"') do set STAMP=%%d
-> src\BuildInfo.cs echo namespace Qirtasiya { static class BuildInfo { public const string Stamp = "!STAMP!"; public const string Edition = "!EDITION!"; } }
+REM منظومة خوارزم: ختم التراخيص ورقم واتساب من خارج المستودع (KHW_LICKEY = ناتج tools\lic-key.py، KHW_CONTACT)
+if /i "!EDITION!"=="khwarizm" if "!KHW_LICKEY!"=="" (
+  echo   [خطأ] منظومة خوارزم تحتاج KHW_LICKEY ^(ختم التراخيص^) — بدونه تخرج مفتوحة بلا ترخيص.
+  exit /b 1
+)
+> src\BuildInfo.cs echo namespace Qirtasiya { static class BuildInfo { public const string Stamp = "!STAMP!"; public const string Edition = "!EDITION!"; public const string LicKey = "!KHW_LICKEY!"; public const string Contact = "!KHW_CONTACT!"; } }
 
 echo   يبني... (بناء !STAMP!)
 "!CSC!" /nologo /target:winexe /optimize+ /out:%OUT% ^
@@ -77,7 +82,7 @@ echo   يبني... (بناء !STAMP!)
   /reference:System.Windows.Forms.dll /reference:System.Core.dll /reference:System.Numerics.dll ^
   /reference:vendor\webview2\Microsoft.Web.WebView2.Core.dll /reference:vendor\webview2\Microsoft.Web.WebView2.WinForms.dll ^
   !RES! ^
-  src\Program.cs src\AppWindow.cs src\Activation.cs src\BuildInfo.cs src\Data\*.cs src\Engine\*.cs
+  src\Program.cs src\AppWindow.cs src\Activation.cs src\License.cs src\BuildInfo.cs src\Data\*.cs src\Engine\*.cs
 
 if errorlevel 1 (
   echo.

@@ -125,7 +125,7 @@ var UI = (function () {
   /* التطبيق العام (منظومة خوارزم: config.js بلا فرع) يسأل أول مرة عن اسم الجهاز أو صاحبه — يظهر في
      «الأجهزة المربوطة» على كمبيوتر المحل. تطبيقا مصراتة وطرابلس كما كانا */
   function needName() { var ph = S().phone || {}; return !C.CFG.branch && !ph.named && (!ph.name || ph.name === "هاتف"); }
-  function gate() { return !C.configured() ? "setup" : !C.mine() ? "wait" : needName() ? "name" : C.locked() ? "lock" : ""; }
+  function gate() { return !C.configured() ? "setup" : !C.mine() ? "wait" : C.licLocked() ? "lic" : needName() ? "name" : C.locked() ? "lock" : ""; }
   function render() {
     var app = el("app"), g = gate();
     if (g) {
@@ -134,6 +134,7 @@ var UI = (function () {
       if (g === "setup") { app.innerHTML = pSetup(); afterSetup(); }
       else if (g === "wait") app.innerHTML = pWaiting();
       else if (g === "name") { app.innerHTML = pName(); afterName(); }
+      else if (g === "lic") app.innerHTML = pLic();
       else { app.innerHTML = pLock(); afterLock(); }
       return;
     }
@@ -324,6 +325,23 @@ var UI = (function () {
     }
     return '<div class="login"><div class="brand">' + logo("logo") + "<h2>" + esc(C.shop().name) + "</h2></div>" +
       '<div class="lcard">' + body + "</div></div>";
+  }
+
+  /* ---------- انتهى الاشتراك (منظومة خوارزم) ----------
+     الهاتف مقفول كله، وزر واتساب لصاحب المنظومة برقم الترخيص. التجديد يُكتب في المنظومة على أي
+     كمبيوتر في المكتبة، والهاتف يفتح مع أول تحديث بعده */
+  function pLic() {
+    var l = C.lic() || {}, n = String(l.wa || "").replace(/\D/g, "");
+    var t = "السلام عليكم، نبي تجديد اشتراك منظومة خوارزم للمكاتب.\nرقم الترخيص: " + (l.no || "");
+    var wa = n ? "https://wa.me/" + n + "?text=" + encodeURIComponent(t) : "";
+    var shown = /^218\d{9}$/.test(n) ? ("0" + n.slice(3)).replace(/^(\d{3})(\d{3})(\d{3})(\d)$/, "$1-$2-$3-$4") : n;
+    return '<div class="login"><div class="brand">' + logo("logo") + "<h2>" + esc(C.shop().name) + "</h2></div>" +
+      '<div class="lcard" id="lcard"><div class="t">' + ic("lock") + " يرجى التواصل لتجديد الاشتراك</div>" +
+      '<p class="hint">انتهى اشتراك المنظومة' + (l.until ? " يوم " + D(l.until) : "") + "، والتطبيق مقفول على كل أجهزة المكتبة.</p>" +
+      (l.no ? '<p class="hint">رقم الترخيص: <b class="num" dir="ltr">' + esc(l.no) + "</b></p>" : "") +
+      (wa ? '<a class="btn p" href="' + esc(wa) + '" target="_blank" rel="noopener">' + ic("phone") + " تواصل عبر واتساب" + (shown ? ' <bdi dir="ltr">' + esc(shown) + "</bdi>" : "") + "</a>" : "") +
+      '<p class="hint mt">بعد التجديد: اكتب الكود في المنظومة على أي كمبيوتر في المكتبة، والهاتف يفتح وحده مع أول تحديث.</p>' +
+      '<button class="btn" data-a="licCheck">' + ic("refresh") + " تحقّق الآن</button></div></div>";
   }
 
   /* ---------- اسم الجهاز (التطبيق العام، أول مرة) ---------- */
@@ -1604,6 +1622,11 @@ var UI = (function () {
         if (!pw) { lockErr("اكتب كلمة السر."); return; }
         var b = t; if (b) b.disabled = true;
         C.login(v.pick, pw).then(function (ok) { if (b) b.disabled = false; if (ok) entered(); else lockErr("كلمة السر غير صحيحة."); });
+        break;
+      }
+      case "licCheck": {
+        var lb = t; if (lb) lb.disabled = true;
+        C.refresh().then(function () { if (lb) lb.disabled = false; render(); if (C.licLocked()) toast("مازال الاشتراك منتهياً.", "warn"); });
         break;
       }
       case "nameSet": {

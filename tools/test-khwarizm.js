@@ -15,8 +15,10 @@
      6) إعادة التشغيل: كل شيء كما هو، و«أهلاً بك» لا تعود.
      7) جهاز عليه store.json (نسخة احتياطية نُقلت إليه): يُؤخذ للقاعدة من أول تشغيل.
      8) مصراتة وطرابلس كما كانتا: ما تفعّله كل نسخة.
-     9) التفعيل: جهاز جديد مقفول حتى يُكتب الرمز — قاعدتها التي تُنشأ في أول تشغيل، أو store.json منقول،
-        لا يجعلانها «تثبيتاً قديماً» يتفعّل وحده.
+     9) الترخيص بلا إنترنت (قرار 0032): جهاز جديد (أو store.json منقول) مقفول برقم ترخيصه وزر واتساب، والكود الغلط
+        أو كود مكتبة أخرى مرفوض، وكود 7 أيام يفعّل. مكتبة بكمبيوتر رئيسي وكمبيوتر ثانٍ يُربط من شاشة القفل فيأخذ
+        ترخيصها بلا كود؛ الهاتف يقفل بتاريخ نهاية الاشتراك؛ بعد انتهائه كل شيء مقفول (حتى النسخ الاحتياطي) وإرجاع
+        الساعة لا يفتح، وكود مدى الحياة على الكمبيوتر الثاني يفتح الرئيسي وحده؛ وبيانات منسوخة لكمبيوتر آخر مقفولة.
        node tools/test-khwarizm.js
    ============================================================ */
 'use strict';
@@ -324,26 +326,155 @@ async function saved(p) {
     ok(bad.length === 0 && errs.length === 0, 'بلا أخطاء في سجل البرنامج ولا في الشاشة', bad.concat(errs).slice(0, 4));
     E.stopEngine(eng); eng = null; await sleep(800);
 
-    console.log('\n== 9. التفعيل ==');
-    const CODE = 'khwtest7391';
-    const actTpl = path.join(tmp, 'tplAct');
-    fs.mkdirSync(actTpl);
-    E.buildEngine(actTpl, 'khwarizm', { actCode: CODE });
-    for (const [label, withStore] of [['جهاز جديد بلا بيانات', false], ['جهاز عليه store.json منقول', true]]) {
-      const D = path.join(tmp, 'act' + (withStore ? 'S' : 'N')), dD = path.join(D, 'data'), home = D + '-home';
-      fs.mkdirSync(dD, { recursive: true }); fs.mkdirSync(home, { recursive: true });
-      E.copyEngine(actTpl, D);
-      if (withStore) fs.copyFileSync(path.join(dataB, 'store.json'), path.join(dD, 'store.json'));
-      eng = E.startEngine(D, home); port = await E.waitPort(D);
+    console.log('\n== 9. الترخيص بلا إنترنت (قرار 0032) ==');
+    /* ختم تجربة (Base32 لـ abcdefghijklmnopqrst)، ليس ختم صاحب المنظومة */
+    const SEAL = 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U';
+    const today = E.licDay(new Date());
+    const fmt = d => new Date(Date.UTC(2026, 0, 1) + d * 86400000).toISOString().slice(0, 10);
+    const licTpl = path.join(tmp, 'tplLic');
+    fs.mkdirSync(licTpl);
+    E.buildEngine(licTpl, 'khwarizm', { licSeal: SEAL, contact: '218900000000' });
+    const mk = (name, fp, store) => {
+      const D = path.join(tmp, name);
+      fs.mkdirSync(path.join(D, 'data'), { recursive: true }); fs.mkdirSync(D + '-home', { recursive: true });
+      E.copyEngine(licTpl, D);
+      if (fp) fs.writeFileSync(path.join(D, 'data', 'act-test-fp.txt'), fp);
+      if (store) fs.copyFileSync(store, path.join(D, 'data', 'store.json'));
+      return D;
+    };
+    const st = async pt => (await E.call(pt, '/api/act/status')).body;
+    const act = async (pt, code) => (await E.call(pt, '/api/act/activate', { code })).body;
+    const no8 = x => String((x && x.licNo) || '').replace(/\D/g, '');
+    const lockPage = async pt => {
+      const pg = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+      pg.on('pageerror', e => errs.push(e.message)); pg.on('dialog', d => d.accept().catch(() => { }));
+      await pg.goto('http://127.0.0.1:' + pt + '/');
+      await pg.waitForSelector('.act-card', { timeout: 60000 });
+      return pg;
+    };
+
+    for (const [label, store] of [['جهاز جديد بلا بيانات', null], ['جهاز عليه store.json منقول', path.join(dataB, 'store.json')]]) {
+      const D = mk('lic' + (store ? 'S' : 'N'), 'pc-' + (store ? 's' : 'n'), store);
+      eng = E.startEngine(D, D + '-home'); port = await E.waitPort(D);
       await sleep(800);
-      const s0 = (await E.call(port, '/api/act/status')).body;
+      const s0 = await st(port);
       const ld = await E.call(port, '/api/load');
-      ok(s0.required && !s0.active && s0.edition === 'khwarizm' && ld.status === 403, label + ': مقفولة حتى يُكتب الرمز (لا «تثبيت قديم»)', [s0, ld.status]);
-      const a = (await E.call(port, '/api/act/activate', { code: CODE })).body;
-      const s1 = (await E.call(port, '/api/act/status')).body;
-      ok(a.ok && s1.active && s1.forever, label + ': والرمز يفعّلها', [a, s1]);
+      ok(s0.required && s0.general && !s0.active && /^\d{4}-\d{4}$/.test(s0.licNo) && s0.contact === '218900000000' && ld.status === 403,
+        label + ': مقفولة حتى يُكتب الكود، برقم ترخيص ' + s0.licNo + ' وواتساب صاحب المنظومة', [s0, ld.status]);
+      let a = await act(port, 'ABCD-EFGH-JKMN');
+      ok(!a.ok && /رقم الترخيص/.test(a.error), label + ': كود غلط مرفوض', a);
+      a = await act(port, E.licCode(SEAL, no8(s0) === '00000000' ? '11111111' : '00000000', 0));
+      ok(!a.ok, label + ': وكود مدى الحياة لرقم ترخيص آخر (مكتبة أخرى) مرفوض', a);
+      a = await act(port, E.licCode(SEAL, no8(s0), today + 7).toLowerCase().replace(/-/g, ' '));
+      ok(a.ok && a.active && !a.forever && a.until === fmt(today + 6), label + ': كود 7 أيام (بحروف صغيرة ومسافات) يفعّلها حتى ' + fmt(today + 6), a);
       E.stopEngine(eng); eng = null; await sleep(600);
     }
+
+    /* المكتبة: كمبيوتر رئيسي بكود 30 يوماً، وكمبيوتر ثانٍ يُربط من شاشة القفل نفسها */
+    const cloud2 = await C.start({ secret: 'lic-key' });
+    const M = mk('licM', 'pc-main');
+    eng = E.startEngine(M, M + '-home'); port = await E.waitPort(M);
+    await sleep(800);
+    const sM = await st(port), noM = no8(sM);
+    let a = await act(port, E.licCode(SEAL, noM, today + 30));
+    ok(a.ok && a.active && a.until === fmt(today + 29), 'الكمبيوتر الرئيسي: كود 30 يوماً', a);
+    p = await open(port);
+    await p.click('#modalHost .modal:last-child button:has-text("ابدأ الإعداد")'); await sleep(500);
+    await p.fill('#modalHost .modal:last-child input >> nth=0', 'مكتبة الترخيص (تجربة)');
+    await p.click('#modalHost .modal:last-child button:has-text("ابدأ العمل")'); await sleep(400);
+    await p.evaluate(() => { App.S.books.push({ id: 'L1', code: 'K0001', title: 'كتاب الترخيص', barcode: '9789950001119', cost: 4, price: 9, qty: 6, min: 0, lib: 'A', shelf: '1', created: App.nowStamp() }); App.save(); });
+    ok(await saved(p), 'وتفتح وتعمل: الإعداد وكتاب حُفظا');
+    await p.evaluate(() => { location.hash = '#/settings?tab=data'; App.route(); }); await sleep(600);
+    const card = await p.evaluate(() => document.getElementById('view').innerText);
+    ok(/الاشتراك حتى/.test(card) && card.includes(sM.licNo), 'الإعدادات ← البيانات: «الاشتراك حتى…» ورقم الترخيص', card.slice(0, 200));
+    await p.evaluate(() => { location.hash = '#/settings?tab=devices'; App.route(); }); await sleep(800);
+    await p.fill('#phUrl', cloud2.url); await p.fill('#phKey', 'lic-key'); await p.fill('#phDev', 'كمبيوتر المحل');
+    await p.click('#phGo');
+    let lm = null;
+    for (let i = 0; i < 120 && !(lm && lm.role); i++) { await sleep(500); lm = ((await E.call(port, '/api/link')).body || {}).data; }
+    ok(lm && lm.role === 'main', 'رُبط الرئيسي بخادم المكتبة', lm);
+    await sleep(2500);
+    if (!p.isClosed()) await p.close();
+    p = await open(port);
+    await p.evaluate(() => Stock.sync(true)); await sleep(2000);
+    await p.evaluate(() => { location.hash = '#/settings?tab=devices'; App.route(); }); await sleep(1500);
+    const plink = await p.evaluate(() => (document.getElementById('phLink') || {}).value || '');
+
+    const S2 = mk('licS2', 'pc-second');
+    eng2 = E.startEngine(S2, S2 + '-home');
+    const portS = await E.waitPort(S2);
+    await sleep(800);
+    const sS0 = await st(portS);
+    ok(!sS0.active && sS0.licNo && sS0.licNo !== sM.licNo, 'كمبيوتر ثانٍ جديد: مقفول، ورقمه غير رقم الرئيسي', [sS0.licNo, sM.licNo]);
+    let ps = await lockPage(portS);
+    const lockS = await ps.evaluate(() => ({ t: document.querySelector('.act-card').innerText, wa: (document.querySelector('.lic-wa') || {}).href || '' }));
+    ok(/تفعيل منظومة خوارزم للمكاتب/.test(lockS.t) && lockS.t.includes(sS0.licNo) && lockS.t.includes('090-000-000-0') &&
+      /^https:\/\/wa\.me\/218900000000\?text=/.test(lockS.wa) && decodeURIComponent(lockS.wa).includes(sS0.licNo),
+      'شاشة القفل: رقم الترخيص، وزر واتساب برقم صاحب المنظومة والرسالة فيها رقم الترخيص', lockS);
+    await ps.click('.lic-join summary');
+    await ps.fill('#ljUrl', cloud2.url); await ps.fill('#ljKey', 'lic-key'); await ps.fill('#ljName', 'لابتوب سالم');
+    await ps.click('[data-act="join"]');
+    let sS1 = null;
+    for (let i = 0; i < 120 && !(sS1 && sS1.active); i++) { await sleep(500); sS1 = await st(portS); }
+    ok(sS1 && sS1.active && sS1.second && sS1.licNo === sM.licNo && sS1.until === fmt(today + 29),
+      '«هذا كمبيوتر ثانٍ» من شاشة القفل: رُبط وتفعّل بترخيص الرئيسي بلا كود', sS1);
+    await sleep(2500);
+    if (!ps.isClosed()) await ps.close();
+    ps = await open(portS);
+    ok(await ps.evaluate(() => App.S.books.length === 1 && App.isSecond()), 'وفتحت المنظومة عليه بكتب الرئيسي');
+    await ps.close();
+
+    /* الهاتف: يأخذ مدة الاشتراك مع لقطة المحل، ويقفل بتاريخه */
+    if (!site) site = await siteServer();
+    for (const [label, shift] of [['اليوم', 0], ['بعد 31 يوماً', 31]]) {
+      const c2 = await browser.newContext({ ...devices['iPhone 13'] });
+      if (shift) await c2.addInitScript(d => { const D0 = Date, off = d * 86400000; class D1 extends D0 { constructor(...x) { super(...(x.length ? x : [D0.now() + off])); } static now() { return D0.now() + off; } } window.Date = D1; }, shift);
+      const pp = await c2.newPage();
+      pp.on('pageerror', e => errs.push('phone: ' + e.message));
+      await pp.goto(site.url + plink.slice(plink.indexOf('#')));
+      await pp.waitForSelector(shift ? '[data-a="licCheck"]' : '#nmIn', { timeout: 60000 }).catch(() => { });
+      const pt = await pp.evaluate(() => ({ t: document.getElementById('app').innerText, wa: (document.querySelector('a[href*="wa.me"]') || {}).href || '' }));
+      if (!shift) ok(/اكتب اسم الجهاز أو اسمك/.test(pt.t) && !/تجديد الاشتراك/.test(pt.t), 'الهاتف ' + label + ': يعمل (الاشتراك سارٍ)', pt.t.slice(0, 120));
+      else ok(/يرجى التواصل لتجديد الاشتراك/.test(pt.t) && pt.t.includes(sM.licNo) && /wa\.me\/218900000000/.test(pt.wa), 'الهاتف ' + label + ': مقفول، وزر واتساب ورقم الترخيص', pt);
+      await c2.close();
+    }
+    await p.close();
+
+    /* انتهى الاشتراك: الكمبيوتران مقفولان كلياً، والتجديد على أي واحد يفتح الاثنين */
+    for (const D of [M, S2]) fs.writeFileSync(path.join(D, 'data', 'act-test-clock.txt'), String(31 * 24));
+    await sleep(800);
+    const eM = await st(port), eS = await st(portS);
+    ok(eM.expired && !eM.active && eS.expired && !eS.active, 'بعد 31 يوماً: انتهى الاشتراك على الكمبيوترين معاً', [eM.until, eM.active, eS.active]);
+    const lk9 = await E.call(port, '/api/load'), bk = await E.call(port, '/api/backup', {}), lnk = await E.call(port, '/api/link');
+    ok(lk9.status === 403 && bk.status === 403 && lnk.status === 403, 'مقفولة كلياً: لا قراءة ولا نسخة احتياطية ولا إعدادات', [lk9.status, bk.status, lnk.status]);
+    p = await lockPage(port);
+    const ex = await p.evaluate(() => document.querySelector('.act-card').innerText);
+    ok(/يرجى التواصل لتجديد الاشتراك/.test(ex) && /واتساب/.test(ex) && ex.includes(sM.licNo), 'شاشة القفل: «يرجى التواصل لتجديد الاشتراك» وزر واتساب ورقم الترخيص', ex.slice(0, 300));
+    for (const D of [M, S2]) fs.writeFileSync(path.join(D, 'data', 'act-test-clock.txt'), '0');
+    await sleep(500);
+    ok(!(await st(port)).active && !(await st(portS)).active, 'إرجاع ساعة الجهاز لا يفتحها');
+    a = await act(portS, E.licCode(SEAL, noM, 0));
+    ok(a.ok && a.active && a.forever, 'كود مدى الحياة كُتب على الكمبيوتر الثاني: تفعّل', a);
+    let fM = null;
+    for (let i = 0; i < 90 && !(fM && fM.active); i++) { await sleep(1000); fM = await st(port); }
+    ok(fM && fM.active && fM.forever, 'ووصل الكمبيوتر الرئيسي بالمزامنة: مفعّل مدى الحياة بلا كود عليه', fM);
+    await p.waitForFunction(() => window.App && App.S && App.S.meta && document.getElementById('view'), null, { timeout: 60000 }).catch(() => { });
+    ok(await p.evaluate(() => !!(window.App && App.S && App.S.meta)).catch(() => false), 'وشاشة القفل على الرئيسي فتحت وحدها');
+    await p.close().catch(() => { });
+    E.stopEngine(eng2); eng2 = null;
+    E.stopEngine(eng); eng = null; await sleep(1000);
+    eng = E.startEngine(M, M + '-home'); port = await E.waitPort(M); await sleep(800);
+    ok((await st(port)).forever, 'وبعد إعادة التشغيل: مدى الحياة كما هو');
+    E.stopEngine(eng); eng = null; await sleep(800);
+
+    /* نسخ بيانات المكتبة لكمبيوتر آخر لا ينقل ترخيصها */
+    const X = mk('licX', 'pc-other');
+    for (const f of fs.readdirSync(path.join(M, 'data'))) if (/^qirtasiya\.db/.test(f)) fs.copyFileSync(path.join(M, 'data', f), path.join(X, 'data', f));
+    eng = E.startEngine(X, X + '-home'); port = await E.waitPort(X); await sleep(800);
+    const sX = await st(port);
+    ok(!sX.active && sX.licNo && sX.licNo !== sM.licNo, 'بيانات مكتبة مفعّلة نُسخت لكمبيوتر آخر: مقفولة برقم ترخيص جديد', [sX.active, sX.licNo]);
+    E.stopEngine(eng); eng = null;
+    cloud2.close().catch(() => { });
   } catch (e) { fail++; console.log('  FAIL  خطأ: ' + String(e && e.message).split('\n')[0]); }
   finally {
     console.log('\n' + '='.repeat(50) + '\n  نجح: ' + pass + '    فشل: ' + fail + '\n' + '='.repeat(50));

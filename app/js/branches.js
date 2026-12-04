@@ -32,6 +32,8 @@ var Stock = (function () {
         city: S().branch.city, phone: S().branch.phone
       },
       at: App.nowStamp(),
+      /* منظومة خوارزم (قرار 0032): مدة الاشتراك — الهاتف يقفل بتاريخها وفيه زر واتساب للتجديد */
+      lic: App.lic ? App.lic() || undefined : undefined,
       items: light ? [] : App.allItems().map(function (x) {
         var it = x.it;
         return {
