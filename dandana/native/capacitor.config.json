@@ -1,0 +1,12 @@
+{
+  "appId": "ly.dandana.app",
+  "appName": "دندنة",
+  "webDir": "../app",
+  "backgroundColor": "#0b0b12",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b0b12",
+    "scheme": "Dandana",
+    "allowsLinkPreview": false
+  }
+}

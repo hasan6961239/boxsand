@@ -1,0 +1,16 @@
+{
+  "name": "dandana-native",
+  "version": "1.4.0",
+  "private": true,
+  "description": "دندنة as an iPhone app: the web app in dandana/app inside a Capacitor shell with native audio and files",
+  "scripts": {
+    "sync": "cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "9.0.0",
+    "@capacitor/ios": "9.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.0.0"
+  }
+}

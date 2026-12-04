@@ -1,0 +1,671 @@
+import Foundation
+import AVFoundation
+import MediaPlayer
+import UIKit
+import Capacitor
+
+/// Native music engine for دندنة.
+///
+/// The web app owns the queue (shuffle, playlists, "for you" feeds). It hands
+/// this engine the current song plus the songs before and after it. The
+/// engine plays them with AVPlayer, so playback, the lock screen, the car
+/// screen and headphone buttons keep working while iOS has frozen the web
+/// view in the background: when a song ends, or next/previous is pressed in
+/// the car, the engine moves on by itself and tells the web app afterwards.
+@objc(DandanaAudioPlugin)
+public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "DandanaAudioPlugin"
+    public let jsName = "DandanaAudio"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "playItem", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setNeighbors", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "play", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pause", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "seek", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setRate", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setRepeat", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setSleep", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setNowPlaying", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise)
+    ]
+
+    struct Item {
+        let key: String
+        let url: URL
+        var title: String
+        var artist: String
+        var album: String
+        var artwork: String?
+        var duration: Double
+        let live: Bool
+
+        init?(_ o: JSObject) {
+            guard let key = o["key"] as? String,
+                  let raw = o["url"] as? String,
+                  let url = Item.makeURL(raw) else { return nil }
+            self.key = key
+            self.url = url
+            title = o["title"] as? String ?? ""
+            artist = o["artist"] as? String ?? ""
+            album = o["album"] as? String ?? ""
+            artwork = o["artwork"] as? String
+            duration = (o["duration"] as? Double) ?? Double(o["duration"] as? Int ?? 0)
+            live = o["live"] as? Bool ?? false
+        }
+
+        static func makeURL(_ s: String) -> URL? {
+            if s.hasPrefix("/") { return URL(fileURLWithPath: s) }
+            if s.hasPrefix("file://") { return URL(string: s) }
+            if s.hasPrefix("http://") || s.hasPrefix("https://") {
+                return URL(string: s) ?? URL(string: s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s)
+            }
+            return nil
+        }
+    }
+
+    private var player = AVPlayer()
+    private var current: Item?
+    private var upcoming: [Item] = []
+    private var history: [Item] = []
+    private var preloaded: (key: String, item: AVPlayerItem)?
+    private var wantPlaying = false
+    private var rate: Float = 1
+    private var repeatOne = false
+    private var listened: Double = 0
+    private var lastTime: Double?
+    private var pendingSeek: Double = 0
+    private var timeObserver: Any?
+    private var statusObs: NSKeyValueObservation?
+    private var itemObs: NSKeyValueObservation?
+    private var endObserver: NSObjectProtocol?
+    private var failObserver: NSObjectProtocol?
+    private var interruptedWhilePlaying = false
+    private var interruptedAt = Date.distantPast
+    private var sleepAt: Date?
+    private var sleepEndOfTrack = false
+    private var scanTimer: Timer?
+    private var artKey: String?
+    private var artImage: UIImage?
+    private var nowOverride: (title: String, artist: String, artwork: String?)?
+    private var seq = 0
+    private var log: [[String: Any]] = []
+    private var lastTimeEvent = Date.distantPast
+
+    // MARK: - lifecycle
+
+    override public func load() {
+        DispatchQueue.main.async { self.setup() }
+    }
+
+    private func setup() {
+        configureSession()
+        setupPlayer()
+        setupRemote()
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(onInterruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+        nc.addObserver(self, selector: #selector(onRouteChange(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(onMediaReset(_:)), name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+    }
+
+    private func configureSession() {
+        let s = AVAudioSession.sharedInstance()
+        try? s.setCategory(.playback, mode: .default, options: [])
+    }
+
+    private func activateSession() {
+        try? AVAudioSession.sharedInstance().setActive(true)
+    }
+
+    private func setupPlayer() {
+        if let o = timeObserver { player.removeTimeObserver(o) }
+        statusObs = nil
+        player = AVPlayer()
+        player.automaticallyWaitsToMinimizeStalling = true
+        player.allowsExternalPlayback = true
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
+            self?.onTick(t.seconds)
+        }
+        statusObs = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.onStatus() }
+        }
+    }
+
+    // MARK: - JS API
+
+    @objc func playItem(_ call: CAPPluginCall) {
+        guard let obj = call.getObject("item"), let item = Item(obj) else {
+            call.reject("bad item"); return
+        }
+        let autoplay = call.getBool("autoplay", true)
+        let startAt = call.getDouble("startAt", 0)
+        let up = (call.getArray("upcoming") as? [JSObject] ?? []).compactMap { Item($0) }
+        let hist = (call.getArray("history") as? [JSObject] ?? []).compactMap { Item($0) }
+        DispatchQueue.main.async {
+            self.upcoming = up
+            self.history = hist
+            self.nowOverride = nil
+            self.start(item, autoplay: autoplay, startAt: startAt)
+            call.resolve()
+        }
+    }
+
+    @objc func setNeighbors(_ call: CAPPluginCall) {
+        let key = call.getString("key")
+        let up = (call.getArray("upcoming") as? [JSObject] ?? []).compactMap { Item($0) }
+        let hist = (call.getArray("history") as? [JSObject] ?? []).compactMap { Item($0) }
+        DispatchQueue.main.async {
+            // ignore lists meant for a song the engine has already moved past
+            if let key = key, key != self.current?.key { call.resolve(["applied": false]); return }
+            self.upcoming = up
+            self.history = hist
+            self.preloadNext()
+            call.resolve(["applied": true])
+        }
+    }
+
+    @objc func play(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { self.doPlay(); call.resolve() }
+    }
+
+    @objc func pause(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { self.doPause(); call.resolve() }
+    }
+
+    @objc func stop(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.wantPlaying = false
+            self.player.pause()
+            self.player.replaceCurrentItem(with: nil)
+            self.current = nil
+            self.upcoming = []
+            self.history = []
+            self.preloaded = nil
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            call.resolve()
+        }
+    }
+
+    @objc func seek(_ call: CAPPluginCall) {
+        let t = call.getDouble("time", 0)
+        DispatchQueue.main.async { self.doSeek(t); call.resolve() }
+    }
+
+    @objc func setRate(_ call: CAPPluginCall) {
+        let r = Float(call.getDouble("rate", 1))
+        DispatchQueue.main.async {
+            self.rate = r > 0 ? r : 1
+            if self.current?.live == true { return call.resolve() }
+            self.player.defaultRate = self.rate
+            if self.player.rate > 0 { self.player.rate = self.rate }
+            self.updateNowPlaying()
+            call.resolve()
+        }
+    }
+
+    @objc func setRepeat(_ call: CAPPluginCall) {
+        let mode = call.getString("mode", "off")
+        DispatchQueue.main.async { self.repeatOne = mode == "one"; call.resolve() }
+    }
+
+    @objc func setSleep(_ call: CAPPluginCall) {
+        let at = call.getDouble("at")
+        let end = call.getBool("endOfTrack", false)
+        DispatchQueue.main.async {
+            self.sleepAt = at.map { Date(timeIntervalSince1970: $0 / 1000) }
+            self.sleepEndOfTrack = end
+            call.resolve()
+        }
+    }
+
+    /// Radio: show the song now on air instead of the station name.
+    @objc func setNowPlaying(_ call: CAPPluginCall) {
+        let key = call.getString("key")
+        let title = call.getString("title")
+        let artist = call.getString("artist", "")
+        let artwork = call.getString("artwork")
+        DispatchQueue.main.async {
+            guard key == nil || key == self.current?.key else { return call.resolve() }
+            if let title = title { self.nowOverride = (title, artist, artwork) } else { self.nowOverride = nil }
+            self.updateNowPlaying(full: true)
+            call.resolve()
+        }
+    }
+
+    @objc func getState(_ call: CAPPluginCall) {
+        let since = call.getInt("since", 0)
+        DispatchQueue.main.async {
+            call.resolve(self.state(since: since))
+        }
+    }
+
+    // MARK: - playback
+
+    private func state(since: Int = Int.max) -> [String: Any] {
+        var d: [String: Any] = [
+            "key": current?.key ?? NSNull(),
+            "time": currentTime,
+            "duration": duration,
+            "playing": player.timeControlStatus != .paused,
+            "buffering": player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+            "wantPlaying": wantPlaying,
+            "seq": seq,
+            "listened": listened
+        ]
+        if since < seq { d["log"] = log.filter { ($0["seq"] as? Int ?? 0) > since } }
+        return d
+    }
+
+    private var currentTime: Double {
+        let t = player.currentTime().seconds
+        return t.isFinite ? max(0, t) : 0
+    }
+
+    private var duration: Double {
+        if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { return d }
+        return current?.duration ?? 0
+    }
+
+    private func start(_ item: Item, autoplay: Bool, startAt: Double) {
+        current = item
+        listened = 0
+        lastTime = nil
+        pendingSeek = startAt
+        let playerItem: AVPlayerItem
+        if let p = preloaded, p.key == item.key, p.item.status != .failed {
+            playerItem = p.item
+        } else {
+            playerItem = AVPlayerItem(url: item.url)
+        }
+        preloaded = nil
+        playerItem.preferredForwardBufferDuration = item.live ? 0 : 30
+        observe(playerItem)
+        player.replaceCurrentItem(with: playerItem)
+        player.defaultRate = item.live ? 1 : rate
+        if autoplay {
+            wantPlaying = true
+            activateSession()
+            if startAt <= 0.5 { player.play() }
+        } else {
+            wantPlaying = false
+        }
+        updateNowPlaying(full: true)
+        updateCommands()
+        preloadNext()
+    }
+
+    private func observe(_ item: AVPlayerItem) {
+        itemObs = item.observe(\.status, options: [.initial, .new]) { [weak self] it, _ in
+            DispatchQueue.main.async { self?.onItemStatus(it) }
+        }
+        let nc = NotificationCenter.default
+        if let o = endObserver { nc.removeObserver(o) }
+        if let o = failObserver { nc.removeObserver(o) }
+        endObserver = nc.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+            self?.onEnded()
+        }
+        failObserver = nc.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] n in
+            let err = n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            self?.onFailed(err?.localizedDescription ?? "playback failed")
+        }
+    }
+
+    private func onItemStatus(_ it: AVPlayerItem) {
+        guard it == player.currentItem else { return }
+        switch it.status {
+        case .readyToPlay:
+            if pendingSeek > 0.5 {
+                let t = pendingSeek
+                pendingSeek = 0
+                player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                    guard let self = self else { return }
+                    if self.wantPlaying { self.player.play() }
+                    self.updateNowPlaying()
+                }
+            }
+            if var c = current, duration > 0 { c.duration = duration; current = c }
+            emit("loaded", ["key": current?.key ?? "", "duration": duration])
+            updateNowPlaying()
+            updateCommands()
+        case .failed:
+            onFailed(it.error?.localizedDescription ?? "cannot open")
+        default:
+            break
+        }
+    }
+
+    private func onFailed(_ message: String) {
+        let key = current?.key ?? ""
+        let canSkip = wantPlaying && !upcoming.isEmpty && current?.live != true
+        emit("error", ["key": key, "message": message, "handled": canSkip])
+        if canSkip {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self = self, self.current?.key == key else { return }
+                self.advance(dir: "auto")
+            }
+        }
+    }
+
+    private func doPlay() {
+        guard let c = current else { return }
+        wantPlaying = true
+        interruptedWhilePlaying = false
+        activateSession()
+        let item = player.currentItem
+        if c.live || item == nil || item?.status == .failed {
+            // live radio always reconnects; a broken item is rebuilt at the same spot
+            let t = c.live ? 0 : currentTime
+            start(c, autoplay: true, startAt: t)
+            return
+        }
+        player.play()
+        updateNowPlaying()
+    }
+
+    private func doPause() {
+        wantPlaying = false
+        interruptedWhilePlaying = false
+        player.pause()
+        updateNowPlaying()
+    }
+
+    private func doSeek(_ t: Double) {
+        guard let c = current, !c.live else { return }
+        let target = max(0, min(t, duration > 0 ? duration - 0.2 : t))
+        lastTime = nil
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            guard let self = self else { return }
+            self.updateNowPlaying()
+            self.emit("seeked", ["time": self.currentTime])
+        }
+    }
+
+    private func onTick(_ t: Double) {
+        guard t.isFinite else { return }
+        if let last = lastTime, player.timeControlStatus == .playing {
+            let d = t - last
+            if d > 0 && d < 2 { listened += d }
+        }
+        lastTime = t
+        if let at = sleepAt, Date() >= at {
+            sleepAt = nil
+            doPause()
+            emit("sleep", [:])
+        }
+        // the web view only needs the clock while it is on screen
+        if UIApplication.shared.applicationState == .active, Date().timeIntervalSince(lastTimeEvent) > 0.45 {
+            lastTimeEvent = Date()
+            notifyListeners("time", data: ["time": t, "duration": duration, "key": current?.key ?? ""])
+        }
+    }
+
+    private func onStatus() {
+        emit("status", [
+            "playing": player.timeControlStatus != .paused,
+            "buffering": player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+            "key": current?.key ?? ""
+        ])
+        updateNowPlaying()
+    }
+
+    private func onEnded() {
+        guard let c = current else { return }
+        if sleepEndOfTrack {
+            sleepEndOfTrack = false
+            doPause()
+            emit("sleep", [:])
+            return
+        }
+        if repeatOne && !c.live {
+            record("looped", ["key": c.key, "listened": listened])
+            listened = 0
+            lastTime = nil
+            player.seek(to: .zero) { [weak self] _ in self?.player.play() }
+            return
+        }
+        if !upcoming.isEmpty {
+            advance(dir: "auto")
+        } else {
+            wantPlaying = false
+            record("ended", ["key": c.key, "listened": listened])
+            updateNowPlaying()
+        }
+    }
+
+    /// Move to the next song on our own (end of song, or "next" from the car).
+    private func advance(dir: String) {
+        guard let from = current, !upcoming.isEmpty else { return }
+        let l = listened
+        let next = upcoming.removeFirst()
+        history.append(from)
+        if history.count > 50 { history.removeFirst(history.count - 50) }
+        nowOverride = nil
+        start(next, autoplay: true, startAt: 0)
+        record("advanced", ["key": next.key, "from": from.key, "dir": dir, "listened": l])
+    }
+
+    private func back() {
+        guard let cur = current else { return }
+        if cur.live || currentTime > 4 || history.isEmpty {
+            doSeek(0)
+            if !wantPlaying { doPlay() }
+            return
+        }
+        let l = listened
+        let prev = history.removeLast()
+        upcoming.insert(cur, at: 0)
+        nowOverride = nil
+        start(prev, autoplay: true, startAt: 0)
+        record("advanced", ["key": prev.key, "from": cur.key, "dir": "prev", "listened": l])
+    }
+
+    private func preloadNext() {
+        guard let n = upcoming.first, !n.live else { preloaded = nil; return }
+        if preloaded?.key == n.key { return }
+        let it = AVPlayerItem(url: n.url)
+        preloaded = (n.key, it)
+    }
+
+    // MARK: - events
+
+    private func emit(_ name: String, _ data: [String: Any]) {
+        notifyListeners(name, data: data)
+    }
+
+    /// Events the web app must not miss: kept in a log it reads back when it wakes up.
+    private func record(_ name: String, _ data: [String: Any]) {
+        seq += 1
+        var d = data
+        d["seq"] = seq
+        d["type"] = name
+        d["at"] = Date().timeIntervalSince1970 * 1000
+        log.append(d)
+        if log.count > 400 { log.removeFirst(log.count - 400) }
+        notifyListeners(name, data: d)
+    }
+
+    // MARK: - lock screen, car, headphones
+
+    private func setupRemote() {
+        UIApplication.shared.beginReceivingRemoteControlEvents()
+        let cc = MPRemoteCommandCenter.shared()
+        cc.playCommand.addTarget { [weak self] _ in self?.doPlay(); return .success }
+        cc.pauseCommand.addTarget { [weak self] _ in self?.doPause(); return .success }
+        cc.stopCommand.addTarget { [weak self] _ in self?.doPause(); return .success }
+        cc.togglePlayPauseCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            if self.player.timeControlStatus == .paused { self.doPlay() } else { self.doPause() }
+            return .success
+        }
+        cc.nextTrackCommand.addTarget { [weak self] _ in
+            guard let self = self, self.current != nil else { return .noActionableNowPlayingItem }
+            if self.upcoming.isEmpty {
+                self.record("remote", ["command": "next"])
+            } else {
+                self.advance(dir: "next")
+            }
+            return .success
+        }
+        cc.previousTrackCommand.addTarget { [weak self] _ in
+            guard let self = self, self.current != nil else { return .noActionableNowPlayingItem }
+            self.back()
+            return .success
+        }
+        // moving along the song from the lock screen or a car screen,
+        // alongside next/previous (Safari can only offer one or the other)
+        cc.changePlaybackPositionCommand.addTarget { [weak self] e in
+            guard let self = self, let e = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            self.doSeek(e.positionTime)
+            return .success
+        }
+        cc.seekForwardCommand.addTarget { [weak self] e in self?.scan(e, by: 5) ?? .commandFailed }
+        cc.seekBackwardCommand.addTarget { [weak self] e in self?.scan(e, by: -5) ?? .commandFailed }
+        cc.skipForwardCommand.isEnabled = false
+        cc.skipBackwardCommand.isEnabled = false
+        cc.likeCommand.isEnabled = false
+        cc.dislikeCommand.isEnabled = false
+        cc.bookmarkCommand.isEnabled = false
+        cc.changeRepeatModeCommand.isEnabled = false
+        cc.changeShuffleModeCommand.isEnabled = false
+    }
+
+    /// Holding fast-forward/rewind (car buttons, some head units).
+    private func scan(_ e: MPRemoteCommandEvent, by step: Double) -> MPRemoteCommandHandlerStatus {
+        guard let e = e as? MPSeekCommandEvent, current?.live != true else { return .commandFailed }
+        scanTimer?.invalidate()
+        scanTimer = nil
+        if e.type == .beginSeeking {
+            scanTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+                guard let self = self else { return }
+                self.doSeek(self.currentTime + step)
+            }
+        }
+        return .success
+    }
+
+    private func updateCommands() {
+        let cc = MPRemoteCommandCenter.shared()
+        let seekable = current != nil && current?.live != true
+        cc.changePlaybackPositionCommand.isEnabled = seekable
+        cc.seekForwardCommand.isEnabled = seekable
+        cc.seekBackwardCommand.isEnabled = seekable
+        cc.nextTrackCommand.isEnabled = current != nil
+        cc.previousTrackCommand.isEnabled = current != nil
+    }
+
+    private func updateNowPlaying(full: Bool = false) {
+        guard let c = current else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        if full || info[MPMediaItemPropertyTitle] == nil {
+            info = [:]
+        }
+        let title = nowOverride?.title ?? c.title
+        let artist = nowOverride.map { $0.artist.isEmpty ? c.title : $0.artist } ?? c.artist
+        info[MPMediaItemPropertyTitle] = title.isEmpty ? "دندنة" : title
+        info[MPMediaItemPropertyArtist] = artist
+        info[MPMediaItemPropertyAlbumTitle] = c.album.isEmpty ? "دندنة" : c.album
+        info[MPNowPlayingInfoPropertyIsLiveStream] = c.live
+        info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
+        if !c.live && duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = duration
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentTime
+        } else {
+            info.removeValue(forKey: MPMediaItemPropertyPlaybackDuration)
+            info.removeValue(forKey: MPNowPlayingInfoPropertyElapsedPlaybackTime)
+        }
+        let playing = player.timeControlStatus == .playing
+        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? Double(player.rate) : 0.0
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+        let artSource = nowOverride?.artwork ?? c.artwork
+        let wantKey = c.key + "|" + (artSource ?? "")
+        if artKey == wantKey, let img = artImage {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+        } else {
+            info.removeValue(forKey: MPMediaItemPropertyArtwork)
+            loadArtwork(artSource, key: wantKey)
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func loadArtwork(_ src: String?, key: String) {
+        artKey = key
+        artImage = nil
+        let fallback: () -> UIImage? = { UIImage(named: "DefaultArt") }
+        guard let src = src, !src.isEmpty else {
+            artImage = fallback()
+            if artImage != nil { updateNowPlaying() }
+            return
+        }
+        if src.hasPrefix("/") || src.hasPrefix("file://") {
+            let path = src.hasPrefix("file://") ? (URL(string: src)?.path ?? "") : src
+            artImage = UIImage(contentsOfFile: path) ?? fallback()
+            if artImage != nil { updateNowPlaying() }
+            return
+        }
+        guard let url = URL(string: src), url.scheme?.hasPrefix("http") == true else {
+            artImage = fallback()
+            return
+        }
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            let img = data.flatMap { UIImage(data: $0) }
+            DispatchQueue.main.async {
+                guard let self = self, self.artKey == key else { return }
+                self.artImage = img ?? fallback()
+                if self.artImage != nil { self.updateNowPlaying() }
+            }
+        }.resume()
+    }
+
+    // MARK: - interruptions (calls, voice notes, Siri) and routes
+
+    @objc private func onInterruption(_ n: Notification) {
+        guard let info = n.userInfo,
+              let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        DispatchQueue.main.async {
+            if type == .began {
+                if self.wantPlaying {
+                    self.interruptedWhilePlaying = true
+                    self.interruptedAt = Date()
+                }
+                self.emit("interruption", ["state": "began"])
+                self.updateNowPlaying()
+            } else {
+                let opts = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+                let short = Date().timeIntervalSince(self.interruptedAt) < 180
+                let resume = self.interruptedWhilePlaying && (opts.contains(.shouldResume) || short)
+                self.emit("interruption", ["state": "ended", "resumed": resume])
+                if resume {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.doPlay() }
+                }
+            }
+        }
+    }
+
+    @objc private func onRouteChange(_ n: Notification) {
+        guard let raw = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+        if reason == .oldDeviceUnavailable {
+            // headphones unplugged / car disconnected: pause like the Music app
+            DispatchQueue.main.async {
+                guard self.wantPlaying else { return }
+                self.doPause()
+                self.emit("status", ["playing": false, "buffering": false, "key": self.current?.key ?? ""])
+            }
+        }
+    }
+
+    @objc private func onMediaReset(_ n: Notification) {
+        DispatchQueue.main.async {
+            let c = self.current
+            let t = self.currentTime
+            let was = self.wantPlaying
+            self.configureSession()
+            self.setupPlayer()
+            if let c = c { self.start(c, autoplay: was, startAt: c.live ? 0 : t) }
+        }
+    }
+}

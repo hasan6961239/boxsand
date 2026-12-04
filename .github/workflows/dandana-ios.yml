@@ -1,0 +1,119 @@
+# Builds دندنة's iPhone app (dandana/native) as an UNSIGNED .ipa on a GitHub
+# macOS machine. Whoever installs it signs it on their side (Sideloadly,
+# AltStore/SideStore, or a signing app with their own certificate).
+# Also opens the app in an iPhone simulator, runs its self-test and keeps a
+# screenshot and the app's log, so a build is checked before anyone installs it.
+name: iOS IPA (دندنة)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/exciting-albattani-4y6qa3]
+    paths:
+      - dandana/app/**
+      - dandana/native/**
+      - .github/workflows/dandana-ios.yml
+
+concurrency:
+  group: dandana-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: dandana/native
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: dandana/native/package-lock.json
+
+      - name: Use the newest Xcode on the machine
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - run: npm ci
+
+      - name: Copy the web app into the iPhone project
+        run: |
+          npx cap sync ios
+          # the service worker and Netlify files are for the website only
+          rm -f ios/App/App/public/sw.js ios/App/App/public/_headers
+          VERSION=$(node -p "require('../app/version.json').version")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Version $VERSION, build $GITHUB_RUN_NUMBER"
+
+      - name: Archive, without signing
+        working-directory: dandana/native/ios/App
+        run: |
+          set -o pipefail
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/app.xcarchive" archive \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|\*\* ARCHIVE" || true
+          test -d "$RUNNER_TEMP/app.xcarchive/Products/Applications" || { grep -E "error:" -B2 -A6 "$RUNNER_TEMP/xcodebuild.log" | head -250; tail -80 "$RUNNER_TEMP/xcodebuild.log"; exit 1; }
+
+      - name: Package the .ipa
+        run: |
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP"/app.xcarchive/Products/Applications/*.app "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "Dandana-$VERSION.ipa" Payload && rm -rf Payload)
+          ls -la "$RUNNER_TEMP/ipa"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dandana-ipa
+          path: ${{ runner.temp }}/ipa/*.ipa
+          retention-days: 30
+
+      - name: Build for the simulator
+        working-directory: dandana/native/ios/App
+        run: |
+          set -o pipefail
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/sim" build CODE_SIGNING_ALLOWED=NO \
+            | tee "$RUNNER_TEMP/simbuild.log" | grep -E "error:|\*\* BUILD" || true
+          ls "$RUNNER_TEMP"/sim/Build/Products/Debug-iphonesimulator/*.app
+
+      - name: Run it in an iPhone simulator
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/check"
+          DEV=$(xcrun simctl list devices available -j | node -e '
+            const d = JSON.parse(require("fs").readFileSync(0)).devices;
+            const all = Object.entries(d).filter(([k]) => k.includes("iOS")).flatMap(([k, v]) => v.map((x) => ({...x, rt: k})));
+            const pick = all.filter((x) => /^iPhone \d+( Pro)?$/.test(x.name)).sort((a, b) => b.rt.localeCompare(a.rt, undefined, {numeric: true}))[0] || all[0];
+            console.log(pick.udid);')
+          echo "Simulator $DEV"
+          xcrun simctl boot "$DEV"
+          xcrun simctl bootstatus "$DEV" -b
+          APP=$(ls -d "$RUNNER_TEMP"/sim/Build/Products/Debug-iphonesimulator/*.app | head -1)
+          xcrun simctl install "$DEV" "$APP"
+          xcrun simctl spawn "$DEV" log stream --style compact --level debug --predicate 'process == "App"' > "$RUNNER_TEMP/check/app.log" 2>&1 &
+          LOGPID=$!
+          xcrun simctl launch "$DEV" ly.dandana.app
+          sleep 15
+          xcrun simctl io "$DEV" screenshot "$RUNNER_TEMP/check/1-home.png"
+          xcrun simctl openurl "$DEV" "dandana://selftest"
+          sleep 40
+          xcrun simctl io "$DEV" screenshot "$RUNNER_TEMP/check/2-selftest.png"
+          kill $LOGPID || true
+          grep -E "SELFTEST|⚡️|ERROR|Error|error" "$RUNNER_TEMP/check/app.log" | head -300 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dandana-check
+          path: ${{ runner.temp }}/check
+          retention-days: 14
