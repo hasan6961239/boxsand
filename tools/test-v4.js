@@ -679,9 +679,13 @@ function ok(cond, name, detail) {
     await shot('15d-notify');
     const sold = await page.evaluate(() => V4.call('items.page', { kind: 'book', limit: 50 }).then(d => d.items.filter(x => x.qty > 3)[0]).then(it =>
       V4.call('sale', { lines: [{ itemId: it.id, qty: 1 }], discount: 0, method: 'cash', mode: 'retail' }).then(r => [it.title, r.no])));
-    for (let i = 0; i < 40 && ntfy.length < 2; i++) await E.sleep(150);
-    ok(ntfy.length === 2 && ntfy[1].title.indexOf('[طرابلس] فاتورة ' + sold[1] + ' — ') === 0 && ntfy[1].message.indexOf(sold[0]) === 0 && ntfy[1].tags[0] === 'shopping_cart',
-      'بيعة: يرسل المحرك إشعارها وحده، وعنوانه باسم الفرع كما في 3.x', ntfy[1]);
+    /* بعد الساعة 20 (ساعة الجهاز) قد يصل «ملخص اليوم» أيضاً مع دورة المزامنة: الفحص على إشعار البيعة وحده */
+    const saleNotes = () => ntfy.slice(1).filter(n => n.tags && n.tags[0] === 'shopping_cart');
+    for (let i = 0; i < 40 && saleNotes().length < 1; i++) await E.sleep(150);
+    await E.sleep(300);
+    const sn = saleNotes(), others = ntfy.slice(1).filter(n => !(n.tags && (n.tags[0] === 'shopping_cart' || n.tags[0] === 'bar_chart')));
+    ok(sn.length === 1 && others.length === 0 && sn[0].title.indexOf('[طرابلس] فاتورة ' + sold[1] + ' — ') === 0 && sn[0].message.indexOf(sold[0]) === 0,
+      'بيعة: يرسل المحرك إشعارها وحده، وعنوانه باسم الفرع كما في 3.x', { sold, ntfy: ntfy.slice(1) });
     await ntSaved(() => page.selectOption('#ntOn', 'no'));
     ok((await text('#ntHost .card-head')).indexOf('غير مفعّلة') >= 0, 'والإيقاف');
     nsrv.close();
