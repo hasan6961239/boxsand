@@ -5,7 +5,7 @@
 import * as lib from './library.js';
 import * as native from './native.js';
 import * as media from './media.js';
-import { importOne } from './importer.js';
+import { importOne, inboxItems } from './importer.js';
 import { player } from './player.js';
 import { h } from './util.js';
 
@@ -100,6 +100,20 @@ export async function run() {
       const r = await native.download('https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg', 'selftest/cover.jpg', { root: 'caches' });
       await native.Files.remove({ path: 'selftest', root: 'caches' });
       return r.size > 2048 ? `${r.size} bytes` : false;
+    });
+    await check('Files-app folder: only new files count', async () => {
+      const b = tone(2, 550);
+      await native.writeBlob('Selftest C - Inbox.wav', b);
+      const names = (await inboxItems()).map((i) => i.name);
+      await native.Files.remove({ path: 'Selftest C - Inbox.wav' }).catch(() => {});
+      return names.length === 1 && names[0] === 'Selftest C - Inbox.wav' ? 'ok' : `found ${JSON.stringify(names)}`;
+    });
+    await check('song files still in place', async () => {
+      for (const id of made) {
+        const st = await native.Files.stat({ path: media.fileOf(id) });
+        if (!st.exists) return `missing ${media.fileOf(id)}`;
+      }
+      return `${made.length} files`;
     });
     await check('read file back (range)', async () => {
       const f = media.fileOf(made[0]);

@@ -15,6 +15,11 @@ export async function load() {
 
 export const fileOf = (id) => files.get(id) || null;
 
+const nfc = (p) => String(p || '').normalize('NFC');
+/** Every song file the library uses (one Unicode form), to keep them safe from cleanups. */
+export const knownFiles = () => new Set([...files.values()].map(nfc));
+export const isKnownFile = (p) => knownFiles().has(nfc(p));
+
 /**
  * The record to store for a new song. Give `file` when the song is already on
  * disk (iPhone downloads), otherwise `blob` (+ `name` for the file name).

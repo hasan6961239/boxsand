@@ -81,7 +81,8 @@ export async function importOne(item, extra = {}, knownArtists = null) {
   if (!extra.force) {
     const dup = lib.findDuplicate(item.name, item.size);
     if (dup) {
-      if (item.file) native.Files.remove({ path: item.file }).catch(() => {});
+      // a copy we just saved (download, Files folder) goes; a library song's own file never does
+      if (item.file && !media.isKnownFile(item.file)) native.Files.remove({ path: item.file }).catch(() => {});
       return { skipped: 'dup', track: dup };
     }
   }
@@ -198,14 +199,19 @@ export async function inboxItems() {
   let entries = [];
   try { entries = (await native.Files.list({ path: '', recursive: true })).entries || []; } catch { return []; }
   const items = [];
+  const songs = native.SONGS.normalize('NFC');
+  const known = media.knownFiles();
   for (const en of entries) {
-    if (en.dir || en.path.startsWith(native.SONGS + '/') || en.name.startsWith('.')) continue;
-    if (!isMediaName(en.name)) continue;
-    const parts = en.path.split('/');
+    const p = String(en.path || '').normalize('NFC');
+    const name = String(en.name || '').normalize('NFC');
+    // only files outside the songs folder that the library doesn't already use
+    if (en.dir || !p || p.startsWith('/') || p.split('/').includes(songs) || known.has(p) || name.startsWith('.')) continue;
+    if (!isMediaName(name)) continue;
+    const parts = p.split('/');
     parts.pop();
     items.push({
-      name: en.name, size: en.size, folder: parts.pop() || '',
-      inbox: en.path,
+      name, size: en.size, folder: parts.pop() || '',
+      inbox: p,
     });
   }
   return items;

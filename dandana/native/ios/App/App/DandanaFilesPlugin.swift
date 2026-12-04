@@ -124,11 +124,18 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         return dir.appendingPathComponent(UUID().uuidString + (ext.isEmpty ? "" : "." + ext))
     }
 
+    /// The path under a root, as the web app spells it. iOS can hand back a
+    /// folder name in another Unicode form (الأغاني) or through /private, so
+    /// both sides are compared in one form (NFC) with links resolved.
     private func relative(_ u: URL, root r: String?) -> String {
-        let base = root(r).standardizedFileURL.path
-        let p = u.standardizedFileURL.path
-        if p.hasPrefix(base + "/") { return String(p.dropFirst(base.count + 1)) }
-        return p
+        let nfc = { (s: String) in s.precomposedStringWithCanonicalMapping }
+        for base in [root(r).standardizedFileURL.path, root(r).resolvingSymlinksInPath().path] {
+            for p in [u.standardizedFileURL.path, u.resolvingSymlinksInPath().path] {
+                let b = nfc(base), q = nfc(p)
+                if q.hasPrefix(b + "/") { return String(q.dropFirst(b.count + 1)) }
+            }
+        }
+        return nfc(u.path)
     }
 
     // MARK: - JS API
@@ -226,7 +233,7 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
             let add: (URL) -> Void = { f in
                 let v = try? f.resourceValues(forKeys: Set(keys))
                 out.append([
-                    "name": f.lastPathComponent,
+                    "name": f.lastPathComponent.precomposedStringWithCanonicalMapping,
                     "path": self.relative(f, root: r),
                     "dir": v?.isDirectory ?? false,
                     "size": v?.fileSize ?? 0,

@@ -103,7 +103,7 @@ jobs:
           xcrun simctl spawn "$DEV" log stream --style compact --level debug --predicate 'process == "App"' > "$RUNNER_TEMP/check/app.log" 2>&1 &
           LOGPID=$!
           xcrun simctl launch "$DEV" ly.dandana.app
-          sleep 15
+          sleep 25
           xcrun simctl io "$DEV" screenshot "$RUNNER_TEMP/check/1-home.png"
           # self-test: started by a launch argument (a dandana:// link would ask "Open in …?")
           xcrun simctl terminate "$DEV" ly.dandana.app || true

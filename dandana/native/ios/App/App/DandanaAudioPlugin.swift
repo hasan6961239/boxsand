@@ -340,7 +340,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         emit("error", ["key": key, "message": message, "handled": canSkip])
         if canSkip {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                guard let self = self, self.current?.key == key else { return }
+                // not if the user paused or picked another song meanwhile
+                guard let self = self, self.current?.key == key, self.wantPlaying else { return }
                 self.advance(dir: "auto")
             }
         }
