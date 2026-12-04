@@ -7,6 +7,7 @@
 //   Gemini  — aistudio.google.com/apikey   (audio understanding, LRC output)
 //   Groq    — console.groq.com/keys        (Whisper large-v3, segment timestamps)
 import * as lib from './library.js';
+import * as media from './media.js';
 import * as db from './db.js';
 import { parseLRC } from './lyrics.js';
 import { fetchTimeout } from './util.js';
@@ -69,9 +70,8 @@ function kind(t, blob) {
 
 async function audioFor(trackId, prov, onStatus) {
   const t = lib.tracks.get(trackId);
-  const rec = await db.get('media', trackId);
-  if (!t || !rec) throw new Error('ملف الأغنية مفقود');
-  const blob = rec.blob;
+  const blob = t ? await media.blob(trackId, t.mime || '') : null;
+  if (!t || !blob) throw new Error('ملف الأغنية مفقود');
   const k = kind(t, blob);
   const okGemini = ['mp3', 'wav', 'flac', 'ogg', 'aac'].includes(k.ext) && blob.size <= GEMINI_INLINE_MAX;
   const okGroq = ['mp3', 'wav', 'flac', 'ogg', 'm4a', 'mp4'].includes(k.ext) && blob.size <= GROQ_MAX;

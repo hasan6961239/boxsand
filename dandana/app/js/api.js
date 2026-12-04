@@ -9,6 +9,7 @@ import * as ytapi from './ytapi.js';
 import { importOne } from './importer.js';
 import { cleanYouTubeTitle, cleanChannel } from './tags.js';
 import { fetchTimeout, uid, sleep } from './util.js';
+import * as native from './native.js';
 
 export function base() {
   let u = (lib.settings.serverUrl || '').trim();
@@ -138,12 +139,17 @@ export async function playableURL(id, { video = false, onStatus } = {}) {
   if (hasServer()) return { url: streamURL(id, video ? 'video' : 'audio'), stream: true };
   const k = id + (video ? ':v' : ':a');
   if (playCache.has(k)) return playCache.get(k);
-  const res = await cobalt.download(`https://www.youtube.com/watch?v=${id}`, { kind: video ? 'video' : 'audio', quality: '480', bitrate: '128', onStatus });
-  const out = { url: URL.createObjectURL(res.blob), blob: res.blob, filename: res.filename };
+  const res = await cobalt.download(`https://www.youtube.com/watch?v=${id}`, {
+    kind: video ? 'video' : 'audio', quality: '480', bitrate: '128', onStatus, dest: { dir: 'stream', root: 'caches' },
+  });
+  const out = res.file
+    ? { url: native.fileSrc(res.file, 'caches'), file: res.file, fileRoot: 'caches', filename: res.filename }
+    : { url: URL.createObjectURL(res.blob), blob: res.blob, filename: res.filename };
   playCache.set(k, out);
   if (playCache.size > 6) {
     const [oldK, old] = playCache.entries().next().value;
-    URL.revokeObjectURL(old.url);
+    if (old.file) native.Files.remove({ path: old.file, root: old.fileRoot }).catch(() => {});
+    else URL.revokeObjectURL(old.url);
     playCache.delete(oldK);
   }
   return out;
@@ -233,6 +239,21 @@ async function viaServer(d, signal) {
     await sleep(job.status === 'processing' ? 800 : 1000);
   }
   d.status = 'transfer'; d.detail = 'ينقل للآيفون…'; changed();
+  if (native.isNative) {
+    let tick = 0;
+    const f = await native.download(`${base()}/api/jobs/${d.jobId}/file`, `${native.SONGS}/.part-${d.lid}`, {
+      headers: headers(), signal,
+      onProgress: (got, total) => {
+        total = total || job.size || 0;
+        if (!total || Date.now() - tick < 250) return;
+        tick = Date.now();
+        d.progress = 0.7 + 0.28 * (got / total); d.detail = `ينقل للآيفون ${Math.round((got / total) * 100)}%`; changed();
+      },
+    });
+    api(`/api/jobs/${d.jobId}`, { method: 'DELETE' }).catch(() => {});
+    const type = f.mime || (d.kind === 'video' ? 'video/mp4' : 'audio/mp4');
+    return { file: f.path, size: f.size, type, meta: { ...(job.meta || {}) }, filename: job.filename || f.filename };
+  }
   const r = await fetch(`${base()}/api/jobs/${d.jobId}/file`, { headers: headers(), signal });
   if (!r.ok) throw new Error(`تعذّر نقل الملف (${r.status})`);
   const total = +r.headers.get('content-length') || job.size || 0;
@@ -257,7 +278,7 @@ async function viaCobalt(d, signal) {
   d.status = 'cobalt'; d.progress = 0.02; d.detail = 'يجهّز الملف…'; changed();
   let lastTick = 0;
   const res = await cobalt.download(d.url, {
-    kind: d.kind, quality: d.quality,
+    kind: d.kind, quality: d.quality, dest: { dir: native.SONGS, root: 'documents' },
     onStatus: (s) => { d.detail = s; changed(); },
     onProgress: (f, got) => {
       if (Date.now() - lastTick < 250) return;
@@ -269,9 +290,13 @@ async function viaCobalt(d, signal) {
     },
   }, signal);
   const ext = (res.filename.match(/\.([a-z0-9]{2,4})$/i) || [])[1] || (d.kind === 'video' ? 'mp4' : 'mp3');
-  const type = res.blob.type && res.blob.type !== 'application/octet-stream' ? res.blob.type
+  const got = res.file ? res.mime : res.blob.type;
+  const type = got && got !== 'application/octet-stream' ? got
     : ({ mp3: 'audio/mpeg', mp4: 'video/mp4', m4a: 'audio/mp4', webm: 'video/webm', opus: 'audio/ogg', ogg: 'audio/ogg' }[ext] || '');
-  return { blob: new Blob([res.blob], { type }), type, meta: { title: d.title || cobalt.titleFromFilename(res.filename) }, filename: res.filename || `download.${ext}`, server: res.server };
+  const meta = { title: d.title || cobalt.titleFromFilename(res.filename) };
+  const filename = res.filename || `download.${ext}`;
+  if (res.file) return { file: res.file, size: res.size, type, meta, filename, server: res.server };
+  return { blob: new Blob([res.blob], { type }), type, meta, filename, server: res.server };
 }
 
 async function process(d) {
@@ -304,8 +329,19 @@ async function process(d) {
         } catch { /* cover is optional */ }
       }
     }
+    const name = got.filename || `${names.title}.${d.kind === 'video' ? 'mp4' : 'mp3'}`;
+    let item;
+    if (got.file) {
+      // iPhone app: the file is already on disk; give it a readable name
+      const ext = (name.match(/\.([a-z0-9]{2,4})$/i) || [])[1] || (d.kind === 'video' ? 'mp4' : 'mp3');
+      const nice = native.safeName(`${names.artist ? names.artist + ' - ' : ''}${names.title || 'song'}.${ext}`);
+      const mv = await native.Files.move({ from: got.file, to: `${native.SONGS}/${nice}` }).catch(() => ({ path: got.file }));
+      item = { name, size: got.size, type: got.type, file: mv.path };
+    } else {
+      item = { name, size: got.blob.size, type: got.type, get: async () => got.blob };
+    }
     const res = await importOne(
-      { name: got.filename || `${names.title}.${d.kind === 'video' ? 'mp4' : 'mp3'}`, size: got.blob.size, type: got.type, get: async () => got.blob },
+      item,
       { title: names.title, artist: names.artist, source: isYT ? 'youtube' : 'link', ytId: d.vid || null, artBlob,
         duration: m.duration, width: m.width, height: m.height, force: true },
     );

@@ -1,5 +1,6 @@
 // Mini player + full-screen Now Playing (artwork/video, lyrics, queue, timer).
 import * as lib from './library.js';
+import * as native from './native.js';
 import { player } from './player.js';
 import { coverEl, dominantColor } from './art.js';
 import { getLyrics } from './lyrics.js';
@@ -456,6 +457,7 @@ function npMenu() {
 
 async function saveStream(c) {
   if (lib.findByYt(c.ytId)) return toast('موجودة في مكتبتك');
+  if (c.streamFile) return saveStreamFile(c);
   if (!c.streamBlob) {
     api.startDownload({ id: c.ytId, title: c.title, channel: c.artist, kind: 'audio' });
     return toast('بدأ التحميل — تابعه من «التحميلات»');
@@ -465,6 +467,20 @@ async function saveStream(c) {
   try { const r = await fetch(`https://i.ytimg.com/vi/${c.ytId}/hqdefault.jpg`); if (r.ok) artBlob = await r.blob(); } catch { /* optional */ }
   const blob = c.streamBlob;
   await importOne({ name: `${names.title}.mp3`, size: blob.size, type: blob.type || 'audio/mpeg', get: async () => blob },
+    { title: names.title, artist: names.artist, source: 'youtube', ytId: c.ytId, artBlob, force: true });
+  lib.emit('tracks');
+  toast('انحفظت في مكتبتك ✓');
+}
+
+/** iPhone app: the song is already a file in the cache; copy it into the library. */
+async function saveStreamFile(c) {
+  const names = c.album === 'اكتشاف على ذوقك' ? { title: c.title, artist: c.artist } : cleanYouTubeTitle(c.title, c.artist);
+  const ext = ((c.streamName || '').match(/\.([a-z0-9]{2,4})$/i) || [])[1] || 'mp3';
+  const nice = native.safeName(`${names.artist ? names.artist + ' - ' : ''}${names.title || 'song'}.${ext}`);
+  let artBlob = null;
+  try { const r = await fetch(`https://i.ytimg.com/vi/${c.ytId}/hqdefault.jpg`); if (r.ok) artBlob = await r.blob(); } catch { /* optional */ }
+  const cp = await native.Files.move({ from: c.streamFile, root: 'caches', to: `${native.SONGS}/${nice}`, toRoot: 'documents', copy: true });
+  await importOne({ name: nice, size: cp.size || 0, type: ext === 'mp3' ? 'audio/mpeg' : 'audio/mp4', file: cp.path },
     { title: names.title, artist: names.artist, source: 'youtube', ytId: c.ytId, artBlob, force: true });
   lib.emit('tracks');
   toast('انحفظت في مكتبتك ✓');

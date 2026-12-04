@@ -1,6 +1,8 @@
 // Shared UI pieces: track rows, menus, playlist picker, editor, importer,
 // YouTube action sheet.
 import * as lib from './library.js';
+import * as native from './native.js';
+import * as media from './media.js';
 import * as api from './api.js';
 import * as taste from './taste.js';
 import * as radioApi from './radio.js';
@@ -82,6 +84,7 @@ export function trackMenu(t) {
     t.album ? { icon: 'disc', label: 'اذهب للألبوم', fn: () => go('#/album/' + encodeURIComponent(lib.albums().find((a) => a.tracks.includes(t))?.key || '')) } : null,
     { icon: 'edit', label: 'عدّل المعلومات', fn: () => editTrack(t) },
     t.ytId ? { icon: 'link', label: 'افتح في يوتيوب', fn: () => window.open(`https://www.youtube.com/watch?v=${t.ytId}`, '_blank') } : null,
+    native.isNative && media.fileOf(t.id) ? { icon: 'share', label: 'شارك الملف أو احفظه في «الملفات»', fn: () => native.share(media.fileOf(t.id)).catch(() => toast('تعذّرت المشاركة', { error: true })) } : null,
     { icon: 'trash', label: 'احذف من المكتبة', danger: true, fn: () => deleteTracksFlow([t.id]) },
   ], { header });
 }
@@ -299,7 +302,8 @@ export function openImport() {
   input.click();
 }
 
-export async function runImport(files) {
+/** Import picked files — or, with `preItems`, items already collected (iPhone app's Files inbox). */
+export async function runImport(files, preItems = null) {
   const ov = $('#importer');
   ov.classList.remove('hidden');
   ov.innerHTML = '';
@@ -319,7 +323,7 @@ export async function runImport(files) {
   ov.append(h('div.imp', h('div.ring', svg, pct), title, cur, st, cancel));
   let items;
   try {
-    items = await collect(files, (s) => { cur.textContent = s; });
+    items = preItems || await collect(files, (s) => { cur.textContent = s; });
   } catch (e) {
     ov.classList.add('hidden');
     toast(e.message || 'تعذّر قراءة الملفات', { error: true });
@@ -397,7 +401,7 @@ export function runShortcut(url, mode) {
 }
 
 export function ashellSetupSheet() {
-  const base = location.origin + location.pathname.replace(/index\.html$/, '').replace(/#.*$/, '');
+  const base = native.isNative ? native.WEB_URL : location.origin + location.pathname.replace(/index\.html$/, '').replace(/#.*$/, '');
   const cmds = [
     'pip install -U yt-dlp yt-dlp-apple-webkit-jsi mutagen',
     `curl -L ${base}ashell/dandana.py -o ~/Documents/dandana.py`,

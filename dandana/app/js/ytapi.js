@@ -4,6 +4,7 @@
 import * as lib from './library.js';
 import * as db from './db.js';
 import { fetchTimeout } from './util.js';
+import * as native from './native.js';
 
 const BASE = 'https://www.googleapis.com/youtube/v3/';
 export const hasKey = () => !!(lib.settings.ytKey || '').trim();
@@ -27,7 +28,11 @@ async function call(path, params) {
   const q = new URLSearchParams({ ...params, key });
   let r;
   try {
-    r = await fetchTimeout(BASE + path + '?' + q, {}, 15000);
+    // iPhone app: through native code, presenting the web app's address so a
+    // key limited to the site keeps working.
+    r = native.isNative
+      ? await native.request(BASE + path + '?' + q, { headers: { Referer: native.WEB_URL }, timeout: 15000 })
+      : await fetchTimeout(BASE + path + '?' + q, {}, 15000);
   } catch {
     throw new Error('تعذّر الاتصال بيوتيوب — تحقق من الإنترنت');
   }
@@ -50,7 +55,7 @@ function explain(status, e) {
   if (has('API_KEY_INVALID', 'keyInvalid') || /API key not valid/i.test(msg)) return 'جوجل يقول المفتاح غلط: النسخ ناقص، أو المفتاح انمسح. انسخه من جديد بزر النسخ في Credentials' + tag;
   if (has('SERVICE_DISABLED', 'accessNotConfigured') || /has not been used|is disabled/i.test(msg)) return 'YouTube Data API v3 مش مفعّلة في مشروع المفتاح — فعّلها من Library' + tag;
   if (has('API_KEY_SERVICE_BLOCKED') || /Requests to this API .* are blocked/i.test(msg)) return 'المفتاح مقيّد بواجهات أخرى — في قيود المفتاح (API restrictions) زيد YouTube Data API v3' + tag;
-  if (has('API_KEY_HTTP_REFERRER_BLOCKED') || /referer|referrer/i.test(msg)) return `المفتاح مقيّد بمواقع أخرى — زيد ${location.origin}/* في Websites` + tag;
+  if (has('API_KEY_HTTP_REFERRER_BLOCKED') || /referer|referrer/i.test(msg)) return `المفتاح مقيّد بمواقع أخرى — زيد ${native.isNative ? native.WEB_URL.replace(/\/$/, '') : location.origin}/* في Websites` + tag;
   if (has('API_KEY_IP_ADDRESS_BLOCKED', 'API_KEY_ANDROID_APP_BLOCKED', 'API_KEY_IOS_APP_BLOCKED')) return 'المفتاح مقيّد بسيرفر أو تطبيق جوال، فما يشتغلش من المتصفح — اعمل مفتاح جديد خاص بدندنة' + tag;
   return (msg || 'خطأ من يوتيوب') + tag;
 }

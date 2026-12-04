@@ -6,10 +6,15 @@
 import * as lib from './library.js';
 import * as db from './db.js';
 import { fetchTimeout } from './util.js';
+import * as native from './native.js';
 
 const BUILTIN = [
   'https://rue-cobalt.xenon.zone',
   'https://cobaltapi.cjs.nz',
+];
+// servers a browser can't call (no cross-site permission); the iPhone app can
+const NATIVE_ONLY = [
+  'https://api.cobalt.liubquanti.click',
 ];
 
 let listCache = null;
@@ -39,7 +44,7 @@ export async function instances() {
       const r = await fetchTimeout('instances.json', { cache: 'no-cache' }, 5000);
       if (r.ok) shipped = ((await r.json()).cobalt || []).map(clean);
     } catch { /* offline: built-ins only */ }
-    listCache = [...new Set([...shipped, ...BUILTIN])].filter(Boolean);
+    listCache = [...new Set([...shipped, ...BUILTIN, ...(native.isNative ? NATIVE_ONLY : [])])].filter(Boolean);
   }
   await loadStats();
   const own = clean(lib.settings.cobaltUrl);
@@ -112,6 +117,21 @@ async function askRelay(base, url, opts, signal) {
 }
 
 async function ask(base, url, opts, signal) {
+  if (native.isNative) {
+    // the app calls any server directly: no relay, no browser restrictions
+    const headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
+    if (base === clean(lib.settings.cobaltUrl) && lib.settings.cobaltKey) headers.Authorization = 'Api-Key ' + lib.settings.cobaltKey;
+    let r;
+    try {
+      r = await native.request(base + '/', { method: 'POST', headers, body: JSON.stringify(body(url, opts)), timeout: 30000 });
+    } catch (e) {
+      throw Object.assign(new Error('الخادم لا يرد'), { code: 'net' });
+    }
+    if (signal && signal.aborted) throw new DOMException('abort', 'AbortError');
+    let d;
+    try { d = await r.json(); } catch { throw Object.assign(new Error(`رد غير مفهوم (${r.status})`), { code: 'bad' }); }
+    return interpret(d, opts);
+  }
   const hosts = await relay();
   const host = base.replace(/^https?:\/\//, '');
   if (hosts && hosts.has(host)) {
@@ -174,10 +194,27 @@ async function pull(link, onProgress, signal) {
   }
 }
 
+/** iPhone app: straight from the server into a file (nothing held in memory). */
+async function pullToFile(link, dest, onProgress, signal) {
+  const dir = (dest && dest.dir) || 'stream';
+  const root = (dest && dest.root) || 'caches';
+  const rel = `${dir}/.part-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  try {
+    const f = await native.download(link, rel, { root, onProgress, signal });
+    return { ...f, root };
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    if (e.code === 'fetch.empty') throw Object.assign(new Error(ERRORS['fetch.empty']), { code: 'fetch.empty' });
+    if (e.code === 'stall') throw Object.assign(new Error('توقف النقل'), { code: 'stall' });
+    throw Object.assign(new Error(`فشل النقل (${e.message || e.code || ''})`), { code: 'fetch' });
+  }
+}
+
 /**
  * Download a link (YouTube, TikTok, Instagram, SoundCloud, X, Facebook…).
- * opts: {kind:'audio'|'video', quality, onStatus(text), onProgress(fraction|null)}
- * Returns {blob, filename, server}.
+ * opts: {kind:'audio'|'video', quality, onStatus(text), onProgress(fraction|null),
+ *        dest: {dir, root} — iPhone app only: where the file goes}
+ * Returns {blob, filename, server} — in the iPhone app {file, root, size, mime, filename, server}.
  */
 export async function download(url, opts = {}, signal) {
   const list = await instances();
@@ -197,7 +234,13 @@ export async function download(url, opts = {}, signal) {
     try {
       const res = await ask(base, url, opts, signal);
       opts.onStatus && opts.onStatus('ينقل للآيفون…');
-      const blob = await pull(res.url, (got, total) => opts.onProgress && opts.onProgress(total ? got / total : null, got), signal);
+      const prog = (got, total) => opts.onProgress && opts.onProgress(total ? got / total : null, got);
+      if (native.isNative) {
+        const f = await pullToFile(res.url, opts.dest, prog, signal);
+        note(base, true);
+        return { file: f.path, root: f.root, size: f.size, mime: f.mime, filename: res.filename || f.filename || '', server: host };
+      }
+      const blob = await pull(res.url, prog, signal);
       note(base, true);
       return { blob, filename: res.filename || '', server: host };
     } catch (e) {
@@ -217,7 +260,8 @@ export async function check() {
   const list = await instances();
   return Promise.all(list.map(async (base) => {
     try {
-      const r = await fetchTimeout(base + '/', { headers: { Accept: 'application/json' } }, 8000);
+      const r = native.isNative ? await native.request(base + '/', { headers: { Accept: 'application/json' }, timeout: 8000 })
+        : await fetchTimeout(base + '/', { headers: { Accept: 'application/json' } }, 8000);
       const d = await r.json();
       const yt = ((d.cobalt && d.cobalt.services) || []).includes('youtube');
       return { base, ok: true, version: d.cobalt && d.cobalt.version, youtube: yt };

@@ -8,6 +8,7 @@ import * as cobalt from './cobalt.js';
 import * as ytapi from './ytapi.js';
 import * as themes from './themes.js';
 import * as ai from './ailyrics.js';
+import * as native from './native.js';
 import { VERSION } from './version.js';
 import { player } from './player.js';
 import { coverEl } from './art.js';
@@ -74,7 +75,7 @@ export function home(root) {
       iconBtn('stats', () => go('#/stats'), 'إحصائيات'),
       iconBtn('sliders', () => go('#/settings'), 'الإعدادات')));
 
-    if (isIOS() && !isStandalone()) {
+    if (isIOS() && !isStandalone() && !native.isNative) {
       p.append(h('div.banner.warn', ic('share'), h('div',
         h('b', 'ثبّت دندنة على الشاشة الرئيسية'),
         'اضغط زر المشاركة ثم «إضافة إلى الشاشة الرئيسية». أضف أغانيك من داخل التطبيق بعد تثبيته — مكتبة سفاري منفصلة عنه.')));
@@ -91,7 +92,9 @@ export function home(root) {
         h('p', 'أغانيك تتخزن داخل التطبيق وتشتغل بدون إنترنت.'),
         h('ul',
           h('li', 'اختر ملفات صوت أو فيديو من تطبيق «الملفات» أو ألبوم الصور.'),
-          h('li', 'عندك مئات الأغاني؟ اضغط مطولاً على المجلد في «الملفات» ← «ضغط»، ثم اختر ملف ZIP هنا مرة وحدة.'),
+          native.isNative
+            ? h('li', 'عندك مئات الأغاني؟ انسخها في «الملفات» ← على الـiPhone ← دندنة، وتنضاف وحدها لما ترجع للتطبيق.')
+            : h('li', 'عندك مئات الأغاني؟ اضغط مطولاً على المجلد في «الملفات» ← «ضغط»، ثم اختر ملف ZIP هنا مرة وحدة.'),
           h('li', 'أو حمّل مباشرة من يوتيوب من تبويب «اكتشف».')),
         h('div.row.gap', btn('upload', 'أضف أغاني', openImport, 'primary'), btn('compass', 'من يوتيوب', () => go('#/discover'), 'ghost'))));
       return;
@@ -774,6 +777,21 @@ export function settings(root) {
     })), { title: label }) }, ic(iconName), h('div.lbl', h('b', label)), val);
   };
 
+  // ---- iPhone app
+  if (native.isNative) {
+    const SC = 'dandana://add?url=';
+    const pad = (title, text, ...more) => h('div.set-pad', h('b', { style: { display: 'block' } }, title), h('p.muted', { style: { fontSize: '12.5px', marginTop: '6px' } }, text), ...more);
+    p.append(...group('تطبيق الآيفون',
+      pad('أغانيك في تطبيق «الملفات»', 'كل أغنية ملف حقيقي في: الملفات ← على الـiPhone ← دندنة ← الأغاني. انسخ أي أغاني أو فيديوهات (MP3، M4A، MP4…) لمجلد «دندنة» وتنضاف للمكتبة وحدها لما تفتح التطبيق.'),
+      h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: async () => { const m = await import('./main.js'); m.checkInbox(true); } },
+        ic('folder'), h('div.lbl', h('b', 'افحص «الملفات» الآن'), h('small', 'يضيف الأغاني الجديدة اللي حطيتها في مجلد دندنة'))),
+      pad('المشاركة من يوتيوب مباشرة', 'اعمل اختصار مرة وحدة: الاختصارات ← ＋ ← إجراء «فتح عناوين URL» واكتب الرابط اللي تحت، وبعده اختر المتغيّر «مدخل الاختصار». من تفاصيل الاختصار فعّل «إظهار في ورقة المشاركة». بعدها من يوتيوب: مشاركة ← الاختصار، ودندنة تفتح على صفحة التحميل.',
+        h('div.row.gap', { style: { marginTop: '8px' } }, h('div.code.grow.ltr', SC),
+          btn('paste', 'نسخ', async () => { try { await navigator.clipboard.writeText(SC); toast('انسخ ✓'); } catch { toast('انسخه يدوياً'); } }, 'sm'))),
+      pad('التحديثات', `هذي نسخة ${VERSION}. التحديث يوصلك كملف IPA جديد، تثبّته فوق القديم بنفس الطريقة وأغانيك وقوائمك تبقى.`),
+    ));
+  }
+
   // ---- download without a computer
   const engDot = h('span.status-dot');
   const engStatus = h('small', 'يفحص الخوادم…');
@@ -901,7 +919,13 @@ export function settings(root) {
   const meter = h('div.meter', h('i', { style: { width: '0%' } }));
   const used = h('small', `${songsCount(st.count)} · ${fmtBytes(st.size)}`);
   const persistRow = h('small', '…');
-  if (navigator.storage && navigator.storage.estimate) {
+  if (native.isNative) {
+    native.Files.info().then((i) => {
+      if (!i.free) return;
+      meter.firstChild.style.width = Math.min(100, (st.size / (st.size + i.free)) * 100).toFixed(1) + '%';
+      used.textContent = `${songsCount(st.count)} · ${fmtBytes(st.size)} · باقي في الآيفون ${fmtBytes(i.free)}`;
+    }).catch(() => {});
+  } else if (navigator.storage && navigator.storage.estimate) {
     navigator.storage.estimate().then((e) => {
       if (e.quota) {
         meter.firstChild.style.width = Math.min(100, (e.usage / e.quota) * 100).toFixed(1) + '%';
@@ -914,7 +938,7 @@ export function settings(root) {
   } else persistRow.textContent = 'غير مدعوم في هذا المتصفح';
   p.append(...group('التخزين',
     h('div.set-pad', h('b', 'المساحة'), meter, used),
-    h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: async () => {
+    native.isNative ? null : h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: async () => {
       if (!navigator.storage || !navigator.storage.persist) return;
       const ok = await navigator.storage.persist();
       persistRow.textContent = ok ? 'محمي ✓ — الجهاز لن يحذف الأغاني تلقائياً' : 'رفض المتصفح الطلب (ثبّت التطبيق على الشاشة الرئيسية أولاً)';
@@ -936,7 +960,7 @@ export function settings(root) {
     h('a.set-row', { href: '#/stats' }, ic('stats'), h('div.lbl', h('b', 'إحصائيات الاستماع')), ic('chevL')),
     h('div.set-row', ic('note'), h('div.lbl', h('b', 'دندنة'), h('small', `الإصدار ${VERSION}`)),
       btn('refresh', 'تحقق من التحديث', async () => { const m = await import('./main.js'); m.checkForUpdate({ manual: true }); }, 'sm ghost')),
-    h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: async () => {
+    native.isNative ? null : h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: async () => {
       if (!(await confirmDialog('يمسح نسخة التطبيق المحفوظة ويحمّل آخر نسخة من الإنترنت. أغانيك وقوائمك ما تتأثرش.', { ok: 'حدّث الآن' }))) return;
       const m = await import('./main.js'); m.checkForUpdate({ force: true, manual: true });
     } }, ic('download'), h('div.lbl', h('b', 'تحديث إجباري'), h('small', 'لو التطبيق قاعد على نسخة قديمة'))),
@@ -979,6 +1003,13 @@ async function exportBackup() {
   };
   const name = `dandana-backup-${new Date().toISOString().slice(0, 10)}.json`;
   const file = new File([JSON.stringify(data)], name, { type: 'application/json' });
+  if (native.isNative) {
+    try {
+      await native.writeBlob('backup/' + name, file, { root: 'caches' });
+      await native.share('backup/' + name, 'caches');
+    } catch (e) { toast('تعذّر حفظ النسخة: ' + (e.message || e), { error: true }); }
+    return;
+  }
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: 'نسخة دندنة الاحتياطية' }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -1092,13 +1123,23 @@ export function guide(root) {
   const p = page(root);
   p.append(head('دليل الاستخدام', { back: '#/home' }));
   const origin = location.origin + location.pathname.replace(/index\.html$/, '');
-  p.append(h('div.guide',
+  const install = native.isNative ? [
+    h('h2', '١) تطبيق الآيفون'),
+    h('ul',
+      h('li', 'الأغاني ملفات حقيقية في تطبيق «الملفات» ← على الـiPhone ← دندنة ← الأغاني. تقدر تنسخها أو تشاركها من هناك.'),
+      h('li', 'أي أغنية تحطها في مجلد «دندنة» تنضاف للمكتبة وحدها لما تفتح التطبيق.'),
+      h('li', 'التشغيل يكمل وحده والشاشة مقفولة، وأزرار السيارة والسماعات (التالي/السابق/التقديم) تشتغل حتى لو التطبيق في الخلفية.')),
+    h('p', 'مهم: لو حذفت التطبيق نفسه تنحذف أغانيه معه. حدّث بتثبيت ملف IPA الجديد فوقه بدل الحذف.'),
+  ] : [
     h('h2', '١) تثبيت التطبيق على الآيفون'),
     h('ol',
       h('li', 'افتح الرابط في سفاري: ', h('code', origin)),
       h('li', 'اضغط زر المشاركة (المربع والسهم) ← «إضافة إلى الشاشة الرئيسية».'),
       h('li', 'افتح «دندنة» من أيقونتها، ومن هناك أضف أغانيك.')),
     h('p', 'مهم: الأغاني تتخزن داخل التطبيق المثبّت نفسه. لو حذفت الأيقونة من الشاشة الرئيسية تنحذف الأغاني معها، فخلّي نسخة من ملفاتك الأصلية.'),
+  ];
+  p.append(h('div.guide',
+    ...install,
 
     h('h2', '٢) إضافة أغانيك (حتى 500 أغنية وأكثر)'),
     h('ul',

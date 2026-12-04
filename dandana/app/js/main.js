@@ -8,6 +8,11 @@ import { VERSION } from './version.js';
 import { $, $$, toast } from './util.js';
 import * as views from './views.js';
 import { reelsView } from './reels.js';
+import * as native from './native.js';
+import * as media from './media.js';
+import { inboxItems } from './importer.js';
+import { runImport } from './ui.js';
+import { artBlob } from './art.js';
 
 const routes = [
   [/^home$/, views.home],
@@ -70,6 +75,11 @@ async function boot() {
   try {
     await lib.loadSettings();
     themes.apply();
+    if (native.isNative) {
+      document.documentElement.classList.add('native-app');
+      await native.init();
+      await media.load();
+    }
     await lib.load();
   } catch (e) {
     console.error(e);
@@ -93,7 +103,7 @@ async function boot() {
   // Unlock both media elements on the first touch so later programmatic
   // play() calls (after async reads, track changes, background) are allowed.
   const unlock = () => {
-    unlockMedia(player.audio, () => player.wantPlaying);
+    if (!player.audio.isNative) unlockMedia(player.audio, () => player.wantPlaying);
     unlockMedia(player.video, () => player.wantPlaying);
     document.removeEventListener('touchend', unlock, true);
     document.removeEventListener('click', unlock, true);
@@ -101,10 +111,76 @@ async function boot() {
   document.addEventListener('touchend', unlock, true);
   document.addEventListener('click', unlock, true);
 
+  if (native.isNative) {
+    setupNativeApp();
+    return;
+  }
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
   setupUpdates();
+}
+
+// ---------------------------------------------------------------- iPhone app
+
+function setupNativeApp() {
+  native.Files.addListener('openUrl', (e) => openAppLink(e && e.url));
+  native.Files.takeOpenUrl().then((r) => r && r.url && openAppLink(r.url)).catch(() => {});
+  // YouTube clips and streams from the last session
+  native.Files.remove({ paths: ['stream', 'reels'], root: 'caches' }).catch(() => {});
+  setTimeout(checkInbox, 1500);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') setTimeout(checkInbox, 800);
+  });
+  setTimeout(warmArt, 6000);
+}
+
+let lastLink = '';
+/** dandana://add?url=… (Shortcut on YouTube's share button) · dandana://selftest */
+function openAppLink(url) {
+  if (!url || url === lastLink) return;
+  lastLink = url;
+  setTimeout(() => { lastLink = ''; }, 3000);
+  let u;
+  try { u = new URL(url); } catch { return; }
+  const what = (u.host || u.pathname.replace(/^\/+/, '')).toLowerCase();
+  if (what === 'selftest') { import('./selftest.js').then((m) => m.run()).catch((e) => console.error('SELFTEST load', e)); return; }
+  const raw = u.searchParams.get('url') || u.searchParams.get('text') || decodeURIComponent(u.search.slice(1));
+  const m = (raw || '').match(/https?:\/\/\S+/);
+  if (!m) return;
+  location.hash = '#/discover';
+  setTimeout(() => {
+    const inp = $('form.search input');
+    if (!inp) return;
+    inp.value = m[0];
+    if (inp.form.requestSubmit) inp.form.requestSubmit(); else inp.form.dispatchEvent(new Event('submit', { cancelable: true }));
+  }, 400);
+}
+
+let inboxBusy = false;
+/** Songs dropped into the app's folder in the Files app get imported. */
+export async function checkInbox(manual = false) {
+  if (inboxBusy) return;
+  inboxBusy = true;
+  try {
+    const items = await inboxItems();
+    if (items.length) await runImport(null, items);
+    else if (manual) toast('ما فيش ملفات جديدة في مجلد دندنة');
+  } catch (e) {
+    console.error('inbox', e);
+  } finally {
+    inboxBusy = false;
+  }
+}
+
+/** Copy covers to disk ahead of time so the lock screen has them even while the page sleeps. */
+async function warmArt() {
+  const ids = [...new Set(lib.list().map((t) => t.art).filter(Boolean))];
+  for (const id of ids) {
+    if (native.artPath(id)) continue;
+    await native.ensureArt(id, artBlob);
+    await new Promise((r) => setTimeout(r, 40));
+  }
 }
 
 // ---------------------------------------------------------------- updates
@@ -118,6 +194,10 @@ let lastCheck = 0;
 
 export async function checkForUpdate({ force = false, manual = false } = {}) {
   if (location.protocol === 'file:') return { current: VERSION };
+  if (native.isNative) {
+    if (manual) toast(`تطبيق الآيفون نسخة ${VERSION} — التحديث يجي كملف IPA جديد تثبّته فوقه (أغانيك تبقى)`, { ms: 6000 });
+    return { current: VERSION };
+  }
   lastCheck = Date.now();
   if (force) {
     // user asked: drop the saved app copy and load fresh files (library data is untouched)

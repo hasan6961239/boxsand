@@ -60,6 +60,13 @@ export async function storeArt(input, mime = 'image/jpeg') {
   }
 }
 
+/** The stored cover image itself (the iPhone app copies it to disk for the lock screen). */
+export async function artBlob(id, size = 'full') {
+  if (!id) return null;
+  const rec = await db.get('art', id);
+  return rec ? rec[size] || rec.full : null;
+}
+
 export async function artURL(id, size = 'thumb') {
   if (!id) return null;
   const k = id + ':' + size;
@@ -71,19 +78,20 @@ export async function artURL(id, size = 'thumb') {
   return u;
 }
 
-/** Grab a frame from a video blob as a cover. Muted video may load without a gesture. */
+/** Grab a frame from a video (Blob or URL) as a cover. Muted video may load without a gesture. */
 export function videoFrame(blob, at = 0.15) {
   return new Promise((resolve) => {
     const v = document.createElement('video');
     v.muted = true; v.playsInline = true; v.preload = 'auto';
     v.setAttribute('playsinline', '');
-    const u = URL.createObjectURL(blob);
+    const own = typeof blob !== 'string';
+    const u = own ? URL.createObjectURL(blob) : blob;
     let settled = false;
     const finish = (val) => {
       if (settled) return; settled = true;
       clearTimeout(timer);
       v.removeAttribute('src'); v.load();
-      URL.revokeObjectURL(u);
+      if (own) URL.revokeObjectURL(u);
       resolve(val);
     };
     const timer = setTimeout(() => finish(null), 6000);

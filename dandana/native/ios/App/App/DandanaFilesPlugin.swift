@@ -170,11 +170,12 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         }
     }
 
-    /// Move/rename; returns the final relative path (made unique when taken).
+    /// Move/rename (or copy); returns the final relative path (made unique when taken).
     @objc func move(_ call: CAPPluginCall) {
         guard let from = resolve(call, "from"), let toRel = call.getString("to") else { return call.reject("bad path") }
         let toRoot = call.getString("toRoot") ?? call.getString("root")
         guard var to = resolve(toRel, root: toRoot) else { return call.reject("bad path") }
+        let copy = call.getBool("copy", false)
         io.async {
             do {
                 if from.standardizedFileURL.path == to.standardizedFileURL.path {
@@ -182,8 +183,8 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
                 }
                 try self.ensureParent(to)
                 to = self.unique(to)
-                try self.fm.moveItem(at: from, to: to)
-                call.resolve(["path": self.relative(to, root: toRoot), "absolute": to.path])
+                if copy { try self.fm.copyItem(at: from, to: to) } else { try self.fm.moveItem(at: from, to: to) }
+                call.resolve(["path": self.relative(to, root: toRoot), "absolute": to.path, "size": self.fileSize(to)])
             } catch {
                 call.reject("move failed: \(error.localizedDescription)")
             }

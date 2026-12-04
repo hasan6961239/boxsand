@@ -3,6 +3,7 @@
 import * as db from './db.js';
 import { norm, uid } from './util.js';
 import { fixMojibake } from './tags.js';
+import * as media from './media.js';
 
 export const tracks = new Map();
 export const playlists = new Map();
@@ -133,6 +134,7 @@ export async function deleteTracks(ids) {
     tracks.delete(id);
   }
   await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  media.forget(ids);
   let touched = false;
   for (const p of playlists.values()) {
     const before = p.trackIds.length;

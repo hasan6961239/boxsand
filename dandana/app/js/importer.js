@@ -5,6 +5,8 @@ import { readTags, parseFileName, normLite, sane, cleanYouTubeTitle } from './ta
 import { listZip, entryBlob } from './zip.js';
 import { storeArt, videoFrame } from './art.js';
 import { uid } from './util.js';
+import * as media from './media.js';
+import * as native from './native.js';
 
 const AUDIO = /\.(mp3|m4a|aac|wav|flac|aif|aiff|caf|alac|m4b|opus|ogg|oga|amr)$/i;
 const VIDEO = /\.(mp4|m4v|mov|webm|mkv|3gp)$/i;
@@ -49,14 +51,16 @@ async function ownBlob(blob, type) {
 }
 
 let probeBroken = 0;
-function probe(blob, video) {
+/** Duration from a media element. `src` is a Blob or a URL. */
+function probe(src, video) {
   if (probeBroken >= 3) return Promise.resolve(null);
   return new Promise((resolve) => {
     const el = document.createElement(video ? 'video' : 'audio');
     el.preload = 'metadata'; el.muted = true;
-    const u = URL.createObjectURL(blob);
+    const own = typeof src !== 'string';
+    const u = own ? URL.createObjectURL(src) : src;
     const done = (v) => {
-      clearTimeout(t); el.removeAttribute('src'); el.load(); URL.revokeObjectURL(u);
+      clearTimeout(t); el.removeAttribute('src'); el.load(); if (own) URL.revokeObjectURL(u);
       if (v == null) probeBroken++; else probeBroken = 0;
       resolve(v);
     };
@@ -69,17 +73,30 @@ function probe(blob, video) {
 
 /**
  * Import one item. Returns {track} or {skipped:'dup'|'error', error}.
+ * item: {name, size, folder?, type?, get(): Blob} — or, in the iPhone app,
+ * {name, size, file} for a song already saved in the songs folder.
  * extra: metadata overrides (YouTube downloads pass source/ytId/title/artist).
  */
 export async function importOne(item, extra = {}, knownArtists = null) {
   if (!extra.force) {
     const dup = lib.findDuplicate(item.name, item.size);
-    if (dup) return { skipped: 'dup', track: dup };
+    if (dup) {
+      if (item.file) native.Files.remove({ path: item.file }).catch(() => {});
+      return { skipped: 'dup', track: dup };
+    }
   }
   const e = ext(item.name);
   const mime = item.type || MIME[e] || '';
-  let blob = await item.get();
-  blob = await ownBlob(blob, mime || blob.type);
+  // blob: what the tag reader looks at; src: what a media element can load
+  let blob, src;
+  if (item.file) {
+    blob = native.fileBlob(item.file, item.size, mime);
+    src = native.fileSrc(item.file);
+  } else {
+    blob = await item.get();
+    if (!native.isNative) blob = await ownBlob(blob, mime || blob.type);
+    src = blob;
+  }
   const tags = await readTags(blob, item.name);
   let kind = VIDEO.test(item.name) || /^video\//.test(mime) ? 'video' : 'audio';
   if (kind === 'video' && tags.hasVideo === false && e !== 'webm' && e !== 'mkv') kind = 'audio';
@@ -115,25 +132,26 @@ export async function importOne(item, extra = {}, knownArtists = null) {
     }
   }
   if (kind === 'video' && (!artId || !duration)) {
-    const fr = await videoFrame(blob);
+    const fr = await videoFrame(src);
     if (fr) {
       if (!artId) artId = await storeArt(fr.blob);
       duration ||= isFinite(fr.duration) ? fr.duration : null;
       width ||= fr.width; height ||= fr.height;
     }
   }
-  if (!duration) duration = await probe(blob, kind === 'video');
+  if (!duration) duration = await probe(src, kind === 'video');
 
   const id = uid();
   const track = {
     id, title: title || item.name, artist: artist || '', album: album || '', albumArtist: tags.albumArtist || '',
     genre: tags.genre || '', year: tags.year || '', trackNo: tags.trackNo || null,
-    duration, kind, mime: mime || blob.type, size: item.size, fileName: item.name,
+    duration, kind, mime: mime || blob.type || '', size: item.size, fileName: item.name,
     width, height, art: artId, lyrics: tags.lyrics || null,
     addedAt: Date.now(), plays: 0, skips: 0, liked: false,
     source: extra.source || 'file', ytId: extra.ytId || null,
   };
-  await db.putAtomic([['media', { id, blob }], ['tracks', track]]);
+  const rec = await media.record(id, { blob: item.file ? null : blob, file: item.file || null, name: item.name });
+  await db.putAtomic([['media', rec], ['tracks', track]]);
   track._n = lib.searchKey(track);
   lib.tracks.set(id, track);
   return { track };
@@ -146,10 +164,11 @@ export async function importAll(items, onProgress, signal) {
   const known = new Set(lib.list().map((t) => normLite(t.artist)).filter(Boolean));
   const res = { total: items.length, done: 0, added: 0, skipped: 0, failed: 0, errors: [] };
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  for (const item of items) {
+  for (let item of items) {
     if (signal && signal.aborted) break;
     onProgress && onProgress({ ...res, current: item.name });
     try {
+      if (item.inbox) item = await claimInbox(item);
       const r = await importOne(item, {}, known);
       if (r.skipped === 'dup') res.skipped++;
       else { res.added++; if (r.track.artist) known.add(normLite(r.track.artist)); }
@@ -168,4 +187,32 @@ export async function importAll(items, onProgress, signal) {
   lib.emit('tracks');
   onProgress && onProgress({ ...res, current: '' });
   return res;
+}
+
+/**
+ * iPhone app: songs the user dropped into the app's folder in the Files app
+ * ("On My iPhone › دندنة"). They move into the songs folder and get imported.
+ */
+export async function inboxItems() {
+  if (!native.isNative) return [];
+  let entries = [];
+  try { entries = (await native.Files.list({ path: '', recursive: true })).entries || []; } catch { return []; }
+  const items = [];
+  for (const en of entries) {
+    if (en.dir || en.path.startsWith(native.SONGS + '/') || en.name.startsWith('.')) continue;
+    if (!isMediaName(en.name)) continue;
+    const parts = en.path.split('/');
+    parts.pop();
+    items.push({
+      name: en.name, size: en.size, folder: parts.pop() || '',
+      inbox: en.path,
+    });
+  }
+  return items;
+}
+
+/** Move an inbox file into the songs folder, then import it like any other. */
+export async function claimInbox(item) {
+  const r = await native.Files.move({ from: item.inbox, to: `${native.SONGS}/${native.safeName(item.name)}` });
+  return { name: item.name, size: item.size, folder: item.folder, file: r.path };
 }

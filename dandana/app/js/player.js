@@ -11,12 +11,17 @@
 import * as lib from './library.js';
 import * as db from './db.js';
 import * as api from './api.js';
-import { artURL } from './art.js';
+import { artURL, artBlob } from './art.js';
+import * as native from './native.js';
+import * as media from './media.js';
 import { watchNowPlaying } from './radio.js';
 import { segments as sponsorSegments } from './sponsor.js';
 import { toast, shuffle as shuffled } from './util.js';
 
-const MS = 'mediaSession' in navigator;
+// iPhone app: a native engine plays the sound (see native.js); the lock screen
+// and car controls are native too, so the web Media Session stays unused.
+const NATIVE = native.isNative;
+const MS = 'mediaSession' in navigator && !NATIVE;
 
 let silentURL = null;
 function silentWav() {
@@ -60,7 +65,7 @@ export function unlockMedia(el, isBusy = () => false) {
 class Player extends EventTarget {
   constructor() {
     super();
-    this.audio = document.getElementById('audio');
+    this.audio = NATIVE ? new native.NativeMedia() : document.getElementById('audio');
     this.video = document.createElement('video');
     this.video.className = 'np-video';
     this.video.playsInline = true;
@@ -87,6 +92,7 @@ class Player extends EventTarget {
     this.interrupted = false;
     this.userPaused = false;
     for (const el of [this.audio, this.video]) this.bind(el);
+    if (NATIVE) this.setupNative();
     this.setupMediaSession();
     this.setupAudioSession();
     document.addEventListener('visibilitychange', () => this.onVisibility());
@@ -98,7 +104,10 @@ class Player extends EventTarget {
   get playing() { return !this.el.paused && !this.el.ended; }
   get item() { return this.queue[this.index] || null; }
 
-  emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
+  emit(type, detail) {
+    this.dispatchEvent(new CustomEvent(type, { detail }));
+    if (NATIVE && type === 'queue') this.pushNeighbors();
+  }
 
   bind(el) {
     el.preload = 'auto';
@@ -135,6 +144,7 @@ class Player extends EventTarget {
       const msg = c.live ? 'تعذّر تشغيل المحطة' : c.trackId ? 'تعذّر تشغيل هذا الملف (صيغة غير مدعومة؟)' : 'تعذّر تشغيل المقطع';
       toast(msg, { error: true });
       this.emit('error', msg);
+      if (el.errorHandled) return; // the native engine already moved on
       if (!c.live && this.queue.length > 1 && this.wantPlaying) setTimeout(() => this.next(true), 1500);
     });
   }
@@ -155,7 +165,10 @@ class Player extends EventTarget {
 
   async _resolve(item, { quiet = false } = {}) {
     let r;
-    if (item.type === 'track') {
+    if (item.type === 'track' && NATIVE) {
+      r = this.trackSrc(item);
+      r.art = await artURL(r.artId, 'full');
+    } else if (item.type === 'track') {
       const t = lib.tracks.get(item.id);
       if (!t) throw new Error('الأغنية حُذفت');
       const rec = await db.get('media', item.id);
@@ -180,7 +193,7 @@ class Player extends EventTarget {
         src: p.url, isVideo: vid,
         title: item.title, artist: item.artist, album: item.type === 'ytq' ? 'اكتشاف على ذوقك' : 'يوتيوب',
         duration: item.duration, art: item.cover || item.thumbnail, ytId: item.ytId, stream: true,
-        streamBlob: p.blob || null,
+        streamBlob: p.blob || null, streamFile: p.file || null, streamName: p.filename || '',
       };
     } else if (item.type === 'preview') {
       r = { src: item.url, title: item.title, artist: item.artist, album: 'مقطع تجريبي', duration: 30, art: item.cover, preview: true };
@@ -218,7 +231,7 @@ class Player extends EventTarget {
   prefetchNext() {
     const next = this.queue[this.index + 1] || (this.repeat === 'all' ? this.queue[0] : null);
     const take = (it, any) => it && (it.type === 'track' || (any && (it.type === 'yt' || it.type === 'ytq')));
-    if (take(next, true)) this.resolve(next, { quiet: true }).catch(() => {});
+    if (take(next, true)) this.resolve(next, { quiet: true }).then(() => this.pushNeighbors()).catch(() => {});
     const prev = this.queue[this.index - 1];
     if (take(prev, false)) this.resolve(prev, { quiet: true }).catch(() => {});
     const after = this.queue[this.index + 2];
@@ -322,6 +335,7 @@ class Player extends EventTarget {
   cycleRepeat() {
     const next = { off: 'all', all: 'one', one: 'off' }[this.repeat] || 'off';
     lib.setSetting('repeat', next);
+    if (NATIVE) native.Audio.setRepeat({ mode: next }).catch(() => {});
     this.emit('mode');
     return next;
   }
@@ -354,6 +368,7 @@ class Player extends EventTarget {
 
   /** Keep the audio session alive (near-silent loop) while the next file loads. */
   bridge() {
+    if (NATIVE) return; // the native engine keeps the session itself
     const a = this.audio;
     if (this.el !== a) {
       this.el.pause();
@@ -405,6 +420,7 @@ class Player extends EventTarget {
     if (ytId && !src.live && lib.settings.sponsorSkip) {
       sponsorSegments(ytId).then((seg) => { if (this.current === src && seg.length) this.skips = seg; }).catch(() => {});
     }
+    if (el.isNative) { el.meta = this.nativeMeta(src); el.startAt = startAt || 0; }
     el.src = src.src;
     el.playbackRate = src.live ? 1 : lib.settings.speed || 1;
     if (startAt) {
@@ -434,8 +450,9 @@ class Player extends EventTarget {
     this.wantPlaying = true;
     const el = this.el;
     // after an interruption iOS can refuse to resume the old buffer: reload
-    // the same source at the same position (live streams always reconnect)
-    if (this.current.live || this.interrupted || el.error) this.reattach();
+    // the same source at the same position (live streams always reconnect).
+    // The native engine handles both itself; it only needs a source.
+    if (NATIVE ? !el.getAttribute('src') : (this.current.live || this.interrupted || el.error)) this.reattach();
     this.interrupted = false;
     return el.play().catch(() => {
       this.reattach();
@@ -461,7 +478,7 @@ class Player extends EventTarget {
   /** Tell iOS this is music playback (Safari 16.4+), and resume after short interruptions. */
   setupAudioSession() {
     const as = navigator.audioSession;
-    if (!as) return;
+    if (!as || NATIVE) return;
     try { as.type = 'playback'; } catch { /* unsupported */ }
     let was = as.state;
     const onState = () => {
@@ -573,6 +590,7 @@ class Player extends EventTarget {
     if (from === to || !this.current) return;
     const t = from.currentTime, playing = !from.paused || this.wantPlaying;
     from.pause();
+    if (to.isNative) { to.meta = this.nativeMeta(this.current); to.startAt = t; }
     to.src = this.current.src;
     to.playbackRate = from.playbackRate;
     to.addEventListener('loadedmetadata', () => {
@@ -588,6 +606,7 @@ class Player extends EventTarget {
   }
 
   onVisibility() {
+    if (NATIVE && !document.hidden) this.nativeSync();
     if (document.hidden) {
       this.saveQueue();
       if (this.el === this.video && this.wantPlaying && lib.settings.bgAudio) {
@@ -614,6 +633,8 @@ class Player extends EventTarget {
       this.sleepAt = Date.now() + v * 60000;
       this.sleepT = setTimeout(() => this.fireSleep(), v * 60000 + 200);
     }
+    // the page may be asleep when the time comes: the native engine keeps the timer
+    if (NATIVE) native.Audio.setSleep({ at: this.sleepAt || undefined, endOfTrack: this.sleepEnd }).catch(() => {});
     this.emit('sleep');
   }
   fireSleep() {
@@ -656,6 +677,15 @@ class Player extends EventTarget {
   }
 
   updateMediaSession() {
+    if (NATIVE) {
+      // radio: show the song on air on the lock screen
+      const c = this.current;
+      if (c && c.live && this.el.isNative && this.el.key) {
+        const cover = (c.now && c.now.cover) || (/^https?:/.test(c.art || '') ? c.art : null);
+        native.Audio.setNowPlaying({ key: this.el.key, title: c.now ? c.now.song : null, artist: c.title || '', artwork: cover }).catch(() => {});
+      }
+      return;
+    }
     if (!MS || !this.current) return;
     const c = this.current;
     const cover = (c.now && c.now.cover) || c.art;
@@ -680,6 +710,157 @@ class Player extends EventTarget {
       }
       navigator.mediaSession.playbackState = el.paused ? 'paused' : 'playing';
     } catch { /* ignore */ }
+  }
+
+  // ------------------------------------------------------------ iPhone app (native engine)
+
+  setupNative() {
+    const a = this.audio;
+    a.neighbors = () => this.nativeNeighbors();
+    a.addEventListener('nativeadvance', (e) => this.onNativeAdvance(e.detail));
+    a.addEventListener('nativelooped', (e) => {
+      const c = this.current, d = e.detail;
+      if (c && c.trackId && !this.counted && d.listened >= Math.min(30, (c.duration || 60) * 0.5)) lib.recordPlay(c.trackId, d.listened);
+      this.counted = false; this.listened = 0; this.lastT = null;
+    });
+    a.addEventListener('nativeremote', (e) => { if (e.detail.command === 'next') this.next(); });
+    a.addEventListener('nativesleep', () => {
+      clearTimeout(this.sleepT);
+      this.sleepAt = null; this.sleepEnd = false; this.wantPlaying = false;
+      this.emit('sleep'); this.emit('state');
+      toast('انتهى مؤقت النوم — تصبح على خير 🌙');
+    });
+    native.Audio.setRepeat({ mode: this.repeat }).catch(() => {});
+  }
+
+  /** A library song as the native engine sees it (no async work: it may run many times). */
+  trackSrc(item) {
+    const t = lib.tracks.get(item.id);
+    if (!t) throw new Error('الأغنية حُذفت');
+    const f = media.fileOf(item.id);
+    if (!f) throw new Error('ملف الأغنية مفقود');
+    return {
+      src: native.fileSrc(f), isVideo: t.kind === 'video',
+      title: t.title, artist: t.artist, album: t.album, duration: t.duration,
+      art: null, artId: t.art, trackId: t.id, lyrics: t.lyrics,
+    };
+  }
+
+  /** Song info for the lock screen / car. */
+  nativeMeta(src) {
+    let artwork = null;
+    const artId = src.artId || (src.trackId && (lib.tracks.get(src.trackId) || {}).art);
+    if (artId) {
+      artwork = native.artPath(artId);
+      if (!artwork) {
+        native.ensureArt(artId, artBlob).then((ok) => {
+          if (ok && this.current === src && this.el.isNative && this.el.key) {
+            native.Audio.setNowPlaying({ key: this.el.key, title: src.title || '', artist: src.artist || '', artwork: native.artPath(artId) }).catch(() => {});
+          }
+        });
+      }
+    } else if (/^https?:/.test(src.art || '')) artwork = src.art;
+    else if (src.station && /^https?:/.test(src.station.favicon || '')) artwork = src.station.favicon;
+    return { title: src.title || '', artist: src.artist || '', album: src.album || 'دندنة', artwork, duration: src.duration || 0, live: !!src.live };
+  }
+
+  /** One queue entry for the engine's own list, or null when it needs the page (YouTube not fetched yet, radio). */
+  nativeItem(it) {
+    if (!it) return null;
+    const key = it._nk || (it._nk = native.newKey());
+    if (it.type === 'track') {
+      const t = lib.tracks.get(it.id);
+      const f = t && media.fileOf(it.id);
+      if (!f) return null;
+      return {
+        key, url: native.absPath(f), title: t.title || '', artist: t.artist || '', album: t.album || 'دندنة',
+        artwork: native.artPath(t.art, artBlob), duration: t.duration || 0,
+      };
+    }
+    const r = this.cache.get(it);
+    if (!r || r.live) return null;
+    const url = r.streamFile ? native.absPath(r.streamFile, 'caches') : (/^https?:/.test(r.src) ? r.src : null);
+    if (!url) return null;
+    return {
+      key, url, title: r.title || '', artist: r.artist || '', album: r.album || 'دندنة',
+      artwork: /^https?:/.test(r.art || '') ? r.art : null, duration: r.duration || 0,
+    };
+  }
+
+  /** The songs after and before the current one, so the engine can move on while the page sleeps. */
+  nativeNeighbors() {
+    const upcoming = [], history = [];
+    const n = this.queue.length;
+    if (this.index < 0 || !n) return { upcoming, history };
+    for (let k = 1; k <= 40; k++) {
+      let j = this.index + k;
+      if (j >= n) {
+        if (this.repeat !== 'all') break;
+        j %= n;
+        if (j === this.index) break;
+      }
+      const x = this.nativeItem(this.queue[j]);
+      if (!x) break;
+      upcoming.push(x);
+    }
+    for (let k = 1; k <= 10 && this.index - k >= 0; k++) {
+      const x = this.nativeItem(this.queue[this.index - k]);
+      if (!x) break;
+      history.unshift(x);
+    }
+    return { upcoming, history };
+  }
+
+  pushNeighbors() {
+    if (!NATIVE) return;
+    clearTimeout(this._nbT);
+    this._nbT = setTimeout(() => {
+      const a = this.audio;
+      if (this.el !== a || !a.key || a.getAttribute('src') == null) return;
+      const nb = this.nativeNeighbors();
+      native.Audio.setNeighbors({ key: a.key, upcoming: nb.upcoming, history: nb.history }).catch(() => {});
+    }, 250);
+  }
+
+  /** The engine moved to another song by itself (song ended, or next/previous in the car). */
+  onNativeAdvance(d) {
+    const prev = this.current;
+    if (prev && prev.trackId && !this.counted) {
+      const need = Math.min(30, (prev.duration || 60) * 0.5);
+      if (d.listened >= need) lib.recordPlay(prev.trackId, d.listened);
+      else if (d.dir === 'next' && d.listened > 0 && d.listened < 15) lib.recordSkip(prev.trackId);
+    }
+    const i = this.queue.findIndex((it) => it && it._nk === d.key);
+    if (i < 0) return;
+    const item = this.queue[i];
+    let src = this.cache.get(item);
+    if (!src && item.type === 'track') {
+      try { src = this.trackSrc(item); } catch { return; }
+      this.cache.set(item, src);
+      artURL(src.artId, 'full').then((u) => { src.art = u; if (this.current === src) this.emit('track', src); });
+    }
+    if (!src) return;
+    this.index = i;
+    this.current = src;
+    this.listened = 0; this.lastT = null; this.counted = false; this.skips = null;
+    this.wantPlaying = true;
+    const ytId = src.ytId || (src.trackId && (lib.tracks.get(src.trackId) || {}).ytId);
+    if (ytId && lib.settings.sponsorSkip) {
+      sponsorSegments(ytId).then((seg) => { if (this.current === src && seg.length) this.skips = seg; }).catch(() => {});
+    }
+    this.emit('track', src);
+    this.emit('queue');
+    this.emit('state');
+    this.prune();
+    this.prefetchNext();
+    this.saveQueue();
+    if (src.isVideo && lib.settings.videoMode && this.npOpen && !document.hidden) this.switchElement(true);
+  }
+
+  /** Back from the background: catch up with what the engine did meanwhile. */
+  nativeSync() {
+    if (this.el !== this.audio) return;
+    this.audio.sync().then(() => { this.emit('time'); this.emit('state'); }).catch(() => {});
   }
 
   // ------------------------------------------------------------ persistence

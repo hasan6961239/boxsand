@@ -8,6 +8,8 @@ import * as lib from './library.js';
 import * as db from './db.js';
 import * as api from './api.js';
 import * as cobalt from './cobalt.js';
+import * as media from './media.js';
+import * as native from './native.js';
 import * as taste from './taste.js';
 import { player, unlockMedia } from './player.js';
 import { artURL } from './art.js';
@@ -20,14 +22,18 @@ let unlockedOnce = false;
 const clips = new Map(); // id -> Promise<objectURL|null>
 function clip(it) {
   if (!clips.has(it.id)) {
-    const p = cobalt.download(`https://www.youtube.com/shorts/${it.id}`, { kind: 'video', quality: '480' })
-      .then((r) => URL.createObjectURL(r.blob))
+    const p = cobalt.download(`https://www.youtube.com/shorts/${it.id}`, { kind: 'video', quality: '480', dest: { dir: 'reels', root: 'caches' } })
+      .then((r) => (r.file ? native.fileSrc(r.file, 'caches') : URL.createObjectURL(r.blob)))
       .catch(() => null);
     clips.set(it.id, p);
     if (clips.size > 12) {
       const [oldId, old] = clips.entries().next().value;
       clips.delete(oldId);
-      old.then((u) => u && setTimeout(() => URL.revokeObjectURL(u), 60000));
+      old.then((u) => {
+        if (!u) return;
+        if (u.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(u), 60000);
+        else { const f = native.pathFromSrc(u); if (f) setTimeout(() => native.Files.remove({ path: 'reels/' + f.split('/').pop(), root: 'caches' }).catch(() => {}), 60000); }
+      });
     }
   }
   return clips.get(it.id);
@@ -308,10 +314,11 @@ export function reelsView(root) {
     let src, isVideo = true, at = 0, dur = it.duration || null;
     try {
       if (it.kind === 'local') {
-        const rec = await db.get('media', it.track.id);
-        if (!rec) throw new Error('missing');
-        if (my !== token) return;
-        objURL = src = URL.createObjectURL(rec.blob);
+        const m = await media.url(it.track.id);
+        if (!m) throw new Error('missing');
+        if (my !== token) { m.revoke(); return; }
+        src = m.src;
+        if (src.startsWith('blob:')) objURL = src;
         isVideo = it.track.kind === 'video';
         dur = it.track.duration || null;
         if (dur) at = isVideo ? (dur > 75 ? dur * 0.2 : 0) : Math.min(dur * 0.32, Math.max(0, dur - 40));
