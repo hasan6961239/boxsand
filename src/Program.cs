@@ -523,14 +523,15 @@ namespace Qirtasiya
                 ActSeenH = LicSeenS / 3600L;
                 if (ActSeenH > ActSeenSavedH) { ActSeenSavedH = ActSeenH; save = true; }
                 /* «الساعة|الثانية» (seenm.txt): كل 10 ثوانٍ والوقت يُعدّ، وإلا كل دقيقة — إعادة التشغيل تكمل من مكانها، لا من
-                   أول الساعة. وأعلى وقت خادم (srv.txt، بثواني DateTime): كل 10 ثوانٍ والوقت يُعدّ أو ساعة الجهاز خلف ساعة
-                   الخادم، وإلا كل ساعة. المؤقت كل 15 ثانية */
+                   أول الساعة. وأعلى وقت خادم (srv.txt، بثواني DateTime): كل 10 ثوانٍ والوقت يُعدّ أو ساعة الخادم موثوقة، وإلا
+                   كل ساعة — خادم مزيّف يردّ بالمحفوظ وساعة جهاز تُرجَع لما بعده بثانية مع كل تشغيل لا يوقف العدّ (مراجعة سابعة:
+                   الحفظ كل ساعة كان يرجّع كل تشغيل لنفس التاريخ). المؤقت كل 15 ثانية */
                 if (LicSeenS >= LicSeenSavedS + (counting ? LicSaveFastS : 60))
                 {
                     LicSeenSavedS = LicSeenS;
                     monoSave = (LicSeenS / 3600L).ToString(CultureInfo.InvariantCulture) + "|" + (LicSeenS % 3600L).ToString(CultureInfo.InvariantCulture);
                 }
-                if (LicSrvMaxS >= LicSrvSavedS + (counting || devS < srvS ? LicSaveFastS : 3600)) { LicSrvSavedS = LicSrvMaxS; srvSave = LicSrvMaxS; }
+                if (LicSrvMaxS >= LicSrvSavedS + (counting || trusted ? LicSaveFastS : 3600)) { LicSrvSavedS = LicSrvMaxS; srvSave = LicSrvMaxS; }
                 now = ActSeenH;
             }
             if (save) ActWriteText("seen.txt", "seen", now.ToString(CultureInfo.InvariantCulture));
