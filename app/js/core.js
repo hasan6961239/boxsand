@@ -207,7 +207,9 @@ var App = (function () {
   function waLink() {
     var n = waNum();
     if (!n) return "";
-    var t = "السلام عليكم، نبي " + (act.expired || act.active ? "تجديد اشتراك" : "تفعيل") + " منظومة خوارزم للمكاتب.\nرقم الترخيص: " + (act.licNo || "");
+    /* آخر يوم في الاشتراك الحالي (تجديد قبل النهاية يبدأ بعده) وتاريخ الكمبيوتر عند المنظومة (ساعة تقدّمت مرة) */
+    var t = "السلام عليكم، نبي " + (act.expired || act.active ? "تجديد اشتراك" : "تفعيل") + " منظومة خوارزم للمكاتب.\nرقم الترخيص: " + (act.licNo || "") +
+      (act.until ? "\nالاشتراك الحالي حتى: " + act.until : "") + (act.today ? "\nتاريخ الكمبيوتر: " + act.today : "");
     return "https://wa.me/" + n + "?text=" + encodeURIComponent(t);
   }
   function waBtn() {
@@ -225,6 +227,7 @@ var App = (function () {
       "<h2>" + (exp ? "يرجى التواصل لتجديد الاشتراك" : "تفعيل منظومة خوارزم للمكاتب") + "</h2>" +
       '<p class="muted act-lead">' + (exp
         ? "انتهى الاشتراك يوم <b dir=\"ltr\">" + esc(act.until || "") + "</b>، والمنظومة مقفولة على كل أجهزة المكتبة.<br>بعد التجديد اكتب الكود هنا."
+        : act.second && !act.licNo ? "هذا كمبيوتر ثانٍ لم تصله بيانات الكمبيوتر الرئيسي، أو قاعدته منسوخة من جهاز آخر: اربطه من جديد تحت."
         : act.second ? "هذا كمبيوتر ثانٍ: يتفعّل وحده لما يتفعّل الكمبيوتر الرئيسي، أو اكتب كود المكتبة هنا."
         : "المنظومة تحتاج كود تفعيل لهذه المكتبة.<br>أرسل رقم الترخيص لصاحب المنظومة، ويرسلك الكود.") + "</p>" +
       '<div class="lic-no"><span class="muted small">رقم الترخيص</span><b dir="ltr" id="licNo">' + esc(act.licNo || "—") + "</b></div>" +
@@ -232,7 +235,7 @@ var App = (function () {
       '<div class="field"><label for="actCode">كود التفعيل</label>' + actField("actCode") + "</div>" +
       '<p class="act-msg" hidden></p>' +
       '<button type="button" class="btn primary lg act-go" data-act="go">تفعيل</button>' +
-      (act.second ? "" : '<details class="lic-join"' + (exp ? "" : "") + '><summary>هذا كمبيوتر ثانٍ لمكتبة عندها المنظومة؟</summary>' +
+      (act.second && act.licNo ? "" : '<details class="lic-join"' + (act.second ? " open" : "") + '><summary>هذا كمبيوتر ثانٍ لمكتبة عندها المنظومة؟</summary>' +
         '<p class="muted small">يأخذ ترخيص المكتبة وبياناتها من الكمبيوتر الرئيسي، بلا كود. العنوان وكلمة السر تلقاهم في الكمبيوتر الرئيسي: ' +
         "الإعدادات ← «الأجهزة وتطبيق الهاتف».</p>" +
         '<input class="inp" id="ljUrl" dir="ltr" placeholder="https://xxxx.workers.dev" autocomplete="off">' +
@@ -240,7 +243,8 @@ var App = (function () {
         '<input class="inp" id="ljName" placeholder="اسم هذا الجهاز أو اسمك" autocomplete="off">' +
         '<button type="button" class="btn" data-act="join">اربطه كمبيوتراً ثانياً</button>' +
         '<p class="act-msg lj-msg" hidden></p></details>') +
-      '<p class="muted small act-foot">الكود يُكتب على أي كمبيوتر في المكتبة فيتفعّل الكل، والهواتف معها.</p>' +
+      '<p class="muted small act-foot">الكود يُكتب على أي كمبيوتر في المكتبة فيتفعّل الكل، والهواتف معها.' +
+      (act.today ? '<br>تاريخ هذا الكمبيوتر عند المنظومة: <bdi dir="ltr">' + esc(act.today) + "</bdi>" : "") + "</p>" +
       "</div></div>";
     document.body.className = "act-body";
     actWatch(document.body);
@@ -253,8 +257,13 @@ var App = (function () {
     var inp = document.getElementById("actCode");
     inp.addEventListener("keydown", function (e) { if (e.key === "Enter") actGo(); });
     inp.focus();
-    /* تجدّد على كمبيوتر آخر في المكتبة: يصل بالمزامنة، وهذه الشاشة تفتح وحدها */
-    setInterval(function () { actStatus().then(function (d) { if (d && d.ok && d.active) location.reload(); }); }, 20000);
+    /* تجدّد على كمبيوتر آخر في المكتبة: يصل بالمزامنة، وهذه الشاشة تفتح وحدها.
+       وتُرسم من جديد لو تغيّر ما فيها (رقم الترخيص بعد الربط، كمبيوتر ثانٍ، انتهى الاشتراك) */
+    setInterval(function () {
+      actStatus().then(function (d) {
+        if (d && d.ok && (d.active || (d.licNo || "") !== (act.licNo || "") || !!d.second !== !!act.second || !!d.expired !== !!act.expired)) location.reload();
+      });
+    }, 20000);
   }
 
   function licJoin(btn, replace) {
@@ -270,7 +279,11 @@ var App = (function () {
       btn.disabled = false;
       if (d && d.ok) {
         if (d.active) { say("رُبط وتفعّل مع الكمبيوتر الرئيسي ✓ لحظة وتفتح المنظومة…", true); setTimeout(function () { location.reload(); }, 1200); }
-        else say("رُبط بالكمبيوتر الرئيسي، لكن المكتبة غير مفعّلة بعد: اكتب كود المكتبة فوق.");
+        else {
+          /* الشاشة تُرسم من جديد برقم ترخيص المكتبة (من الكمبيوتر الرئيسي) بدل رقم هذا الجهاز */
+          say("رُبط بالكمبيوتر الرئيسي، لكن المكتبة غير مفعّلة بعد: لحظة وتظهر رقم ترخيصها، وبعدها اكتب كود المكتبة.", true);
+          setTimeout(function () { location.reload(); }, 2500);
+        }
         return;
       }
       if (d && d.code === "has-data" && !replace) {

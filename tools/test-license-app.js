@@ -20,7 +20,7 @@ const SEAL = 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U';
     const u = new URL(q.url, 'http://x');
     const f = path.join(DIR, u.pathname === '/' ? 'index.html' : decodeURIComponent(u.pathname.slice(1)));
     if (!f.startsWith(DIR) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html;charset=utf-8' : f.endsWith('.json') ? 'application/json' : 'image/png' });
+    res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html;charset=utf-8' : f.endsWith('.json') ? 'application/json' : f.endsWith('.js') ? 'text/javascript' : 'image/png' });
     res.end(fs.readFileSync(f));
   });
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
@@ -31,6 +31,8 @@ const SEAL = 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U';
     const ctx = await browser.newContext({ ...devices['iPhone 13'] });
     const p = await ctx.newPage();
     p.on('pageerror', e => errs.push(e.message));
+    const dialogs = [];
+    p.on('dialog', d => { dialogs.push(d.message()); d.accept().catch(() => { }); });
     await p.goto(url);
     ok(await p.isVisible('#setup') && !(await p.isVisible('#make')), 'بلا ختم: «أول مرة: الختم السري» وحده');
     const html = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
@@ -40,16 +42,29 @@ const SEAL = 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U';
     await p.fill('#seal', SEAL.toLowerCase()); await p.click('#sealSave');
     ok(await p.isVisible('#make'), 'الختم حُفظ: شاشة «كود جديد»');
     const today = E.licDay(new Date());
+    ok(!(await p.$('#dur button.on')), 'لا مدة مختارة في البداية');
+    await p.fill('#no', '12345678'); await p.click('#go');
+    ok(/اختار المدة/.test(await p.textContent('#msg')) && !(await p.isVisible('#out')), 'بلا مدة: «اختار المدة» ولا كود');
     for (const [label, sel, n] of [['مدى الحياة', '[data-d="0"]', 0], ['7 أيام', '[data-d="7"]', 7], ['سنة', '[data-d="365"]', 365], ['45 يوماً', '[data-d="x"]', 45]]) {
       await p.fill('#no', '١٢٣٤-٥٦٧٨'); await p.fill('#lib', 'مكتبة النصر (تجربة)'); await p.fill('#tel', '091-234-5678');
       await p.click(sel);
       if (n === 45) await p.fill('#days', '45');
       await p.click('#go'); await p.waitForTimeout(300);
-      const got = (await p.textContent('#code')).trim(), want = E.licCode(SEAL, '12345678', n ? today + n : 0);
+      /* N يوماً كاملة بعد يوم الإصدار: آخر يوم today + N، والكود يحمل يوم القفل today + N + 1 */
+      const got = (await p.textContent('#code')).trim(), want = E.licCode(SEAL, '12345678', n ? today + n + 1 : 0);
       ok(got === want, label + ': الكود ' + got + ' هو نفسه الذي يقبله البرنامج', [got, want]);
+      if (n === 0) ok(dialogs.some(m => /مدى الحياة/.test(m)), 'مدى الحياة يُسأل عنه قبل أن يُصنع');
       const wa = decodeURIComponent(await p.getAttribute('#wa', 'href'));
       ok(wa.startsWith('https://wa.me/218912345678?text=') && wa.includes(got) && wa.includes('1234-5678'), label + ': رسالة واتساب للمكتبة فيها الكود ورقم الترخيص', wa.slice(0, 160));
     }
+    /* تجديد قبل النهاية: اشتراكهم الحالي ينتهي بعد 3 أيام، وشهر جديد يبدأ بعده */
+    const iso = d => new Date(Date.UTC(2026, 0, 1) + d * 864e5).toISOString().slice(0, 10);
+    await p.fill('#no', '12345678'); await p.click('[data-d="30"]'); await p.fill('#from', iso(today + 3));
+    await p.click('#go'); await p.waitForTimeout(300);
+    const early = (await p.textContent('#code')).trim();
+    ok(early === E.licCode(SEAL, '12345678', today + 3 + 30 + 1) && (await p.textContent('#outInfo')).includes(iso(today + 33)),
+      'تجديد قبل النهاية: الشهر يبدأ بعد آخر يوم في الاشتراك الحالي', [early, await p.textContent('#outInfo')]);
+    await p.fill('#from', '');
     await p.fill('#no', '1234'); await p.click('#go');
     ok(/8 أرقام/.test(await p.textContent('#msg')), 'رقم ترخيص ناقص مرفوض');
     await p.click('#more summary');
@@ -58,7 +73,20 @@ const SEAL = 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U';
     await p.fill('#vNo', '12345679'); await p.click('#vGo'); await p.waitForTimeout(200);
     ok(/مش لرقم الترخيص/.test(await p.textContent('#vMsg')), 'تحقّق: الكود نفسه لرقم آخر مرفوض');
     await p.reload();
-    ok(await p.isVisible('#make') && (await p.locator('#hist li').count()) === 4, 'بعد إعادة الفتح: الختم باقٍ، وآخر الأكواد (4)');
+    ok(await p.isVisible('#make') && (await p.locator('#hist li').count()) === 5, 'بعد إعادة الفتح: الختم باقٍ، وآخر الأكواد (5)');
+    /* رقم صنعنا له أكواداً: «اشتراكهم الحالي ينتهي» يُملأ وحده بأبعد آخر يوم بينها (المنظومة تأخذ الأحسن: السنة)،
+       والتجديد يبدأ بعده */
+    await p.fill('#no', '1234-5678'); await p.dispatchEvent('#no', 'change');
+    ok(await p.inputValue('#from') === iso(today + 365), 'رقم معروف: آخر يوم في اشتراكهم يُملأ من آخر الأكواد', await p.inputValue('#from'));
+    /* بلا إنترنت بعد أول مرة */
+    await p.evaluate(() => navigator.serviceWorker && navigator.serviceWorker.ready.then(() => true));
+    await ctx.setOffline(true);
+    await p.reload().catch(() => { });
+    ok(await p.isVisible('#make').catch(() => false), 'بلا إنترنت: الصفحة تفتح وتصنع (من نسخة الهاتف)');
+    await ctx.setOffline(false);
+    await p.click('#more details:last-child summary'); await p.click('#forget');
+    ok(await p.isVisible('#setup') && !(await p.isVisible('#histBox')) && await p.evaluate(() => localStorage.getItem('khw.hist') === null && localStorage.getItem('khw.seal') === null),
+      'مسح الختم يمسح آخر الأكواد معه');
     ok(errs.length === 0, 'بلا أخطاء في الصفحة', errs);
     await ctx.close();
   } catch (e) { fail++; console.log('  FAIL  خطأ: ' + String(e && e.message).split('\n')[0]); }

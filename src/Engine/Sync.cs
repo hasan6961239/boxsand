@@ -37,6 +37,21 @@ namespace Qirtasiya.Engine
     {
         readonly string baseUrl, key;
 
+        /* أحدث ساعة خادم رأيناها (UTC ticks، 0 = لا شيء): أرضية لساعة الجهاز في ترخيص منظومة خوارزم
+           (قرار 0032) — إرجاع ساعة الكمبيوتر وهو متصل لا يمدّد الاشتراك */
+        static long serverTicks;
+        public static long ServerUtcTicks { get { return Interlocked.Read(ref serverTicks); } }
+
+        static void NoteServerTime(string header)
+        {
+            DateTime t;
+            if (string.IsNullOrEmpty(header) || !DateTime.TryParseExact(header.Trim(), "r", CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out t)) return;
+            long v = t.Ticks, cur;
+            while ((cur = Interlocked.Read(ref serverTicks)) < v)
+                if (Interlocked.CompareExchange(ref serverTicks, v, cur) == cur) break;
+        }
+
         public HttpCloud(string url, string shopKey)
         {
             baseUrl = (url ?? "").Trim().TrimEnd('/');
@@ -90,6 +105,7 @@ namespace Qirtasiya.Engine
                 r.From = rp.Headers["X-From"] ?? "";
                 r.To = rp.Headers["X-To"] ?? "";
                 r.Ver = rp.Headers["X-Ver"] ?? "";
+                NoteServerTime(rp.Headers["Date"]);
                 using (StreamReader sr = new StreamReader(rp.GetResponseStream(), Encoding.UTF8)) r.Text = sr.ReadToEnd();
                 return r;
             }
@@ -170,6 +186,11 @@ namespace Qirtasiya.Engine
         public static int DeltaEveryMs = 60000;
         bool catForce;
         DateTime deltaOffUntil = DateTime.MinValue;
+
+        /* منظومة خوارزم بلا ترخيص سارٍ (قرار 0032): جهاز المحل لا يعمل خادماً للمكتبة — لا ينفّذ إلا أمر
+           ترخيص من كمبيوتر ثانٍ، ولا يرفع نسخة ولا قائمة. يرفع سجله فقط (فيه ترخيص كُتب عليه)، والكمبيوتر
+           الثاني يرسل ما ينتظر ويطبّق السجل كما هو. null = لا قفل (مصراتة وطرابلس) */
+        public Func<bool> Locked;
 
         public SyncClient(Func<ShopDb> db, Func<Api> api, Func<string, string, ICloud> cloud, Action<string> logger, string machineFp, string temp)
         {
@@ -340,9 +361,13 @@ namespace Qirtasiya.Engine
             }
             ICloud cloud = cloudOf(url, key);
             bool tickOk = false;
+            bool locked = false;
+            try { locked = Locked != null && Locked(); }
+            catch (Exception) { locked = true; }
             try
             {
                 if (db.Replica) TickSecond(db, cloud, force);
+                else if (locked) TickMainLocked(db, cloud, force);
                 else TickMain(db, cloud, force);
                 tickOk = true;
                 lock (stateGate)
@@ -359,6 +384,7 @@ namespace Qirtasiya.Engine
             finally { Phase(""); }
             /* قوائم الفروع خارج الدورة: تُجلب حتى لو فشل التسليم أو النشر (جهاز آخر أخذ مكان
                جهاز المحل، أو الخادم رفض قائمتنا)، ولها خطؤها في الإعدادات */
+            if (locked) return;
             try { Catalogs(db, cloud, force, tickOk); }
             finally { Phase(""); }
             /* الهواتف: ما تغيّر في القائمة كل دقيقة (فرع كبير بواجهة 3.x — هواتفه تأخذ القائمة لا لقطة KV) */
@@ -500,6 +526,80 @@ namespace Qirtasiya.Engine
             }
             if (Json.Long(h, "cmdMax", 0) > db.LocalLong("sync.cmd_after", 0)) RunCommands(db, cloud);
             PushLog(db, cloud);
+        }
+
+        /* جهاز المحل والمنظومة مقفولة (Locked): التسليم، وسجله (ترخيص كُتب عليه يصل الأجهزة الثانية)، وأوامر
+           الترخيص وحدها من الأجهزة الثانية. بقية الأوامر تبقى في مكانها (sync.cmd_after لا يتقدّم) وتُنفَّذ
+           بالترتيب بعد التجديد؛ ما نُفّذ منها هنا لا يُنفَّذ ثانية (ExecRemote يعرفه) */
+        void TickMainLocked(ShopDb db, ICloud cloud, bool force)
+        {
+            if (HelloDue(force))
+            {
+                Phase("التسليم");
+                Dictionary<string, object> h = Hello(db, cloud, "main", false);
+                lastHello = DateTime.UtcNow;
+                if (Json.Str(h, "chain") != (db.Local("sync.chain") ?? "")) return;
+            }
+            PushLog(db, cloud);
+            if (RunLicenceCommands(db, cloud)) PushLog(db, cloud);
+        }
+
+        bool RunLicenceCommands(ShopDb db, ICloud cloud)
+        {
+            Api api = apiOf();
+            if (api == null) return false;
+            long after = db.LocalLong("sync.cmd_after", 0);
+            bool ran = false;
+            for (int page = 0; page < 20; page++)
+            {
+                CloudReply r = cloud.Call("GET", "v2/cmds", Q("branch", db.Local("sync.branch"), "after", S(after), "limit", "50"), null);
+                Dictionary<string, object> j = r.Json;
+                if (r.Status != 200 || j == null) throw Fail(r, "قراءة أوامر الأجهزة الثانية");
+                List<object> cmds = Json.Arr(j, "cmds");
+                if (cmds.Count == 0) break;
+                foreach (object o in cmds)
+                {
+                    Dictionary<string, object> c = o as Dictionary<string, object>;
+                    if (c == null) continue;
+                    long id = Json.Long(c, "id", 0);
+                    if (id > after) after = id;
+                    string data = Json.Str(c, "data");
+                    if (db.RemoteDone(id) || !LicenceOnly(data)) continue;
+                    Phase("ترخيص من كمبيوتر ثانٍ");
+                    string dname = "";
+                    try { Dictionary<string, object> d = Json.Parse(data) as Dictionary<string, object>; if (d != null) dname = Json.Str(d, "dname"); }
+                    catch (FormatException) { }
+                    string err = api.ExecRemote(id, Json.Str(c, "device"), dname, Json.Long(c, "n", 0), data);
+                    if (err != null) log("المزامنة: رُفض ترخيص من جهاز ثانٍ (" + id + "): " + err);
+                    else ran = true;
+                }
+            }
+            return ran;
+        }
+
+        /* أمر من كمبيوتر ثانٍ لا يغيّر إلا حقل license في سجل meta (LicWriteMeta هناك): x3.apply بتغيير واحد،
+           وكل حقل غيره في «قبل» و«بعد» هو هو */
+        public static bool LicenceOnly(string data)
+        {
+            try
+            {
+                Dictionary<string, object> d = Json.Parse(data ?? "") as Dictionary<string, object>;
+                if (d == null || Json.Str(d, "cmd") != "x3.apply") return false;
+                List<object> ops = Json.Arr(Json.Obj(d, "body") ?? new Dictionary<string, object>(), "ops");
+                if (ops.Count != 1) return false;
+                Dictionary<string, object> op = ops[0] as Dictionary<string, object>;
+                if (op == null || Json.Str(op, "c") != "meta" || Json.Str(op, "k") != "") return false;
+                if (op.ContainsKey("p") || op.ContainsKey("x") || op.ContainsKey("r") || op.ContainsKey("o")) return false;
+                object bo, no;
+                op.TryGetValue("b", out bo);
+                op.TryGetValue("n", out no);
+                Dictionary<string, object> b = bo as Dictionary<string, object>, n = no as Dictionary<string, object>;
+                if (b == null || n == null || !(n.ContainsKey("license"))) return false;
+                foreach (string k in new List<string>(b.Keys)) if (k != "license" && (!n.ContainsKey(k) || Json.Write(b[k]) != Json.Write(n[k]))) return false;
+                foreach (string k in n.Keys) if (k != "license" && !b.ContainsKey(k)) return false;
+                return true;
+            }
+            catch (Exception) { return false; }
         }
 
         /* نسخة كاملة من قاعدة المحل، مضغوطة قطعاً. newChain: موضع السجل يبدأ من رقمها */

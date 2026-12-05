@@ -286,7 +286,23 @@ jobs:
         run: |
           call build.bat tripoli 2 < NUL
           if not exist build\Qirtasiya-2.exe exit /b 1
-          findstr /c:"tripoli" src\BuildInfo.cs || exit /b 1
+          findstr /c:"tripoli" build\BuildInfo.cs || exit /b 1
+
+      # بختم تجربة عام (ليس ختم المنظومة): رقم واتساب بصيغة غلط يوقف البناء، والصحيح يُكتب في build\ لا src\
+      - name: منظومة خوارزم بمترجم ويندوز (build.bat khwarizm 3)
+        shell: cmd
+        env:
+          KHW_LICKEY: MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U
+        run: |
+          set KHW_CONTACT=+218 91 234 5678
+          call build.bat khwarizm 3 < NUL && exit /b 1
+          set KHW_CONTACT=218900000000
+          call build.bat khwarizm 3 < NUL || exit /b 1
+          if not exist build\Qirtasiya-3.exe exit /b 1
+          findstr /c:"khwarizm" build\BuildInfo.cs || exit /b 1
+          findstr /c:"218900000000" build\BuildInfo.cs || exit /b 1
+          findstr /c:"MFRGGZ" src\BuildInfo.cs && exit /b 1
+          exit /b 0
 
       - uses: actions/setup-node@v4
         with:

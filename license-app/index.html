@@ -60,6 +60,7 @@ details summary{cursor:pointer;font-weight:700}
 <section class="card" id="setup" hidden>
   <h2>أول مرة: الختم السري</h2>
   <p class="mut">الصق الختم السري هنا مرة واحدة. يبقى في هذا الهاتف وحده، ولا يُرسل لأي مكان. احتفظ بنسخة منه في مكان آمن: بدونه ما تقدرش تصنع أكواداً.</p>
+  <p class="mut">في الآيفون: أضف الصفحة للشاشة الرئيسية أولاً (مشاركة ← «إضافة إلى الشاشة الرئيسية»)، وافتحها من هناك والصق الختم فيها — سفاري يمسح ما في الصفحات اللي ما تنفتحش مدة.</p>
   <label for="seal">الختم السري</label>
   <textarea id="seal" class="ltr" rows="2" autocomplete="off" autocapitalize="characters" spellcheck="false"></textarea>
   <button class="pri" id="sealSave">حفظ الختم</button>
@@ -74,7 +75,7 @@ details summary{cursor:pointer;font-weight:700}
   <input id="lib" placeholder="مثلاً: مكتبة النصر" autocomplete="off">
   <label>المدة</label>
   <div class="chips" id="dur">
-    <button data-d="0" class="on">مدى الحياة</button>
+    <button data-d="0">مدى الحياة</button>
     <button data-d="7">7 أيام</button>
     <button data-d="30">شهر</button>
     <button data-d="90">3 أشهر</button>
@@ -82,6 +83,9 @@ details summary{cursor:pointer;font-weight:700}
     <button data-d="x">أيام أخرى</button>
   </div>
   <input id="days" inputmode="numeric" placeholder="عدد الأيام" hidden style="margin-top:8px">
+  <label for="from">اشتراكهم الحالي ينتهي يوم (اختياري)</label>
+  <input id="from" type="date" class="ltr">
+  <p class="mut" style="margin:4px 0 0">للتجديد قبل النهاية: المدة الجديدة تبدأ بعد هذا اليوم، فما يضيعش عليهم شيء. ولو شاشتهم تقول إن تاريخ كمبيوترهم متقدّم، اكتب ذاك التاريخ هنا.</p>
   <label for="tel">رقم واتساب المكتبة (اختياري)</label>
   <input id="tel" class="ltr" inputmode="tel" placeholder="091-xxx-xxxx" autocomplete="off">
   <button class="pri" id="go">اصنع الكود</button>
@@ -144,6 +148,10 @@ details summary{cursor:pointer;font-weight:700}
   }
   /* اليوم بتقويم 2026-01-01 = 0، بتاريخ الهاتف (كما في المنظومة: تاريخ جهاز المكتبة) */
   function today() { var d = new Date(); return Math.floor((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(2026, 0, 1)) / 864e5); }
+  function dayOfDate(v) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || "")); return m ? Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(2026, 0, 1)) / 864e5) : null; }
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function localDate(d) { return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }
+  function localStamp(d) { return localDate(d) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes()); }
   function dateOf(day) { return new Date(Date.UTC(2026, 0, 1) + day * 864e5).toISOString().slice(0, 10); }
   function show(c) { return c.slice(0, 4) + "-" + c.slice(4, 8) + "-" + c.slice(8); }
   function showNo(n) { return n.slice(0, 4) + "-" + n.slice(4); }
@@ -156,7 +164,7 @@ details summary{cursor:pointer;font-weight:700}
     });
   }
   function normCode(t) {
-    var s = String(t || "").toUpperCase().replace(/[\s\-_.–—]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1").replace(/U/g, "V");
+    var s = String(t || "").toUpperCase().replace(/[\s\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\-_.–—]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1").replace(/U/g, "V");
     for (var i = 0; i < s.length; i++) if (CROCK.indexOf(s[i]) < 0) return "";
     return s.length === 12 ? s : "";
   }
@@ -176,7 +184,8 @@ details summary{cursor:pointer;font-weight:700}
     });
   }
 
-  var key = null, dur = "0";
+  /* لا مدة مختارة في البداية: كود مدى الحياة لا يُسحب، فلا يُصنع بضغطة بالغلط */
+  var key = null, dur = null;
   function boot() {
     if (!window.crypto || !crypto.subtle || typeof BigInt === "undefined") {
       $("setup").hidden = false; say("sealMsg", "المتصفح هذا قديم: افتح الصفحة في سفاري أو كروم محدّث.", "bad"); $("sealSave").disabled = true; return;
@@ -186,6 +195,7 @@ details summary{cursor:pointer;font-weight:700}
     var ready = !!(key && key.length >= 16);
     $("setup").hidden = ready;
     ["make", "more"].forEach(function (id) { $(id).hidden = !ready; });
+    if (!ready) $("histBox").hidden = true;
     if (ready) { sealFp(key).then(function (f) { $("fp").textContent = f; }); paintHist(); }
   }
 
@@ -216,9 +226,17 @@ details summary{cursor:pointer;font-weight:700}
   $("go").onclick = function () {
     var no = digits($("no").value);
     if (no.length !== 8) { say("msg", "رقم الترخيص 8 أرقام، مثل 1234-5678.", "bad"); return; }
+    if (dur === null) { say("msg", "اختار المدة.", "bad"); return; }
+    if (dur === "0" && !confirm("كود مدى الحياة ما يتلغاش ولا يتقصّر بعد ما يتكتب عندهم. متأكد إنه مدى الحياة؟")) return;
     var n = dur === "x" ? parseInt(digits($("days").value), 10) : parseInt(dur, 10);
     if (dur === "x" && !(n >= 1 && n <= 5000)) { say("msg", "اكتب عدد الأيام (من 1 إلى 5000).", "bad"); return; }
-    var day = n === 0 ? 0 : today() + n;
+    /* N يوماً كاملة بعد يوم الإصدار (أو بعد آخر يوم في اشتراكهم الحالي إن كُتب): آخر يوم = البداية + N،
+       والكود يحمل اليوم الذي بعده (يوم القفل) */
+    var start = today(), cur = dayOfDate($("from").value);
+    if (cur !== null && cur > start) start = cur;
+    var day = n === 0 ? 0 : start + n + 1;
+    /* تاريخ الهاتف قبل 2026 أو بعيد جداً: كود لا تقبله المنظومة (أو، لو صار اليوم 0، مدى الحياة بالغلط) */
+    if (n !== 0 && !(today() >= 0 && day >= 1 && day <= 16383)) { say("msg", "تاريخ الهاتف غلط (" + localDate(new Date()) + "): صحّحه من الإعدادات وجرّب مرة تانية.", "bad"); return; }
     say("msg", "");
     makeCode(key, no, day).then(function (c) {
       var sc = show(c), lib = String($("lib").value || "").trim();
@@ -232,7 +250,7 @@ details summary{cursor:pointer;font-weight:700}
       $("out").scrollIntoView({ behavior: "smooth", block: "center" });
       var h = [];
       try { h = JSON.parse(get(K_HIST) || "[]"); } catch (e) { h = []; }
-      h.unshift({ at: new Date().toISOString().slice(0, 16).replace("T", " "), no: no, lib: lib, what: what, code: sc });
+      h.unshift({ at: localStamp(new Date()), no: no, lib: lib, what: what, code: sc, end: day === 0 ? "forever" : dateOf(day - 1) });
       put(K_HIST, JSON.stringify(h.slice(0, 50)));
       paintHist();
     }).catch(function () { say("msg", "تعذّر الحساب — أعد فتح الصفحة.", "bad"); });
@@ -264,11 +282,25 @@ details summary{cursor:pointer;font-weight:700}
   };
 
   $("forget").onclick = function () {
-    if (!confirm("يمسح الختم من هذا الهاتف. ما تقدرش تصنع أكواداً حتى تلصقه من جديد. متأكد؟")) return;
-    put(K_SEAL, null); key = null; $("out").hidden = true; boot();
+    if (!confirm("يمسح الختم وآخر الأكواد من هذا الهاتف. ما تقدرش تصنع أكواداً حتى تلصق الختم من جديد. متأكد؟")) return;
+    /* وآخر الأكواد معه: كل واحد منها كود يعمل لمكتبته */
+    put(K_SEAL, null); put(K_HIST, null); key = null; $("out").hidden = true; $("hist").innerHTML = ""; $("histBox").hidden = true; boot();
   };
 
+  /* رقم ترخيص صنعنا له كوداً قبل: آخر يوم في اشتراكهم الحالي يُملأ وحده (التجديد يبدأ بعده) */
+  $("no").addEventListener("change", function () {
+    var no = digits($("no").value), h = [];
+    if (no.length !== 8 || $("from").value) return;
+    try { h = JSON.parse(get(K_HIST) || "[]"); } catch (e) { h = []; }
+    var end = "";
+    h.forEach(function (x) { if (x.no === no && x.end && x.end !== "forever" && x.end > end) end = x.end; });
+    var d = dayOfDate(end);
+    if (d !== null && d >= today()) $("from").value = end;
+  });
+
   boot();
+  /* تفتح بلا إنترنت بعد أول مرة */
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () { });
 })();
 </script>
 </body>

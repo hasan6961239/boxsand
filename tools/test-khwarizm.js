@@ -17,8 +17,10 @@
      8) مصراتة وطرابلس كما كانتا: ما تفعّله كل نسخة.
      9) الترخيص بلا إنترنت (قرار 0032): جهاز جديد (أو store.json منقول) مقفول برقم ترخيصه وزر واتساب، والكود الغلط
         أو كود مكتبة أخرى مرفوض، وكود 7 أيام يفعّل. مكتبة بكمبيوتر رئيسي وكمبيوتر ثانٍ يُربط من شاشة القفل فيأخذ
-        ترخيصها بلا كود؛ الهاتف يقفل بتاريخ نهاية الاشتراك؛ بعد انتهائه كل شيء مقفول (حتى النسخ الاحتياطي) وإرجاع
-        الساعة لا يفتح، وكود مدى الحياة على الكمبيوتر الثاني يفتح الرئيسي وحده؛ وبيانات منسوخة لكمبيوتر آخر مقفولة.
+        ترخيصها بلا كود؛ الهاتف يقفل بتاريخ نهاية الاشتراك؛ الرئيسي المقفول لا ينفّذ ما يرسله كمبيوتر ثانٍ بساعة متأخرة
+        (ينتظر حتى التجديد)؛ بعد انتهائه كل شيء مقفول (حتى النسخ الاحتياطي)، والرئيسي لا يصير ثانياً من شاشة القفل، وإرجاع
+        الساعة لا يفتح، وكود مدى الحياة على الكمبيوتر الثاني يفتح الرئيسي وحده وينفّذ ما انتظر؛ وبيانات الرئيسي أو قاعدة
+        كمبيوتر ثانٍ منسوخة لكمبيوتر آخر مقفولة.
        node tools/test-khwarizm.js
    ============================================================ */
 'use strict';
@@ -440,6 +442,20 @@ async function saved(p) {
     }
     await p.close();
 
+    /* الرئيسي انتهى اشتراكه، والكمبيوتر الثاني بساعة متأخرة ما زال سارياً: الرئيسي المقفول لا يخدم المكتبة —
+       لا ينفّذ ما يرسله الثاني (ينتظر حتى التجديد)، فساعة الرئيسي هي التي تحكم */
+    const mirrorBooks = () => { try { return JSON.parse(fs.readFileSync(path.join(M, 'data', 'store.json'), 'utf8')).books || []; } catch (e) { return null; } };
+    fs.writeFileSync(path.join(M, 'data', 'act-test-clock.txt'), String(31 * 24));
+    await sleep(800);
+    ok(!(await st(port)).active && (await st(portS)).active, 'الرئيسي انتهى اشتراكه، والثاني بساعته المتأخرة ما زال سارياً');
+    ps = await open(portS);
+    await ps.evaluate(() => { App.S.books.push({ id: 'L2', code: 'K0002', title: 'كتاب من الكمبيوتر الثاني', barcode: '9789950001126', cost: 3, price: 7, qty: 2, min: 0, lib: 'A', shelf: '1', created: App.nowStamp() }); App.save(); });
+    ok(await saved(ps), 'الكمبيوتر الثاني حفظ كتاباً (يُرسل للرئيسي)');
+    await ps.close();
+    await sleep(12000);
+    const mb = mirrorBooks();
+    ok(mb && mb.length === 1 && !mb.some(b => b.id === 'L2'), 'الرئيسي المقفول لم ينفّذ ما أرسله الكمبيوتر الثاني (ينتظر)', mb && mb.map(b => b.id));
+
     /* انتهى الاشتراك: الكمبيوتران مقفولان كلياً، والتجديد على أي واحد يفتح الاثنين */
     for (const D of [M, S2]) fs.writeFileSync(path.join(D, 'data', 'act-test-clock.txt'), String(31 * 24));
     await sleep(800);
@@ -447,6 +463,8 @@ async function saved(p) {
     ok(eM.expired && !eM.active && eS.expired && !eS.active, 'بعد 31 يوماً: انتهى الاشتراك على الكمبيوترين معاً', [eM.until, eM.active, eS.active]);
     const lk9 = await E.call(port, '/api/load'), bk = await E.call(port, '/api/backup', {}), lnk = await E.call(port, '/api/link');
     ok(lk9.status === 403 && bk.status === 403 && lnk.status === 403, 'مقفولة كلياً: لا قراءة ولا نسخة احتياطية ولا إعدادات', [lk9.status, bk.status, lnk.status]);
+    const jm = (await E.call(port, '/api/act/join', { url: cloud2.url, key: 'lic-key', name: 'تجربة' })).body || {};
+    ok(!jm.ok && jm.code === 'main' && mirrorBooks().length === 1, 'الرئيسي المقفول لا يصير كمبيوتراً ثانياً من شاشة القفل (بياناته باقية)', jm);
     p = await lockPage(port);
     const ex = await p.evaluate(() => document.querySelector('.act-card').innerText);
     ok(/يرجى التواصل لتجديد الاشتراك/.test(ex) && /واتساب/.test(ex) && ex.includes(sM.licNo), 'شاشة القفل: «يرجى التواصل لتجديد الاشتراك» وزر واتساب ورقم الترخيص', ex.slice(0, 300));
@@ -460,6 +478,9 @@ async function saved(p) {
     ok(fM && fM.active && fM.forever, 'ووصل الكمبيوتر الرئيسي بالمزامنة: مفعّل مدى الحياة بلا كود عليه', fM);
     await p.waitForFunction(() => window.App && App.S && App.S.meta && document.getElementById('view'), null, { timeout: 60000 }).catch(() => { });
     ok(await p.evaluate(() => !!(window.App && App.S && App.S.meta)).catch(() => false), 'وشاشة القفل على الرئيسي فتحت وحدها');
+    let hasL2 = false;
+    for (let i = 0; i < 60 && !hasL2; i++) { await sleep(1000); hasL2 = (mirrorBooks() || []).some(b => b.id === 'L2'); }
+    ok(hasL2, 'وبعد التجديد نفّذ الرئيسي ما انتظر: كتاب الكمبيوتر الثاني وصل');
     await p.close().catch(() => { });
     E.stopEngine(eng2); eng2 = null;
     E.stopEngine(eng); eng = null; await sleep(1000);
@@ -473,6 +494,13 @@ async function saved(p) {
     eng = E.startEngine(X, X + '-home'); port = await E.waitPort(X); await sleep(800);
     const sX = await st(port);
     ok(!sX.active && sX.licNo && sX.licNo !== sM.licNo, 'بيانات مكتبة مفعّلة نُسخت لكمبيوتر آخر: مقفولة برقم ترخيص جديد', [sX.active, sX.licNo]);
+    E.stopEngine(eng); eng = null; await sleep(600);
+    /* وقاعدة كمبيوتر ثانٍ (عليه ترخيص المكتبة مدى الحياة) نُسخت لكمبيوتر آخر: مقفولة حتى يُربط من جديد */
+    const Y = mk('licY', 'pc-other2');
+    for (const f of fs.readdirSync(path.join(S2, 'data'))) if (/^qirtasiya\.db/.test(f)) fs.copyFileSync(path.join(S2, 'data', f), path.join(Y, 'data', f));
+    eng = E.startEngine(Y, Y + '-home'); port = await E.waitPort(Y); await sleep(800);
+    const sY = await st(port), ldY = await E.call(port, '/api/load');
+    ok(!sY.active && ldY.status === 403, 'قاعدة كمبيوتر ثانٍ نُسخت لكمبيوتر آخر: مقفولة', [sY.active, sY.licNo, ldY.status]);
     E.stopEngine(eng); eng = null;
     cloud2.close().catch(() => { });
   } catch (e) { fail++; console.log('  FAIL  خطأ: ' + String(e && e.message).split('\n')[0]); }

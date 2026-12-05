@@ -308,6 +308,7 @@ namespace Qirtasiya
         static readonly object ActLock = new object();
         static string ActKind = "";             // code | upgrade
         static long ActExpiryH = -1;            // -1 بلا تفعيل، 0 مدى الحياة، وإلا ساعة الانتهاء
+        static long LicMonoLastTs, LicMonoAccMs;   // منظومة خوارزم: وقت التشغيل حين تكون ساعة الجهاز خلف ActSeenH
         static long ActSeenH, ActSeenSavedH;    // أحدث ساعة رآها البرنامج: إرجاع الساعة لا يمدّد المدة
 
         static string ActDevice() { return Activation.DeviceNumber(BuildInfo.Edition, MachineFingerprint()); }
@@ -413,10 +414,35 @@ namespace Qirtasiya
         static long ActNow()
         {
             long clock = ActClock();
+            /* منظومة خوارزم: ساعة خادم الربط أرضية أيضاً (قرار 0032) — كمبيوتر متصل بساعة مُرجَعة لا يمدّد */
+            if (General)
+            {
+                long st = HttpCloud.ServerUtcTicks;
+                if (st > 0)
+                {
+                    long sh = Activation.HoursOf(new DateTime(st, DateTimeKind.Utc));
+                    if (sh > clock) clock = sh;
+                }
+            }
             bool save = false;
             long now;
             lock (ActLock)
             {
+                /* منظومة خوارزم: ساعة الجهاز خلف ما رأيناه (بطارية الساعة، أو أُرجعت قبل أول تشغيل): وقت التشغيل الفعلي
+                   يُحسب، فلا يتجمّد اليوم عند تاريخ البناء ولا يعيش كود أسبوع شهوراً */
+                if (General)
+                {
+                    long ts = Stopwatch.GetTimestamp();
+                    long el = LicMonoLastTs == 0 ? 0 : (long)((ts - LicMonoLastTs) * 1000.0 / Stopwatch.Frequency);
+                    LicMonoLastTs = ts;
+                    if (clock >= ActSeenH) LicMonoAccMs = 0;
+                    else if (el > 0 && el < 3L * 86400000L)
+                    {
+                        LicMonoAccMs += el;
+                        long h = LicMonoAccMs / 3600000L;
+                        if (h > 0) { ActSeenH += h; LicMonoAccMs -= h * 3600000L; }
+                    }
+                }
                 if (clock > ActSeenH) ActSeenH = clock;
                 if (ActSeenH > ActSeenSavedH) { ActSeenSavedH = ActSeenH; save = true; }
                 now = ActSeenH;
@@ -770,48 +796,99 @@ namespace Qirtasiya
         /* رقم ترخيص المكتبة على هذا الجهاز: الرئيسي (أو الوحيد) من بصمته، والثاني رقم رئيسيه */
         static string LicNoOf(Dictionary<string, object> meta)
         {
-            if (LicReplica()) return meta == null ? "" : License.CleanNo(Json.Str(meta, "licNo"));
+            if (LicReplica())
+            {
+                /* قاعدة كمبيوتر ثانٍ نُسخت لجهاز آخر: لا ترخيص حتى يُربط من جديد (المزامنة نفسها موقوفة فيها) */
+                ShopDb d = Db;
+                if (d == null || (d.Local("sync.machine") ?? "") != MachineFingerprint()) return "";
+                return meta == null ? "" : License.CleanNo(Json.Str(meta, "licNo"));
+            }
             return License.No(MachineFingerprint());
+        }
+
+        static int LicRefreshSeq, LicPublishedSeq;
+        static string LicBestCode = "";
+
+        /* a أحسن من b: مدى الحياة (0) أحسن شيء، ثم اليوم الأبعد، وأي ترخيص أحسن من لا شيء (-1) */
+        static bool LicBetter(int a, int b)
+        {
+            if (a < 0) return false;
+            if (b < 0) return true;
+            if (b == 0) return false;
+            return a == 0 || a > b;
+        }
+
+        static Dictionary<string, object> LicObj(string no, string code, int day)
+        {
+            Dictionary<string, object> l = new Dictionary<string, object>();
+            l["no"] = no; l["code"] = code; l["day"] = (long)day; l["at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            return l;
         }
 
         static void LicRefresh(bool force)
         {
             ShopDb d = Db;
             long g = d == null ? -1 : d.X3Gen, now = Environment.TickCount;
+            int my;
             lock (ActLock)
             {
                 if (!force && d == LicDbSeen && g == LicGenSeen && Math.Abs(now - LicAtMs) < 60000) return;
                 LicDbSeen = d; LicGenSeen = g; LicAtMs = now;
+                my = ++LicRefreshSeq;
             }
             Dictionary<string, object> meta = LicMeta();
             string no = LicNoOf(meta);
-            int best = -1;
+            int best = -1, metaDay = -1;
+            string bestCode = "";
+            List<string> lines = new List<string>();
+            foreach (string line in ActReadText("lic.txt", "lic").Split('\n')) { string t = line.Trim(); if (t.Length > 0) lines.Add(t); }
             if (no.Length == 8)
             {
-                List<string> cands = new List<string>();
+                string err;
                 Dictionary<string, object> lic = meta == null ? null : Json.Obj(meta, "license");
-                if (lic != null && License.CleanNo(Json.Str(lic, "no")) == no) cands.Add(Json.Str(lic, "code"));
-                foreach (string line in ActReadText("lic.txt", "lic").Split('\n'))
+                if (lic != null && License.CleanNo(Json.Str(lic, "no")) == no)
                 {
-                    string[] p = line.Trim().Split('|');
-                    if (p.Length == 2 && p[0] == no) cands.Add(p[1]);
+                    string mc = Json.Str(lic, "code");
+                    metaDay = License.Check(LicKey, no, mc, out err);
+                    if (metaDay >= 0) { best = metaDay; bestCode = License.Norm(mc.Trim()); }
                 }
-                foreach (string c in cands)
+                foreach (string t in lines)
                 {
-                    string err;
-                    int day = License.Check(LicKey, no, c, out err);
-                    if (day < 0) continue;
-                    if (day == 0) { best = 0; break; }
-                    if (day > best) best = day;
+                    string[] p = t.Split('|');
+                    if (p.Length != 2 || p[0] != no) continue;
+                    int day = License.Check(LicKey, no, p[1], out err);
+                    if (LicBetter(day, best)) { best = day; bestCode = License.Norm(p[1].Trim()); }
                 }
             }
-            lock (ActLock) { LicDay = best; LicNoNow = no; }
-            /* الرئيسي يكتب رقمه في بيانات المحل للكمبيوترات الثانية (مرة، أو إن نُقلت البيانات من جهاز آخر) */
-            if (d != null && X3On && !d.Replica && no.Length == 8 && (meta == null || Json.Str(meta, "licNo") != no))
+            /* حسابان معاً (النبض وكود يُكتب): لا ينشر الأقدم فوق الأحدث */
+            lock (ActLock)
+            {
+                if (my < LicPublishedSeq) return;
+                LicPublishedSeq = my; LicDay = best; LicNoNow = no; LicBestCode = bestCode;
+            }
+            /* أحسن كود يبقى على الجهاز نفسه أيضاً: استرجاع نسخة قديمة، أو بيانات استُبدلت، لا يضيّعه */
+            if (bestCode.Length == 12 && !lines.Contains(no + "|" + bestCode))
+            {
+                lock (ActLock)
+                {
+                    List<string> keep = new List<string>();
+                    keep.Add(no + "|" + bestCode);
+                    foreach (string line in ActReadText("lic.txt", "lic").Split('\n'))
+                    {
+                        string t = line.Trim();
+                        if (t.Length > 0 && !keep.Contains(t) && keep.Count < 10) keep.Add(t);
+                    }
+                    ActWriteText("lic.txt", "lic", string.Join("\n", keep.ToArray()));
+                }
+            }
+            /* الرئيسي يكتب رقمه في بيانات المحل للكمبيوترات الثانية (مرة، أو إن نُقلت البيانات من جهاز آخر)، وأحسن
+               ترخيص عنده: نسخة استُرجعت، أو كود أقصر وصل من كمبيوتر ثانٍ، لا يُنزل ترخيص المكتبة */
+            if (d != null && X3On && !d.Replica && no.Length == 8)
             {
                 Dictionary<string, object> set = new Dictionary<string, object>();
-                set["licNo"] = no;
-                LicWriteMeta(set);
+                if (meta == null || Json.Str(meta, "licNo") != no) set["licNo"] = no;
+                if (bestCode.Length == 12 && LicBetter(best, metaDay)) set["license"] = LicObj(no, bestCode, best);
+                if (set.Count > 0) LicWriteMeta(set);
             }
         }
 
@@ -878,6 +955,7 @@ namespace Qirtasiya
             sb.Append(",\"expired\":").Append(day > 0 && today >= day ? "true" : "false");
             sb.Append(",\"until\":").Append(JsonStr(day > 0 ? LicDate(day - 1) : ""));
             sb.Append(",\"lockDay\":").Append(JsonStr(day > 0 ? LicDate(day) : ""));
+            sb.Append(",\"today\":").Append(JsonStr(LicDate(today)));
             sb.Append(",\"hoursLeft\":").Append(day > 0 ? Math.Max(0, (long)hours).ToString(CultureInfo.InvariantCulture) : "0");
             sb.Append(",\"licNo\":").Append(JsonStr(License.ShowNo(no)));
             sb.Append(",\"second\":").Append(LicReplica() ? "true" : "false");
@@ -913,9 +991,19 @@ namespace Qirtasiya
                 Log("الترخيص: رُفض كود — " + why);
                 return "{\"ok\":false,\"error\":" + JsonStr(why) + "}";
             }
-            if (day > 0 && day <= LicToday())
-                return "{\"ok\":false,\"error\":" + JsonStr("الكود هذا صحيح لكن مدته انتهت يوم " + LicDate(day - 1) + ". اطلب كوداً جديداً.") + "}";
-            string code = License.Norm(text);
+            int today0 = LicToday();
+            if (day > 0 && day <= today0)
+            {
+                /* تاريخ المنظومة أبعد من ساعة الجهاز (تقدّمت مرة وصُحّحت): يُقال، وصاحب المنظومة يصنع كوداً بعده */
+                DateTime wall = Activation.TimeOfHours(ActClock()).ToLocalTime();
+                bool ahead = today0 > License.DayOf(new DateTime(wall.Year, wall.Month, wall.Day, 0, 0, 0, DateTimeKind.Utc));
+                return "{\"ok\":false,\"error\":" + JsonStr(ahead
+                    ? "تاريخ هذا الكمبيوتر عند المنظومة " + LicDate(today0) + " (ساعته تقدّمت مرة)، والكود هذا ينتهي قبله. أرسل لصاحب المنظومة هذا التاريخ مع رقم الترخيص."
+                    : "الكود هذا صحيح لكن مدته انتهت يوم " + LicDate(day - 1) + ". اطلب كوداً جديداً.") + "}";
+            }
+            /* ما قبله Check نفسه (بعد Trim): الكود محفوظاً بشكله الموحّد، 12 حرفاً دائماً */
+            string code = License.Norm(text.Trim());
+            if (code.Length != 12) return "{\"ok\":false,\"error\":" + JsonStr("الكود غلط. تأكد منه واكتبه مرة تانية.") + "}";
             lock (ActLock)
             {
                 List<string> keep = new List<string>();
@@ -932,19 +1020,21 @@ namespace Qirtasiya
             LicRefresh(true);
             int after;
             lock (ActLock) after = LicDay;
-            /* إلى بيانات المحل إن كان أحسن مما فيها: يصل بقية الكمبيوترات والهواتف */
-            Dictionary<string, object> lic = meta == null ? null : Json.Obj(meta, "license");
-            int had = -1;
-            if (lic != null && License.CleanNo(Json.Str(lic, "no")) == no) { string e2; had = License.Check(LicKey, no, Json.Str(lic, "code"), out e2); }
-            if (had != 0 && (day == 0 || day > had))
+            /* الكمبيوتر الثاني يرسل للرئيسي أحسن ترخيص عنده (لا الكود الأخير بالضرورة) إن كان أحسن مما في بيانات
+               المحل: يصل بقية الكمبيوترات والهواتف. الرئيسي كتبه في بياناته في LicRefresh نفسه */
+            if (LicReplica())
             {
-                Dictionary<string, object> l = new Dictionary<string, object>();
-                l["no"] = no; l["code"] = code; l["day"] = (long)day; l["at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-                Dictionary<string, object> set = new Dictionary<string, object>();
-                set["license"] = l;
-                if (!LicReplica()) set["licNo"] = no;
-                LicWriteMeta(set);
-                LicRefresh(true);
+                Dictionary<string, object> lic = meta == null ? null : Json.Obj(meta, "license");
+                int had = -1;
+                if (lic != null && License.CleanNo(Json.Str(lic, "no")) == no) { string e2; had = License.Check(LicKey, no, Json.Str(lic, "code"), out e2); }
+                string bc;
+                lock (ActLock) bc = LicBestCode;
+                if (bc.Length == 12 && LicBetter(after, had))
+                {
+                    Dictionary<string, object> set = new Dictionary<string, object>();
+                    set["license"] = LicObj(no, bc, after);
+                    LicWriteMeta(set);
+                }
             }
             Log("الترخيص: كود مقبول (" + (day == 0 ? "مدى الحياة" : "حتى " + LicDate(day - 1)) + ") — " + LicSummary() + (before == after && after != day ? " (المدة الأطول بقيت)" : ""));
             if (Sync != null) WakeSync(true);
@@ -962,6 +1052,10 @@ namespace Qirtasiya
                 string url = Json.Str(req, "url").Trim().TrimEnd('/'), key = Json.Str(req, "key").Trim(), name = Json.Str(req, "name").Trim();
                 if (url.Length > 0 && !url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) url = "https://" + url;
                 if (name.Length == 0) name = Environment.MachineName;
+                /* الكمبيوتر الرئيسي للمكتبة لا يصير ثانياً من شاشة القفل: بياناته تُستبدل ولا يبقى من ينفّذ الأوامر */
+                ShopDb cur = Db;
+                if (cur != null && !cur.Replica && (cur.Local("sync.role") ?? "") == "main" && (cur.Local("sync.url") ?? "").Length > 0)
+                    return "{\"ok\":false,\"code\":\"main\",\"error\":" + JsonStr("هذا هو الكمبيوتر الرئيسي للمكتبة: يتفعّل بكود تجديد، لا بربطه كمبيوتراً ثانياً. أرسل رقم الترخيص بالواتساب واطلب كود.") + "}";
                 if (Db == null && File.Exists(StoreFile)) MakeManualBackup();
                 JoinAsSecond(url, key, "shop", name, Json.Bool(req, "replace"));
                 LicRefresh(true);
@@ -1418,6 +1512,8 @@ namespace Qirtasiya
                 delegate (string url, string key) { return (ICloud)new HttpCloud(url, key); }, Log, MachineFingerprint(), Path.GetTempPath());
             /* طرابلس: التسليم مرة كل دورة عادية (دقيقة)، وبينها دورات سريعة قراءةً فقط (SyncFastMs) */
             if (Tripoli) Sync.HelloEveryMs = SyncEveryMs;
+            /* منظومة خوارزم مقفولة: جهاز المحل لا يخدم المكتبة، لا يأخذ إلا الترخيص (قرار 0032) */
+            if (General) Sync.Locked = delegate { return LicKey != null && !ActActive(); };
             /* تغييرات القائمة للهواتف: مرة في الدقيقة على الأكثر (الاختبار أقصر) */
             SyncClient.DeltaEveryMs = EnvInt("QIRTASIYA_DELTA_MS", 60000);
             Thread t = new Thread(SyncLoop);
@@ -1444,7 +1540,8 @@ namespace Qirtasiya
                 lock (SyncTickGate) { force = SyncForce; SyncForce = false; serving = SyncForceReq; }
                 /* بلا تفعيل لا ربط ولا إشعارات: المنظومة مقفولة كلها، لا الشاشة وحدها. منظومة خوارزم: المزامنة
                    تبقى (لا شيء يُعمل فيها والشاشات مقفولة)، ليصل التجديد من كمبيوتر آخر في المكتبة فيفتح هذا وحده */
-                if (ActActive() || (General && LicKey != null))
+                bool active = ActActive();
+                if (active || (General && LicKey != null))
                 {
                     try
                     {
@@ -1455,8 +1552,11 @@ namespace Qirtasiya
                         }
                     }
                     catch (Exception ex) { Log("المزامنة: " + ex.Message); }
-                    try { DailyNotify(); }
-                    catch (Exception ex) { Log("ملخص اليوم: " + ex.Message); }
+                    if (active)
+                    {
+                        try { DailyNotify(); }
+                        catch (Exception ex) { Log("ملخص اليوم: " + ex.Message); }
+                    }
                 }
                 lock (SyncTickGate)
                 {
@@ -1646,6 +1746,19 @@ namespace Qirtasiya
             return d.Read<long>(delegate (Sqlite c) { return c.Long("SELECT (SELECT COUNT(*) FROM items) + (SELECT COUNT(*) FROM invoices)", 0); }) > 0;
         }
 
+        /* منظومة خوارزم: كتب أو قرطاسية أو فواتير في x3_docs (الإعداد وحده، أو «أهلاً بك»، ليس بيانات تضيع) */
+        static bool X3HasRecords(ShopDb d)
+        {
+            try
+            {
+                return d.Read<long>(delegate (Sqlite c)
+                {
+                    return c.Long("SELECT EXISTS(SELECT 1 FROM x3_docs WHERE coll IN ('books', 'stationery', 'invoices') AND key <> '')", 0);
+                }) > 0;
+            }
+            catch { return false; }
+        }
+
         /* شاشات 3.x (طرابلس): الكتب والفواتير سجلات في x3_docs، والإعداد في سجل meta */
         static bool X3HasData(ShopDb d)
         {
@@ -1682,7 +1795,7 @@ namespace Qirtasiya
                 {
                     if (cur != null && cur.Replica && cur.OutboxUnsent().Count > 0)
                         throw new SyncException("unsent", "على هذا الجهاز " + cur.OutboxUnsent().Count + " عملية لم تصل جهاز المحل بعد: تضيع إن استُبدلت قاعدته.");
-                    if (cur != null && !cur.Replica && HasShopData(cur))
+                    if (cur != null && !cur.Replica && (HasShopData(cur) || (General && X3HasRecords(cur))))
                         throw new SyncException("has-data", "على هذا الجهاز كتب أو فواتير: تُستبدل كلها بنسخة جهاز المحل (وتبقى نسختها في مجلد backups).");
                     if (cur == null && StoreHasData())
                         throw new SyncException("has-data", "على هذا الجهاز بيانات النظام الحالي: تُستبدل بنسخة جهاز المحل (والملف القديم يبقى كما هو).");

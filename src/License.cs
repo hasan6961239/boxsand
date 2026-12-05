@@ -93,7 +93,9 @@ namespace Qirtasiya
             foreach (char ch0 in (text ?? "").ToUpperInvariant())
             {
                 char ch = ch0;
-                if (ch == ' ' || ch == '-' || ch == '_' || ch == '.' || ch == '–' || ch == '—' || ch == '\t') continue;
+                /* المسافات كلها (ومنها ما يُنسخ من الواتساب: NBSP) وعلامات الاتجاه الخفية (RLM/LRM...) لا تهم */
+                if (char.IsWhiteSpace(ch) || CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.Format) continue;
+                if (ch == '-' || ch == '_' || ch == '.' || ch == '–' || ch == '—') continue;
                 if (ch == 'O') ch = '0';
                 else if (ch == 'I' || ch == 'L') ch = '1';
                 else if (ch == 'U') ch = 'V';

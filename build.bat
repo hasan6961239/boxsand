@@ -68,12 +68,29 @@ for %%f in (app\v4\*) do set RES=!RES! /resource:%%f,v4/%%~nxf
 
 REM --- ختم تاريخ البناء، ليعرف صاحب المحل أي نسخة يشغّل ---
 for /f %%d in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd"') do set STAMP=%%d
-REM منظومة خوارزم: ختم التراخيص ورقم واتساب من خارج المستودع (KHW_LICKEY = ناتج tools\lic-key.py، KHW_CONTACT)
-if /i "!EDITION!"=="khwarizm" if "!KHW_LICKEY!"=="" (
-  echo   [خطأ] منظومة خوارزم تحتاج KHW_LICKEY ^(ختم التراخيص^) — بدونه تخرج مفتوحة بلا ترخيص.
-  exit /b 1
+REM منظومة خوارزم وحدها: ختم التراخيص ورقم واتساب من خارج المستودع (KHW_LICKEY = ناتج tools\lic-key.py، KHW_CONTACT).
+REM الملف المولَّد في build\ لا في src\ (src\BuildInfo.cs في المستودع): الختم لا يدخل git أبداً، ولا مصراتة وطرابلس
+set LK=
+set CT=
+if /i "!EDITION!"=="khwarizm" (
+  if "!KHW_LICKEY!"=="" (
+    echo   [خطأ] منظومة خوارزم تحتاج KHW_LICKEY ^(ختم التراخيص^) — بدونه تخرج مفتوحة بلا ترخيص.
+    exit /b 1
+  )
+  if "!KHW_CONTACT!"=="" (
+    echo   [خطأ] منظومة خوارزم تحتاج KHW_CONTACT ^(رقم واتساب صاحب المنظومة 218xxxxxxxxx^).
+    exit /b 1
+  )
+  REM رقم واتساب: 218 وبعدها 9 أرقام بالضبط، بلا + ولا مسافات، وإلا زر واتساب في شاشة القفل يفتح رقماً غلط.
+  REM نقرأ المتغيّر بعلامتي النسبة لا علامتي التعجب: طرفا الأنبوب يشتغلان في cmd جديد بلا التوسيع المتأخر
+  echo %KHW_CONTACT%| findstr /r /x "218[0123456789][0123456789][0123456789][0123456789][0123456789][0123456789][0123456789][0123456789][0123456789]" >nul || (
+    echo   [خطأ] KHW_CONTACT لازم يكون 218 وبعدها 9 أرقام ^(مثل 218912345678^)، بلا + ولا مسافات.
+    exit /b 1
+  )
+  set LK=!KHW_LICKEY!
+  set CT=!KHW_CONTACT!
 )
-> src\BuildInfo.cs echo namespace Qirtasiya { static class BuildInfo { public const string Stamp = "!STAMP!"; public const string Edition = "!EDITION!"; public const string LicKey = "!KHW_LICKEY!"; public const string Contact = "!KHW_CONTACT!"; } }
+> build\BuildInfo.cs echo namespace Qirtasiya { static class BuildInfo { public const string Stamp = "!STAMP!"; public const string Edition = "!EDITION!"; public const string LicKey = "!LK!"; public const string Contact = "!CT!"; } }
 
 echo   يبني... (بناء !STAMP!)
 "!CSC!" /nologo /target:winexe /optimize+ /out:%OUT% ^
@@ -82,7 +99,7 @@ echo   يبني... (بناء !STAMP!)
   /reference:System.Windows.Forms.dll /reference:System.Core.dll /reference:System.Numerics.dll ^
   /reference:vendor\webview2\Microsoft.Web.WebView2.Core.dll /reference:vendor\webview2\Microsoft.Web.WebView2.WinForms.dll ^
   !RES! ^
-  src\Program.cs src\AppWindow.cs src\Activation.cs src\License.cs src\BuildInfo.cs src\Data\*.cs src\Engine\*.cs
+  src\Program.cs src\AppWindow.cs src\Activation.cs src\License.cs build\BuildInfo.cs src\Data\*.cs src\Engine\*.cs
 
 if errorlevel 1 (
   echo.
