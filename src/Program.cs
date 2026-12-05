@@ -308,7 +308,7 @@ namespace Qirtasiya
         static readonly object ActLock = new object();
         static string ActKind = "";             // code | upgrade
         static long ActExpiryH = -1;            // -1 بلا تفعيل، 0 مدى الحياة، وإلا ساعة الانتهاء
-        static long LicMonoLastTs, LicMonoAccMs;   // منظومة خوارزم: وقت التشغيل حين تكون ساعة الجهاز خلف ActSeenH
+        static long LicMonoLastTs, LicMonoAccTicks;   // منظومة خوارزم: وقت التشغيل (Stopwatch) حين تكون ساعة الجهاز خلف ActSeenH
         static long ActSeenH, ActSeenSavedH;    // أحدث ساعة رآها البرنامج: إرجاع الساعة لا يمدّد المدة
 
         static string ActDevice() { return Activation.DeviceNumber(BuildInfo.Edition, MachineFingerprint()); }
@@ -414,12 +414,15 @@ namespace Qirtasiya
         static long ActNow()
         {
             long clock = ActClock();
-            /* منظومة خوارزم: ساعة خادم الربط أرضية أيضاً (قرار 0032) — كمبيوتر متصل بساعة مُرجَعة لا يمدّد */
+            /* منظومة خوارزم: ساعة خادم الربط أرضية أيضاً (قرار 0032) — كمبيوتر متصل بساعة مُرجَعة لا يمدّد، ولا لو
+               انقطع الإنترنت بعدها (ساعة الخادم تمشي بوقت التشغيل من آخر ردّ) */
+            bool server = false;
             if (General)
             {
                 long st = HttpCloud.ServerUtcTicks;
                 if (st > 0)
                 {
+                    server = true;
                     long sh = Activation.HoursOf(new DateTime(st, DateTimeKind.Utc));
                     if (sh > clock) clock = sh;
                 }
@@ -428,19 +431,21 @@ namespace Qirtasiya
             long now;
             lock (ActLock)
             {
-                /* منظومة خوارزم: ساعة الجهاز خلف ما رأيناه (بطارية الساعة، أو أُرجعت قبل أول تشغيل): وقت التشغيل الفعلي
-                   يُحسب، فلا يتجمّد اليوم عند تاريخ البناء ولا يعيش كود أسبوع شهوراً */
+                /* منظومة خوارزم بلا ساعة خادم في هذا التشغيل، وساعة الجهاز خلف ما رأيناه (بطارية الساعة، أو أُرجعت وهو
+                   بلا إنترنت): وقت التشغيل الفعلي يُحسب، فلا يتجمّد اليوم ولا يعيش كود أسبوع شهوراً. مع ساعة الخادم لا
+                   يُحسب شيء: هي تمشي وحدها، وساعة كانت متقدّمة ثم صُحّحت تنتظر الوقت الحقيقي (تلك الساعات وحدها) */
                 if (General)
                 {
                     long ts = Stopwatch.GetTimestamp();
-                    long el = LicMonoLastTs == 0 ? 0 : (long)((ts - LicMonoLastTs) * 1000.0 / Stopwatch.Frequency);
+                    long d = LicMonoLastTs == 0 ? 0 : ts - LicMonoLastTs;
                     LicMonoLastTs = ts;
-                    if (clock >= ActSeenH) LicMonoAccMs = 0;
-                    else if (el > 0 && el < 3L * 86400000L)
+                    long hourTicks = Stopwatch.Frequency * 3600L;
+                    if (server || clock >= ActSeenH) LicMonoAccTicks = 0;
+                    else if (d > 0 && d < hourTicks * 72L)
                     {
-                        LicMonoAccMs += el;
-                        long h = LicMonoAccMs / 3600000L;
-                        if (h > 0) { ActSeenH += h; LicMonoAccMs -= h * 3600000L; }
+                        LicMonoAccTicks += d;
+                        long h = LicMonoAccTicks / hourTicks;
+                        if (h > 0) { ActSeenH += h; LicMonoAccTicks -= h * hourTicks; }
                     }
                 }
                 if (clock > ActSeenH) ActSeenH = clock;
@@ -1052,9 +1057,11 @@ namespace Qirtasiya
                 string url = Json.Str(req, "url").Trim().TrimEnd('/'), key = Json.Str(req, "key").Trim(), name = Json.Str(req, "name").Trim();
                 if (url.Length > 0 && !url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) url = "https://" + url;
                 if (name.Length == 0) name = Environment.MachineName;
-                /* الكمبيوتر الرئيسي للمكتبة لا يصير ثانياً من شاشة القفل: بياناته تُستبدل ولا يبقى من ينفّذ الأوامر */
+                /* الكمبيوتر الرئيسي للمكتبة لا يصير ثانياً من شاشة القفل: بياناته تُستبدل ولا يبقى من ينفّذ الأوامر.
+                   إلا إن أخذ جهاز آخر مكانه على خادم الربط (main-taken): هو الآن كمبيوتر قديم، يُربط ثانياً */
                 ShopDb cur = Db;
-                if (cur != null && !cur.Replica && (cur.Local("sync.role") ?? "") == "main" && (cur.Local("sync.url") ?? "").Length > 0)
+                bool taken = Sync != null && Json.Str(Sync.Status(), "code") == "main-taken";
+                if (cur != null && !cur.Replica && !taken && (cur.Local("sync.role") ?? "") == "main" && (cur.Local("sync.url") ?? "").Length > 0)
                     return "{\"ok\":false,\"code\":\"main\",\"error\":" + JsonStr("هذا هو الكمبيوتر الرئيسي للمكتبة: يتفعّل بكود تجديد، لا بربطه كمبيوتراً ثانياً. أرسل رقم الترخيص بالواتساب واطلب كود.") + "}";
                 if (Db == null && File.Exists(StoreFile)) MakeManualBackup();
                 JoinAsSecond(url, key, "shop", name, Json.Bool(req, "replace"));
@@ -1509,11 +1516,13 @@ namespace Qirtasiya
         static void StartSync()
         {
             Sync = new SyncClient(delegate { return Db; }, delegate { return V2; },
-                delegate (string url, string key) { return (ICloud)new HttpCloud(url, key); }, Log, MachineFingerprint(), Path.GetTempPath());
+                delegate (string url, string key) { HttpCloud c = new HttpCloud(url, key); c.NoteTime = General; return (ICloud)c; }, Log, MachineFingerprint(), Path.GetTempPath());
             /* طرابلس: التسليم مرة كل دورة عادية (دقيقة)، وبينها دورات سريعة قراءةً فقط (SyncFastMs) */
             if (Tripoli) Sync.HelloEveryMs = SyncEveryMs;
             /* منظومة خوارزم مقفولة: جهاز المحل لا يخدم المكتبة، لا يأخذ إلا الترخيص (قرار 0032) */
             if (General) Sync.Locked = delegate { return LicKey != null && !ActActive(); };
+            /* أمر ترخيص من كمبيوتر ثانٍ نُفّذ: أحسن كود يُحفظ قبل الأمر التالي (أقصر منه لا ينزله) */
+            if (General) Sync.LicenceApplied = delegate { if (LicKey != null) LicRefresh(true); };
             /* تغييرات القائمة للهواتف: مرة في الدقيقة على الأكثر (الاختبار أقصر) */
             SyncClient.DeltaEveryMs = EnvInt("QIRTASIYA_DELTA_MS", 60000);
             Thread t = new Thread(SyncLoop);

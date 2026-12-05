@@ -286,7 +286,8 @@ var App = (function () {
         }
         return;
       }
-      if (d && d.code === "has-data" && !replace) {
+      /* بيانات تُستبدل، أو عمليات لم تصل (قاعدة منسوخة من جهاز آخر لا ترسلها أبداً): يُسأل، ونسختها تبقى في backups */
+      if (d && (d.code === "has-data" || d.code === "unsent") && !replace) {
         if (window.confirm(d.error + " متأكد؟")) licJoin(btn, true); else say("");
         return;
       }

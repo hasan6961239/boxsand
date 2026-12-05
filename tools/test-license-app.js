@@ -78,6 +78,11 @@ const SEAL = 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U';
        والتجديد يبدأ بعده */
     await p.fill('#no', '1234-5678'); await p.dispatchEvent('#no', 'change');
     ok(await p.inputValue('#from') === iso(today + 365), 'رقم معروف: آخر يوم في اشتراكهم يُملأ من آخر الأكواد', await p.inputValue('#from'));
+    /* مكتبة أخرى بعدها: تاريخ المكتبة الأولى لا يذهب لها */
+    await p.fill('#no', '8765-4321'); await p.click('[data-d="7"]');
+    ok(await p.inputValue('#from') === '', 'رقم آخر: «اشتراكهم الحالي ينتهي» يُمسح', await p.inputValue('#from'));
+    await p.click('#go'); await p.waitForTimeout(300);
+    ok((await p.textContent('#code')).trim() === E.licCode(SEAL, '87654321', today + 7 + 1), 'ورقم آخر بعد رقم معروف: 7 أيام من اليوم لا من تاريخ المكتبة الأولى');
     /* بلا إنترنت بعد أول مرة */
     await p.evaluate(() => navigator.serviceWorker && navigator.serviceWorker.ready.then(() => true));
     await ctx.setOffline(true);

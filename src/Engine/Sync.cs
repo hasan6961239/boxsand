@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -37,19 +38,37 @@ namespace Qirtasiya.Engine
     {
         readonly string baseUrl, key;
 
-        /* أحدث ساعة خادم رأيناها (UTC ticks، 0 = لا شيء): أرضية لساعة الجهاز في ترخيص منظومة خوارزم
-           (قرار 0032) — إرجاع ساعة الكمبيوتر وهو متصل لا يمدّد الاشتراك */
-        static long serverTicks;
-        public static long ServerUtcTicks { get { return Interlocked.Read(ref serverTicks); } }
+        /* ساعة خادم الربط (قرار 0032): أرضية لساعة الجهاز في ترخيص منظومة خوارزم — إرجاع ساعة الكمبيوتر لا يمدّد
+           الاشتراك. آخر تاريخ ردّ به خادم الربط نفسه (ردّ 200 على التسليم في دورة المزامنة، لا عنوان كُتب في شاشة ولا
+           ردّ خطأ من وسيط)، ومعه لحظته بساعة التشغيل (Stopwatch): بعدها يمشي وحده، فانقطاع الإنترنت لا يوقفه */
+        static readonly object timeGate = new object();
+        static long serverTicks, serverStamp;
+
+        /* هذا العميل لدورة المزامنة وحدها (Program.StartSync): تاريخ ردّ التسليم يُعتمد */
+        public bool NoteTime;
+
+        /* ساعة خادم الربط الآن (UTC ticks)، 0 = لم يردّ في هذا التشغيل */
+        public static long ServerUtcTicks
+        {
+            get
+            {
+                lock (timeGate)
+                {
+                    if (serverTicks == 0) return 0;
+                    double el = (Stopwatch.GetTimestamp() - serverStamp) * (double)TimeSpan.TicksPerSecond / Stopwatch.Frequency;
+                    return serverTicks + (el > 0 ? (long)el : 0);
+                }
+            }
+        }
 
         static void NoteServerTime(string header)
         {
             DateTime t;
             if (string.IsNullOrEmpty(header) || !DateTime.TryParseExact(header.Trim(), "r", CultureInfo.InvariantCulture,
                 DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out t)) return;
-            long v = t.Ticks, cur;
-            while ((cur = Interlocked.Read(ref serverTicks)) < v)
-                if (Interlocked.CompareExchange(ref serverTicks, v, cur) == cur) break;
+            /* تاريخ لا معنى له (قبل المنظومة، أو بعد آخر يوم يحمله الكود) لا يُعتمد */
+            if (t.Year < 2026 || t.Year > 2069) return;
+            lock (timeGate) { serverTicks = t.Ticks; serverStamp = Stopwatch.GetTimestamp(); }
         }
 
         public HttpCloud(string url, string shopKey)
@@ -105,8 +124,9 @@ namespace Qirtasiya.Engine
                 r.From = rp.Headers["X-From"] ?? "";
                 r.To = rp.Headers["X-To"] ?? "";
                 r.Ver = rp.Headers["X-Ver"] ?? "";
-                NoteServerTime(rp.Headers["Date"]);
                 using (StreamReader sr = new StreamReader(rp.GetResponseStream(), Encoding.UTF8)) r.Text = sr.ReadToEnd();
+                /* التسليم (كل دورة، ردّ صغير بـ JSON من خادم الربط نفسه) وحده يضبط ساعة الخادم */
+                if (NoteTime && r.Status == 200 && path == "v2/hello" && r.Json != null) NoteServerTime(rp.Headers["Date"]);
                 return r;
             }
         }
@@ -192,6 +212,15 @@ namespace Qirtasiya.Engine
            الثاني يرسل ما ينتظر ويطبّق السجل كما هو. null = لا قفل (مصراتة وطرابلس) */
         public Func<bool> Locked;
 
+        /* أمر ترخيص من كمبيوتر ثانٍ نُفّذ عند جهاز المحل: Program يحفظ أحسن كود قبل الأمر التالي (أمران متتاليان،
+           الثاني أقصر، لا يُنزلان ترخيص المكتبة). null = لا شيء (مصراتة وطرابلس) */
+        public Action LicenceApplied;
+
+        /* جهاز المحل المقفول: إلى أين قرأ أوامر الأجهزة الثانية بحثاً عن الترخيص (في الذاكرة؛ sync.cmd_after لا
+           يتقدّم وهو مقفول). لا يعيد قراءة ما قرأه كل دقيقة، ولا يقف عند أول 1000 أمر */
+        long licScanAfter;
+        string licScanKey = "";
+
         public SyncClient(Func<ShopDb> db, Func<Api> api, Func<string, string, ICloud> cloud, Action<string> logger, string machineFp, string temp)
         {
             dbOf = db; apiOf = api; cloudOf = cloud; log = logger ?? delegate { }; machine = machineFp ?? ""; tempDir = temp;
@@ -228,7 +257,7 @@ namespace Qirtasiya.Engine
 
         public void ClearState()
         {
-            lock (stateGate) { lastOk = lastError = lastCode = mainName = phase = ""; mainSeen = behind = 0; behindTo = -1; needRejoin = false; nextCatalog = DateTime.MinValue; lastHello = DateTime.MinValue; catAt = catPubErr = catGetErr = ""; catSeen = catWant = 0; }
+            lock (stateGate) { lastOk = lastError = lastCode = mainName = phase = ""; mainSeen = behind = 0; behindTo = -1; needRejoin = false; nextCatalog = DateTime.MinValue; lastHello = DateTime.MinValue; catAt = catPubErr = catGetErr = ""; catSeen = catWant = 0; licScanAfter = 0; licScanKey = ""; }
         }
 
         /* أجهزة الفرع وآخر تسليم لكل جهاز (v2/devices). خادم قديم بلا هذا المسار: null */
@@ -364,6 +393,7 @@ namespace Qirtasiya.Engine
             bool locked = false;
             try { locked = Locked != null && Locked(); }
             catch (Exception) { locked = true; }
+            if (!locked) lock (stateGate) { licScanAfter = 0; licScanKey = ""; }
             try
             {
                 if (db.Replica) TickSecond(db, cloud, force);
@@ -533,23 +563,40 @@ namespace Qirtasiya.Engine
            بالترتيب بعد التجديد؛ ما نُفّذ منها هنا لا يُنفَّذ ثانية (ExecRemote يعرفه) */
         void TickMainLocked(ShopDb db, ICloud cloud, bool force)
         {
+            string chain = db.Local("sync.chain") ?? "";
+            bool same = chain.Length > 0, scan = true;
             if (HelloDue(force))
             {
                 Phase("التسليم");
                 Dictionary<string, object> h = Hello(db, cloud, "main", false);
                 lastHello = DateTime.UtcNow;
-                if (Json.Str(h, "chain") != (db.Local("sync.chain") ?? "")) return;
+                if (Json.Str(h, "chain") != chain) same = false;
+                scan = Json.Long(h, "cmdMax", 0) > LicScanStart(db);
             }
-            PushLog(db, cloud);
-            if (RunLicenceCommands(db, cloud)) PushLog(db, cloud);
+            /* سلسلة الخادم ليست سلسلتنا: لا رفع ولا نسخة وهو مقفول (تُصلَح بعد التجديد)، لكن أمر الترخيص يُقرأ —
+               الأوامر للفرع لا للسلسلة */
+            if (same) PushLog(db, cloud);
+            if (scan && RunLicenceCommands(db, cloud) && same) PushLog(db, cloud);
+        }
+
+        long LicScanStart(ShopDb db)
+        {
+            long after = db.LocalLong("sync.cmd_after", 0);
+            string k = (db.Local("sync.url") ?? "") + "|" + (db.Local("sync.branch") ?? "");
+            lock (stateGate)
+            {
+                if (licScanKey != k) { licScanKey = k; licScanAfter = 0; }
+                return Math.Max(after, licScanAfter);
+            }
         }
 
         bool RunLicenceCommands(ShopDb db, ICloud cloud)
         {
             Api api = apiOf();
             if (api == null) return false;
-            long after = db.LocalLong("sync.cmd_after", 0);
+            long after = LicScanStart(db);
             bool ran = false;
+            /* 1000 أمر في الدورة على الأكثر، والباقي في الدورة القادمة من حيث وقف */
             for (int page = 0; page < 20; page++)
             {
                 CloudReply r = cloud.Call("GET", "v2/cmds", Q("branch", db.Local("sync.branch"), "after", S(after), "limit", "50"), null);
@@ -571,10 +618,19 @@ namespace Qirtasiya.Engine
                     catch (FormatException) { }
                     string err = api.ExecRemote(id, Json.Str(c, "device"), dname, Json.Long(c, "n", 0), data);
                     if (err != null) log("المزامنة: رُفض ترخيص من جهاز ثانٍ (" + id + "): " + err);
-                    else ran = true;
+                    else { ran = true; Applied(); }
                 }
+                lock (stateGate) if (after > licScanAfter) licScanAfter = after;
             }
             return ran;
+        }
+
+        void Applied()
+        {
+            Action a = LicenceApplied;
+            if (a == null) return;
+            try { a(); }
+            catch (Exception e) { log("المزامنة: حفظ الترخيص بعد أمر من جهاز ثانٍ: " + e.Message); }
         }
 
         /* أمر من كمبيوتر ثانٍ لا يغيّر إلا حقل license في سجل meta (LicWriteMeta هناك): x3.apply بتغيير واحد،
@@ -706,8 +762,10 @@ namespace Qirtasiya.Engine
                         if (d != null) dname = Json.Str(d, "dname");
                     }
                     catch (FormatException) { }
+                    bool done = db.RemoteDone(id);
                     string err = api.ExecRemote(id, Json.Str(c, "device"), dname, Json.Long(c, "n", 0), data);
                     if (err != null) log("المزامنة: رُفض أمر من جهاز ثانٍ (" + id + "): " + err);
+                    else if (!done && LicenceApplied != null && LicenceOnly(data)) Applied();
                     db.SetLocal("sync.cmd_after", S(id));
                 }
                 PushLog(db, cloud);

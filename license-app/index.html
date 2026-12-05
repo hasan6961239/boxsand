@@ -232,6 +232,8 @@ details summary{cursor:pointer;font-weight:700}
     if (dur === "x" && !(n >= 1 && n <= 5000)) { say("msg", "اكتب عدد الأيام (من 1 إلى 5000).", "bad"); return; }
     /* N يوماً كاملة بعد يوم الإصدار (أو بعد آخر يوم في اشتراكهم الحالي إن كُتب): آخر يوم = البداية + N،
        والكود يحمل اليوم الذي بعده (يوم القفل) */
+    /* «اشتراكهم الحالي ينتهي» لرقم آخر (كُتب أو مُلئ قبل تغيير الرقم) لا يُطبَّق على هذا الرقم */
+    if ($("from").value && fromNo !== no) { $("from").value = ""; fromNo = null; say("msg", "«اشتراكهم الحالي ينتهي» كان لرقم ترخيص آخر: مُسح. اكتبه لهذا الرقم إن لزم، واضغط مرة تانية.", "bad"); return; }
     var start = today(), cur = dayOfDate($("from").value);
     if (cur !== null && cur > start) start = cur;
     var day = n === 0 ? 0 : start + n + 1;
@@ -287,16 +289,26 @@ details summary{cursor:pointer;font-weight:700}
     put(K_SEAL, null); put(K_HIST, null); key = null; $("out").hidden = true; $("hist").innerHTML = ""; $("histBox").hidden = true; boot();
   };
 
-  /* رقم ترخيص صنعنا له كوداً قبل: آخر يوم في اشتراكهم الحالي يُملأ وحده (التجديد يبدأ بعده) */
-  $("no").addEventListener("change", function () {
+  /* «اشتراكهم الحالي ينتهي» مربوط برقم الترخيص الذي كُتب أو مُلئ له (fromNo): تغيير الرقم يمسحه، فلا يذهب تاريخ
+     مكتبة لمكتبة أخرى. ورقم صنعنا له كوداً قبل: آخر يوم في اشتراكهم الحالي يُملأ وحده (التجديد يبدأ بعده) */
+  var fromNo = null;
+  function onNo(fill) {
     var no = digits($("no").value), h = [];
-    if (no.length !== 8 || $("from").value) return;
+    if (fromNo !== null && fromNo.length === 8 && no !== fromNo) { $("from").value = ""; fromNo = null; }
+    if (no.length !== 8) return;
+    if ($("from").value) { if (fromNo === null || fromNo.length !== 8) fromNo = no; return; }
+    if (!fill) return;
     try { h = JSON.parse(get(K_HIST) || "[]"); } catch (e) { h = []; }
     var end = "";
     h.forEach(function (x) { if (x.no === no && x.end && x.end !== "forever" && x.end > end) end = x.end; });
     var d = dayOfDate(end);
-    if (d !== null && d >= today()) $("from").value = end;
-  });
+    if (d !== null && d >= today()) { $("from").value = end; fromNo = no; }
+  }
+  /* كل حرف: الرقم تغيّر؟ وبعد الكتابة (change): الملء من آخر الأكواد */
+  $("no").addEventListener("input", function () { onNo(false); });
+  $("no").addEventListener("change", function () { onNo(true); });
+  $("from").addEventListener("input", function () { fromNo = $("from").value ? digits($("no").value) : null; });
+  $("from").addEventListener("change", function () { fromNo = $("from").value ? digits($("no").value) : null; });
 
   boot();
   /* تفتح بلا إنترنت بعد أول مرة */
