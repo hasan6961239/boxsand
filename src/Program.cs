@@ -509,6 +509,7 @@ namespace Qirtasiya
                     LicSrvRunS = LicSrvMaxS; LicSrvRunTs = ts;
                 }
                 bool near = trusted && srvS + LicServerNearH * 3600L >= LicSeenS;
+                long keepS = 0;
                 if (near)
                 {
                     if (clockS > LicSeenS) LicSeenS = clockS;
@@ -526,8 +527,11 @@ namespace Qirtasiya
                     }
                     else if (LicTolOk && clockS + LicClockTolS >= cont)
                     {
-                        /* خلفه بثوانٍ (تصحيح الإنترنت، فرق Stopwatch): لا شيء يُعدّ بعد */
+                        /* خلفه بثوانٍ (تصحيح الإنترنت، فرق Stopwatch): لا شيء يُعدّ بعد في هذا التشغيل، لكن المحفوظ وقت
+                           التشغيل نفسه — إعادة التشغيل لا تصرف الفرق (مراجعة عاشرة: ساعة على المحفوظ عند البدء ثم تُرجَع 20
+                           ثانية كانت تكسبها مع كل تشغيل) */
                         if (clockS > LicSeenS) LicSeenS = clockS;
+                        keepS = cont;
                     }
                     else if (cont > LicSeenS) LicSeenS = cont;
                 }
@@ -550,10 +554,11 @@ namespace Qirtasiya
                    15 ثانية) — إعادة التشغيل تكمل من مكانها وتضيّع ما بعد آخر حفظ وحده. حفظٌ أبطأ كان يُستغل: خادم مزيّف يردّ
                    بالمحفوظ وساعة جهاز تُرجَع لما بعده مع كل تشغيل (مراجعة سابعة: srv.txt كل ساعة)، وتشغيل كل بضع دقائق بلا
                    إنترنت وساعة على تاريخ الترخيص (seenm.txt كل دقيقة) */
-                if (LicSeenS >= LicSeenSavedS + LicSaveFastS)
+                long saveS = keepS > LicSeenS ? keepS : LicSeenS;
+                if (saveS >= LicSeenSavedS + LicSaveFastS)
                 {
-                    LicSeenSavedS = LicSeenS;
-                    monoSave = (LicSeenS / 3600L).ToString(CultureInfo.InvariantCulture) + "|" + (LicSeenS % 3600L).ToString(CultureInfo.InvariantCulture);
+                    LicSeenSavedS = saveS;
+                    monoSave = (saveS / 3600L).ToString(CultureInfo.InvariantCulture) + "|" + (saveS % 3600L).ToString(CultureInfo.InvariantCulture);
                 }
                 if (LicSrvMaxS >= LicSrvSavedS + LicSaveFastS) { LicSrvSavedS = LicSrvMaxS; srvSave = LicSrvMaxS; }
                 now = ActSeenH;
