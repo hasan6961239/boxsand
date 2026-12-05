@@ -82,9 +82,9 @@ details summary{cursor:pointer;font-weight:700}
     <button data-d="365">سنة</button>
     <button data-d="x">أيام أخرى</button>
   </div>
-  <input id="days" inputmode="numeric" placeholder="عدد الأيام" hidden style="margin-top:8px">
+  <input id="days" inputmode="numeric" placeholder="عدد الأيام" autocomplete="off" hidden style="margin-top:8px">
   <label for="from">اشتراكهم الحالي ينتهي يوم (اختياري)</label>
-  <input id="from" type="date" class="ltr">
+  <input id="from" type="date" class="ltr" autocomplete="off">
   <p class="mut" style="margin:4px 0 0">للتجديد قبل النهاية: المدة الجديدة تبدأ بعد هذا اليوم، فما يضيعش عليهم شيء. ولو شاشتهم تقول إن تاريخ كمبيوترهم متقدّم، اكتب ذاك التاريخ هنا.</p>
   <label for="tel">رقم واتساب المكتبة (اختياري)</label>
   <input id="tel" class="ltr" inputmode="tel" placeholder="091-xxx-xxxx" autocomplete="off">
@@ -294,9 +294,14 @@ details summary{cursor:pointer;font-weight:700}
   var fromNo = null;
   function onNo(fill) {
     var no = digits($("no").value), h = [];
-    if (fromNo !== null && fromNo.length === 8 && no !== fromNo) { $("from").value = ""; fromNo = null; }
+    /* رقم آخر كامل (لا حرف يُصحَّح في الطريق لنفس الرقم): التاريخ يُمسح، ويُقال */
+    if (no.length === 8 && fromNo !== null && fromNo.length === 8 && no !== fromNo) {
+      $("from").value = ""; fromNo = null;
+      say("msg", "«اشتراكهم الحالي ينتهي» كان لرقم ترخيص آخر: مُسح. اكتبه لهذا الرقم إن لزم.", "bad");
+    }
     if (no.length !== 8) return;
-    if ($("from").value) { if (fromNo === null || fromNo.length !== 8) fromNo = no; return; }
+    /* تاريخ كُتب قبل الرقم يتبعه؛ تاريخ بلا صاحب (أعاده المتصفح وحده) لا يتبع أي رقم، و«اصنع الكود» يسأل عنه */
+    if ($("from").value) { if (fromNo !== null && fromNo.length !== 8) fromNo = no; return; }
     if (!fill) return;
     try { h = JSON.parse(get(K_HIST) || "[]"); } catch (e) { h = []; }
     var end = "";

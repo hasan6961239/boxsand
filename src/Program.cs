@@ -309,6 +309,7 @@ namespace Qirtasiya
         static string ActKind = "";             // code | upgrade
         static long ActExpiryH = -1;            // -1 بلا تفعيل، 0 مدى الحياة، وإلا ساعة الانتهاء
         static long LicMonoLastTs, LicMonoAccTicks;   // منظومة خوارزم: وقت التشغيل (Stopwatch) حين تكون ساعة الجهاز خلف ActSeenH
+        const long LicServerNearH = 72;          // ساعة خادم خلف ActSeenH بأقل من 3 أيام: تمشي وحدها، ولا وقت تشغيل يُضاف
         static long ActSeenH, ActSeenSavedH;    // أحدث ساعة رآها البرنامج: إرجاع الساعة لا يمدّد المدة
 
         static string ActDevice() { return Activation.DeviceNumber(BuildInfo.Edition, MachineFingerprint()); }
@@ -416,14 +417,13 @@ namespace Qirtasiya
             long clock = ActClock();
             /* منظومة خوارزم: ساعة خادم الربط أرضية أيضاً (قرار 0032) — كمبيوتر متصل بساعة مُرجَعة لا يمدّد، ولا لو
                انقطع الإنترنت بعدها (ساعة الخادم تمشي بوقت التشغيل من آخر ردّ) */
-            bool server = false;
+            long sh = -1;
             if (General)
             {
                 long st = HttpCloud.ServerUtcTicks;
                 if (st > 0)
                 {
-                    server = true;
-                    long sh = Activation.HoursOf(new DateTime(st, DateTimeKind.Utc));
+                    sh = Activation.HoursOf(new DateTime(st, DateTimeKind.Utc));
                     if (sh > clock) clock = sh;
                 }
             }
@@ -431,16 +431,18 @@ namespace Qirtasiya
             long now;
             lock (ActLock)
             {
-                /* منظومة خوارزم بلا ساعة خادم في هذا التشغيل، وساعة الجهاز خلف ما رأيناه (بطارية الساعة، أو أُرجعت وهو
-                   بلا إنترنت): وقت التشغيل الفعلي يُحسب، فلا يتجمّد اليوم ولا يعيش كود أسبوع شهوراً. مع ساعة الخادم لا
-                   يُحسب شيء: هي تمشي وحدها، وساعة كانت متقدّمة ثم صُحّحت تنتظر الوقت الحقيقي (تلك الساعات وحدها) */
+                /* منظومة خوارزم، وساعة الجهاز خلف ما رأيناه (بطارية الساعة، أو أُرجعت): وقت التشغيل الفعلي يُحسب، فلا
+                   يتجمّد اليوم ولا يعيش كود أسبوع شهوراً. إلا وساعة الخادم قريبة مما رأيناه (LicServerNearH): هي تمشي
+                   وحدها، وساعة كانت متقدّمة قليلاً ثم صُحّحت تنتظر الوقت الحقيقي (تلك الساعات وحدها تضيع). ساعة خادم
+                   بعيدة خلفه (ردّ بتاريخ ثابت أو قديم) لا توقف العدّ */
                 if (General)
                 {
                     long ts = Stopwatch.GetTimestamp();
                     long d = LicMonoLastTs == 0 ? 0 : ts - LicMonoLastTs;
                     LicMonoLastTs = ts;
                     long hourTicks = Stopwatch.Frequency * 3600L;
-                    if (server || clock >= ActSeenH) LicMonoAccTicks = 0;
+                    bool near = sh >= 0 && sh + LicServerNearH >= ActSeenH;
+                    if (near || clock >= ActSeenH) LicMonoAccTicks = 0;
                     else if (d > 0 && d < hourTicks * 72L)
                     {
                         LicMonoAccTicks += d;

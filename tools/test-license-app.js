@@ -78,9 +78,13 @@ const SEAL = 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U';
        والتجديد يبدأ بعده */
     await p.fill('#no', '1234-5678'); await p.dispatchEvent('#no', 'change');
     ok(await p.inputValue('#from') === iso(today + 365), 'رقم معروف: آخر يوم في اشتراكهم يُملأ من آخر الأكواد', await p.inputValue('#from'));
-    /* مكتبة أخرى بعدها: تاريخ المكتبة الأولى لا يذهب لها */
-    await p.fill('#no', '8765-4321'); await p.click('[data-d="7"]');
-    ok(await p.inputValue('#from') === '', 'رقم آخر: «اشتراكهم الحالي ينتهي» يُمسح', await p.inputValue('#from'));
+    /* حرف يُصحَّح في الطريق لنفس الرقم لا يمسح التاريخ */
+    await p.focus('#no'); await p.press('#no', 'End'); await p.press('#no', 'Backspace'); await p.type('#no', '8');
+    ok(await p.inputValue('#from') === iso(today + 365), 'تصحيح حرف في نفس الرقم: التاريخ باقٍ', await p.inputValue('#from'));
+    /* مكتبة أخرى بعدها: تاريخ المكتبة الأولى لا يذهب لها، ويُقال */
+    await p.fill('#no', '8765-4321');
+    ok(await p.inputValue('#from') === '' && /كان لرقم ترخيص آخر/.test(await p.textContent('#msg')), 'رقم آخر: «اشتراكهم الحالي ينتهي» يُمسح ويُقال', [await p.inputValue('#from'), await p.textContent('#msg')]);
+    await p.click('[data-d="7"]');
     await p.click('#go'); await p.waitForTimeout(300);
     ok((await p.textContent('#code')).trim() === E.licCode(SEAL, '87654321', today + 7 + 1), 'ورقم آخر بعد رقم معروف: 7 أيام من اليوم لا من تاريخ المكتبة الأولى');
     /* بلا إنترنت بعد أول مرة */

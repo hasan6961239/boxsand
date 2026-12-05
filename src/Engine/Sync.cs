@@ -68,7 +68,17 @@ namespace Qirtasiya.Engine
                 DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out t)) return;
             /* تاريخ لا معنى له (قبل المنظومة، أو بعد آخر يوم يحمله الكود) لا يُعتمد */
             if (t.Year < 2026 || t.Year > 2069) return;
-            lock (timeGate) { serverTicks = t.Ticks; serverStamp = Stopwatch.GetTimestamp(); }
+            lock (timeGate)
+            {
+                /* لا ترجع للوراء: ردّ قديم (وسيط يعيد ردّاً محفوظاً، أو خادم بتاريخ ثابت) لا يوقفها */
+                long now = Stopwatch.GetTimestamp();
+                if (serverTicks != 0)
+                {
+                    double el = (now - serverStamp) * (double)TimeSpan.TicksPerSecond / Stopwatch.Frequency;
+                    if (t.Ticks <= serverTicks + (el > 0 ? (long)el : 0)) return;
+                }
+                serverTicks = t.Ticks; serverStamp = now;
+            }
         }
 
         public HttpCloud(string url, string shopKey)
