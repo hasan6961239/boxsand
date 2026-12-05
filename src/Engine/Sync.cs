@@ -42,7 +42,7 @@ namespace Qirtasiya.Engine
            الاشتراك. آخر تاريخ ردّ به خادم الربط نفسه (ردّ 200 على التسليم في دورة المزامنة، لا عنوان كُتب في شاشة ولا
            ردّ خطأ من وسيط)، ومعه لحظته بساعة التشغيل (Stopwatch): بعدها يمشي وحده، فانقطاع الإنترنت لا يوقفه */
         static readonly object timeGate = new object();
-        static long serverTicks, serverStamp;
+        static long serverTicks, serverStamp, serverPullStamp;
 
         /* هذا العميل لدورة المزامنة وحدها (Program.StartSync): تاريخ ردّ التسليم يُعتمد */
         public bool NoteTime;
@@ -70,13 +70,26 @@ namespace Qirtasiya.Engine
             if (t.Year < 2026 || t.Year > 2069) return;
             lock (timeGate)
             {
-                /* لا ترجع للوراء: ردّ قديم (وسيط يعيد ردّاً محفوظاً، أو خادم بتاريخ ثابت) لا يوقفها */
+                /* لا ترجع للوراء إلا ببطء: ردّ قديم (وسيط يعيد ردّاً محفوظاً، أو خادم بتاريخ ثابت) لا يوقفها. وردّ خلفها
+                   بأكثر من ثانية (التاريخ بالثانية) ترجع نحوه بما لا يزيد عن 200 جزء من المليون من وقت التشغيل منذ آخر
+                   رجوع: Stopwatch أسرع من الوقت الحقيقي في جهاز يبقى شغالاً أسابيع لا يسبق الخادم الحقيقي (مراجعة ثامنة)،
+                   وخادم مزيّف بتاريخ قديم لا يبطّئها أكثر من 0.02% */
                 long now = Stopwatch.GetTimestamp();
                 if (serverTicks != 0)
                 {
                     double el = (now - serverStamp) * (double)TimeSpan.TicksPerSecond / Stopwatch.Frequency;
-                    if (t.Ticks <= serverTicks + (el > 0 ? (long)el : 0)) return;
+                    long est = serverTicks + (el > 0 ? (long)el : 0);
+                    if (t.Ticks <= est)
+                    {
+                        long behind = est - t.Ticks - TimeSpan.TicksPerSecond;
+                        double since = (now - serverPullStamp) * (double)TimeSpan.TicksPerSecond / Stopwatch.Frequency;
+                        long budget = since > 0 ? (long)(since * 200e-6) : 0;
+                        long pull = behind < budget ? behind : budget;
+                        if (pull > 0) { serverTicks = est - pull; serverStamp = now; serverPullStamp = now; }
+                        return;
+                    }
                 }
+                else serverPullStamp = now;
                 serverTicks = t.Ticks; serverStamp = now;
             }
         }

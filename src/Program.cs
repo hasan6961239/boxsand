@@ -315,9 +315,10 @@ namespace Qirtasiya
         const long LicServerNearH = 72;          // ساعة خادم خلف LicSeenS بأقل من 3 أيام: تمشي وحدها، ولا وقت تشغيل يُضاف
         static long LicSrvMaxS, LicSrvSavedS;    // أعلى وقت خادم ربط قُبل، بالثواني (srv.txt)
         const long LicSrvSlackS = 120;           // ساعة خادم تبدأ خلف LicSrvMaxS بأكثر من هذا: غير موثوقة في هذا التشغيل
-        const long LicSaveFastS = 10;            // srv.txt وseenm.txt والوقت يُعدّ أو ساعة الجهاز خلف الخادم: كل 10 ثوانٍ (المؤقت كل 15)
+        const long LicSaveFastS = 10;            // srv.txt وseenm.txt: كل 10 ثوانٍ ما داما يتغيّران (المؤقت كل 15)
         static int LicSrvState;                  // ساعة الخادم في هذا التشغيل: 0 لم تصل، 1 موثوقة، -1 بدأت خلف LicSrvMaxS
         static long LicSrvOffTicks;              // ساعة خادم موثوقة بدأت خلف LicSrvMaxS: تكمل منه (هذا التشغيل)
+        static long LicSrvRunS, LicSrvRunTs;     // LicSrvMaxS ولحظته (Stopwatch) عند أول نداء في هذا التشغيل: سقف ما يرفعه وقت التشغيل
         static System.Threading.Timer LicTimer;   // يبقى مرجعاً فلا يجمعه جامع القمامة
         static long ActSeenH, ActSeenSavedH;    // أحدث ساعة رآها البرنامج: إرجاع الساعة لا يمدّد المدة
 
@@ -480,16 +481,15 @@ namespace Qirtasiya
                    الفعلي يُحسب (Stopwatch)، فلا يتجمّد اليوم ولا يعيش كود أسبوع شهوراً. إلا وساعة خادم موثوقة قريبة مما
                    رأيناه (LicServerNearH): هي تمشي وحدها، وساعة كانت متقدّمة قليلاً ثم صُحّحت تنتظر الوقت الحقيقي (تلك
                    الساعات وحدها تضيع). ساعة خادم بعيدة خلفه أو غير موثوقة لا توقف العدّ. وما عُدّ في تشغيل بلا ساعة خادم
-                   موثوقة يرفع أعلى وقت خادم أيضاً: خادم مزيّف يردّ بالوقت المحفوظ بعد تشغيل بلا إنترنت لا يكون «قريباً»
-                   فيبتلع ما عُدّ */
+                   موثوقة يرفع أعلى وقت خادم أيضاً (تحت) */
                 /* المقارنة بما مشاه وقت التشغيل منذ آخر مرة سبقت فيها الساعة (المرساة)، لا بين نداء ونداء: ساعة واقفة أو
                    مثبّتة لا «تواكب» لمجرد أنها تساوي ما رأيناه */
                 long ts = Stopwatch.GetTimestamp();
                 long gap = LicMonoLastTs == 0 ? -1 : ts - LicMonoLastTs;
                 LicMonoLastTs = ts;
                 if (gap < 0 || gap >= Stopwatch.Frequency * 3600L * 72L) { LicAnchorS = LicSeenS; LicAnchorTs = ts; }
+                if (gap < 0) { LicSrvRunS = LicSrvMaxS; LicSrvRunTs = ts; }
                 bool near = trusted && srvS + LicServerNearH * 3600L >= LicSeenS;
-                bool counting = false;
                 if (near)
                 {
                     if (clockS > LicSeenS) LicSeenS = clockS;
@@ -509,29 +509,33 @@ namespace Qirtasiya
                         /* خلفه بثوانٍ (تصحيح الإنترنت، فرق Stopwatch): لا شيء يُعدّ بعد */
                         if (clockS > LicSeenS) LicSeenS = clockS;
                     }
-                    else
-                    {
-                        counting = true;
-                        long add = cont - LicSeenS;
-                        if (add > 0)
-                        {
-                            LicSeenS = cont;
-                            if (!trusted && LicSrvMaxS > 0) LicSrvMaxS += add;
-                        }
-                    }
+                    else if (cont > LicSeenS) LicSeenS = cont;
+                }
+                /* بلا ساعة خادم موثوقة: أعلى وقت خادم يلحق ما مشاه الترخيص — بالساعة أو بالعدّ — فخادم مزيّف يردّ بالمحفوظ
+                   بعد تشغيل بلا إنترنت لا يكون «قريباً» فيبتلع ما مشى (مراجعة ثامنة: ساعة مضبوطة على تاريخ الترخيص بلا
+                   إنترنت ثم خادم مزيّف كانا يعدّان نصف الوقت). وسقفه ما مشاه وقت التشغيل الفعلي منذ أول نداء ناقص 500 جزء
+                   من المليون: ساعة جهاز متقدّمة أو Stopwatch أسرع لا يرفعانه فوق الوقت الحقيقي، فخادم الربط الحقيقي يبقى
+                   موثوقاً بعدها، ووقت إطفاء الجهاز لا يُضاف. وقبل أي ساعة خادم (تثبيت جديد) لا شيء يُرفع */
+                if (!trusted && LicSrvRunS > 0)
+                {
+                    long ranS = (ts - LicSrvRunTs) / Stopwatch.Frequency;
+                    long cap = LicSrvRunS + ranS - ranS / 2000L;
+                    long lic = epoch / TimeSpan.TicksPerSecond + LicSeenS;
+                    long v = lic < cap ? lic : cap;
+                    if (v > LicSrvMaxS) LicSrvMaxS = v;
                 }
                 ActSeenH = LicSeenS / 3600L;
                 if (ActSeenH > ActSeenSavedH) { ActSeenSavedH = ActSeenH; save = true; }
-                /* «الساعة|الثانية» (seenm.txt): كل 10 ثوانٍ والوقت يُعدّ، وإلا كل دقيقة — إعادة التشغيل تكمل من مكانها، لا من
-                   أول الساعة. وأعلى وقت خادم (srv.txt، بثواني DateTime): كل 10 ثوانٍ والوقت يُعدّ أو ساعة الخادم موثوقة، وإلا
-                   كل ساعة — خادم مزيّف يردّ بالمحفوظ وساعة جهاز تُرجَع لما بعده بثانية مع كل تشغيل لا يوقف العدّ (مراجعة سابعة:
-                   الحفظ كل ساعة كان يرجّع كل تشغيل لنفس التاريخ). المؤقت كل 15 ثانية */
-                if (LicSeenS >= LicSeenSavedS + (counting ? LicSaveFastS : 60))
+                /* «الساعة|الثانية» (seenm.txt) وأعلى وقت خادم (srv.txt، بثواني DateTime): كل 10 ثوانٍ ما دام يتغيّر (المؤقت كل
+                   15 ثانية) — إعادة التشغيل تكمل من مكانها وتضيّع ما بعد آخر حفظ وحده. حفظٌ أبطأ كان يُستغل: خادم مزيّف يردّ
+                   بالمحفوظ وساعة جهاز تُرجَع لما بعده مع كل تشغيل (مراجعة سابعة: srv.txt كل ساعة)، وتشغيل كل بضع دقائق بلا
+                   إنترنت وساعة على تاريخ الترخيص (seenm.txt كل دقيقة) */
+                if (LicSeenS >= LicSeenSavedS + LicSaveFastS)
                 {
                     LicSeenSavedS = LicSeenS;
                     monoSave = (LicSeenS / 3600L).ToString(CultureInfo.InvariantCulture) + "|" + (LicSeenS % 3600L).ToString(CultureInfo.InvariantCulture);
                 }
-                if (LicSrvMaxS >= LicSrvSavedS + (counting || trusted ? LicSaveFastS : 3600)) { LicSrvSavedS = LicSrvMaxS; srvSave = LicSrvMaxS; }
+                if (LicSrvMaxS >= LicSrvSavedS + LicSaveFastS) { LicSrvSavedS = LicSrvMaxS; srvSave = LicSrvMaxS; }
                 now = ActSeenH;
             }
             if (save) ActWriteText("seen.txt", "seen", now.ToString(CultureInfo.InvariantCulture));
