@@ -318,6 +318,7 @@ namespace Qirtasiya
         const long LicSaveFastS = 10;            // srv.txt وseenm.txt: كل 10 ثوانٍ ما داما يتغيّران (المؤقت كل 15)
         static int LicSrvState;                  // ساعة الخادم في هذا التشغيل: 0 لم تصل، 1 موثوقة، -1 بدأت خلف LicSrvMaxS
         static long LicSrvOffTicks;              // ساعة خادم موثوقة بدأت خلف LicSrvMaxS: تكمل منه (هذا التشغيل)
+        static bool LicTolOk;                    // فرق الـ20 ثانية يُقبل في هذا التشغيل: الساعة لم تبدأ خلف ما رآه البرنامج، أو سبقت وقت التشغيل بعدها
         static long LicSrvRunS, LicSrvRunTs;     // LicSrvMaxS ولحظته (Stopwatch) عند أول نداء في هذا التشغيل: سقف ما يرفعه وقت التشغيل
         static System.Threading.Timer LicTimer;   // يبقى مرجعاً فلا يجمعه جامع القمامة
         static long ActSeenH, ActSeenSavedH;    // أحدث ساعة رآها البرنامج: إرجاع الساعة لا يمدّد المدة
@@ -487,8 +488,26 @@ namespace Qirtasiya
                 long ts = Stopwatch.GetTimestamp();
                 long gap = LicMonoLastTs == 0 ? -1 : ts - LicMonoLastTs;
                 LicMonoLastTs = ts;
-                if (gap < 0 || gap >= Stopwatch.Frequency * 3600L * 72L) { LicAnchorS = LicSeenS; LicAnchorTs = ts; }
-                if (gap < 0) { LicSrvRunS = LicSrvMaxS; LicSrvRunTs = ts; }
+                if (gap >= Stopwatch.Frequency * 3600L * 72L)
+                {
+                    /* بعد غياب 72 ساعة أو أكثر (نوم طويل، أو نسخة ثانية من البرنامج أُوقفت ثم رجعت): ما حُفظ في الأثناء
+                       يُقرأ أولاً، فلا يكتب هذا التشغيل مكانه القديم فوق الأحدث (مراجعة تاسعة) */
+                    long sh, ss, sv;
+                    LicReadStored(out sh, out ss, out sv);
+                    if (ss > LicSeenS) LicSeenS = ss;
+                    if (ss > LicSeenSavedS) LicSeenSavedS = ss;
+                    if (sh > ActSeenSavedH) ActSeenSavedH = sh;
+                    if (sv > LicSrvMaxS) LicSrvMaxS = sv;
+                    if (sv > LicSrvSavedS) LicSrvSavedS = sv;
+                }
+                if (gap < 0 || gap >= Stopwatch.Frequency * 3600L * 72L)
+                {
+                    /* مرساة جديدة. وفرق الـ20 ثانية لا يُعطى من جديد مع كل تشغيل: ساعة تبدأ خلف ما رآه البرنامج تُعدّ من أول
+                       ثانية (مراجعة تاسعة: ساعة تُرجَع 20 ثانية خلف المحفوظ قبل كل تشغيل كانت تكسبها كل مرة) */
+                    LicAnchorS = LicSeenS; LicAnchorTs = ts;
+                    LicTolOk = clockS >= LicSeenS;
+                    LicSrvRunS = LicSrvMaxS; LicSrvRunTs = ts;
+                }
                 bool near = trusted && srvS + LicServerNearH * 3600L >= LicSeenS;
                 if (near)
                 {
@@ -503,8 +522,9 @@ namespace Qirtasiya
                         /* الساعة سبقت وقت التشغيل أو ساوته: هي المعتمدة، ومرساة جديدة */
                         if (clockS > LicSeenS) LicSeenS = clockS;
                         LicAnchorS = LicSeenS; LicAnchorTs = ts;
+                        LicTolOk = true;
                     }
-                    else if (clockS + LicClockTolS >= cont)
+                    else if (LicTolOk && clockS + LicClockTolS >= cont)
                     {
                         /* خلفه بثوانٍ (تصحيح الإنترنت، فرق Stopwatch): لا شيء يُعدّ بعد */
                         if (clockS > LicSeenS) LicSeenS = clockS;
@@ -850,18 +870,11 @@ namespace Qirtasiya
         static ShopDb LicDbSeen;
         static long LicGenSeen = -2, LicAtMs;
 
-        static void LicInit()
+        /* المحفوظ في الأماكن الثلاثة: أعلى ساعة رآها البرنامج (seen.txt وتاريخ البناء)، وأحدث ما رآه بالثانية (seenm.txt
+           «الساعة|الثانية»)، وأعلى وقت خادم ربط قُبل (srv.txt، بثواني DateTime) */
+        static void LicReadStored(out long seen, out long seenS, out long srv)
         {
-            LicKey = License.KeyFromBuild(BuildInfo.LicKey);
-            if (LicKey == null && !string.IsNullOrEmpty(BuildInfo.LicKey))
-            {
-                /* ختم تالف في ملف البناء: تبقى مقفولة (لا كود يطابق) بدل أن تفتح بلا ترخيص */
-                LicKey = new byte[32];
-                using (RandomNumberGenerator rng = RandomNumberGenerator.Create()) rng.GetBytes(LicKey);
-                Log("الترخيص: الختم في ملف البناء تالف — لا كود يُقبل");
-            }
-            if (LicKey == null) { Log("الترخيص: نسخة بلا ختم — الترخيص معطّل"); return; }
-            long seen = 0;
+            seen = 0;
             foreach (string line in ActReadText("seen.txt", "seen").Split('\n'))
             {
                 long v;
@@ -871,7 +884,7 @@ namespace Qirtasiya
             if (DateTime.TryParseExact(BuildStamp(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out built))
                 seen = Math.Max(seen, Activation.HoursOf(built));
             /* أعلى وقت خادم ربط قُبل (بثواني DateTime)، وأحدث ما رآه البرنامج بالثانية («الساعة|الثانية») */
-            long srv = 0, seenS = seen * 3600L;
+            srv = 0; seenS = seen * 3600L;
             foreach (string line in ActReadText("srv.txt", "srv").Split('\n'))
             {
                 long v;
@@ -884,6 +897,21 @@ namespace Qirtasiya
                 if (p.Length == 2 && long.TryParse(p[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out h) && h >= seen && h <= seen + 1 &&
                     long.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out m) && m >= 0 && m < 3600 && h * 3600L + m > seenS) seenS = h * 3600L + m;
             }
+        }
+
+        static void LicInit()
+        {
+            LicKey = License.KeyFromBuild(BuildInfo.LicKey);
+            if (LicKey == null && !string.IsNullOrEmpty(BuildInfo.LicKey))
+            {
+                /* ختم تالف في ملف البناء: تبقى مقفولة (لا كود يطابق) بدل أن تفتح بلا ترخيص */
+                LicKey = new byte[32];
+                using (RandomNumberGenerator rng = RandomNumberGenerator.Create()) rng.GetBytes(LicKey);
+                Log("الترخيص: الختم في ملف البناء تالف — لا كود يُقبل");
+            }
+            if (LicKey == null) { Log("الترخيص: نسخة بلا ختم — الترخيص معطّل"); return; }
+            long seen, seenS, srv;
+            LicReadStored(out seen, out seenS, out srv);
             lock (ActLock)
             {
                 LicSeenS = seenS; LicSeenSavedS = seenS;

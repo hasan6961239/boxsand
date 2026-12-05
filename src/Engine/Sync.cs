@@ -43,6 +43,14 @@ namespace Qirtasiya.Engine
            ردّ خطأ من وسيط)، ومعه لحظته بساعة التشغيل (Stopwatch): بعدها يمشي وحده، فانقطاع الإنترنت لا يوقفه */
         static readonly object timeGate = new object();
         static long serverTicks, serverStamp, serverPullStamp;
+        /* بين ردّ وردّ تمشي أبطأ من وقت التشغيل بـ500 جزء من المليون: جهاز Stopwatch فيه أسرع قليلاً وانقطع عنه الإنترنت
+           أسابيع لا يسبق الوقت الحقيقي (مراجعة تاسعة). مع الإنترنت كل ردّ يرفعها لتاريخه فلا فرق */
+        const double SlowRate = 1 - 500e-6;
+        static long ServerEst(long now)
+        {
+            double el = (now - serverStamp) * (double)TimeSpan.TicksPerSecond / Stopwatch.Frequency * SlowRate;
+            return serverTicks + (el > 0 ? (long)el : 0);
+        }
 
         /* هذا العميل لدورة المزامنة وحدها (Program.StartSync): تاريخ ردّ التسليم يُعتمد */
         public bool NoteTime;
@@ -55,8 +63,7 @@ namespace Qirtasiya.Engine
                 lock (timeGate)
                 {
                     if (serverTicks == 0) return 0;
-                    double el = (Stopwatch.GetTimestamp() - serverStamp) * (double)TimeSpan.TicksPerSecond / Stopwatch.Frequency;
-                    return serverTicks + (el > 0 ? (long)el : 0);
+                    return ServerEst(Stopwatch.GetTimestamp());
                 }
             }
         }
@@ -77,8 +84,7 @@ namespace Qirtasiya.Engine
                 long now = Stopwatch.GetTimestamp();
                 if (serverTicks != 0)
                 {
-                    double el = (now - serverStamp) * (double)TimeSpan.TicksPerSecond / Stopwatch.Frequency;
-                    long est = serverTicks + (el > 0 ? (long)el : 0);
+                    long est = ServerEst(now);
                     if (t.Ticks <= est)
                     {
                         long behind = est - t.Ticks - TimeSpan.TicksPerSecond;
