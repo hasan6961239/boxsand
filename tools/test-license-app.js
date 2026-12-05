@@ -31,8 +31,8 @@ const SEAL = 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U';
     const ctx = await browser.newContext({ ...devices['iPhone 13'] });
     const p = await ctx.newPage();
     p.on('pageerror', e => errs.push(e.message));
-    const dialogs = [];
-    p.on('dialog', d => { dialogs.push(d.message()); d.accept().catch(() => { }); });
+    const dialogs = [], plan = [];
+    p.on('dialog', d => { dialogs.push(d.message()); (plan.length && plan.shift() === 'dismiss' ? d.dismiss() : d.accept()).catch(() => { }); });
     await p.goto(url);
     ok(await p.isVisible('#setup') && !(await p.isVisible('#make')), 'بلا ختم: «أول مرة: الختم السري» وحده');
     const html = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
@@ -81,12 +81,36 @@ const SEAL = 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U';
     /* حرف يُصحَّح في الطريق لنفس الرقم لا يمسح التاريخ */
     await p.focus('#no'); await p.press('#no', 'End'); await p.press('#no', 'Backspace'); await p.type('#no', '8');
     ok(await p.inputValue('#from') === iso(today + 365), 'تصحيح حرف في نفس الرقم: التاريخ باقٍ', await p.inputValue('#from'));
-    /* مكتبة أخرى بعدها: تاريخ المكتبة الأولى لا يذهب لها، ويُقال */
-    await p.fill('#no', '8765-4321');
-    ok(await p.inputValue('#from') === '' && /كان لرقم ترخيص آخر/.test(await p.textContent('#msg')), 'رقم آخر: «اشتراكهم الحالي ينتهي» يُمسح ويُقال', [await p.inputValue('#from'), await p.textContent('#msg')]);
-    await p.click('[data-d="7"]');
+    /* مكتبة أخرى بعدها: تاريخ المكتبة الأولى لا يُطبَّق عليها بلا سؤال، و«لا» تمسحه بلا كود */
+    await p.fill('#no', '8765-4321'); await p.click('[data-d="7"]');
+    let code0 = (await p.textContent('#code')).trim(), nd = dialogs.length;
+    plan.push('dismiss'); await p.click('#go'); await p.waitForTimeout(300);
+    ok(dialogs.length === nd + 1 && dialogs[nd].includes('1234-5678') && dialogs[nd].includes('8765-4321') && await p.inputValue('#from') === '' &&
+      (await p.textContent('#code')).trim() === code0 && /مُسح/.test(await p.textContent('#msg')),
+      'رقم آخر: تاريخ رقم 1234-5678 يُسأل عنه، و«لا» تمسحه ولا كود', [dialogs.slice(nd), await p.inputValue('#from'), await p.textContent('#msg')]);
     await p.click('#go'); await p.waitForTimeout(300);
     ok((await p.textContent('#code')).trim() === E.licCode(SEAL, '87654321', today + 7 + 1), 'ورقم آخر بعد رقم معروف: 7 أيام من اليوم لا من تاريخ المكتبة الأولى');
+    /* رقم كُتب غلط وصُحّح بعد كتابة التاريخ: يُسأل، و«نعم» تبقي التاريخ */
+    await p.fill('#no', '1111-2223'); await p.fill('#from', iso(today + 10));
+    await p.focus('#no'); await p.press('#no', 'End'); await p.press('#no', 'Backspace'); await p.type('#no', '2'); await p.dispatchEvent('#no', 'change');
+    ok(await p.inputValue('#from') === iso(today + 10), 'تصحيح الرقم بعد التاريخ: التاريخ لا يُمسح ولا يُملأ فوقه', await p.inputValue('#from'));
+    await p.click('[data-d="30"]'); nd = dialogs.length;
+    plan.push('accept'); await p.click('#go'); await p.waitForTimeout(300);
+    ok(dialogs.length === nd + 1 && dialogs[nd].includes('1111-2223') && (await p.textContent('#code')).trim() === E.licCode(SEAL, '11112222', today + 10 + 30 + 1),
+      'وعند «اصنع الكود»: يُسأل، و«نعم» تبدأ الشهر بعد التاريخ المكتوب', dialogs.slice(nd));
+    /* تاريخ أعاده المتصفح وحده (بلا رقم): لا يتبع الرقم التالي بلا سؤال */
+    ok(await p.getAttribute('#from', 'autocomplete') === 'off' && await p.getAttribute('#days', 'autocomplete') === 'off', 'المتصفح لا يحفظ التاريخ ولا عدد الأيام');
+    await p.fill('#from', ''); await p.fill('#no', '');
+    await p.evaluate(d => { document.getElementById('from').value = d; }, iso(today + 5));
+    await p.fill('#no', '2222-3333'); await p.dispatchEvent('#no', 'change'); await p.click('[data-d="7"]');
+    code0 = (await p.textContent('#code')).trim(); nd = dialogs.length;
+    plan.push('dismiss'); await p.click('#go'); await p.waitForTimeout(300);
+    ok(dialogs.length === nd + 1 && /قبل كتابة هذا الرقم/.test(dialogs[nd]) && await p.inputValue('#from') === '' && (await p.textContent('#code')).trim() === code0,
+      'تاريخ بلا رقم: يُسأل عنه، و«لا» تمسحه ولا كود', dialogs.slice(nd));
+    /* تاريخ كُتب قبل الرقم: يتبع الرقم بلا سؤال */
+    await p.fill('#no', ''); await p.fill('#from', iso(today + 4)); await p.fill('#no', '3333-4444'); await p.click('[data-d="30"]');
+    nd = dialogs.length; await p.click('#go'); await p.waitForTimeout(300);
+    ok(dialogs.length === nd && (await p.textContent('#code')).trim() === E.licCode(SEAL, '33334444', today + 4 + 30 + 1), 'تاريخ كُتب قبل الرقم: يتبعه بلا سؤال', dialogs.slice(nd));
     /* بلا إنترنت بعد أول مرة */
     await p.evaluate(() => navigator.serviceWorker && navigator.serviceWorker.ready.then(() => true));
     await ctx.setOffline(true);
