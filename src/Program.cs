@@ -310,9 +310,14 @@ namespace Qirtasiya
         static long ActExpiryH = -1;            // -1 بلا تفعيل، 0 مدى الحياة، وإلا ساعة الانتهاء
         static long LicMonoLastTs, LicMonoAccTicks;   // منظومة خوارزم: وقت التشغيل (Stopwatch) حين تكون ساعة الجهاز خلف ActSeenH
         const long LicServerNearH = 72;          // ساعة خادم خلف ActSeenH بأقل من 3 أيام: تمشي وحدها، ولا وقت تشغيل يُضاف
-        static long LicSrvMaxM, LicSrvSavedM;    // أعلى وقت خادم ربط قُبل، بالدقائق (srv.txt)
-        static int LicSrvState;                  // ساعة الخادم في هذا التشغيل: 0 لم تصل، 1 موثوقة، -1 بدأت خلف LicSrvMaxM
-        static long LicMonoSavedM;               // دقائق LicMonoAccTicks المحفوظة في seenm.txt
+        static long LicSrvMaxS, LicSrvSavedS;    // أعلى وقت خادم ربط قُبل، بالثواني (srv.txt)
+        const long LicSrvSlackS = 120;           // ساعة خادم تبدأ خلف LicSrvMaxS بأكثر من هذا: غير موثوقة في هذا التشغيل
+        const long LicSaveFastS = 10;            // srv.txt وseenm.txt والوقت يُعدّ أو ساعة الجهاز خلف الخادم: كل 10 ثوانٍ (المؤقت كل 15)
+        static int LicSrvState;                  // ساعة الخادم في هذا التشغيل: 0 لم تصل، 1 موثوقة، -1 بدأت خلف LicSrvMaxS
+        static long LicMonoSavedS;               // ثواني LicMonoAccTicks المحفوظة في seenm.txt
+        static long LicSrvOffTicks;              // ساعة خادم موثوقة بدأت خلف LicSrvMaxS: تكمل منه (هذا التشغيل)
+        static System.Threading.Timer LicTimer;   // يبقى مرجعاً فلا يجمعه جامع القمامة
+        static long LicSrvMonoTicks;             // وقت تشغيل عُدّ بلا ساعة خادم موثوقة ولم يدخل LicSrvMaxS بعد (أقل من ثانية)
         static long ActSeenH, ActSeenSavedH;    // أحدث ساعة رآها البرنامج: إرجاع الساعة لا يمدّد المدة
 
         static string ActDevice() { return Activation.DeviceNumber(BuildInfo.Edition, MachineFingerprint()); }
@@ -420,63 +425,75 @@ namespace Qirtasiya
             long clock = ActClock(), dev = clock;
             /* منظومة خوارزم: ساعة خادم الربط أرضية أيضاً (قرار 0032) — كمبيوتر متصل بساعة مُرجَعة لا يمدّد، ولا لو
                انقطع الإنترنت بعدها (ساعة الخادم تمشي بوقت التشغيل من آخر ردّ) */
-            long sh = -1, sm = -1;
-            if (General)
-            {
-                long st = HttpCloud.ServerUtcTicks;
-                if (st > 0)
-                {
-                    sh = Activation.HoursOf(new DateTime(st, DateTimeKind.Utc));
-                    sm = st / TimeSpan.TicksPerMinute;
-                }
-            }
+            long st = General ? HttpCloud.ServerUtcTicks : 0;
             bool save = false;
             long now, srvSave = -1;
             string monoSave = null;
             lock (ActLock)
             {
-                /* ساعة الخادم موثوقة في هذا التشغيل إن لم تبدأ خلف أعلى وقت خادم قُبل قبل (srv.txt، بالدقائق، وفرق دقيقتين):
-                   خادم بتاريخ ثابت أو مُرجَع، مع إعادة تشغيل البرنامج، لا يبدأ كل مرة من التاريخ نفسه. يُحفظ كل دقيقة وساعة
-                   الجهاز خلف ساعة الخادم (أُرجعت)، وإلا كل ساعة */
+                /* ساعة الخادم موثوقة في هذا التشغيل إن لم تبدأ خلف أعلى وقت خادم قُبل قبل (srv.txt، بالثواني) بأكثر من
+                   دقيقتين. وموثوقة داخل الدقيقتين تكمل من المحفوظ لا من ردّها: خادم بتاريخ ثابت أو مُرجَع، مع إعادة تشغيل
+                   البرنامج، لا يبدأ كل مرة من التاريخ نفسه ولا يكسب الدقيقتين. غير موثوقة: لا أرضية منها ولا شيء */
                 bool trusted = false;
-                if (General && sm >= 0)
+                long sh = -1;
+                if (General && st > 0)
                 {
-                    if (LicSrvState == 0) LicSrvState = sm + 2 >= LicSrvMaxM ? 1 : -1;
+                    if (LicSrvState == 0)
+                    {
+                        LicSrvState = st / TimeSpan.TicksPerSecond + LicSrvSlackS >= LicSrvMaxS ? 1 : -1;
+                        long resume = LicSrvMaxS * TimeSpan.TicksPerSecond;
+                        if (LicSrvState > 0 && st < resume) LicSrvOffTicks = resume - st;
+                    }
                     trusted = LicSrvState > 0;
-                    /* غير موثوقة: لا أرضية منها ولا شيء (لا توقف عدّ وقت التشغيل) */
-                    if (trusted && sh > clock) clock = sh;
-                    if (trusted && sm > LicSrvMaxM) LicSrvMaxM = sm;
-                    if (LicSrvMaxM >= LicSrvSavedM + (dev < sh ? 1 : 60)) { LicSrvSavedM = LicSrvMaxM; srvSave = LicSrvMaxM; }
+                    if (trusted)
+                    {
+                        st += LicSrvOffTicks;
+                        sh = Activation.HoursOf(new DateTime(st, DateTimeKind.Utc));
+                        if (sh > clock) clock = sh;
+                        if (st / TimeSpan.TicksPerSecond > LicSrvMaxS) LicSrvMaxS = st / TimeSpan.TicksPerSecond;
+                    }
                 }
                 /* منظومة خوارزم، وساعة الجهاز خلف ما رأيناه (بطارية الساعة، أو أُرجعت): وقت التشغيل الفعلي يُحسب، فلا
                    يتجمّد اليوم ولا يعيش كود أسبوع شهوراً. إلا وساعة خادم موثوقة قريبة مما رأيناه (LicServerNearH): هي
                    تمشي وحدها، وساعة كانت متقدّمة قليلاً ثم صُحّحت تنتظر الوقت الحقيقي (تلك الساعات وحدها تضيع). ساعة خادم
-                   بعيدة خلفه أو غير موثوقة لا توقف العدّ. ما عُدّ من الساعة الجارية يُحفظ كل دقيقة (seenm.txt): إعادة
-                   تشغيل البرنامج لا توقفه */
+                   بعيدة خلفه أو غير موثوقة لا توقف العدّ. ما عُدّ من الساعة الجارية يُحفظ (seenm.txt، بالثواني): إعادة
+                   تشغيل البرنامج لا توقفه. وما عُدّ في تشغيل بلا ساعة خادم موثوقة يرفع أعلى وقت خادم أيضاً: خادم مزيّف
+                   يردّ بالوقت المحفوظ بعد تشغيل بلا إنترنت لا يكون «قريباً» فيبتلع ما عُدّ */
+                bool counting = false;
                 if (General)
                 {
                     long ts = Stopwatch.GetTimestamp();
                     long d = LicMonoLastTs == 0 ? 0 : ts - LicMonoLastTs;
                     LicMonoLastTs = ts;
-                    long hourTicks = Stopwatch.Frequency * 3600L, minuteTicks = Stopwatch.Frequency * 60L;
+                    long hourTicks = Stopwatch.Frequency * 3600L;
                     bool near = trusted && sh + LicServerNearH >= ActSeenH;
                     if (near || clock >= ActSeenH)
                     {
                         LicMonoAccTicks = 0;
-                        if (LicMonoSavedM != 0) { LicMonoSavedM = 0; monoSave = ActSeenH.ToString(CultureInfo.InvariantCulture) + "|0"; }
+                        if (LicMonoSavedS != 0) { LicMonoSavedS = 0; monoSave = ActSeenH.ToString(CultureInfo.InvariantCulture) + "|0"; }
                     }
                     else if (d > 0 && d < hourTicks * 72L)
                     {
+                        counting = true;
                         LicMonoAccTicks += d;
                         long h = LicMonoAccTicks / hourTicks;
                         if (h > 0) { ActSeenH += h; LicMonoAccTicks -= h * hourTicks; }
-                        long mm = LicMonoAccTicks / minuteTicks;
-                        if (h > 0 || mm > LicMonoSavedM)
+                        long sec = LicMonoAccTicks / Stopwatch.Frequency;
+                        if (h > 0 || sec >= LicMonoSavedS + LicSaveFastS || sec < LicMonoSavedS)
                         {
-                            LicMonoSavedM = mm;
-                            monoSave = ActSeenH.ToString(CultureInfo.InvariantCulture) + "|" + mm.ToString(CultureInfo.InvariantCulture);
+                            LicMonoSavedS = sec;
+                            monoSave = ActSeenH.ToString(CultureInfo.InvariantCulture) + "|" + sec.ToString(CultureInfo.InvariantCulture);
+                        }
+                        if (!trusted && LicSrvMaxS > 0)
+                        {
+                            LicSrvMonoTicks += d;
+                            long add = LicSrvMonoTicks / Stopwatch.Frequency;
+                            if (add > 0) { LicSrvMaxS += add; LicSrvMonoTicks -= add * Stopwatch.Frequency; }
                         }
                     }
+                    /* أعلى وقت خادم يُحفظ كل LicSaveFastS ثانية وساعة الجهاز خلف ساعة الخادم (أُرجعت) أو وقت التشغيل يُعدّ،
+                       وإلا كل ساعة */
+                    if (LicSrvMaxS >= LicSrvSavedS + (counting || dev < sh ? LicSaveFastS : 3600)) { LicSrvSavedS = LicSrvMaxS; srvSave = LicSrvMaxS; }
                 }
                 if (clock > ActSeenH) ActSeenH = clock;
                 if (ActSeenH > ActSeenSavedH) { ActSeenSavedH = ActSeenH; save = true; }
@@ -486,6 +503,16 @@ namespace Qirtasiya
             if (srvSave >= 0) ActWriteText("srv.txt", "srv", srvSave.ToString(CultureInfo.InvariantCulture));
             if (monoSave != null) ActWriteText("seenm.txt", "seenm", monoSave);
             return now;
+        }
+
+        /* وقت ليبيا من الساعة المعتمدة: الأبكر بين منطقة الجهاز وتوقيت ليبيا (UTC+2، بلا توقيت صيفي). جهاز على منطقة شرق
+           ليبيا وساعته مضبوطة يدوياً على وقتها لا يُقفل قبل نهاية يومه المدفوع (ساعة الخادم أرضية بالتوقيت العالمي)، وجهاز
+           على منطقة غربها (الافتراضية في ويندوز) وساعته مضبوطة يدوياً كذلك. اليوم لا يتأخر عن تقويم الجهاز أبداً */
+        static DateTime LicLocal(long hours)
+        {
+            DateTime u = Activation.TimeOfHours(hours);
+            long a = u.ToLocalTime().Ticks, b = u.AddHours(2).Ticks;
+            return new DateTime(Math.Min(a, b), DateTimeKind.Utc);
         }
 
         static bool ActActive()
@@ -804,8 +831,8 @@ namespace Qirtasiya
             DateTime built;
             if (DateTime.TryParseExact(BuildStamp(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out built))
                 seen = Math.Max(seen, Activation.HoursOf(built));
-            /* أعلى وقت خادم ربط قُبل (بالدقائق)، وما عُدّ من وقت التشغيل في ساعة seen الجارية («الساعة|الدقائق») */
-            long srv = 0, monoM = 0;
+            /* أعلى وقت خادم ربط قُبل (بالثواني)، وما عُدّ من وقت التشغيل في ساعة seen الجارية («الساعة|الثواني») */
+            long srv = 0, monoS = 0;
             foreach (string line in ActReadText("srv.txt", "srv").Split('\n'))
             {
                 long v;
@@ -816,22 +843,28 @@ namespace Qirtasiya
                 string[] p = line.Trim().Split('|');
                 long h, m;
                 if (p.Length == 2 && long.TryParse(p[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out h) && h == seen &&
-                    long.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out m) && m > monoM && m < 60) monoM = m;
+                    long.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out m) && m > monoS && m < 3600) monoS = m;
             }
             lock (ActLock)
             {
                 ActSeenH = seen; ActSeenSavedH = seen;
-                LicSrvMaxM = srv; LicSrvSavedM = srv;
-                LicMonoAccTicks = monoM * Stopwatch.Frequency * 60L; LicMonoSavedM = monoM;
+                LicSrvMaxS = srv; LicSrvSavedS = srv;
+                LicMonoAccTicks = monoS * Stopwatch.Frequency; LicMonoSavedS = monoS;
             }
             LicRefresh(true);
             Log("الترخيص: " + LicSummary() + " — رقم الترخيص " + License.ShowNo(LicNoNow));
+            /* الساعة المعتمدة كل 15 ثانية ولو بلا طلبات: ما عُدّ (srv.txt وseenm.txt) يُحفظ في وقته، فإعادة التشغيل لا تضيّعه */
+            LicTimer = new System.Threading.Timer(delegate
+            {
+                try { ActNow(); }
+                catch (Exception e) { Log("الترخيص: " + e.Message); }
+            }, null, 15000, 15000);
         }
 
-        /* اليوم بتقويم الجهاز (ليبيا)، من الساعة المعتمدة: إرجاع الساعة لا يمدّد الاشتراك */
+        /* اليوم بتقويم ليبيا (LicLocal)، من الساعة المعتمدة: إرجاع الساعة لا يمدّد الاشتراك */
         static int LicToday()
         {
-            DateTime t = Activation.TimeOfHours(ActNow()).ToLocalTime();
+            DateTime t = LicLocal(ActNow());
             return License.DayOf(new DateTime(t.Year, t.Month, t.Day, 0, 0, 0, DateTimeKind.Utc));
         }
 
@@ -1003,7 +1036,7 @@ namespace Qirtasiya
             int day, today = LicToday();
             string no;
             lock (ActLock) { day = LicDay; no = LicNoNow; }
-            double hours = day > 0 ? (License.DateOfDay(day) - DateTime.SpecifyKind(Activation.TimeOfHours(ActNow()).ToLocalTime(), DateTimeKind.Utc)).TotalHours : 0;
+            double hours = day > 0 ? (License.DateOfDay(day) - LicLocal(ActNow())).TotalHours : 0;
             StringBuilder sb = new StringBuilder("{\"ok\":true,\"required\":true,\"general\":true");
             sb.Append(",\"active\":").Append(active ? "true" : "false");
             sb.Append(",\"kind\":\"licence\"");
@@ -1051,7 +1084,7 @@ namespace Qirtasiya
             if (day > 0 && day <= today0)
             {
                 /* تاريخ المنظومة أبعد من ساعة الجهاز (تقدّمت مرة وصُحّحت): يُقال، وصاحب المنظومة يصنع كوداً بعده */
-                DateTime wall = Activation.TimeOfHours(ActClock()).ToLocalTime();
+                DateTime wall = LicLocal(ActClock());
                 bool ahead = today0 > License.DayOf(new DateTime(wall.Year, wall.Month, wall.Day, 0, 0, 0, DateTimeKind.Utc));
                 return "{\"ok\":false,\"error\":" + JsonStr(ahead
                     ? "تاريخ هذا الكمبيوتر عند المنظومة " + LicDate(today0) + " (ساعته تقدّمت مرة)، والكود هذا ينتهي قبله. أرسل لصاحب المنظومة هذا التاريخ مع رقم الترخيص."
