@@ -101,6 +101,13 @@ function site(cfg) {
     d.kill = async () => { if (d.page) { await d.page.close().catch(() => { }); d.page = null; } E.stopEngine(d.proc); d.proc = null; d.up = false; await sleep(700); };
     d.raw = (p, body, h) => E.call(d.port, p, body, h);
     d.link = async body => {
+      /* شاشة مفتوحة: الطلب منها بملكيتها هي، كما يضغط المستخدم «حدّث الآن». أخذ الملكية بالقوة من وراء شاشة مفتوحة
+         كان يقلبها «للعرض فقط» لو وصل نبضها في تلك اللحظة، فلا يُحفظ ما يُعمل فيها بعدها (سقط فحص كمية المرجع
+         المشترك على ويندوز: استلام التحويل بقي في ذاكرة الشاشة) */
+      if (d.page) {
+        return d.ev(b => App.api('/api/link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })
+          .then(r => r.json()), body);
+      }
       const ow = (await d.raw('/api/claim', { force: true })).body.token;
       const r = await d.raw('/api/link', body, { 'X-Owner': ow });
       await d.raw('/api/release?t=' + ow, {});
@@ -459,7 +466,13 @@ function site(cfg) {
     /* ============ الهدوء ثم التحقق ============ */
     console.log('\n== 7. نهاية اليوم: كل شيء يصل، ثم التحقق ==');
     net.down = false; net.flaky = 0;
-    for (const d of [TM, TS, MM, MS]) await flush(d).catch(() => { });
+    const unsaved = [];
+    for (const d of [TM, TS, MM, MS]) {
+      const f = await flush(d).catch(e => String(e && e.message || e));
+      const ro = await d.ev(() => App.isReadOnly() ? App.readOnlyReason() || 'للعرض فقط' : '').catch(() => '');
+      if (f !== true || ro) unsaved.push(d.label + ': ' + (ro ? 'الشاشة للعرض فقط (' + ro + ')' : 'الحفظ الأخير لم يكتمل: ' + f));
+    }
+    ok(unsaved.length === 0, 'كل شاشة تحفظ ما عُمل فيها (لا شاشة صارت «للعرض فقط»، والحفظ الأخير اكتمل)', unsaved);
     for (let i = 0; i < 6; i++) { await poll(); await sleep(2500); for (const ph of phones) await ph.refresh().catch(() => { }); }
     const sections = s => ({
       books: s.books.map(b => [b.id, b.qty, b.price, b.title, b.store || 0]).sort((a, b) => a[0] < b[0] ? -1 : 1),
