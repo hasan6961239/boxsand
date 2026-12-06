@@ -15,11 +15,10 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.RandomAccessFile;
-import java.nio.channels.Channels;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -36,9 +35,11 @@ public class MainActivity extends BridgeActivity {
     }
 
     /**
-     * Serves byte ranges of the app's own files properly (Capacitor sends the
-     * file from its start): the tag reader asks for the end of a file, and
-     * videos ask for ranges when you jump ahead.
+     * Serves byte ranges of the app's own files (the tag reader asks for the
+     * end of a file, videos ask for ranges when you jump ahead). The WebView
+     * itself skips to the start of the asked range in the stream it is given,
+     * so the stream starts at byte 0, ends after the range, and reports that
+     * length from available(); skip() moves the file position without reading.
      */
     static final class FileRangeClient extends BridgeWebViewClient {
         private final Context ctx;
@@ -97,9 +98,7 @@ public class MainActivity extends BridgeActivity {
                 end = Math.min(end, total - 1);
                 if (start > end || start >= total) return null;
                 long len = end - start + 1;
-                RandomAccessFile raf = new RandomAccessFile(f, "r");
-                raf.seek(start);
-                InputStream body = new Limited(Channels.newInputStream(raf.getChannel()), len, raf);
+                InputStream body = new Limited(new FileInputStream(f), end + 1);
                 Map<String, String> headers = new HashMap<>();
                 headers.put("Accept-Ranges", "bytes");
                 headers.put("Content-Range", "bytes " + start + "-" + end + "/" + total);
@@ -118,15 +117,13 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    /** Reads at most `left` bytes, then closes the file. */
+    /** A file stream that ends after `left` bytes (the end of the asked range). */
     static final class Limited extends FilterInputStream {
         private long left;
-        private final RandomAccessFile raf;
 
-        Limited(InputStream in, long left, RandomAccessFile raf) {
+        Limited(InputStream in, long left) {
             super(in);
             this.left = left;
-            this.raf = raf;
         }
 
         @Override
@@ -146,14 +143,15 @@ public class MainActivity extends BridgeActivity {
         }
 
         @Override
-        public int available() throws IOException {
-            return (int) Math.min(Integer.MAX_VALUE, left);
+        public long skip(long n) throws IOException {
+            long k = super.skip(Math.min(Math.max(0, n), left));
+            if (k > 0) left -= k;
+            return k;
         }
 
         @Override
-        public void close() throws IOException {
-            super.close();
-            raf.close();
+        public int available() {
+            return (int) Math.min(Integer.MAX_VALUE, left);
         }
     }
 }
