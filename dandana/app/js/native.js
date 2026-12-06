@@ -12,6 +12,11 @@ const cap = window.Capacitor;
 export const isNative = !!(cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform()
   && cap.Plugins && cap.Plugins.DandanaAudio && cap.Plugins.DandanaFiles);
 export const Audio = isNative ? cap.Plugins.DandanaAudio : null;
+/** 'ios' | 'android' | 'web' */
+export const platform = isNative ? cap.getPlatform() : 'web';
+export const isAndroid = platform === 'android';
+/** Updates come as a new install file. */
+export const installFile = isAndroid ? 'APK' : 'IPA';
 export const Files = isNative ? cap.Plugins.DandanaFiles : null;
 
 export const SONGS = 'الأغاني';

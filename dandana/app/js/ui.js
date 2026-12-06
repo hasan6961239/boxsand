@@ -84,7 +84,7 @@ export function trackMenu(t) {
     t.album ? { icon: 'disc', label: 'اذهب للألبوم', fn: () => go('#/album/' + encodeURIComponent(lib.albums().find((a) => a.tracks.includes(t))?.key || '')) } : null,
     { icon: 'edit', label: 'عدّل المعلومات', fn: () => editTrack(t) },
     t.ytId ? { icon: 'link', label: 'افتح في يوتيوب', fn: () => window.open(`https://www.youtube.com/watch?v=${t.ytId}`, '_blank') } : null,
-    native.isNative && media.fileOf(t.id) ? { icon: 'share', label: 'شارك الملف أو احفظه في «الملفات»', fn: () => native.share(media.fileOf(t.id)).catch(() => toast('تعذّرت المشاركة', { error: true })) } : null,
+    native.isNative && media.fileOf(t.id) ? { icon: 'share', label: native.isAndroid ? 'شارك الملف' : 'شارك الملف أو احفظه في «الملفات»', fn: () => native.share(media.fileOf(t.id)).catch(() => toast('تعذّرت المشاركة', { error: true })) } : null,
     { icon: 'trash', label: 'احذف من المكتبة', danger: true, fn: () => deleteTracksFlow([t.id]) },
   ], { header });
 }
@@ -274,7 +274,7 @@ export function ytSheet(it) {
           h('div.qgrid',
             q('note', 'صوت M4A', 'بإنترنت الآيفون', () => { close(); runShortcut(url, 'audio'); }, true),
             q('video', 'فيديو', isYT ? '360p · أو 720p مع ffmpeg' : 'أفضل جودة', () => { close(); runShortcut(url, isYT ? '720' : '1080'); }))]
-        : h('button.as-link', { onclick: () => { close(); ashellSetupSheet(); } }, ic('info'), 'التحميل فشل؟ حمّل بالآيفون نفسه (إعداد مرة وحدة)'),
+        : native.isAndroid ? null : h('button.as-link', { onclick: () => { close(); ashellSetupSheet(); } }, ic('info'), 'التحميل فشل؟ حمّل بالآيفون نفسه (إعداد مرة وحدة)'),
       isYT ? h('div.actions', { style: { marginTop: '6px' } },
         h('button.action', { onclick: () => { close(); player.playItems([ytToItem({ ...it, id: vid })], 0, { context: 'يوتيوب' }); } }, ic('play'), h('span', 'شغّل الآن بدون تحميل')),
         h('button.action', { onclick: () => { close(); player.addToQueue(ytToItem({ ...it, id: vid })); toast('أُضيف لقائمة الانتظار'); } }, ic('queue'), h('span', 'أضف لقائمة الانتظار')),

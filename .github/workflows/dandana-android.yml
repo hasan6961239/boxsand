@@ -1,0 +1,84 @@
+# Builds دندنة for Android (a test build, signed with a throwaway debug key)
+# and runs its self-test in an Android emulator, so a change is checked before
+# a signed release APK is made from it.
+name: Android APK (دندنة)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/exciting-albattani-4y6qa3]
+    paths:
+      - dandana/app/**
+      - dandana/native/**
+      - .github/workflows/dandana-android.yml
+
+concurrency:
+  group: dandana-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: dandana/native
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: dandana/native/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Android SDK parts
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
+
+      - run: npm ci
+
+      - name: Copy the web app into the Android project
+        run: |
+          npx cap sync android
+          # the service worker and Netlify files are for the website only
+          rm -f android/app/src/main/assets/public/sw.js android/app/src/main/assets/public/_headers
+
+      - name: Build
+        working-directory: dandana/native/android
+        run: ./gradlew --no-daemon assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dandana-apk-test
+          path: dandana/native/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run it in an Android emulator
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none
+          disable-animations: true
+          working-directory: dandana/native
+          script: bash ci/android-check.sh android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/check"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dandana-android-check
+          path: ${{ runner.temp }}/check
+          retention-days: 14

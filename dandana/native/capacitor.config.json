@@ -8,5 +8,15 @@
     "backgroundColor": "#0b0b12",
     "scheme": "Dandana",
     "allowsLinkPreview": false
+  },
+  "android": {
+    "backgroundColor": "#0b0b12",
+    "allowMixedContent": false,
+    "captureInput": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK"
+    }
   }
 }

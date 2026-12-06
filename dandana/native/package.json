@@ -4,9 +4,10 @@
   "private": true,
   "description": "دندنة as an iPhone app: the web app in dandana/app inside a Capacitor shell with native audio and files",
   "scripts": {
-    "sync": "cap sync ios"
+    "sync": "cap sync"
   },
   "dependencies": {
+    "@capacitor/android": "9.0.0",
     "@capacitor/core": "9.0.0",
     "@capacitor/ios": "9.0.0"
   },

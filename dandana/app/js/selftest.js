@@ -43,7 +43,7 @@ export async function run() {
   };
   const made = [];
   try {
-    await check('native bridge', () => native.isNative && !!native.Audio && !!native.Files);
+    await check('native bridge', () => (native.isNative && !!native.Audio && !!native.Files ? native.platform : false));
     await check('folders', async () => { const i = await native.Files.info(); return `free ${(i.free / 1e9).toFixed(1)} GB`; });
 
     // import two tones as songs (written to the songs folder)
@@ -118,8 +118,10 @@ export async function run() {
     await check('read file back (range)', async () => {
       const f = media.fileOf(made[0]);
       const b = native.fileBlob(f, 100, 'audio/wav');
-      const head = new Uint8Array(await b.slice(0, 4).arrayBuffer());
-      return String.fromCharCode(...head) === 'RIFF';
+      // from the middle of the file, so a server that ignores ranges is caught
+      const mid = new Uint8Array(await b.slice(8, 12).arrayBuffer());
+      const got = String.fromCharCode(...mid);
+      return got === 'WAVE' ? 'bytes 8-12 ok' : `got "${got}"`;
     });
   } finally {
     try { player.pause(); } catch { /* ignore */ }

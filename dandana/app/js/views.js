@@ -92,7 +92,7 @@ export function home(root) {
         h('p', 'أغانيك تتخزن داخل التطبيق وتشتغل بدون إنترنت.'),
         h('ul',
           h('li', 'اختر ملفات صوت أو فيديو من تطبيق «الملفات» أو ألبوم الصور.'),
-          native.isNative
+          native.isNative && !native.isAndroid
             ? h('li', 'عندك مئات الأغاني؟ انسخها في «الملفات» ← على الـiPhone ← دندنة، وتنضاف وحدها لما ترجع للتطبيق.')
             : h('li', 'عندك مئات الأغاني؟ اضغط مطولاً على المجلد في «الملفات» ← «ضغط»، ثم اختر ملف ZIP هنا مرة وحدة.'),
           h('li', 'أو حمّل مباشرة من يوتيوب من تبويب «اكتشف».')),
@@ -450,7 +450,7 @@ export function discover(root) {
   const form = h('form.search', { onsubmit: (e) => { e.preventDefault(); input.blur(); run(input.value); } }, ic('search'), input,
     iconBtn('paste', async () => {
       try {
-        const txt = await navigator.clipboard.readText();
+        const txt = native.isAndroid ? (await native.Files.clipboard()).text : await navigator.clipboard.readText();
         if (!txt) return toast('الحافظة فاضية');
         input.value = txt.trim();
         run(input.value);
@@ -777,19 +777,30 @@ export function settings(root) {
     })), { title: label }) }, ic(iconName), h('div.lbl', h('b', label)), val);
   };
 
-  // ---- iPhone app
+  // ---- the app itself (iPhone / Android)
   if (native.isNative) {
     const SC = 'dandana://add?url=';
     const pad = (title, text, ...more) => h('div.set-pad', h('b', { style: { display: 'block' } }, title), h('p.muted', { style: { fontSize: '12.5px', marginTop: '6px' } }, text), ...more);
-    p.append(...group('تطبيق الآيفون',
-      pad('أغانيك في تطبيق «الملفات»', 'كل أغنية ملف حقيقي في: الملفات ← على الـiPhone ← دندنة ← الأغاني. انسخ أي أغاني أو فيديوهات (MP3، M4A، MP4…) لمجلد «دندنة» وتنضاف للمكتبة وحدها لما تفتح التطبيق.'),
-      h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: async () => { const m = await import('./main.js'); m.checkInbox(true); } },
-        ic('folder'), h('div.lbl', h('b', 'افحص «الملفات» الآن'), h('small', 'يضيف الأغاني الجديدة اللي حطيتها في مجلد دندنة'))),
-      pad('المشاركة من يوتيوب مباشرة', 'اعمل اختصار مرة وحدة: الاختصارات ← ＋ ← إجراء «فتح عناوين URL» واكتب الرابط اللي تحت، وبعده اختر المتغيّر «مدخل الاختصار». من تفاصيل الاختصار فعّل «إظهار في ورقة المشاركة». بعدها من يوتيوب: مشاركة ← الاختصار، ودندنة تفتح على صفحة التحميل.',
-        h('div.row.gap', { style: { marginTop: '8px' } }, h('div.code.grow.ltr', SC),
-          btn('paste', 'نسخ', async () => { try { await navigator.clipboard.writeText(SC); toast('انسخ ✓'); } catch { toast('انسخه يدوياً'); } }, 'sm'))),
-      pad('التحديثات', `هذي نسخة ${VERSION}. التحديث يوصلك كملف IPA جديد، تثبّته فوق القديم بنفس الطريقة وأغانيك وقوائمك تبقى.`),
-    ));
+    const scan = (label, sub) => h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: async () => { const m = await import('./main.js'); m.checkInbox(true); } },
+      ic('folder'), h('div.lbl', h('b', label), h('small', sub)));
+    const update = pad('التحديثات', `هذي نسخة ${VERSION}. التحديث يوصلك كملف ${native.installFile} جديد، تثبّته فوق القديم بنفس الطريقة وأغانيك وقوائمك تبقى.`);
+    if (native.isAndroid) {
+      p.append(...group('تطبيق أندرويد',
+        pad('المشاركة من يوتيوب مباشرة', 'في يوتيوب (أو تيك توك/إنستغرام): مشاركة ← «دندنة»، والتطبيق يفتح على صفحة التحميل. ما يحتاجش أي إعداد.'),
+        pad('أغانيك على الجوال', 'الأغاني محفوظة داخل التطبيق وتشتغل بدون إنترنت. للإضافة: مكتبتي ← ＋ واختر الملفات (أو ملف ZIP لمئات الأغاني). ومن الكمبيوتر: وصّل الجوال بالكابل وانسخ الأغاني لمجلد Android/data/ly.dandana.app/files ثم اضغط «افحص».'),
+        scan('افحص مجلد التطبيق الآن', 'يضيف الأغاني الجديدة اللي نسختها من الكمبيوتر'),
+        update,
+      ));
+    } else {
+      p.append(...group('تطبيق الآيفون',
+        pad('أغانيك في تطبيق «الملفات»', 'كل أغنية ملف حقيقي في: الملفات ← على الـiPhone ← دندنة ← الأغاني. انسخ أي أغاني أو فيديوهات (MP3، M4A، MP4…) لمجلد «دندنة» وتنضاف للمكتبة وحدها لما تفتح التطبيق.'),
+        scan('افحص «الملفات» الآن', 'يضيف الأغاني الجديدة اللي حطيتها في مجلد دندنة'),
+        pad('المشاركة من يوتيوب مباشرة', 'اعمل اختصار مرة وحدة: الاختصارات ← ＋ ← إجراء «فتح عناوين URL» واكتب الرابط اللي تحت، وبعده اختر المتغيّر «مدخل الاختصار». من تفاصيل الاختصار فعّل «إظهار في ورقة المشاركة». بعدها من يوتيوب: مشاركة ← الاختصار، ودندنة تفتح على صفحة التحميل.',
+          h('div.row.gap', { style: { marginTop: '8px' } }, h('div.code.grow.ltr', SC),
+            btn('paste', 'نسخ', async () => { try { await navigator.clipboard.writeText(SC); toast('انسخ ✓'); } catch { toast('انسخه يدوياً'); } }, 'sm'))),
+        update,
+      ));
+    }
   }
 
   // ---- download without a computer
@@ -864,8 +875,8 @@ export function settings(root) {
   ));
   if (ai.hasAI()) testAI();
 
-  // ---- iPhone downloads via a-Shell
-  p.append(...group('التحميل على الآيفون نفسه (a-Shell)',
+  // ---- iPhone downloads via a-Shell (an iPhone app: not on Android)
+  if (!native.isAndroid) p.append(...group('التحميل على الآيفون نفسه (a-Shell)',
     h('div.set-pad', h('p.muted', { style: { fontSize: '12.5px' } }, 'يحمّل يوتيوب وتيك توك وإنستغرام بإنترنت الآيفون نفسه عن طريق تطبيق a-Shell المجاني — أثبت من الخوادم المجانية لأغاني يوتيوب.'),
       h('div.btn-row', { style: { marginTop: '10px' } }, btn('info', 'طريقة الإعداد', ashellSetupSheet, 'primary'))),
     toggle('ashellOn', 'مفعّل', 'يظهر زر «على الآيفون» في صفحة التحميل', 'download'),
@@ -923,7 +934,7 @@ export function settings(root) {
     native.Files.info().then((i) => {
       if (!i.free) return;
       meter.firstChild.style.width = Math.min(100, (st.size / (st.size + i.free)) * 100).toFixed(1) + '%';
-      used.textContent = `${songsCount(st.count)} · ${fmtBytes(st.size)} · باقي في الآيفون ${fmtBytes(i.free)}`;
+      used.textContent = `${songsCount(st.count)} · ${fmtBytes(st.size)} · باقي في ${native.isAndroid ? 'الجوال' : 'الآيفون'} ${fmtBytes(i.free)}`;
     }).catch(() => {});
   } else if (navigator.storage && navigator.storage.estimate) {
     navigator.storage.estimate().then((e) => {
@@ -1123,7 +1134,14 @@ export function guide(root) {
   const p = page(root);
   p.append(head('دليل الاستخدام', { back: '#/home' }));
   const origin = location.origin + location.pathname.replace(/index\.html$/, '');
-  const install = native.isNative ? [
+  const install = native.isAndroid ? [
+    h('h2', '١) تطبيق أندرويد'),
+    h('ul',
+      h('li', 'الأغاني محفوظة داخل التطبيق وتشتغل بدون إنترنت. أضفها من «مكتبتي» ← ＋ (ملفات أو ZIP).'),
+      h('li', 'من يوتيوب أو تيك توك أو إنستغرام: مشاركة ← «دندنة» يفتح صفحة التحميل مباشرة.'),
+      h('li', 'التشغيل يكمل والشاشة مقفولة، والتحكم من الإشعار وشاشة القفل وسماعات البلوتوث والسيارة.')),
+    h('p', 'مهم: لو حذفت التطبيق تنحذف أغانيه معه. حدّث بتثبيت ملف APK الجديد فوقه بدل الحذف.'),
+  ] : native.isNative ? [
     h('h2', '١) تطبيق الآيفون'),
     h('ul',
       h('li', 'الأغاني ملفات حقيقية في تطبيق «الملفات» ← على الـiPhone ← دندنة ← الأغاني. تقدر تنسخها أو تشاركها من هناك.'),
@@ -1156,9 +1174,11 @@ export function guide(root) {
       h('li', 'اختر: صوت MP3، أو فيديو 360/480/720/1080. يتحفظ في مكتبتك ويشتغل بدون إنترنت.')),
     h('p', 'ملاحظة صريحة: هذه الخوادم مجانية ويديرها متطوعون، ويوتيوب يحجب بعضها من وقت لآخر، فبعض الأغاني ممكن تفشل أحياناً. جرّب بعد شوية، أو استعمل خادم البيت (الفقرة ٥).'),
 
-    h('h2', '٣ب) التحميل على الآيفون نفسه — أثبت ليوتيوب'),
-    h('p', 'يوتيوب يحجب كثير من أغاني الشركات (روتانا، مزيكا…) على الخوادم المجانية. الحل: تطبيق a-Shell المجاني يشغّل yt-dlp على الآيفون نفسه وبإنترنتك، فيوتيوب يتعامل معه كجوال عادي. تجهيز مرة وحدة، وبعدها تشارك من يوتيوب ← «دندنة».'),
-    h('div.btn-row', btn('download', 'خطوات الإعداد', ashellSetupSheet, 'primary')),
+    ...(native.isAndroid ? [] : [
+      h('h2', '٣ب) التحميل على الآيفون نفسه — أثبت ليوتيوب'),
+      h('p', 'يوتيوب يحجب كثير من أغاني الشركات (روتانا، مزيكا…) على الخوادم المجانية. الحل: تطبيق a-Shell المجاني يشغّل yt-dlp على الآيفون نفسه وبإنترنتك، فيوتيوب يتعامل معه كجوال عادي. تجهيز مرة وحدة، وبعدها تشارك من يوتيوب ← «دندنة».'),
+      h('div.btn-row', btn('download', 'خطوات الإعداد', ashellSetupSheet, 'primary')),
+    ]),
 
     h('h2', '٣ج) الكلمات بالذكاء الاصطناعي'),
     h('p', 'لو الأغنية ما لها كلمات، الذكاء الاصطناعي يسمعها من ملفها ويكتب الكلمات متزامنة مع الصوت. تحتاج مفتاح مجاني واحد:'),

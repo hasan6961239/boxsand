@@ -195,7 +195,7 @@ let lastCheck = 0;
 export async function checkForUpdate({ force = false, manual = false } = {}) {
   if (location.protocol === 'file:') return { current: VERSION };
   if (native.isNative) {
-    if (manual) toast(`تطبيق الآيفون نسخة ${VERSION} — التحديث يجي كملف IPA جديد تثبّته فوقه (أغانيك تبقى)`, { ms: 6000 });
+    if (manual) toast(`${native.isAndroid ? 'تطبيق أندرويد' : 'تطبيق الآيفون'} نسخة ${VERSION} — التحديث يجي كملف ${native.installFile} جديد تثبّته فوقه (أغانيك تبقى)`, { ms: 6000 });
     return { current: VERSION };
   }
   lastCheck = Date.now();

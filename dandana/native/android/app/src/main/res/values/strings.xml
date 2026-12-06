@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">دندنة</string>
+    <string name="title_activity_main">دندنة</string>
+    <string name="package_name">ly.dandana.app</string>
+    <string name="custom_url_scheme">dandana</string>
+    <string name="playback_channel">التشغيل الآن</string>
+    <string name="share_label">حمّل في دندنة</string>
+</resources>
