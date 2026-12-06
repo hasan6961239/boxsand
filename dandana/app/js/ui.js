@@ -255,7 +255,7 @@ export function ytSheet(it) {
     const have = isYT && lib.findByYt(vid);
     const server = api.hasServer();
     const audio = server
-      ? [q('note', 'M4A', 'أفضل جودة للآيفون', () => dl('audio', null, 'm4a'), lib.settings.audioFormat === 'm4a'),
+      ? [q('note', 'M4A', native.isAndroid ? 'أفضل جودة' : 'أفضل جودة للآيفون', () => dl('audio', null, 'm4a'), lib.settings.audioFormat === 'm4a'),
         q('note', 'MP3', '192 كيلوبت', () => dl('audio', null, 'mp3'), lib.settings.audioFormat === 'mp3')]
       : [q('note', 'MP3', 'جودة عالية 256k', () => dl('audio', null, 'mp3'), true)];
     const video = isYT
