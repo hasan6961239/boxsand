@@ -1,0 +1,18 @@
+// CI only: fetch Maven Central packages through Google's mirror first, since
+// Maven Central often answers shared CI machines with "429 Too Many Requests".
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+settingsEvaluated { settings ->
+    settings.pluginManagement.repositories {
+        maven { url = uri(mirror) }
+    }
+}
+allprojects {
+    buildscript {
+        repositories {
+            maven { url = uri(mirror) }
+        }
+    }
+    repositories {
+        maven { url = uri(mirror) }
+    }
+}

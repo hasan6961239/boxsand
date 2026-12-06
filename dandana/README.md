@@ -102,6 +102,30 @@ cobalt المسموحة وروابط `/tunnel` منها، وروابط النق�
 
 **محلياً على ماك:** `cd native && npm ci && npx cap sync ios && open ios/App/App.xcodeproj` (يحتاج Node 24+ وأحدث Xcode).
 
+### ٢ج) تطبيق أندرويد (ملف APK)
+نفس الغلاف لأندرويد في `native/android`، بنفس مميزات تطبيق الآيفون:
+- **محرك صوت أصلي** (Media3 / ExoPlayer) يمسك قائمة التشغيل ويكمل وحده والشاشة مقفولة، مع إشعار التشغيل
+  وشاشة القفل وأزرار السماعات والبلوتوث والسيارة (Android Auto): التالي/السابق/تشغيل/إيقاف + سحب الوقت.
+- **المشاركة من يوتيوب مباشرة:** زر «مشاركة» في يوتيوب ← «حمّل في دندنة» (بدون اختصارات).
+- **الأغاني ملفات حقيقية** في `Android/data/ly.dandana.app/files/الأغاني`، وأي ملف تحطه في
+  `Android/data/ly.dandana.app/files` (من الكمبيوتر بكيبل USB مثلاً) ينضاف للمكتبة لما تفتح التطبيق.
+
+**البناء:** GitHub Actions (`.github/workflows/dandana-android.yml`) يبني APK تجريبي ويشغّل الاختبار الذاتي في
+محاكي أندرويد (`dandana-android-check`: صور + النتيجة + السجل). نسخة التوزيع موقّعة بمفتاح خاص **ما ينحطش في
+المستودع** (المستودع عام):
+```
+cd native && npm ci && npx cap sync android
+rm -f android/app/src/main/assets/public/sw.js android/app/src/main/assets/public/_headers
+cd android
+DANDANA_KEYSTORE=/مسار/dandana-release.jks DANDANA_KEYSTORE_PASSWORD=... DANDANA_KEY_PASSWORD=... \
+  ./gradlew assembleRelease      # الناتج: app/build/outputs/apk/release/app-release.apk
+```
+(يحتاج Node 24+ و JDK 21 و Android SDK 37.) **احتفظ بملف المفتاح وكلمته:** كل تحديث لازم يتوقّع بنفس المفتاح
+وإلا أندرويد يرفض تثبيته فوق القديم.
+
+**التثبيت:** افتح ملف الـAPK على الجوال ← اسمح «بتثبيت التطبيقات من هذا المصدر» ← تثبيت. التحديث: ثبّت الـAPK
+الجديد فوق القديم والأغاني تبقى. حذف التطبيق يحذف أغانيه.
+
 ---
 
 ## ٣) التحميل — ثلاث طرق
@@ -240,6 +264,9 @@ docker run -p 8765:8765 -e DANDANA_KEY=... dandana
   Radio Browser (الراديو)، خوادم cobalt (التحميل)، noembed (عنوان الرابط الملصوق).
 - تطبيق الآيفون (`native/`): `app/js/native.js` يحوّل نفس الكود لوضع التطبيق (`isNative`)، ومحرك الصوت
   وملفات الأغاني في `native/ios/App/App/Dandana*Plugin.swift`. في سفاري ما يتغير شيء.
+  تطبيق أندرويد: نفس واجهة الإضافات بلغة Java في `native/android/app/src/main/java/ly/dandana/app/`
+  (`DandanaEngine` محرك التشغيل، `DandanaPlaybackService` الإشعار وشاشة القفل، و`MainActivity` يخدم قراءة
+  أجزاء الملفات Range لأن خادم Capacitor يتجاهلها).
 - لماذا لا يحمّل التطبيق من يوتيوب مباشرة مثل التطبيقات الأصلية؟ تطبيقات App Store (مثل تطبيقات الطرب)
   تتصل بيوتيوب من داخل الآيفون نفسه. سفاري يمنع أي موقع ويب من ذلك (سياسة CORS)، فلازم وسيط: خوادم cobalt،
   أو خادم البيت.
