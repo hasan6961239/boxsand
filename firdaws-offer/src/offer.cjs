@@ -398,8 +398,8 @@ async function buildOffer({ browser, ROOT, OUT, screens }) {
     <div class="fine">${icon('alert', 17)}<span>الأصناف والأسعار وأسماء الموظفين الظاهرة في صور هذا العرض أمثلة للتوضيح فقط؛ تُدخَل بيانات المحل الحقيقية عند التركيب. الشعار والألوان اقتراح أولي قابل للتعديل.</span></div>`);
 
   // صفحة الفاتورة — أبيض وأسود
-  const invoicePage = (inv) => {
-    pn++;
+  const invoicePage = (inv, solo = false) => {
+    if (!solo) pn++;
     const nf = (n) => Number.isInteger(n) ? n.toLocaleString('en-US') : n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 3 });
     const N = (n) => `<span class="fxn">${nf(n)}</span>`;
     const line = (it) => it.lump ? it.price : it.qty * it.price;
@@ -409,7 +409,7 @@ async function buildOffer({ browser, ROOT, OUT, screens }) {
     const total = subs.reduce((s, x) => s + x[1], 0);
     const words = (inv.words || {})[String(total)];
     if (!words) console.log(`   !! الفاتورة: لا يوجد تفقيط للإجمالي ${total}`);
-    console.log(`   الفاتورة: ${subs.map(x => x[0] + ' ' + nf(x[1])).join(' · ')} · الإجمالي ${nf(total)}`);
+    if (!solo) console.log(`   الفاتورة: ${subs.map(x => x[0] + ' ' + nf(x[1])).join(' · ')} · الإجمالي ${nf(total)}`);
     return `<section class="page fx">
     <div class="fx-top"><div><div class="fx-title">فاتورة</div><div class="fx-sub">عرض سعر · منظومة إدارة المبيعات والإنتاج</div></div>
       <div class="fx-meta"><div><span>التاريخ</span><b class="fxn">${inv.date}</b></div><div><span>العملة</span><b>دينار ليبي (د.ل)</b></div></div></div>
@@ -421,7 +421,7 @@ async function buildOffer({ browser, ROOT, OUT, screens }) {
     </div>
     ${words ? `<div class="fx-words"><span>المبلغ كتابةً:</span>فقط ${words} لا غير.</div>` : ''}
     <div class="fx-sign"><div>مقدّم العرض<i></i><small>الاسم والتوقيع</small></div><div>العميل — ${inv.client}<i></i><small>الاسم والتوقيع والختم</small></div></div>
-    <div class="pg-f"><span>${inv.client} — ${inv.city.split('،')[0]}</span><span class="pn">${String(pn).padStart(2, '0')} / ${String(TOTAL).padStart(2, '0')}</span></div>
+    <div class="pg-f"><span>${inv.client} — ${inv.city.split('،')[0]}</span>${solo ? '' : `<span class="pn">${String(pn).padStart(2, '0')} / ${String(TOTAL).padStart(2, '0')}</span>`}</div>
   </section>`;
   };
 
@@ -454,5 +454,17 @@ async function buildOffer({ browser, ROOT, OUT, screens }) {
   await page.pdf({ path: path.join(OUT, 'firdaws-offer.pdf'), width: '210mm', height: '297mm', printBackground: true, preferCSSPageSize: true });
   await page.close();
   console.log('PDF ← out/firdaws-offer.pdf' + (errs.length ? '  !! ' + errs.join(' | ') : ''));
+
+  // 3) الفاتورة وحدها في ملف مستقل (بدون ترقيم صفحات العرض)
+  if (INV) {
+    const head = html.slice(0, html.indexOf('<body>')).replace('<title>عرض منظومة حلويات الفردوس</title>', `<title>فاتورة — ${INV.client}</title>`);
+    fs.writeFileSync(path.join(OUT, 'invoice.html'), `${head}<body>${invoicePage(INV, true)}</body></html>`);
+    const ip = await browser.newPage({ viewport: { width: 794, height: 1123 } });
+    await ip.goto('file://' + path.join(OUT, 'invoice.html'), { waitUntil: 'load' });
+    await ip.evaluate(() => document.fonts.ready);
+    await ip.pdf({ path: path.join(OUT, 'firdaws-invoice.pdf'), width: '210mm', height: '297mm', printBackground: true, preferCSSPageSize: true });
+    await ip.close();
+    console.log('PDF ← out/firdaws-invoice.pdf');
+  }
 }
 module.exports = { buildOffer };
