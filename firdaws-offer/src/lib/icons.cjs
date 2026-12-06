@@ -52,6 +52,16 @@ const I = {
   logout: '<path d="M10 5H6a1.500 1.500 0 0 0-1.500 1.500v11A1.500 1.500 0 0 0 6 19h4"/><path d="M14.500 8 18.500 12l-4 4M9.500 12h9"/>',
   layers: '<path d="m12 4 8.500 4.500L12 13 3.500 8.500z"/><path d="m3.500 12.500 8.500 4.500 8.500-4.500"/><path d="m3.500 16 8.500 4.500 8.500-4.500" opacity=".5"/>',
   cake: '<path d="M5 20h14v-7.500a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2z"/><path d="M5 15.500c1.200 1 2.300 1 3.500 0s2.300-1 3.500 0 2.300 1 3.500 0 2.300-1 3.500 0"/><path d="M12 10.500V7.500M12 5.500v-.01"/>',
+  monitor: '<rect x="3.500" y="4.500" width="17" height="11.500" rx="1.500"/><path d="M12 16v3.500M8.500 19.500h7"/>',
+  touch: '<rect x="3.500" y="4.500" width="17" height="11.500" rx="1.500"/><path d="M12 16v3.500M8.500 19.500h7"/><circle cx="12" cy="10.200" r="1.100"/><circle cx="12" cy="10.200" r="3.300" stroke-width="1.200"/>',
+  labelprn: '<rect x="4" y="5" width="16" height="8" rx="2"/><path d="M7 13v6.500h10V13"/><path d="M9.500 15.300v2.200M12 15.300v2.200M14.500 15.300v2.200" stroke-width="1.300"/><path d="M17 8.500h.01"/>',
+  switchbox: '<rect x="3" y="8.500" width="18" height="7" rx="1.500"/><path d="M6.500 11v2M9.300 11v2M12.100 11v2M14.900 11v2" stroke-width="1.500"/><path d="M18.200 12h.01"/><path d="M7 5.500v3M17 15.500v3"/>',
+  scanner: '<path d="M4 6h11a3 3 0 0 1 3 3 2 2 0 0 1-2 2H4z"/><path d="M8.800 11 7.200 19.500h4.200L13 11"/><path d="M20.500 6.500v5" stroke-width="1.400"/>',
+  receipt: '<path d="M6.500 4h11v16l-2.200-1.500-1.700 1.500-1.600-1.500-1.600 1.500-1.700-1.500L6.500 20z"/><path d="M9.500 8.500h5M9.500 12h5"/>',
+  cable: '<path d="M4 8c4.500 0 3.500 8 8 8s3.500-8 8-8"/><path d="M4 5.800v4.400M20 5.800v4.400"/>',
+  rj45: '<path d="M7 9h10v8.500a1.500 1.500 0 0 1-1.500 1.500h-7A1.500 1.500 0 0 1 7 17.500z"/><path d="M10 9V5h4v4"/><path d="M10 12.300v2.200M12 12.300v2.200M14 12.300v2.200" stroke-width="1.300"/>',
+  wrench: '<path d="M14.700 5.100a4.200 4.200 0 0 0-5 5.500L4.600 15.700a1.900 1.900 0 0 0 2.700 2.700l5.100-5.100a4.200 4.200 0 0 0 5.500-5l-2.500 2.500-2.100-.6-.6-2.100z"/>',
+  code: '<rect x="3.500" y="4.500" width="17" height="15" rx="2"/><path d="M3.500 8.500h17"/><path d="m10 11.800-2.200 2.200 2.200 2.200M14 11.800l2.200 2.200-2.200 2.200"/>',
 };
 function icon(name, size = 20, extra = '') {
   return `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" ${extra} aria-hidden="true">${I[name] || ''}</svg>`;

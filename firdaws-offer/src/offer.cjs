@@ -202,6 +202,46 @@ h1.t{font:700 29px/1.3 "El Messiri";margin:3px 0 5px}
 .li .dv{width:28px;height:28px;border-radius:9px;background:#FBEFD2;color:#8A5A1A;display:grid;place-items:center;flex:none}
 .li small{display:block;color:#7A685C;font-size:11px}
 .fine{margin-top:16px;font-size:11.500px;color:#6B574B;background:#FBF3DF;border:1px solid #F0E0B8;border-radius:13px;padding:11px 14px;line-height:1.75;display:flex;gap:10px}
+
+/* الفاتورة — أبيض وأسود فقط */
+.page.fx{background:#fff;color:#000;padding:38px 52px 28px;font-size:12.5px}
+.fx-top{display:flex;justify-content:space-between;align-items:flex-end;padding-bottom:13px;border-bottom:2.5px solid #000;flex:none}
+.fx-title{font:700 42px/1 "El Messiri"}
+.fx-sub{font-size:12px;margin-top:9px;color:#222}
+.fx-meta{font-size:11.5px;line-height:1.95}
+.fx-meta span{color:#444;display:inline-block;min-width:52px}
+.fx-meta b{font-weight:600}
+.fx-to{display:flex;gap:56px;padding:9px 0 11px;flex:none}
+.fx-to span{display:block;font-size:10.5px;color:#444;line-height:1.5}
+.fx-to b{font-size:14.5px;font-weight:600;line-height:1.5}
+.fx-to i{font-style:normal;font-size:12px;color:#222;margin-inline-start:6px}
+table.fx-t{width:100%;border-collapse:collapse;flex:none}
+.fx-t th{font-size:10.800px;font-weight:600;padding:6px 8px;border-top:1.5px solid #000;border-bottom:1.5px solid #000;text-align:start;white-space:nowrap}
+.fx-t td{padding:4px 8px;border-bottom:.75px solid #9A9A9A;vertical-align:middle}
+.fx-t tr.g td{font-weight:700;font-size:11.500px;padding:8px 2px 4px;border-bottom:1px solid #000}
+.fx-t .c{text-align:center}.fx-t .e{text-align:left}
+.fx-t td.no{width:20px;color:#333;font-size:11px;padding-inline:2px 4px}
+.fx-t td.i{width:36px;padding-inline:2px 6px}
+.fx-ib{width:28px;height:28px;border:1px solid #000;border-radius:7px;display:grid;place-items:center}
+.fx-t td b{font-weight:600;font-size:12.600px;display:block;line-height:1.38}
+.fx-t td p{margin:0;font-size:10.500px;color:#333;line-height:1.42}
+.fx-t td.q{width:50px}.fx-t td.u{width:78px}.fx-t td.s{width:88px;font-weight:600}
+.fxn{direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums;white-space:nowrap;display:inline-block}
+.fx-bot{display:flex;gap:30px;margin-top:12px;align-items:flex-start;flex:none}
+.fx-notes{flex:1;min-width:0;font-size:11.200px;line-height:1.62}
+.fx-notes h4{font:700 14px/1.3 "El Messiri";margin:0 0 5px}
+.fx-notes div{display:flex;gap:7px}.fx-notes div::before{content:"";width:4px;height:4px;background:#000;border-radius:50%;flex:none;margin-top:7px}
+.fx-sum{width:268px;flex:none;border:1.5px solid #000}
+.fx-sum div{display:flex;justify-content:space-between;align-items:baseline;padding:5px 12px;border-bottom:.75px solid #9A9A9A;font-size:12px}
+.fx-sum .tot{background:#000;color:#fff;font-weight:700;font-size:14px;padding:7px 12px;border:0}
+.fx-sum .tot .fxn{font-size:19px}
+.fx-words{margin-top:11px;font-size:12px;border:1px dashed #000;padding:6px 12px;flex:none}
+.fx-words span{color:#444;margin-inline-end:6px}
+.fx-sign{display:flex;justify-content:space-between;margin-top:auto;padding:4px 0 12px;flex:none}
+.fx-sign div{width:210px;font-size:11.500px}
+.fx-sign i{display:block;border-bottom:1px solid #000;height:30px}
+.fx-sign small{display:block;font-size:10px;color:#444;margin-top:4px}
+.page.fx .pg-f{margin-top:0;color:#000;border-top:1px solid #000}
 ${lockCss}
 `;
 
@@ -249,8 +289,11 @@ async function buildOffer({ browser, ROOT, OUT, screens }) {
   };
   const notes = (p) => `<div class="notes" style="grid-template-columns:repeat(${p.zoom && !p.zoom.wide ? 1 : (p.cols || 2)},minmax(0,1fr))">${p.notes.map(([t, d], i) => `<div class="nt"><span class="mk">${i + 1}</span><div><b>${t}</b><p>${d}</p></div></div>`).join('')}</div>`;
 
+  // بيانات الفاتورة (ملف محلي خارج المستودع). إن لم يوجد يُبنى العرض بدون صفحة الفاتورة
+  const invFile = path.join(ROOT, 'invoice.local.json');
+  const INV = fs.existsSync(invFile) ? JSON.parse(fs.readFileSync(invFile, 'utf8')) : null;
   let pn = 0;
-  const TOTAL = PAGES.length + 6;
+  const TOTAL = PAGES.length + 6 + (INV ? 1 : 0);
   const hdr = () => `<div class="pg-h"><span class="m">${mark()}</span><span class="n">الفردوس</span><span class="r">عرض منظومة إدارة المبيعات والإنتاج</span></div>`;
   const ftr = () => `<div class="pg-f"><span>حلويات الفردوس — مصراتة</span><span class="pn">${String(pn).padStart(2, '0')} / ${String(TOTAL).padStart(2, '0')}</span></div>`;
   const pageWrap = (inner, cls = '') => { pn++; return `<section class="page ${cls}">${hdr()}${inner}${ftr()}</section>`; };
@@ -259,7 +302,7 @@ async function buildOffer({ browser, ROOT, OUT, screens }) {
   // ---------- الغلاف ----------
   pn++;
   const cover = `<section class="page cover">${lattice()}<div class="in">
-    <div class="cv-top"><span>عرض فني</span><span>ديسمبر 2026</span></div>
+    <div class="cv-top"><span>${INV ? 'عرض فني ومالي' : 'عرض فني'}</span><span>ديسمبر 2026</span></div>
     <div class="cv-logo"><div class="m">${mark({ side2: '#7C4A0E' })}</div><div class="k">حلويات</div><div class="n">الفردوس</div><div class="l">ALFERDOOS SWEETS</div></div>
     <div class="cv-title"><div class="rule"></div><h1>منظومة إدارة المبيعات والإنتاج</h1><p>نقطة بيع بالباركود · أجهزة تجهيز خلف الفترينة · إنتاج يومي وتالف · مشتريات ومواد خام · حضور الموظفين بالبصمة · متابعة من الهاتف</p></div>
     <div class="cv-bot"><div><div class="l">مقدَّم إلى</div><div class="v">حلويات الفردوس</div></div><div style="text-align:left"><div class="l">المدينة</div><div class="v">مصراتة، ليبيا</div></div></div>
@@ -354,7 +397,35 @@ async function buildOffer({ browser, ROOT, OUT, screens }) {
     </div>
     <div class="fine">${icon('alert', 17)}<span>الأصناف والأسعار وأسماء الموظفين الظاهرة في صور هذا العرض أمثلة للتوضيح فقط؛ تُدخَل بيانات المحل الحقيقية عند التركيب. الشعار والألوان اقتراح أولي قابل للتعديل.</span></div>`);
 
-  const body = [cover, brand, how, screenPage(PAGES[0]), screenPage(PAGES[1]), labelPage(), ...PAGES.slice(2).map(screenPage), phonesPage(), summary()].join('\n');
+  // صفحة الفاتورة — أبيض وأسود
+  const invoicePage = (inv) => {
+    pn++;
+    const nf = (n) => Number.isInteger(n) ? n.toLocaleString('en-US') : n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 3 });
+    const N = (n) => `<span class="fxn">${nf(n)}</span>`;
+    const line = (it) => it.lump ? it.price : it.qty * it.price;
+    let no = 0;
+    const rows = inv.groups.map(g => `<tr class="g"><td colspan="6">${g.title}</td></tr>` + g.items.map(it => `<tr><td class="no"><span class="fxn">${++no}</span></td><td class="i"><span class="fx-ib">${icon(it.icon, 19, 'stroke-width="1.6"')}</span></td><td><b>${it.name}</b><p>${it.desc}</p></td><td class="c q">${it.lump ? '—' : `${N(it.qty)}${it.unit ? ' ' + it.unit : ''}`}</td><td class="c u">${it.lump ? '—' : N(it.price)}</td><td class="e s">${N(line(it))}</td></tr>`).join('')).join('');
+    const subs = inv.groups.map(g => [g.title, g.items.reduce((s, it) => s + line(it), 0)]);
+    const total = subs.reduce((s, x) => s + x[1], 0);
+    const words = (inv.words || {})[String(total)];
+    if (!words) console.log(`   !! الفاتورة: لا يوجد تفقيط للإجمالي ${total}`);
+    console.log(`   الفاتورة: ${subs.map(x => x[0] + ' ' + nf(x[1])).join(' · ')} · الإجمالي ${nf(total)}`);
+    return `<section class="page fx">
+    <div class="fx-top"><div><div class="fx-title">فاتورة</div><div class="fx-sub">عرض سعر · منظومة إدارة المبيعات والإنتاج</div></div>
+      <div class="fx-meta"><div><span>التاريخ</span><b class="fxn">${inv.date}</b></div><div><span>العملة</span><b>دينار ليبي (د.ل)</b></div></div></div>
+    <div class="fx-to"><div><span>السادة</span><b>${inv.client}</b><i>${inv.city}</i></div><div><span>البيان</span><b>${inv.subject}</b></div></div>
+    <table class="fx-t"><thead><tr><th class="c">م</th><th colspan="2">الصنف ووظيفته</th><th class="c">العدد</th><th class="c">سعر الوحدة</th><th class="e">الإجمالي (د.ل)</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="fx-bot">
+      <div class="fx-notes"><h4>ملاحظات</h4>${inv.notes.map(n => `<div><span>${n}</span></div>`).join('')}</div>
+      <div class="fx-sum">${subs.map(([t, v]) => `<div><span>${t}</span>${N(v)}</div>`).join('')}<div class="tot"><span>الإجمالي</span><span>${N(total)} د.ل</span></div></div>
+    </div>
+    ${words ? `<div class="fx-words"><span>المبلغ كتابةً:</span>فقط ${words} لا غير.</div>` : ''}
+    <div class="fx-sign"><div>مقدّم العرض<i></i><small>الاسم والتوقيع</small></div><div>العميل — ${inv.client}<i></i><small>الاسم والتوقيع والختم</small></div></div>
+    <div class="pg-f"><span>${inv.client} — ${inv.city.split('،')[0]}</span><span class="pn">${String(pn).padStart(2, '0')} / ${String(TOTAL).padStart(2, '0')}</span></div>
+  </section>`;
+  };
+
+  const body = [cover, brand, how, screenPage(PAGES[0]), screenPage(PAGES[1]), labelPage(), ...PAGES.slice(2).map(screenPage), phonesPage(), summary(), ...(INV ? [invoicePage(INV)] : [])].join('\n');
   const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>عرض منظومة حلويات الفردوس</title>
 <link rel="stylesheet" href="assets/fonts.css"><link rel="stylesheet" href="assets/app.css"><style>${css}</style></head><body>${body}</body></html>`;
   fs.writeFileSync(path.join(OUT, 'offer.html'), html);
@@ -378,7 +449,7 @@ async function buildOffer({ browser, ROOT, OUT, screens }) {
     notes.style.height = Math.max(prevBottom, wr.height) + 'px';
   });
   // فحص: هل محتوى أي صفحة يتجاوز ارتفاعها؟
-  const over = await page.evaluate(() => [...document.querySelectorAll('.page')].map((p, i) => { const pr = p.getBoundingClientRect(); let max = 0; p.querySelectorAll(':scope > *:not(.pat)').forEach(c => { const r = c.getBoundingClientRect(); max = Math.max(max, r.bottom - pr.top); }); const f = p.querySelector('.pg-f'); const prev = f && f.previousElementSibling; const gap = f && prev ? f.getBoundingClientRect().top - prev.getBoundingClientRect().bottom : 99; return { i: i + 1, h: Math.round(pr.height), max: Math.round(max), gap: Math.round(gap) }; }).filter(x => x.max > x.h + 1 || x.gap < 6));
+  const over = await page.evaluate(() => [...document.querySelectorAll('.page')].map((p, i) => { const pr = p.getBoundingClientRect(); let max = 0; p.querySelectorAll(':scope > *:not(.pat)').forEach(c => { const r = c.getBoundingClientRect(); max = Math.max(max, r.bottom - pr.top); }); const f = p.querySelector(p.classList.contains('fx') ? '.fx-sign' : '.pg-f'); const prev = f && f.previousElementSibling; const gap = f && prev ? f.getBoundingClientRect().top - prev.getBoundingClientRect().bottom : 99; return { i: i + 1, h: Math.round(pr.height), max: Math.round(max), gap: Math.round(gap) }; }).filter(x => x.max > x.h + 1 || x.gap < 6));
   over.forEach(o => console.log(`   !! صفحة ${o.i}: المحتوى ${o.max}px من ${o.h}px · الفراغ قبل التذييل ${o.gap}px`));
   await page.pdf({ path: path.join(OUT, 'firdaws-offer.pdf'), width: '210mm', height: '297mm', printBackground: true, preferCSSPageSize: true });
   await page.close();

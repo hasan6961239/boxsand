@@ -2,3 +2,4 @@ node_modules/
 out/
 tmp/
 *.pdf
+invoice.local.json
