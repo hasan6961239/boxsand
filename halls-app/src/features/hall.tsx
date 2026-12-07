@@ -186,14 +186,18 @@ export function Rating({ value, count }: { value: number; count?: number }) {
 }
 
 /** Full-width list card: the photo carries it, the text sits on the page. */
-export function HallCard({ hall, date }: { hall: HallSummary; date?: ISO }) {
+/** `onOpen` runs as the card opens its hall (the search screen remembers what found it). */
+export function HallCard({ hall, date, onOpen }: { hall: HallSummary; date?: ISO; onOpen?: () => void }) {
   const colors = useColors();
   const styles = useStyles();
   const dateMode = !!date;
   const unavailable = dateMode && hall.freeOnDate === false;
   return (
     <Pressable
-      onPress={() => router.push({ pathname: '/hall/[id]', params: date ? { id: hall.id, date } : { id: hall.id } })}
+      onPress={() => {
+        onOpen?.();
+        router.push({ pathname: '/hall/[id]', params: date ? { id: hall.id, date } : { id: hall.id } });
+      }}
       // A link, not a button: it navigates, and it may hold a button (the heart) of its own.
       accessibilityRole="link"
       accessibilityLabel={`${hall.name}، ${hall.area}`}

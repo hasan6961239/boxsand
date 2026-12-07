@@ -1142,6 +1142,14 @@ await check('a city can be prepared hidden and then opened to customers', async 
   eq((await good('GET', '/api/cities')).find((x) => x.id === 'sabha')?.live, true, 'open');
   await refused('POST', '/api/admin/cities', { token: admin, json: { id: 'sabha', name: 'سبها' } }, 409, 'EXISTS');
 });
+await check('a hall is found by its name however the customer spells it', async () => {
+  const find = async (q) => (await good('GET', `/api/halls?city=misrata&q=${encodeURIComponent(q)}`)).map((h) => h.id);
+  ok((await find('اللوحة')).includes(dHall.id), 'as written');
+  ok((await find('اللوحه')).includes(dHall.id), 'ه for ة');
+  ok((await find('قاعة اللوحة')).includes(dHall.id), 'another word for hall');
+  ok((await find('اللَّوحة')).includes(dHall.id), 'with diacritics');
+  eq((await find('لا توجد صالة بهذا الاسم')).length, 0, 'nothing matches');
+});
 await check('a message to hall owners reaches owners only', async () => {
   const r = await good('POST', '/api/admin/broadcasts', { token: admin, json: { audience: 'owners', title: 'تحديث للصالات', body: 'نسخة جديدة من التطبيق متاحة.' } });
   ok(r.sent >= 1, 'sent to owners');

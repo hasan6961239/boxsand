@@ -3,7 +3,7 @@ import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fmtDateLong, freeHallsText, relDay } from '@/data/format';
-import { useHalls } from '@/data/hooks';
+import { useCity, useHalls } from '@/data/hooks';
 import type { Audience } from '@/data/model';
 import { HallCard } from '@/features/hall';
 import { space, useColors } from '@/theme';
@@ -18,7 +18,8 @@ function Search() {
   const colors = useColors();
   const { date, audience } = useLocalSearchParams<{ date: string; audience?: Audience | 'all' }>();
   const insets = useSafeAreaInsets();
-  const halls = useHalls({ cityId: 'misrata', audience: audience ?? 'all', date });
+  const city = useCity();
+  const halls = useHalls({ cityId: city.id, audience: audience ?? 'all', date });
 
   const free = halls.data?.filter((h) => h.freeOnDate) ?? [];
   const taken = halls.data?.filter((h) => !h.freeOnDate) ?? [];
@@ -30,7 +31,7 @@ function Search() {
         <T v="h1">{date ? fmtDateLong(date) : ''}</T>
         {halls.data ? (
           <T v="body" color="ink2">
-            {free.length ? `${freeHallsText(free.length)} في مصراتة` : 'لا توجد صالات متاحة في هذا اليوم'}
+            {free.length ? `${freeHallsText(free.length)} في ${city.name}` : 'لا توجد صالات متاحة في هذا اليوم'}
           </T>
         ) : null}
 

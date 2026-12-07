@@ -144,6 +144,41 @@ export function useSupport() {
 
 export const useCities = () => useQuery({ queryKey: ['cities'], queryFn: () => api.listCities(), staleTime: Infinity });
 
+// The city whose halls the customer browses. Kept outside React so every
+// screen agrees, and remembered between launches. Misrata until another is picked.
+const CITY_KEY = 'farahna.city';
+let cityId = 'misrata';
+const cityListeners = new Set<() => void>();
+AsyncStorage.getItem(CITY_KEY)
+  .then((v) => {
+    if (v && v !== cityId) {
+      cityId = v;
+      cityListeners.forEach((l) => l());
+    }
+  })
+  .catch(() => {});
+const subscribeCity = (l: () => void) => {
+  cityListeners.add(l);
+  return () => void cityListeners.delete(l);
+};
+
+/** The chosen city, its name, and how to choose another. A city that is no longer open falls back to the first open one. */
+export function useCity() {
+  const chosen = useSyncExternalStore(subscribeCity, () => cityId, () => cityId);
+  const cities = useCities().data;
+  const live = cities?.filter((c) => c.live) ?? [];
+  const city = live.find((c) => c.id === chosen) ?? live[0];
+  return {
+    id: city?.id ?? chosen,
+    name: city?.name ?? 'مصراتة',
+    select: (id: string) => {
+      cityId = id;
+      cityListeners.forEach((l) => l());
+      AsyncStorage.setItem(CITY_KEY, id).catch(() => {});
+    },
+  };
+}
+
 export const useHalls = (q: HallQuery, enabled = true) => useQuery({ queryKey: ['halls', q], queryFn: () => api.listHalls(q), enabled });
 
 export const useHall = (id: string | undefined) =>

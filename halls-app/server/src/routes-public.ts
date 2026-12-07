@@ -1,4 +1,5 @@
 import { body, member, readReceipt, serveImage, storeImage, type App, type Ctx } from './app';
+import { matchesHall } from '../../src/data/search';
 import { readSettings } from './settings';
 import { exchangeGrant, finishGoogleFlow, hallIdsOf, managesHall, publicUser, signIn, signOut, startGoogleFlow, verifyGoogleIdToken } from './auth';
 import {
@@ -75,7 +76,8 @@ export function publicRoutes(app: App) {
     if (city) (where.push('city_id = ?'), binds.push(city));
     if (audience === 'women' || audience === 'men') (where.push("(audience = ? OR audience = 'both')"), binds.push(audience));
     let halls = await loadHalls(c.env, where.join(' AND '), binds);
-    if (text) halls = halls.filter((b) => `${b.hall.name} ${b.hall.area}`.includes(text));
+    // The app's own matching rules: Arabic spelled any common way, every word somewhere in name, area or address.
+    if (text) halls = halls.filter((b) => matchesHall(b.hall, text));
 
     const ids = halls.map((b) => b.hall.id);
     const until = addDays(today, LOOKAHEAD_DAYS);

@@ -35,6 +35,7 @@ export { CheckIcon as Check } from 'phosphor-react-native/src/icons/Check';
 export { CheckCircleIcon as CheckCircle } from 'phosphor-react-native/src/icons/CheckCircle';
 export { ClockIcon as Clock } from 'phosphor-react-native/src/icons/Clock';
 export { ClockClockwiseIcon as ClockClockwise } from 'phosphor-react-native/src/icons/ClockClockwise';
+export { ClockCounterClockwiseIcon as ClockCounterClockwise } from 'phosphor-react-native/src/icons/ClockCounterClockwise';
 export { ClockCountdownIcon as ClockCountdown } from 'phosphor-react-native/src/icons/ClockCountdown';
 export { CoatHangerIcon as CoatHanger } from 'phosphor-react-native/src/icons/CoatHanger';
 export { CoinsIcon as Coins } from 'phosphor-react-native/src/icons/Coins';
