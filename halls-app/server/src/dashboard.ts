@@ -1,16 +1,19 @@
 import page from '../admin/index.html';
 import script from '../admin/app.js.txt';
+import hallScript from '../admin/hall.js.txt';
 import styles from '../admin/styles.css';
 import type { App } from './app';
 
 /**
- * The developers' dashboard: three small files served by the Worker itself.
+ * The web dashboard (the developers', and each hall's own page): small files served by the Worker itself.
  * (Workers static assets would need a second, short-lived upload key on every
  * deploy, which the deploy environment cannot send.) Any path that is not the
  * API or a file is the dashboard page, which routes itself in the browser.
  */
 const FILES: Record<string, { body: string; type: string }> = {
   '/app.js': { body: script, type: 'text/javascript; charset=utf-8' },
+  // A hall's own page, loaded by app.js only for the accounts that manage a hall.
+  '/hall.js': { body: hallScript, type: 'text/javascript; charset=utf-8' },
   '/styles.css': { body: styles, type: 'text/css; charset=utf-8' },
 };
 

@@ -205,7 +205,7 @@ async function finishGoogle() {
 }
 
 function renderLogin(message) {
-  const box = h('div', { class: 'card' }, MARK(), h('h1', {}, 'لوحة المطورين'), h('p', { class: 'muted' }, 'للمشرفين على تطبيق صالتي فقط.'));
+  const box = h('div', { class: 'card' }, MARK(), h('h1', {}, 'صالتي'), h('p', { class: 'muted' }, 'لأصحاب الصالات وفريق التطبيق. ادخل بحساب Google المربوط بصالتك.'));
   if (message) box.append(h('p', { class: 'tag red', style: 'justify-self:center' }, message));
 
   const finish = async (path, body) => {
@@ -246,6 +246,9 @@ const ICONS = {
   settings: 'M5 20v-6M5 10V4M12 20v-8M12 8V4M19 20v-4M19 12V4M2.5 14h5M9.5 8h5M16.5 16h5',
   contacts: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2',
   audit: 'M12 8v4l3 2M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5M3.5 3.5v5h5',
+  today: 'M3 11 12 4l9 7M5 9.5V20h5v-6h4v6h5V9.5',
+  calendar: 'M4 5h16v15H4zM4 9.5h16M8.5 3v4M15.5 3v4M8 13h2M12 13h2M16 13h0M8 16.5h2M12 16.5h2',
+  bell: 'M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9M10 20a2 2 0 0 0 4 0',
 };
 const icon = (name, size = 18) => {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -312,7 +315,7 @@ const pageHead = (title, sub, ...right) =>
 const loading = () => h('div', { class: 'empty' }, h('div', { class: 'spinner', 'aria-hidden': 'true' }), 'جارٍ التحميل…');
 
 async function route() {
-  if (!store.me) return;
+  if (!store.me || store.mode !== 'admin') return;
   // A dialog belongs to the page it was opened on (the browser's Back button changes the page under it).
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   hideTip();
@@ -1302,15 +1305,29 @@ async function boot() {
     setSession(null);
     return renderLogin();
   }
-  if (store.me.role !== 'admin') {
-    const who = store.me.email ?? store.me.name;
-    await run(() => api('POST', '/api/auth/logout'));
-    setSession(null);
-    store.me = null;
-    return renderLogin(`الحساب ${who} ليس مشرفاً.`);
+  if (store.me.role === 'admin') {
+    store.mode = 'admin';
+    return route();
   }
-  route();
+  // A hall's own page: loaded only for its owners, with the owner permissions the server enforces.
+  if (store.me.hallIds?.length) {
+    store.mode = 'hall';
+    const panel = await import('/hall.js');
+    return panel.startHallPanel();
+  }
+  const who = store.me.email ?? store.me.name;
+  await run(() => api('POST', '/api/auth/logout'));
+  setSession(null);
+  store.me = null;
+  return renderLogin(`الحساب ${who} غير مربوط بأي صالة. إن كنت صاحب صالة فتواصل مع إدارة التطبيق لربط بريدك بصالتك.`);
 }
 
 window.addEventListener('hashchange', route);
+
+export {
+  store, h, toast, ApiError, api, run, MONTHS, DAYS, money, num, fmtDay, fmtWhen, toTime, fromTime, clock,
+  STATUS, PLAN, AUDIENCE, ACCENTS, AMENITIES, statusTag, slotText, MARK, field, dialog, signOut, icon,
+  pageHead, loading, receiptView, todayLocal, barList, dayLabel, hideTip, shrink,
+};
+
 boot();

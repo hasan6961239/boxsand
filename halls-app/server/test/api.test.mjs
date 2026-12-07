@@ -843,7 +843,7 @@ await check('a hall the admin suspends is closed to customers by every door, not
   await good('POST', `/api/favorites/${sHall.id}`, { token: sCustomer });
   await good('PATCH', `/api/admin/halls/${sHall.id}`, { token: admin, json: { plan: 'suspended' } });
   eq((await api('GET', `/api/halls/${sHall.id}`)).status, 404, 'page');
-  eq((await api('GET', `/api/halls/${sHall.id}/availability?from=${TUE}&to=${WED}`)).status, 404, 'calendar');
+  eq((await api('GET', `/api/halls/${sHall.id}/availability?from=${TUE < WED ? TUE : WED}&to=${TUE < WED ? WED : TUE}`)).status, 404, 'calendar');
   await refused('POST', '/api/bookings', { token: sStranger, json: { hallId: sHall.id, date: WED, periodId: sHall.periods[0].id, ...person } }, 404, 'NOT_FOUND');
   await refused('POST', `/api/halls/${sHall.id}/contact`, { token: sStranger, json: {} }, 404, 'NOT_FOUND');
   await refused('POST', `/api/favorites/${sHall.id}`, { token: sStranger }, 404, 'NOT_FOUND');
@@ -859,7 +859,7 @@ await check('a hall the admin suspends is closed to customers by every door, not
 });
 await check('a hidden hall keeps its calendar and its number to itself', async () => {
   await good('PATCH', `/api/owner/halls/${sHall.id}`, { token: sOwner, json: { published: false } });
-  eq((await api('GET', `/api/halls/${sHall.id}/availability?from=${TUE}&to=${WED}`)).status, 404, 'calendar');
+  eq((await api('GET', `/api/halls/${sHall.id}/availability?from=${TUE < WED ? TUE : WED}&to=${TUE < WED ? WED : TUE}`)).status, 404, 'calendar');
   await refused('POST', `/api/halls/${sHall.id}/contact`, { token: sStranger, json: {} }, 404, 'NOT_FOUND');
   await good('PATCH', `/api/owner/halls/${sHall.id}`, { token: sOwner, json: { published: true } });
 });
@@ -1046,6 +1046,9 @@ await check('the dashboard is served by the Worker; unknown API paths stay JSON'
   const js = await mf.dispatchFetch('http://farahna.test/app.js');
   ok(js.headers.get('content-type').startsWith('text/javascript'), 'script type');
   ok((await js.text()).includes('function h(tag'), 'script body');
+  const hallJs = await mf.dispatchFetch('http://farahna.test/hall.js');
+  ok(hallJs.headers.get('content-type').startsWith('text/javascript'), 'the hall page script type');
+  ok((await hallJs.text()).includes('export async function startHallPanel'), 'the hall page script body');
   const css = await mf.dispatchFetch('http://farahna.test/styles.css');
   ok(css.headers.get('content-type').startsWith('text/css'), 'styles type');
   await css.arrayBuffer();

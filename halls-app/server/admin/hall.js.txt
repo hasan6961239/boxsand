@@ -1,0 +1,685 @@
+// صالتي — a hall's own page on the web, for the accounts that manage it.
+// Loaded by app.js only for hall owners. It uses the same API as the app's hall
+// side, so the server decides what an owner may do; nothing here widens that.
+// Every piece of server data is put on the page as text nodes (never as HTML).
+
+import {
+  store, h, toast, api, run, MONTHS, DAYS, money, num, fmtDay, fmtWhen, toTime, fromTime, clock,
+  STATUS, PLAN, ACCENTS, AMENITIES, statusTag, slotText, MARK, field, dialog, signOut, icon,
+  pageHead, loading, receiptView, todayLocal, dayLabel, shrink,
+} from '/app.js';
+
+const app = document.getElementById('app');
+const ACTIVE_KEY = 'farahna.hall.active';
+const SOUND_KEY = 'farahna.hall.sound';
+const LIVE_MS = 20_000;
+
+const ROUTES = [
+  ['today', 'اليوم', 'today'],
+  ['bookings', 'حجوزاتي', 'bookings'],
+  ['calendar', 'التقويم', 'calendar'],
+  ['hall', 'إعدادات الصالة', 'settings'],
+  ['contacts', 'من طلب الرقم', 'contacts'],
+];
+
+const state = {
+  halls: [],
+  hallId: null,
+  bookings: [],
+  /** Waiting requests in each hall, for the badge and the sound. */
+  waiting: {},
+  seen: null,
+  timer: null,
+};
+
+const hall = () => state.halls.find((x) => x.id === state.hallId) ?? state.halls[0];
+const isLive = (b) => b.status === 'tentative' || b.status === 'review' || b.status === 'confirmed';
+
+/* ───────────── words ───────────── */
+
+function minutesText(n) {
+  if (n <= 0) return 'انتهت المهلة';
+  if (n < 60) return n === 1 ? 'دقيقة' : n === 2 ? 'دقيقتان' : n <= 10 ? `${n} دقائق` : `${n} دقيقة`;
+  const hours = Math.floor(n / 60);
+  const rest = n % 60;
+  const hText = hours === 1 ? 'ساعة' : hours === 2 ? 'ساعتان' : hours <= 10 ? `${hours} ساعات` : `${hours} ساعة`;
+  return rest ? `${hText} و${rest} د` : hText;
+}
+const leftUntil = (ms) => Math.ceil((ms - Date.now()) / 60_000);
+const requestsText = (n) => (n === 1 ? 'طلب واحد' : n === 2 ? 'طلبان' : n <= 10 ? `${n} طلبات` : `${n} طلباً`);
+const telLink = (phone) => `tel:${phone}`;
+const waLink = (phone, text) => `https://wa.me/${String(phone).replace(/\D/g, '').replace(/^00/, '').replace(/^0(?=9)/, '218')}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
+const planEnded = (x) => !!x.planUntil && x.planUntil < todayLocal();
+
+/* ───────────── the ring, on the web ───────────── */
+
+let audio;
+/** Two soft tones, like the app's ring. Browsers allow sound only after the page was clicked once. */
+function chime() {
+  if (localStorage.getItem(SOUND_KEY) === 'off') return;
+  try {
+    audio ??= new AudioContext();
+    const t = audio.currentTime;
+    for (const [freq, at] of [[880, 0], [1175, 0.18], [880, 0.5], [1175, 0.68]]) {
+      const o = audio.createOscillator();
+      const g = audio.createGain();
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t + at);
+      g.gain.exponentialRampToValueAtTime(0.25, t + at + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.16);
+      o.connect(g).connect(audio.destination);
+      o.start(t + at);
+      o.stop(t + at + 0.18);
+    }
+  } catch {
+    // No sound on this browser: the toast and the title still say it.
+  }
+}
+document.addEventListener('pointerdown', () => { if (audio?.state === 'suspended') audio.resume(); }, { once: false });
+
+/** Looks again at every hall's requests; a new one rings, and the page's title counts them. */
+async function poll() {
+  if (!store.me) return clearInterval(state.timer);
+  const lists = await Promise.all(state.halls.map((x) => api('GET', `/api/owner/halls/${x.id}/bookings`).catch(() => null)));
+  const fresh = new Set();
+  lists.forEach((list, i) => {
+    if (!list) return;
+    const id = state.halls[i].id;
+    state.waiting[id] = list.filter((b) => b.status === 'review');
+    state.waiting[id].forEach((b) => fresh.add(b.id));
+    if (id === hall()?.id) state.bookings = list;
+  });
+  const total = fresh.size;
+  document.title = total ? `(${total}) طلب بانتظار ردّك — صالتي` : 'صالتي — إدارة الصالة';
+  if (state.seen) {
+    const added = [...fresh].filter((id) => !state.seen.has(id));
+    if (added.length) {
+      chime();
+      toast(added.length === 1 ? 'وصل طلب حجز جديد بانتظار ردّك' : `وصلت ${requestsText(added.length)} بانتظار ردّك`);
+      // The page on screen shows the new request without a reload, unless a dialog is open on it.
+      if (!document.querySelector('dialog[open]')) route();
+    }
+  }
+  state.seen = fresh;
+  drawBadges();
+}
+
+function drawBadges() {
+  const here = state.waiting[hall()?.id]?.length ?? 0;
+  const a = document.querySelector('.nav a[data-id="bookings"]');
+  if (a) {
+    a.querySelector('.badge')?.remove();
+    if (here) a.append(h('span', { class: 'badge' }, String(here)));
+  }
+  const elsewhere = state.halls.filter((x) => x.id !== hall()?.id && state.waiting[x.id]?.length);
+  const note = document.getElementById('elsewhere');
+  if (note) note.replaceChildren(...elsewhere.map((x) =>
+    h('button', { type: 'button', class: 'alert brass', onclick: () => selectHall(x.id) }, h('b', {}, num(state.waiting[x.id].length)), h('span', {}, `بانتظار ردّك في «${x.name}»`), h('span', { class: 'go' }, '←'))));
+}
+
+/* ───────────── shell ───────────── */
+
+function selectHall(id) {
+  state.hallId = id;
+  try { localStorage.setItem(ACTIVE_KEY, id); } catch {}
+  state.bookings = [];
+  route();
+}
+
+function shell(active, content) {
+  const x = hall();
+  const several = state.halls.length > 1;
+  const sound = h('label', { class: 'check small', style: 'padding:0 12px' },
+    h('input', { type: 'checkbox', checked: localStorage.getItem(SOUND_KEY) !== 'off', onchange: (e) => { localStorage.setItem(SOUND_KEY, e.target.checked ? 'on' : 'off'); if (e.target.checked) chime(); } }),
+    'تنبيه صوتي للطلبات');
+  app.replaceChildren(
+    h('div', { class: 'shell' },
+      h('aside', { class: 'side' },
+        h('div', { class: 'brand' }, MARK(), h('div', {}, h('b', {}, 'صالتي'), h('div', { class: 'small muted' }, 'إدارة الصالة'))),
+        several
+          ? h('label', { class: 'hallpick' }, h('span', { class: 'small muted' }, 'الصالة'),
+              h('select', { onchange: (e) => selectHall(e.target.value) }, state.halls.map((v) => h('option', { value: v.id, selected: v.id === x.id }, v.name))))
+          : h('div', { class: 'hallpick' }, h('span', { class: 'small muted' }, 'الصالة'), h('b', {}, x.name)),
+        h('nav', { class: 'nav', 'aria-label': 'الأقسام' },
+          h('div', { class: 'navgroup' }, ROUTES.map(([id, label, ic]) =>
+            h('a', { href: `#/${id}`, 'data-id': id, 'aria-current': id === active ? 'page' : null }, icon(ic), h('span', {}, label))))),
+        sound,
+        h('div', { class: 'who' },
+          h('div', { class: 'avatar', 'aria-hidden': 'true' }, (store.me.name || store.me.email || '؟').trim().charAt(0)),
+          h('div', { style: 'min-width:0' }, h('div', { class: 'small ellipsis' }, store.me.name || '—'), h('div', { class: 'small muted ellipsis num' }, store.me.email ?? '')),
+          h('button', { class: 'btn sm ghost', onclick: () => { clearInterval(state.timer); signOut(); } }, 'خروج')),
+      ),
+      h('main', { class: 'main' }, h('div', { id: 'elsewhere', class: 'alerts' }), content),
+    ),
+  );
+  drawBadges();
+}
+
+async function route() {
+  if (!store.me) return;
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+  const [, name = 'today'] = location.hash.split('/');
+  const views = { today, bookings, calendar, hall: settings, contacts };
+  const id = views[name] ? name : 'today';
+  shell(id, loading());
+  const content = await run(() => views[id]());
+  if (content) shell(id, content);
+}
+
+export async function startHallPanel() {
+  app.replaceChildren(loading());
+  state.halls = (await run(() => api('GET', '/api/owner/halls'))) ?? [];
+  if (!state.halls.length) {
+    app.replaceChildren(h('div', { class: 'login' }, h('div', { class: 'card' }, MARK(), h('h1', {}, 'لا توجد صالة'), h('p', { class: 'muted' }, 'حسابك غير مربوط بأي صالة الآن. تواصل مع إدارة التطبيق.'), h('button', { class: 'btn', onclick: signOut }, 'خروج'))));
+    return;
+  }
+  let saved = null;
+  try { saved = localStorage.getItem(ACTIVE_KEY); } catch {}
+  state.hallId = state.halls.some((x) => x.id === saved) ? saved : state.halls[0].id;
+  window.addEventListener('hashchange', route);
+  await poll();
+  state.timer = setInterval(poll, LIVE_MS);
+  route();
+}
+
+/* ───────────── shared pieces ───────────── */
+
+async function loadBookings() {
+  const list = await api('GET', `/api/owner/halls/${hall().id}/bookings`);
+  state.bookings = list;
+  state.waiting[hall().id] = list.filter((b) => b.status === 'review');
+  return list;
+}
+
+/** What customers see of the hall right now, and why. */
+function statusBanner(x) {
+  const support = store.config?.support ?? {};
+  const contact = support.whatsapp
+    ? h('a', { class: 'btn sm', href: waLink(support.whatsapp, `السلام عليكم، بخصوص «${x.name}» في تطبيق صالتي.`), target: '_blank', rel: 'noopener' }, 'تواصل مع إدارة التطبيق')
+    : null;
+  if (x.plan === 'suspended') return h('div', { class: 'banner red' }, h('b', {}, 'الصالة موقوفة من إدارة التطبيق'), h('p', {}, 'لا تظهر للزبائن ولا تستقبل حجوزات إلى أن يُرفع الإيقاف. حجوزاتك السابقة باقية هنا.'), contact);
+  if (planEnded(x)) {
+    const renew = support.whatsapp ? h('a', { class: 'btn sm primary', href: waLink(support.whatsapp, `السلام عليكم، أريد تجديد اشتراك «${x.name}» في تطبيق صالتي.`), target: '_blank', rel: 'noopener' }, 'جدّد الاشتراك عبر واتساب') : null;
+    return h('div', { class: 'banner red' }, h('b', {}, 'انتهى اشتراك الصالة'), h('p', {}, `انتهى في ${fmtDay(x.planUntil)}، فلا تظهر للزبائن ولا تستقبل حجوزات جديدة. بعد التجديد تعود للظهور تلقائياً، وتستطيع الردّ على الطلبات التي حُوِّل عربونها.`), renew);
+  }
+  if (!x.published) return h('div', { class: 'banner amber' }, h('b', {}, 'الصالة غير ظاهرة للزبائن'), h('p', {}, 'لا يراها أحد في التطبيق ولا تُحجز منه إلى أن تُظهرها.'), h('a', { class: 'btn sm', href: '#/hall' }, 'إعدادات الصالة'));
+  return null;
+}
+
+/** Accept: only once the deposit is really in the hall's account. */
+function accept(b, after) {
+  const d = dialog('قبول الحجز وتأكيده؟',
+    h('div', { class: 'grid' },
+      h('p', { class: 'muted', style: 'margin:0' }, `تأكّد أن عربون ${money(b.deposit)} وصل فعلاً إلى حسابك قبل القبول. بعد القبول يُحجز ${fmtDay(b.date)} (${slotText(b)}) باسم ${b.customerName}، ويصله إشعار بالتأكيد.`)),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => { if (await run(() => api('POST', `/api/owner/bookings/${b.id}/decision`, { decision: 'confirm' }), 'قُبل الحجز وأُبلغ الزبون')) { d.close(); after(); } } }, 'نعم، وصل العربون: اقبل')]);
+}
+
+/** Reject, with the reason the customer will read. */
+function reject(b, after) {
+  const note = h('textarea', { maxlength: 200, placeholder: 'مثال: لم يصل العربون إلى حسابنا، أو اليوم محجوز خارج التطبيق' });
+  const paid = !!b.receipt;
+  const d = dialog('رفض الطلب؟',
+    h('div', { class: 'grid' },
+      h('p', { class: 'muted', style: 'margin:0' }, paid ? `أرسل الزبون إيصال العربون، فيُسجَّل على الصالة إرجاع ${money(b.deposit)} له بعد الرفض.` : 'يعود الموعد متاحاً لغيره.'),
+      field('سبب الرفض (يظهر للزبون)', note)),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn danger', onclick: async () => { if (await run(() => api('POST', `/api/owner/bookings/${b.id}/decision`, { decision: 'reject', note: note.value }), 'رُفض الطلب وأُبلغ الزبون')) { d.close(); after(); } } }, 'رفض الطلب')]);
+}
+
+function cancelBooking(b, after) {
+  const note = h('textarea', { maxlength: 200, placeholder: 'سبب الإلغاء (يظهر للزبون)' });
+  const d = dialog('إلغاء الحجز؟',
+    h('div', { class: 'grid' }, h('p', { class: 'muted', style: 'margin:0' }, `يعود ${fmtDay(b.date)} متاحاً، ويصل للزبون إشعار بالإلغاء.${b.status === 'confirmed' || b.receipt ? ' العربون المدفوع يُسجَّل للإرجاع.' : ''}`), field('السبب', note)),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn danger', onclick: async () => { if (await run(() => api('POST', `/api/owner/bookings/${b.id}/decision`, { decision: 'cancel', note: note.value }), 'أُلغي الحجز')) { d.close(); after(); } } }, 'إلغاء الحجز')]);
+}
+
+function markRefunded(b, after) {
+  const d = dialog('تسجيل إرجاع العربون', h('p', { class: 'muted', style: 'margin:0' }, `سجّل أنك أرجعت ${money(b.deposit)} إلى ${b.customerName}. يصله إشعار بذلك.`),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => { if (await run(() => api('POST', `/api/owner/bookings/${b.id}/refunded`), 'سُجّل إرجاع العربون')) { d.close(); after(); } } }, 'نعم، أرجعته')]);
+}
+
+/** A booking in full: who, when, the receipt, and what the hall can do now. */
+async function bookingDialog(b, after) {
+  const line = (k, v) => h('div', { class: 'kv' }, h('span', { class: 'muted small' }, k), h('span', {}, v));
+  const method = h('span', {}, '—');
+  if (b.receipt?.methodId) {
+    api('GET', `/api/bookings/${b.id}`).then((full) => {
+      const m = full.payments?.find((p) => p.id === b.receipt.methodId);
+      method.textContent = m ? `${m.provider} · ${m.number}` : 'حساب لم يعد ضمن طرق الصالة';
+    }).catch(() => {});
+  }
+  const close = (fn) => () => { d.close(); fn(b, after); };
+  const d = dialog(`${b.customerName} · ${b.code}`,
+    h('div', { class: 'grid' },
+      h('div', { class: 'row', style: 'gap:6px' }, statusTag(b), b.source === 'manual' ? h('span', { class: 'tag' }, 'حجز يدوي') : null,
+        b.status === 'review' && b.respondBy ? h('span', { class: 'tag red' }, `باقٍ للردّ: ${minutesText(leftUntil(b.respondBy))}`) : null),
+      h('div', { class: 'kvs' },
+        line('الموعد', `${fmtDay(b.date)} · ${slotText(b)}`),
+        line('المناسبة', `${b.eventType || '—'}${b.guests ? ` · ${num(b.guests)} ضيف` : ''}`),
+        line('الإيجار / العربون', `${money(b.price)} / ${money(b.deposit)}`),
+        line('هاتف الزبون', h('span', { class: 'row', style: 'gap:8px' }, h('span', { class: 'num' }, b.customerPhone),
+          h('a', { href: telLink(b.customerPhone), class: 'small' }, 'اتصال'), h('a', { href: waLink(b.customerPhone), target: '_blank', rel: 'noopener', class: 'small' }, 'واتساب'))),
+        b.receipt ? line('رقم الحوالة', b.receipt.reference ?? 'لم يكتبه') : null,
+        b.receipt ? line('حُوّل إلى', method) : null,
+        b.receipt ? line('أُرسل الإيصال', fmtWhen(b.receipt.at)) : null,
+        b.expiresAt && b.status === 'tentative' ? line('مهلة تحويل العربون', fmtWhen(b.expiresAt)) : null,
+        b.notes ? line('ملاحظات الزبون', b.notes) : null,
+        b.decisionNote ? line('ملاحظة', b.decisionNote) : null,
+        b.refundedAt ? line('أُرجع العربون', fmtWhen(b.refundedAt)) : null,
+        line('أُنشئ', fmtWhen(b.createdAt)),
+      ),
+      receiptView(b),
+    ),
+    [
+      b.status === 'review' || b.status === 'tentative' ? h('button', { class: 'btn sm primary', onclick: close(accept) }, 'قبول') : null,
+      b.status === 'review' || b.status === 'tentative' ? h('button', { class: 'btn sm danger', onclick: close(reject) }, 'رفض') : null,
+      b.status === 'confirmed' ? h('button', { class: 'btn sm danger', onclick: close(cancelBooking) }, 'إلغاء الحجز') : null,
+      b.refundDue ? h('button', { class: 'btn sm primary', onclick: close(markRefunded) }, 'تم إرجاع العربون') : null,
+      h('button', { class: 'btn sm', onclick: () => d.close() }, 'إغلاق'),
+    ],
+  );
+}
+
+/* ───────────── today ───────────── */
+
+async function today() {
+  const x = hall();
+  const list = await loadBookings();
+  const day = todayLocal();
+  const refresh = () => route();
+  const waiting = list.filter((b) => b.status === 'review').sort((a, b) => (a.respondBy ?? 0) - (b.respondBy ?? 0));
+  const owed = list.filter((b) => b.refundDue);
+  const confirmed = list.filter((b) => b.status === 'confirmed');
+  const todays = confirmed.filter((b) => b.date === day);
+  const upcoming = confirmed.filter((b) => b.date > day);
+  const holds = list.filter((b) => b.status === 'tentative');
+  const month = day.slice(0, 7);
+  const thisMonth = confirmed.filter((b) => b.date.startsWith(month));
+
+  const request = (b) => {
+    const left = b.respondBy ? leftUntil(b.respondBy) : null;
+    return h('article', { class: 'card req' },
+      h('div', { class: 'reqtop' },
+        h('div', { class: 'leaf' }, h('span', { class: 'small' }, DAYS[new Date(`${b.date}T00:00:00Z`).getUTCDay()]), h('b', {}, String(Number(b.date.slice(8)))), h('span', { class: 'small' }, MONTHS[Number(b.date.slice(5, 7)) - 1])),
+        h('div', { style: 'flex:1;min-width:0' }, h('b', { class: 'ellipsis', style: 'display:block' }, b.customerName), h('div', { class: 'small muted' }, slotText(b)), h('div', { class: 'small muted num' }, b.customerPhone)),
+        left !== null ? h('span', { class: `tag ${left <= 15 ? 'red' : 'brass'}` }, left > 0 ? `باقٍ ${minutesText(left)}` : 'انتهت المهلة') : null),
+      h('div', { class: 'kvs' },
+        h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'العربون'), h('b', {}, money(b.deposit))),
+        h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'رقم الحوالة'), h('span', { class: 'num' }, b.receipt?.reference ?? '—')),
+        h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'الإيصال'), h('span', {}, b.receipt?.hasImage ? (b.receipt.file === 'pdf' ? 'ملف PDF' : 'صورة') : 'بدون مرفق'))),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn sm', onclick: () => bookingDialog(b, refresh) }, 'الإيصال والتفاصيل'),
+        h('button', { class: 'btn sm primary', onclick: () => accept(b, refresh) }, 'قبول'),
+        h('button', { class: 'btn sm danger', onclick: () => reject(b, refresh) }, 'رفض')));
+  };
+  const row = (b) => h('button', { type: 'button', class: 'mini', onclick: () => bookingDialog(b, refresh) },
+    h('span', { class: 'small num' }, dayLabel(b.date)), h('span', { class: 'small' }, `${b.customerName} · ${slotText(b)}`), h('span', { class: 'row', style: 'gap:4px' }, statusTag(b)));
+  const section = (title, sub, kids) => h('section', { class: 'section' }, h('div', {}, h('h2', {}, title), sub ? h('p', { class: 'muted small', style: 'margin:2px 0 0' }, sub) : null), kids);
+  const tile = (label, value, sub) => h('div', { class: 'card tile' }, h('span', { class: 'muted small' }, label), h('b', {}, value), sub ? h('span', { class: 'small muted' }, sub) : null);
+
+  return [
+    pageHead(x.name, `اليوم ${fmtDay(day)}`, h('a', { class: 'btn', href: '#/calendar' }, 'إضافة حجز أخذته بالهاتف')),
+    statusBanner(x),
+    section(waiting.length ? `بانتظار ردّك: ${requestsText(waiting.length)}` : 'طلبات الحجز',
+      waiting.length ? 'حوّل الزبائن العربون وأرسلوا الإيصال. راجع حسابك ثم اقبل أو ارفض قبل انتهاء المهلة، وإلا يُلغى الطلب تلقائياً.' : null,
+      waiting.length ? h('div', { class: 'reqs' }, waiting.map(request)) : h('div', { class: 'alert green' }, h('b', {}, '✓'), h('span', {}, 'لا طلبات بانتظار ردّك الآن. الصفحة تتحدث وحدها كل 20 ثانية.'))),
+    owed.length ? section('عربون عليك إرجاعه', 'زبائن حوّلوا العربون ولم يتم حجزهم. يبقى المبلغ ديناً على الصالة حتى تُرجعه وتسجّل ذلك.',
+      h('div', { class: 'minilist' }, owed.map((b) => h('div', { class: 'mini' }, h('span', { class: 'small num' }, dayLabel(b.date)), h('span', { class: 'small' }, `${b.customerName} · ${money(b.deposit)}`),
+        h('button', { class: 'btn sm primary', onclick: () => markRefunded(b, refresh) }, 'تم الإرجاع'))))) : null,
+    todays.length ? section('مناسبات اليوم', null, h('div', { class: 'minilist' }, todays.map(row))) : null,
+    section('المناسبات القادمة', upcoming.length > 8 ? `أول 8 من ${num(upcoming.length)}` : null,
+      upcoming.length ? h('div', { class: 'minilist' }, upcoming.slice(0, 8).map(row)) : h('p', { class: 'muted small', style: 'margin:0' }, 'لا مناسبات مؤكدة قادمة بعد.')),
+    holds.length ? section('مبدئية بانتظار العربون', 'الزبون حجز الموعد ولم يرسل الإيصال بعد. تُلغى وحدها عند انتهاء مهلتها.', h('div', { class: 'minilist' }, holds.map(row))) : null,
+    section(`${MONTHS[Number(month.slice(5)) - 1]} بالأرقام`, null, h('div', { class: 'grid tiles' },
+      tile('مناسبات مؤكدة هذا الشهر', num(thisMonth.length)),
+      tile('مؤكدة من اليوم فصاعداً', num(todays.length + upcoming.length)),
+      tile('إيجار المؤكد هذا الشهر', money(thisMonth.reduce((n, b) => n + b.price, 0)), 'يُسدَّد للصالة مباشرة'))),
+  ];
+}
+
+/* ───────────── bookings ───────────── */
+
+const FILTERS = [['review', 'بانتظار الردّ'], ['tentative', 'مبدئية'], ['confirmed', 'مؤكدة'], ['closed', 'مغلقة'], ['all', 'الكل']];
+
+async function bookings() {
+  const list = await loadBookings();
+  const day = todayLocal();
+  const ui = { filter: list.some((b) => b.status === 'review') ? 'review' : 'confirmed', q: '' };
+  const body = h('div', {});
+  const chips = h('div', { class: 'seg', role: 'group', 'aria-label': 'الحالة' });
+  const refresh = () => route();
+  const matches = (b) => {
+    const q = ui.q.trim().toLowerCase();
+    if (!q) return true;
+    const digits = q.replace(/\D/g, '').replace(/^(00218|218|0)/, '');
+    return b.customerName.toLowerCase().includes(q) || b.code.toLowerCase().includes(q) || (digits.length >= 3 && b.customerPhone.includes(digits));
+  };
+  const pick = (f) => list.filter(matches).filter((b) =>
+    f === 'all' ? true : f === 'closed' ? !isLive(b) : b.status === f);
+  const draw = () => {
+    chips.replaceChildren(...FILTERS.map(([k, label]) => {
+      const n = pick(k).length;
+      return h('button', { type: 'button', 'aria-pressed': String(ui.filter === k), onclick: () => { ui.filter = k; draw(); } }, n && k !== 'all' ? `${label} (${n})` : label);
+    }));
+    let rows = pick(ui.filter);
+    if (ui.filter === 'review') rows = rows.sort((a, b) => (a.respondBy ?? 0) - (b.respondBy ?? 0));
+    else if (ui.filter === 'closed' || ui.filter === 'all') rows = [...rows].reverse();
+    body.replaceChildren(rows.length === 0
+      ? h('div', { class: 'card empty' }, ui.q ? 'لا حجز يطابق البحث.' : 'لا حجوزات هنا.')
+      : h('div', { class: 'tablewrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['الموعد', 'الزبون', 'الإيجار', 'الحالة', 'رقم الحجز'].map((t) => h('th', {}, t)))),
+          h('tbody', {}, rows.map((b) => h('tr', { class: 'click', onclick: () => bookingDialog(b, refresh) },
+            h('td', {}, fmtDay(b.date), h('div', { class: 'small muted' }, slotText(b)), b.date < day && isLive(b) ? h('div', { class: 'small muted' }, 'أقيمت') : null),
+            h('td', {}, b.customerName, h('div', { class: 'small muted num' }, b.customerPhone)),
+            h('td', { class: 'num' }, money(b.price), h('div', { class: 'small muted' }, `عربون ${money(b.deposit)}`)),
+            h('td', {}, h('div', { class: 'row', style: 'gap:4px' }, statusTag(b)), b.status === 'review' && b.respondBy ? h('div', { class: 'small red-text' }, `باقٍ ${minutesText(leftUntil(b.respondBy))}`) : null),
+            h('td', { class: 'num small' }, b.code)))))));
+  };
+  let timer;
+  const search = h('input', { type: 'search', class: 'searchbox', placeholder: 'ابحث باسم الزبون أو هاتفه أو رقم الحجز', 'aria-label': 'بحث في الحجوزات', oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => { ui.q = e.target.value; draw(); }, 200); } });
+  draw();
+  return [pageHead('حجوزاتي', 'اضغط على حجز لترى إيصاله وتردّ عليه'), h('div', { class: 'card toolbar' }, search, chips), body];
+}
+
+/* ───────────── calendar ───────────── */
+
+const WEEK = [6, 0, 1, 2, 3, 4, 5]; // Saturday first, as weeks are read in Libya
+const iso = (d) => d.toISOString().slice(0, 10);
+const calState = { month: null };
+
+/** Each period of a day (or the day's bookings, for a hall sold by the hour), with its state. */
+function dayPlan(x, date, list, blocks) {
+  const dayBlocked = blocks.some((k) => k.date === date && !k.periodId);
+  const live = list.filter((b) => b.date === date && isLive(b));
+  if (x.bookingMode === 'hourly') return { dayBlocked, live, periods: null };
+  const periods = x.periods.map((p) => {
+    // A period that ends at or before its start runs past midnight.
+    const end = p.to > p.from ? p.to : p.to + 1440;
+    const booking = live.find((b) => b.periodId === p.id) ?? live.find((b) => !b.periodId && b.from < end && b.to > p.from);
+    const blocked = dayBlocked || blocks.some((k) => k.date === date && k.periodId === p.id);
+    return { p, booking, blocked };
+  });
+  return { dayBlocked, live, periods };
+}
+
+async function calendar() {
+  const x = hall();
+  const [list, blocks] = await Promise.all([loadBookings(), api('GET', `/api/owner/halls/${x.id}/blocks`)]);
+  const day = todayLocal();
+  calState.month ??= day.slice(0, 7);
+  const [y, m] = calState.month.split('-').map(Number);
+  const first = new Date(Date.UTC(y, m - 1, 1));
+  const lead = WEEK.indexOf(first.getUTCDay());
+  const count = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const go = (delta) => { const d = new Date(Date.UTC(y, m - 1 + delta, 1)); calState.month = iso(d).slice(0, 7); route(); };
+
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push(h('div', { class: 'calday blank', 'aria-hidden': 'true' }));
+  for (let d = 1; d <= count; d++) {
+    const date = `${calState.month}-${String(d).padStart(2, '0')}`;
+    const plan = dayPlan(x, date, list, blocks);
+    const past = date < day;
+    const marks = plan.periods
+      ? plan.periods.map(({ p, booking, blocked }) => h('span', { class: `pmark ${booking ? (booking.status === 'confirmed' ? 'booked' : 'pending') : blocked ? 'blocked' : 'free'}`, title: p.name }))
+      : plan.live.length ? [h('span', { class: 'small' }, `${num(plan.live.length)} حجز`)] : [];
+    const summary = plan.dayBlocked ? 'مغلق' : plan.periods ? `${plan.periods.filter((r) => r.booking).length}/${plan.periods.length} محجوز` : plan.live.length ? `${plan.live.length} حجز` : 'متاح';
+    cells.push(h('button', { type: 'button', class: `calday${past ? ' past' : ''}${date === day ? ' today' : ''}${plan.dayBlocked ? ' closed' : ''}`, 'aria-label': `${fmtDay(date)}: ${summary}`, onclick: () => dayDialog(x, date, list, blocks) },
+      h('b', {}, String(d)), h('span', { class: 'pmarks' }, marks)));
+  }
+  return [
+    pageHead('التقويم', 'اضغط على يوم لتغلقه، أو تفتحه، أو تضيف حجزاً أخذته بالهاتف'),
+    statusBanner(x),
+    h('div', { class: 'card calwrap' },
+      h('div', { class: 'row', style: 'justify-content:space-between' },
+        h('button', { class: 'btn sm', onclick: () => go(-1) }, '→ الشهر السابق'),
+        h('h2', {}, `${MONTHS[m - 1]} ${y}`),
+        h('button', { class: 'btn sm', onclick: () => go(1) }, 'الشهر التالي ←')),
+      h('div', { class: 'cal' }, WEEK.map((w) => h('div', { class: 'calhead small muted' }, DAYS[w])), cells),
+      h('div', { class: 'row small muted', style: 'gap:14px' },
+        h('span', { class: 'row', style: 'gap:6px' }, h('span', { class: 'pmark booked' }), 'مؤكد'),
+        h('span', { class: 'row', style: 'gap:6px' }, h('span', { class: 'pmark pending' }), 'مبدئي أو بانتظار الردّ'),
+        h('span', { class: 'row', style: 'gap:6px' }, h('span', { class: 'pmark blocked' }), 'مغلق'),
+        h('span', { class: 'row', style: 'gap:6px' }, h('span', { class: 'pmark free' }), 'متاح'))),
+  ];
+}
+
+function dayDialog(x, date, list, blocks) {
+  const plan = dayPlan(x, date, list, blocks);
+  const past = date < todayLocal();
+  const refresh = () => route();
+  const setBlock = async (periodId, blocked, msg) => { if (await run(() => api('POST', `/api/owner/halls/${x.id}/blocks`, { date, periodId, blocked }), msg)) { d.close(); refresh(); } };
+  const rows = plan.periods
+    ? plan.periods.map(({ p, booking, blocked }) => h('div', { class: 'mini' },
+        h('span', { class: 'small' }, h('b', {}, p.name), h('div', { class: 'muted' }, `${clock(p.from)} – ${clock(p.to)}`)),
+        h('span', { class: 'small' }, booking ? `${booking.customerName} · ${STATUS[booking.status]?.[0] ?? ''}` : blocked ? 'مغلق' : 'متاح'),
+        h('span', { class: 'row', style: 'gap:4px' },
+          booking ? h('button', { class: 'btn sm', onclick: () => { d.close(); bookingDialog(booking, refresh); } }, 'عرض الحجز')
+            : blocked ? (plan.dayBlocked ? null : h('button', { class: 'btn sm', onclick: () => setBlock(p.id, false, `فُتحت ${p.name}`) }, 'فتح'))
+            : past ? null : [
+                h('button', { class: 'btn sm primary', onclick: () => { d.close(); manualBooking(x, date, { periodId: p.id }); } }, 'حجز يدوي'),
+                h('button', { class: 'btn sm', onclick: () => setBlock(p.id, true, `أُغلقت ${p.name}`) }, 'إغلاق'),
+              ])))
+    : [
+        ...plan.live.map((b) => h('div', { class: 'mini' }, h('span', { class: 'small num' }, slotText(b)), h('span', { class: 'small' }, `${b.customerName} · ${STATUS[b.status]?.[0] ?? ''}`),
+          h('button', { class: 'btn sm', onclick: () => { d.close(); bookingDialog(b, refresh); } }, 'عرض'))),
+        plan.live.length === 0 ? h('p', { class: 'muted small', style: 'margin:0' }, plan.dayBlocked ? 'اليوم مغلق.' : 'لا حجوزات في هذا اليوم.') : null,
+      ];
+  const d = dialog(fmtDay(date),
+    h('div', { class: 'grid' }, h('div', { class: 'minilist' }, rows),
+      past ? h('p', { class: 'muted small', style: 'margin:0' }, 'يوم مضى: للعرض فقط.') : null),
+    [
+      !past && plan.periods === null && !plan.dayBlocked ? h('button', { class: 'btn sm primary', onclick: () => { d.close(); manualBooking(x, date, {}); } }, 'حجز يدوي') : null,
+      !past ? (plan.dayBlocked
+        ? h('button', { class: 'btn sm', onclick: () => setBlock(null, false, 'فُتح اليوم') }, 'فتح اليوم')
+        : h('button', { class: 'btn sm', onclick: () => setBlock(null, true, 'أُغلق اليوم كله') }, 'إغلاق اليوم كله')) : null,
+      h('button', { class: 'btn sm', onclick: () => d.close() }, 'إغلاق النافذة'),
+    ],
+  );
+}
+
+/** A booking the hall took by phone: it occupies the time like any other. */
+function manualBooking(x, date, { periodId }) {
+  const input = (type, extra) => h('input', { type, ...extra });
+  const f = {
+    period: x.bookingMode === 'periods' ? h('select', {}, x.periods.map((p) => h('option', { value: p.id, selected: p.id === periodId }, `${p.name} (${clock(p.from)} – ${clock(p.to)})`))) : null,
+    from: x.bookingMode === 'hourly' ? input('time', { value: toTime(x.hourly.openFrom), step: 3600 }) : null,
+    to: x.bookingMode === 'hourly' ? input('time', { value: toTime((x.hourly.openFrom + x.hourly.minHours * 60) % 1440), step: 3600 }) : null,
+    name: input('text', { placeholder: 'اسم صاحب الحجز' }),
+    phone: input('text', { dir: 'ltr', placeholder: '0912345678' }),
+    event: input('text', { placeholder: 'مثال: عرس، خطوبة' }),
+    guests: input('number', { min: 0 }),
+    status: h('select', {}, h('option', { value: 'confirmed' }, 'مؤكد (استلمت العربون)'), h('option', { value: 'tentative' }, 'مبدئي (بانتظار العربون)')),
+    notes: h('textarea', { maxlength: 300, placeholder: 'ملاحظات لك (لا يراها أحد غير الصالة)' }),
+  };
+  const save = async () => {
+    const out = { date, customerName: f.name.value, customerPhone: f.phone.value, eventType: f.event.value, guests: Number(f.guests.value) || 0, status: f.status.value, notes: f.notes.value };
+    if (f.period) out.periodId = f.period.value;
+    if (f.from) { out.from = fromTime(f.from.value); out.to = fromTime(f.to.value); if (out.to <= out.from) out.to += 1440; }
+    if (await run(() => api('POST', `/api/owner/halls/${x.id}/bookings`, out), 'أُضيف الحجز')) { d.close(); route(); }
+  };
+  const d = dialog(`حجز يدوي · ${fmtDay(date)}`,
+    h('div', { class: 'grid' },
+      h('p', { class: 'muted small', style: 'margin:0' }, 'لحجز أخذته بالهاتف أو في الصالة: يُحفظ الموعد فلا يحجزه أحد من التطبيق.'),
+      h('div', { class: 'cols' }, f.period ? field('الفترة', f.period) : [field('من', f.from), field('إلى', f.to)], field('الحالة', f.status)),
+      h('div', { class: 'cols' }, field('اسم الزبون', f.name), field('هاتف الزبون', f.phone)),
+      h('div', { class: 'cols' }, field('المناسبة', f.event), field('عدد الضيوف', f.guests)),
+      field('ملاحظات', f.notes)),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'), h('button', { class: 'btn primary', onclick: save }, 'حفظ الحجز')]);
+}
+
+/* ───────────── the hall's settings (what an owner may change) ───────────── */
+
+async function settings() {
+  const x = await api('GET', `/api/owner/halls/${hall().id}`);
+  const input = (type, value, extra) => h('input', { type, value: value ?? '', ...extra });
+  const f = {
+    published: h('input', { type: 'checkbox', checked: x.published }),
+    about: h('textarea', { value: x.about, maxlength: 800, placeholder: 'ما الذي يميّز الصالة؟ المساحة، الديكور، التجهيزات، الخدمة…' }),
+    notes: h('textarea', { value: x.notes, maxlength: 400, placeholder: 'معلومات عملية قبل الحجز: مثل «الدخول من البوابة الشرقية»' }),
+    cancellation: h('textarea', { value: x.cancellation, maxlength: 400, placeholder: 'ماذا يحدث للعربون إن ألغى الزبون بعد التأكيد؟' }),
+    capacity: input('number', x.capacity, { min: 0 }),
+    deposit: input('number', x.deposit, { min: 0 }),
+    holdHours: input('number', x.holdHours, { min: 1, max: 168 }),
+    workFrom: input('time', toTime(x.workFrom)),
+    workTo: input('time', toTime(x.workTo)),
+    phone: input('text', x.phone, { dir: 'ltr', placeholder: '0912345678' }),
+    whatsapp: input('text', x.whatsapp ?? '', { dir: 'ltr' }),
+    openFrom: input('time', toTime(x.hourly.openFrom)),
+    openTo: input('time', toTime(x.hourly.openTo)),
+    hourPrice: input('number', x.hourly.price, { min: 0 }),
+    hourSpecial: input('number', x.hourly.specialPrice, { min: 0 }),
+    minHours: input('number', x.hourly.minHours, { min: 1, max: 24 }),
+  };
+
+  let mode = x.bookingMode;
+  const modeBox = h('div', {});
+  const periodRows = h('div', { class: 'grid' });
+  const addPeriod = (p) => {
+    const row = h('div', { class: 'period card', 'data-id': p.id ?? '' },
+      field('اسم الفترة', input('text', p.name, { 'data-k': 'name', placeholder: 'مثال: سهرة' })),
+      field('من', input('time', toTime(p.from ?? 840), { 'data-k': 'from' })),
+      field('إلى', input('time', toTime(p.to ?? 0), { 'data-k': 'to' })),
+      field('السعر', input('number', p.price ?? '', { 'data-k': 'price', min: 1 })),
+      field('سعر الأيام الخاصة', input('number', p.specialPrice ?? '', { 'data-k': 'specialPrice', min: 1 })),
+      h('button', { class: 'btn sm danger', type: 'button', onclick: () => row.remove() }, 'حذف'));
+    periodRows.append(row);
+  };
+  x.periods.forEach(addPeriod);
+  const drawMode = () => modeBox.replaceChildren(mode === 'periods'
+    ? h('div', { class: 'grid' }, h('p', { class: 'muted small', style: 'margin:0' }, 'الزبون يختار فترة جاهزة. فترة تنتهي عند 00:00 أو قبل بدايتها تمتد لما بعد منتصف الليل.'), periodRows, h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => addPeriod({}) }, 'إضافة فترة')))
+    : h('div', { class: 'grid' }, h('p', { class: 'muted small', style: 'margin:0' }, 'الزبون يختار من الساعة كم إلى كم، والسعر = عدد الساعات × سعر الساعة.'),
+        h('div', { class: 'cols' }, field('تفتح من', f.openFrom), field('إلى', f.openTo), field('سعر الساعة', f.hourPrice), field('سعر الساعة في الأيام الخاصة', f.hourSpecial), field('أقل مدة (ساعات)', f.minHours))));
+  const modeRadio = (value, label) => h('label', { class: 'check' }, h('input', { type: 'radio', name: 'mode', checked: mode === value, onchange: () => { mode = value; drawMode(); } }), label);
+  drawMode();
+
+  const dayBoxes = [6, 0, 1, 2, 3, 4, 5].map((d) => h('label', {}, h('input', { type: 'checkbox', value: d, checked: x.specialDays.includes(d) }), h('span', {}, DAYS[d])));
+  const amenityBoxes = Object.entries(AMENITIES).map(([k, v]) => h('label', {}, h('input', { type: 'checkbox', value: k, checked: x.amenities.includes(k) }), h('span', {}, v)));
+  const extras = [...(x.extraAmenities ?? [])];
+  const extraChips = h('div', { class: 'chips' });
+  const drawExtras = () => extraChips.replaceChildren(...extras.map((a, i) => h('span', { class: 'chip' }, a, h('button', { type: 'button', 'aria-label': `حذف ${a}`, onclick: () => { extras.splice(i, 1); drawExtras(); } }, '×'))));
+  drawExtras();
+  const extraInput = h('input', { type: 'text', maxlength: 30, placeholder: 'مرفق غير موجود في القائمة، مثل: نافورة' });
+  const addExtra = () => {
+    const v = extraInput.value.trim();
+    if (v.length < 2) return;
+    if (extras.length >= 12) return toast('أقصى عدد للمرافق المكتوبة 12.');
+    if (!extras.includes(v)) extras.push(v);
+    extraInput.value = '';
+    drawExtras();
+  };
+  extraInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addExtra(); } });
+
+  let accent = x.accent;
+  const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'لون صفحة الصالة' });
+  const drawSwatches = () => swatches.replaceChildren(...Object.entries(ACCENTS).map(([k, [label, color]]) =>
+    h('button', { type: 'button', class: `swatch${k === accent ? ' on' : ''}`, role: 'radio', 'aria-checked': String(k === accent), onclick: () => { accent = k; drawSwatches(); } },
+      h('span', { class: 'dot', style: `background:${color}` }), h('span', {}, label))));
+  drawSwatches();
+
+  const payRows = h('div', { class: 'grid' });
+  const addPay = (p) => {
+    const row = h('div', { class: 'card cols', 'data-id': p.id ?? '' },
+      field('النوع', h('select', { 'data-k': 'kind' }, h('option', { value: 'bank', selected: p.kind !== 'wallet' }, 'حساب مصرفي'), h('option', { value: 'wallet', selected: p.kind === 'wallet' }, 'محفظة إلكترونية'))),
+      field('المصرف أو الخدمة', input('text', p.provider, { 'data-k': 'provider' })),
+      field('اسم صاحب الحساب', input('text', p.holder, { 'data-k': 'holder' })),
+      field('الرقم', input('text', p.number, { 'data-k': 'number', dir: 'ltr' })),
+      h('div', { style: 'align-self:end' }, h('button', { class: 'btn sm danger', type: 'button', onclick: () => row.remove() }, 'حذف')));
+    payRows.append(row);
+  };
+  x.payments.forEach(addPay);
+
+  const collect = (root) => [...root.children].map((row) => {
+    const o = row.dataset.id ? { id: row.dataset.id } : {};
+    row.querySelectorAll('[data-k]').forEach((el) => { o[el.dataset.k] = el.type === 'time' ? fromTime(el.value) : el.type === 'number' ? Number(el.value) : el.value; });
+    return o;
+  });
+
+  const save = async () => {
+    const saved = await run(() => api('PATCH', `/api/owner/halls/${x.id}`, {
+      about: f.about.value, notes: f.notes.value, cancellation: f.cancellation.value, accent,
+      amenities: amenityBoxes.map((l) => l.firstChild).filter((i) => i.checked).map((i) => i.value),
+      extraAmenities: extras,
+      capacity: Number(f.capacity.value),
+      bookingMode: mode,
+      periods: collect(periodRows),
+      hourly: { openFrom: fromTime(f.openFrom.value), openTo: fromTime(f.openTo.value), price: Number(f.hourPrice.value), specialPrice: Number(f.hourSpecial.value), minHours: Number(f.minHours.value) },
+      specialDays: dayBoxes.map((l) => l.firstChild).filter((i) => i.checked).map((i) => Number(i.value)),
+      deposit: Number(f.deposit.value), holdHours: Number(f.holdHours.value), workFrom: fromTime(f.workFrom.value), workTo: fromTime(f.workTo.value),
+      phone: f.phone.value, whatsapp: f.whatsapp.value,
+      payments: collect(payRows),
+      published: f.published.checked,
+    }), 'حُفظت إعدادات الصالة');
+    if (saved) {
+      state.halls = state.halls.map((v) => (v.id === saved.id ? saved : v));
+      route();
+    }
+  };
+
+  // Photos are saved the moment they are picked, removed or made the cover.
+  const photoGrid = h('div', { class: 'photos' });
+  const reload = () => route();
+  photoGrid.append(...x.photos.map((p, i) => h('div', { class: 'photo' }, h('img', { src: p.url, alt: `صورة ${x.name}`, loading: 'lazy' }),
+    i === 0 ? h('span', { class: 'tag cover' }, 'الغلاف') : h('button', { class: 'btn sm cover', type: 'button', onclick: async () => {
+      const order = [p.id, ...x.photos.filter((v) => v.id !== p.id).map((v) => v.id)];
+      if (await run(() => api('PUT', `/api/owner/halls/${x.id}/photos/order`, { order }), 'صارت صورة الغلاف')) reload();
+    } }, 'اجعلها الغلاف'),
+    h('button', { class: 'btn sm danger', type: 'button', onclick: async () => { if (await run(() => api('DELETE', `/api/owner/halls/${x.id}/photos/${p.id}`), 'حُذفت الصورة')) reload(); } }, 'حذف'))),
+    x.photos.length === 0 ? h('p', { class: 'muted small' }, 'لا صور بعد. أول صورة تصبح صورة الغلاف.') : '');
+  const picker = h('label', { class: 'btn sm pick' }, 'إضافة صور', h('input', { type: 'file', accept: 'image/*', multiple: true, onchange: async (e) => {
+    let done = 0;
+    for (const file of e.target.files) if (await run(async () => api('POST', `/api/owner/halls/${x.id}/photos`, await shrink(file)))) done++;
+    if (done) toast(done === 1 ? 'رُفعت الصورة' : `رُفعت ${done} صور`);
+    reload();
+  } }));
+
+  const support = store.config?.support ?? {};
+  const planText = x.plan === 'suspended' ? 'موقوفة من إدارة التطبيق'
+    : `${PLAN[x.plan] ?? x.plan}${x.planUntil ? ` · ${planEnded(x) ? 'انتهى في' : 'ساري حتى'} ${fmtDay(x.planUntil)}` : ''}`;
+  const section = (title, sub, ...kids) => h('section', { class: 'section' }, h('div', {}, h('h2', {}, title), sub ? h('p', { class: 'muted small', style: 'margin:2px 0 0' }, sub) : null), ...kids);
+
+  return [
+    pageHead('إعدادات الصالة', x.name, h('button', { class: 'btn primary', onclick: save }, 'حفظ')),
+    statusBanner(x),
+    h('div', { class: 'card row', style: 'justify-content:space-between' },
+      h('label', { class: 'check' }, f.published, 'الصالة ظاهرة للزبائن في التطبيق'),
+      h('span', { class: 'small muted' }, 'لا تظهر إلا بعد إضافة الأسعار والعربون وطريقة دفع والسعة.')),
+    section('الصور', 'الصورة الأولى هي الغلاف في قائمة الصالات.', photoGrid, h('div', {}, picker)),
+    section('صفحة الصالة', 'تظهر هذه النصوص للزبون. لا يُكتب فيها رقم هاتف: الرقم يظهر من زر «إظهار رقم الصالة».',
+      field('عن الصالة', f.about), field('ملاحظات للزبون', f.notes), field('سياسة الإلغاء', f.cancellation),
+      h('div', { class: 'cols' }, field('السعة (عدد الضيوف)', f.capacity)),
+      h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'لون صفحة الصالة'), swatches)),
+    section('المرافق', null, h('div', { class: 'days' }, amenityBoxes),
+      h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'مرافق أخرى (تُكتب)'), extraChips, h('div', { class: 'row' }, extraInput, h('button', { class: 'btn sm', type: 'button', onclick: addExtra }, 'إضافة')))),
+    section('أوقات الحجز والأسعار', null, h('div', { class: 'row' }, modeRadio('periods', 'فترات'), modeRadio('hourly', 'بالساعة')), modeBox,
+      h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'الأيام ذات السعر الخاص'), h('div', { class: 'days' }, dayBoxes))),
+    section('العربون والردّ على الطلبات', 'مهلة تحويل العربون: مدة يبقى فيها الموعد محفوظاً للزبون حتى يرسل الإيصال. بعد وصول الإيصال أمامك ساعة من وقت الدوام لتقبل أو ترفض، وإلا يُلغى الطلب ويُعلَّم العربون للإرجاع.',
+      h('div', { class: 'cols' }, field('العربون (د.ل)', f.deposit), field('مهلة تحويل العربون (ساعات)', f.holdHours), field('الدوام يبدأ', f.workFrom), field('الدوام ينتهي', f.workTo))),
+    section('طرق استلام العربون', 'الحسابات التي يحوّل إليها الزبائن العربون.', payRows, h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => addPay({}) }, 'إضافة حساب أو محفظة'))),
+    section('التواصل', 'يظهر الرقم للزبون فقط حين يضغط «إظهار رقم الصالة»، ويُسجَّل ذلك في «من طلب الرقم».', h('div', { class: 'cols' }, field('هاتف الصالة', f.phone), field('واتساب', f.whatsapp))),
+    section('الاشتراك', null, h('div', { class: 'card row', style: 'justify-content:space-between' }, h('span', {}, planText),
+      support.whatsapp ? h('a', { class: 'btn sm', href: waLink(support.whatsapp, `السلام عليكم، بخصوص اشتراك «${x.name}» في تطبيق صالتي.`), target: '_blank', rel: 'noopener' }, 'تواصل مع إدارة التطبيق') : null)),
+    h('div', { class: 'section row', style: 'justify-content:flex-end' }, h('button', { class: 'btn primary', onclick: save }, 'حفظ')),
+  ];
+}
+
+/* ───────────── who asked for the number ───────────── */
+
+async function contacts() {
+  const list = await api('GET', `/api/owner/halls/${hall().id}/contacts`);
+  const KIND = { reveal: 'أظهر الرقم', call: 'ضغط اتصال', whatsapp: 'ضغط واتساب' };
+  return [
+    pageHead('من طلب الرقم', 'كل زبون أظهر رقم الصالة أو ضغط الاتصال من التطبيق، الأحدث أولاً'),
+    list.length === 0
+      ? h('div', { class: 'card empty' }, 'لا أحد بعد.')
+      : h('div', { class: 'tablewrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['الوقت', 'الزبون', 'الهاتف', 'الفعل'].map((t) => h('th', {}, t)))),
+          h('tbody', {}, list.map((e) => h('tr', {},
+            h('td', { class: 'small nowrap' }, fmtWhen(e.at)),
+            h('td', {}, e.name),
+            h('td', { class: 'num' }, e.phone ? h('a', { href: telLink(e.phone) }, e.phone) : '—'),
+            h('td', {}, h('span', { class: 'tag' }, KIND[e.kind] ?? e.kind))))))),
+  ];
+}
