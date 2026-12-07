@@ -127,7 +127,7 @@ const ACTIONS = {
   'hall.invite': 'دعوة صاحب صالة بالبريد', 'hall.invite.remove': 'إلغاء دعوة', 'hall.member.invited': 'قبول دعوة',
   'plan.renew': 'تجديد اشتراك', 'plan.payment.remove': 'حذف دفعة اشتراك', 'booking.admin_edit': 'تعديل حجز من اللوحة',
   'user.delete': 'حذف حساب', 'settings.update': 'تعديل إعدادات التطبيق', 'city.create': 'إضافة مدينة', 'city.update': 'تعديل مدينة',
-  'broadcast.send': 'رسالة جماعية',
+  'broadcast.send': 'رسالة جماعية', 'user.password_reset': 'كلمة سر جديدة لحساب',
 };
 const AUDIENCES = { all: 'كل الحسابات', customers: 'الزبائن فقط', owners: 'أصحاب الصالات فقط' };
 const num = (n) => Math.round(n ?? 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -583,6 +583,28 @@ function pager(state, more, load) {
     more ? h('button', { class: 'btn sm', onclick: () => ((state.offset += 50), load()) }, 'التالي') : null);
 }
 
+/** For someone who forgot the password of a phone account: a new one, told to them through support. */
+function newPassword(u) {
+  const make = () => {
+    const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+    return Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => chars[b % chars.length]).join('');
+  };
+  const input = h('input', { type: 'text', dir: 'ltr', value: make(), 'aria-label': 'كلمة السر الجديدة' });
+  const d = dialog(`كلمة سر جديدة لـ ${u.name || u.phone}`,
+    h('div', { class: 'grid' },
+      h('p', { class: 'muted', style: 'margin:0' }, `تأكّد أن من يطلبها هو صاحب الرقم ${u.phone ?? ''} (مثلاً بالاتصال به على هذا الرقم)، ثم أعطه كلمة السر هذه. يخرج الحساب من كل الأجهزة، ويستطيع تغييرها من التطبيق بعد الدخول.`),
+      field('كلمة السر الجديدة (8 أحرف على الأقل)', input),
+      h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => (input.value = make()) }, 'توليد غيرها'))),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const value = input.value.trim();
+        if (await run(() => api('POST', `/api/admin/users/${u.id}/password`, { password: value }), 'حُفظت كلمة السر الجديدة')) {
+          d.close();
+          navigator.clipboard?.writeText(value).then(() => toast('حُفظت كلمة السر ونُسخت')).catch(() => {});
+        }
+      } }, 'حفظ')]);
+}
+
 /** One account: who, what it booked, its phones; and everything that can be done to it. */
 async function userDialog(id, after) {
   const r = await run(() => api('GET', `/api/admin/users/${id}`));
@@ -604,7 +626,7 @@ async function userDialog(id, after) {
       h('div', { class: 'kvs' },
         line('البريد', h('span', { class: 'num' }, u.email ?? '—')),
         line('الهاتف', h('span', { class: 'num' }, u.phone ?? '—')),
-        line('طريقة الدخول', u.provider === 'google' ? 'Google' : u.provider === 'apple' ? 'Apple' : u.provider),
+        line('طريقة الدخول', { google: 'Google', apple: 'Apple', phone: 'رقم الهاتف وكلمة سر' }[u.provider] ?? u.provider),
         line('سجّل في', fmtWhen(u.createdAt)),
         line('آخر ظهور', fmtWhen(u.lastSeenAt)),
         line('أظهر أرقام صالات', `${num(r.contacts)} مرة`),
@@ -617,6 +639,7 @@ async function userDialog(id, after) {
     ),
     [
       self ? null : h('button', { class: 'btn sm danger', onclick: confirmDelete }, 'حذف الحساب'),
+      u.provider === 'phone' ? h('button', { class: 'btn sm', onclick: () => newPassword(u) }, 'كلمة سر جديدة') : null,
       self ? null : h('button', { class: 'btn sm', onclick: () => act(() => api('PATCH', `/api/admin/users/${u.id}`, { blocked: !u.blocked }), u.blocked ? 'أُعيد تفعيل الحساب' : 'أُوقف الحساب') }, u.blocked ? 'تفعيل الحساب' : 'إيقاف الحساب'),
       self ? null : h('button', { class: 'btn sm', onclick: () => act(() => api('PATCH', `/api/admin/users/${u.id}`, { role: u.role === 'admin' ? 'customer' : 'admin' }), 'تم تغيير الصلاحية') }, u.role === 'admin' ? 'إلغاء صلاحية المشرف' : 'جعله مشرفاً'),
       h('button', { class: 'btn sm', onclick: () => { d.close(); makeOwner(u, after); } }, 'ربطه بصالة'),

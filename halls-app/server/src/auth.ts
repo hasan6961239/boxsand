@@ -11,6 +11,8 @@ export type User = {
   /** 1 when the admin role came from ADMIN_EMAILS, not from the dashboard. */
   admin_by_env: number;
   blocked: number;
+  /** Only for accounts that sign in with a phone number. */
+  password_hash?: string | null;
   created_at: number;
   last_seen_at: number;
 };
@@ -174,7 +176,7 @@ async function accountFor(env: Env, provider: string, who: Identity): Promise<Us
   return fresh!;
 }
 
-async function openSession(env: Env, user: User): Promise<{ token: string; user: User }> {
+export async function openSession(env: Env, user: User): Promise<{ token: string; user: User }> {
   if (user.blocked) fail(403, 'BLOCKED', 'هذا الحساب موقوف. تواصل مع الدعم.');
   const now = Date.now();
   const db = env.DB;
@@ -324,3 +326,79 @@ export async function exchangeGrant(env: Env, code: string, verifier: string): P
 }
 
 export const purgeAuthFlows = (env: Env) => env.DB.prepare('DELETE FROM auth_flows WHERE created_at < ?').bind(Date.now() - 2 * FLOW_MINUTES * 60_000);
+
+/* ───────────── phone number and password ───────────── */
+
+/**
+ * PBKDF2 rounds for new passwords. The free Workers plan allows about 10 ms of
+ * CPU per request; 30,000 rounds take about 5 ms. The secret pepper is what
+ * protects a stolen copy of the database; rounds slow down guessing on top.
+ * Stored hashes carry their rounds, so raising this later rehashes at next sign-in.
+ */
+const PASSWORD_ROUNDS = 30_000;
+export const MIN_PASSWORD = 8;
+
+const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+async function passwordKey(env: Env, password: string): Promise<CryptoKey> {
+  let material: Uint8Array = new TextEncoder().encode(password);
+  if (env.PASSWORD_PEPPER) {
+    const hmac = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.PASSWORD_PEPPER), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    material = new Uint8Array(await crypto.subtle.sign('HMAC', hmac, material));
+  }
+  return crypto.subtle.importKey('raw', material, 'PBKDF2', false, ['deriveBits']);
+}
+
+async function derive(env: Env, password: string, salt: Uint8Array, rounds: number): Promise<Uint8Array> {
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: rounds }, await passwordKey(env, password), 256);
+  return new Uint8Array(bits);
+}
+
+export async function hashPassword(env: Env, password: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return `pbkdf2-sha256$${PASSWORD_ROUNDS}$${b64(salt)}$${b64(await derive(env, password, salt, PASSWORD_ROUNDS))}`;
+}
+
+/** Whether `password` is the one stored, and whether the stored form is older than today's. */
+export async function checkPassword(env: Env, password: string, stored: string | null | undefined): Promise<{ ok: boolean; stale: boolean }> {
+  const parts = (stored ?? '').split('$');
+  if (parts.length !== 4 || parts[0] !== 'pbkdf2-sha256') return { ok: false, stale: false };
+  const rounds = Number(parts[1]);
+  if (!Number.isInteger(rounds) || rounds < 1000 || rounds > 100_000) return { ok: false, stale: false };
+  const expected = unb64(parts[3]);
+  const got = await derive(env, password, unb64(parts[2]), rounds);
+  // Compared without stopping at the first difference.
+  let diff = expected.length ^ got.length;
+  for (let i = 0; i < Math.min(expected.length, got.length); i++) diff |= expected[i] ^ got[i];
+  return { ok: diff === 0, stale: rounds !== PASSWORD_ROUNDS };
+}
+
+const EASY = new Set(['12345678', '123456789', '1234567890', '87654321', 'password', 'qwertyui', '11223344']);
+
+export function validPassword(password: string): void {
+  if (password.length < MIN_PASSWORD) fail(400, 'WEAK_PASSWORD', `كلمة السر يجب ألا تقل عن ${MIN_PASSWORD} أحرف أو أرقام.`);
+  if (password.length > 72) fail(400, 'WEAK_PASSWORD', 'كلمة السر طويلة جداً.');
+  if (/^(.)\1+$/.test(password) || EASY.has(password.toLowerCase())) fail(400, 'WEAK_PASSWORD', 'كلمة السر سهلة التخمين. اختر كلمة سر أصعب.');
+}
+
+/* Failed attempts, counted in a window per key ("phone:0912345678", "ip:1.2.3.4"). */
+const ATTEMPT_WINDOW = 15 * 60_000;
+
+export async function attemptsLeft(env: Env, key: string, limit: number): Promise<boolean> {
+  const row = await env.DB.prepare('SELECT failures, window_start FROM auth_attempts WHERE key = ?').bind(key).first<{ failures: number; window_start: number }>();
+  return !row || row.window_start < Date.now() - ATTEMPT_WINDOW || row.failures < limit;
+}
+
+export function countAttempt(env: Env, key: string) {
+  const now = Date.now();
+  return env.DB
+    .prepare(
+      `INSERT INTO auth_attempts (key, failures, window_start) VALUES (?1, 1, ?2)
+       ON CONFLICT(key) DO UPDATE SET failures = CASE WHEN window_start < ?3 THEN 1 ELSE failures + 1 END,
+                                      window_start = CASE WHEN window_start < ?3 THEN ?2 ELSE window_start END`,
+    )
+    .bind(key, now, now - ATTEMPT_WINDOW);
+}
+
+export const clearAttempts = (env: Env, key: string) => env.DB.prepare('DELETE FROM auth_attempts WHERE key = ?').bind(key);

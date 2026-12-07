@@ -17,6 +17,12 @@ export type Env = {
   FCM_SERVICE_ACCOUNT?: string;
   /** 'true' only in local development and tests: enables sign-in without Google. */
   DEV_LOGIN?: string;
+  /**
+   * Secret mixed into every password before it is hashed, so a copy of the
+   * database alone cannot be used to guess passwords. Set once: changing it
+   * makes every stored password unusable.
+   */
+  PASSWORD_PEPPER?: string;
 };
 
 /** An error whose message is written for the person using the app. */

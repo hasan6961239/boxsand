@@ -5,16 +5,17 @@ import { useAuth, useConfig } from '@/data/hooks';
 import { messageOf, type User } from '@/data/model';
 import { space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
-import { Envelope, GoogleLogo, Info } from '@/ui/icons';
+import { Envelope, GoogleLogo, Info, Phone } from '@/ui/icons';
 import { Field, Note } from '@/ui/kit';
 import { T } from '@/ui/T';
+import { PhoneSignIn } from './PhoneSignIn';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /**
- * The ways into an account. Google is the only one: it gives a verified
- * e-mail without the app ever handling a password. (A local development
- * server also lets a developer in by e-mail alone.)
+ * The ways into an account: Google (a verified e-mail, no password in the
+ * app), or a Libyan phone number with a password. (A local development server
+ * also lets a developer in by e-mail alone.)
  */
 export function SignInOptions({ onDone }: { onDone: (user: User) => void }) {
   const colors = useColors();
@@ -23,6 +24,7 @@ export function SignInOptions({ onDone }: { onDone: (user: User) => void }) {
   const [busy, setBusy] = useState<'google' | 'dev' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [email, setEmail] = useState('');
+  const [phoneOpen, setPhoneOpen] = useState(false);
 
   const run = async (key: 'google' | 'dev', start: () => Promise<User | null>) => {
     setError(null);
@@ -41,6 +43,8 @@ export function SignInOptions({ onDone }: { onDone: (user: User) => void }) {
   const devLogin = config.data?.devLogin === true;
   const googleOff = config.data?.googleReady === false;
   const onWeb = Platform.OS === 'web';
+  // Until the configuration has answered, the phone option is offered (an older server simply refuses it).
+  const phoneLogin = config.data?.phoneLogin !== false;
 
   return (
     <View style={{ gap: space.md }}>
@@ -55,7 +59,35 @@ export function SignInOptions({ onDone }: { onDone: (user: User) => void }) {
         />
       )}
       {googleOff && !onWeb ? <Note icon={Info} text="تسجيل الدخول عبر Google لم يُفعَّل على الخادم بعد." /> : null}
-      {onWeb && !devLogin ? <Note icon={Info} text="تسجيل الدخول متاح في تطبيق الهاتف." /> : null}
+      {onWeb && !devLogin && !phoneLogin ? <Note icon={Info} text="تسجيل الدخول متاح في تطبيق الهاتف." /> : null}
+
+      {phoneLogin ? (
+        phoneOpen ? (
+          <View style={{ gap: space.md }}>
+            {onWeb ? null : (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+                <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
+                <T v="caption" color="ink3">
+                  أو برقم الهاتف
+                </T>
+                <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
+              </View>
+            )}
+            <PhoneSignIn onDone={onDone} />
+          </View>
+        ) : (
+          <Button
+            label="الدخول برقم الهاتف"
+            variant="outline"
+            icon={Phone}
+            disabled={busy !== null}
+            onPress={() => {
+              setError(null);
+              setPhoneOpen(true);
+            }}
+          />
+        )
+      ) : null}
 
       {devLogin ? (
         <View style={{ gap: space.sm }}>

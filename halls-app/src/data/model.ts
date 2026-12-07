@@ -290,6 +290,8 @@ export type ServerConfig = {
   googleReady: boolean;
   /** True only on a local development server: sign-in by e-mail alone, no Google. */
   devLogin: boolean;
+  /** Sign-in with a phone number and a password is offered. */
+  phoneLogin?: boolean;
   /** The app team's contacts, set from the developers' dashboard (empty strings when not set). */
   support?: { whatsapp: string; phone: string; email: string } | null;
 };
@@ -326,6 +328,11 @@ export interface Api {
   /** Finishes a Google sign-in with the one-time code the browser came back with. */
   signInWithGoogleCode(code: string, verifier: string): Promise<User>;
   signInDev(email: string, name?: string): Promise<User>;
+  /** A new account with a Libyan phone number and a password (no code yet). */
+  phoneRegister(name: string, phone: string, password: string): Promise<User>;
+  phoneSignIn(phone: string, password: string): Promise<User>;
+  /** A phone account's new password; its other phones are signed out. */
+  changePassword(current: string, next: string): Promise<void>;
   signOut(): Promise<void>;
   updateProfile(patch: { name?: string; phone?: string }): Promise<User>;
   deleteAccount(): Promise<void>;

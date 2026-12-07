@@ -100,6 +100,8 @@ export function useAuth() {
     googleCode: (code: string) => enter(finishGoogleSignIn(code)),
     /** Local development servers only (see ServerConfig.devLogin). */
     dev: (email: string, name?: string) => enter(api.signInDev(email, name)),
+    phoneRegister: (name: string, phone: string, password: string) => enter(api.phoneRegister(name, phone, password)),
+    phoneSignIn: (phone: string, password: string) => enter(api.phoneSignIn(phone, password)),
     signOut: async () => {
       // The phone forgets the session whether or not the server could be told.
       await api.signOut().catch(() => {});

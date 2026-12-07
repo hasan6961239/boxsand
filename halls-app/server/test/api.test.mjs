@@ -73,7 +73,7 @@ function runtime(bindings) {
   });
 }
 
-const mf = runtime({ DEV_LOGIN: 'true', ADMIN_EMAILS: 'admin@example.com', GOOGLE_WEB_CLIENT_ID: GOOGLE_AUD, FCM_SERVICE_ACCOUNT: FCM_ACCOUNT });
+const mf = runtime({ DEV_LOGIN: 'true', ADMIN_EMAILS: 'admin@example.com', GOOGLE_WEB_CLIENT_ID: GOOGLE_AUD, FCM_SERVICE_ACCOUNT: FCM_ACCOUNT, PASSWORD_PEPPER: 'test-pepper' });
 const db = await mf.getD1Database('DB');
 const migrations = join(here, '../migrations');
 const schema = readdirSync(migrations)
@@ -110,8 +110,9 @@ const ok = (cond, what) => {
   if (!cond) throw new Error(what);
 };
 
-async function call(m, method, path, { token, json, bytes, type, form } = {}) {
+async function call(m, method, path, { token, json, bytes, type, form, ip } = {}) {
   const headers = {};
+  if (ip) headers['cf-connecting-ip'] = ip;
   if (token) headers.authorization = `Bearer ${token}`;
   let body;
   if (json !== undefined) {
@@ -1157,6 +1158,67 @@ await check('a message to hall owners reaches owners only', async () => {
   ok(!(await good('GET', '/api/notices', { token: dCustomer })).some((n) => n.title === 'تحديث للصالات'), 'a customer does not');
   eq((await good('GET', '/api/admin/broadcasts', { token: admin }))[0].sent, r.sent, 'logged with its count');
   await refused('POST', '/api/admin/broadcasts', { token: admin, json: { audience: 'all', title: '', body: 'x' } }, 400, 'BAD_INPUT');
+});
+
+console.log('\nSign-in with a phone number and a password');
+const reg = (json, ip = '10.0.0.1') => api('POST', '/api/auth/phone/register', { json, ip });
+const signInPhone = (json, ip = '10.0.0.2') => api('POST', '/api/auth/phone/login', { json, ip });
+let phoneToken;
+const googleUser = await login('p.google@example.com', 'حساب جوجل');
+await check('a phone account needs a full name, a Libyan number and a password that is not easy', async () => {
+  eq((await reg({ name: 'سالم', phone: '0915550001', password: 'goodpass1' })).data.error.code, 'BAD_NAME', 'one word');
+  eq((await reg({ name: 'سالم المصراتي', phone: '12345', password: 'goodpass1' })).data.error.code, 'BAD_PHONE', 'not a Libyan number');
+  eq((await reg({ name: 'سالم المصراتي', phone: '0915550001', password: 'short' })).data.error.code, 'WEAK_PASSWORD', 'too short');
+  eq((await reg({ name: 'سالم المصراتي', phone: '0915550001', password: '12345678' })).data.error.code, 'WEAK_PASSWORD', 'too easy');
+  const r = await reg({ name: 'سالم المصراتي', phone: '+218 91 555 0001', password: 'Wedding-2027' });
+  eq(r.status, 200, 'created');
+  phoneToken = r.data.token;
+  eq(r.data.user.provider, 'phone', 'provider');
+  eq(r.data.user.phone, '0915550001', 'number stored in one form');
+  const row = await db.prepare("SELECT password_hash FROM users WHERE provider = 'phone' AND provider_sub = '0915550001'").first();
+  ok(row.password_hash.startsWith('pbkdf2-sha256$30000$') && !row.password_hash.includes('Wedding'), 'only a hash is stored');
+  eq((await reg({ name: 'شخص آخر', phone: '0915550001', password: 'Another-123' })).status, 409, 'the number is taken');
+});
+await check('the right number and password sign in; a wrong one does not say which part was wrong', async () => {
+  const bad = await signInPhone({ phone: '0915550001', password: 'wrong-pass' });
+  eq(bad.status, 401, 'wrong password');
+  eq(bad.data.error.code, 'BAD_LOGIN', 'code');
+  eq((await signInPhone({ phone: '0915559999', password: 'Wedding-2027' })).data.error.code, 'BAD_LOGIN', 'unknown number, same answer');
+  const good1 = await signInPhone({ phone: '091 555 0001', password: 'Wedding-2027' });
+  eq(good1.status, 200, 'signed in');
+  eq((await good('GET', '/api/me', { token: good1.data.token })).name, 'سالم المصراتي', 'the account');
+});
+await check('five wrong passwords lock the number for a while, even with the right one after', async () => {
+  await reg({ name: 'هدى الزوي', phone: '0925550002', password: 'Right-pass-9' }, '10.0.0.3');
+  for (let i = 0; i < 5; i++) eq((await signInPhone({ phone: '0925550002', password: `wrong-${i}-x` }, `10.1.0.${i}`)).status, 401, `wrong ${i + 1}`);
+  eq((await signInPhone({ phone: '0925550002', password: 'Right-pass-9' }, '10.2.0.1')).status, 429, 'locked');
+});
+await check('sign-ups from one address are limited', async () => {
+  const codes = [];
+  for (let i = 0; i < 6; i++) codes.push((await reg({ name: `زبون رقم ${i}`, phone: `09455500${10 + i}`, password: 'Fine-pass-1' }, '10.9.9.9')).status);
+  eq(codes.slice(0, 5).every((c) => c === 200), true, 'the first five');
+  eq(codes[5], 429, 'the sixth');
+});
+await check('a phone account changes its password; its other phones are signed out', async () => {
+  const other = (await signInPhone({ phone: '0915550001', password: 'Wedding-2027' }, '10.0.0.7')).data.token;
+  await refused('POST', '/api/me/password', { token: phoneToken, json: { current: 'nope-nope', next: 'Brand-new-1' } }, 401, 'BAD_PASSWORD');
+  await good('POST', '/api/me/password', { token: phoneToken, json: { current: 'Wedding-2027', next: 'Brand-new-1' } });
+  eq((await api('GET', '/api/me', { token: other })).data, null, 'the other phone is signed out');
+  ok((await api('GET', '/api/me', { token: phoneToken })).data, 'this one stays');
+  eq((await signInPhone({ phone: '0915550001', password: 'Brand-new-1' }, '10.0.0.8')).status, 200, 'the new password works');
+  await refused('POST', '/api/me/password', { token: googleUser, json: { current: 'x', next: 'Brand-new-1' } }, 400, 'NOT_PHONE');
+  await refused('PATCH', '/api/me', { token: phoneToken, json: { phone: '0919999999' } }, 400, 'PHONE_IS_LOGIN');
+});
+await check('an admin gives a forgotten phone account a new password; its sessions end', async () => {
+  const id = await idOf(phoneToken);
+  await refused('POST', `/api/admin/users/${id}/password`, { token: googleUser, json: { password: 'Reset-pass-1' } }, 403, 'FORBIDDEN');
+  await good('POST', `/api/admin/users/${id}/password`, { token: admin, json: { password: 'Reset-pass-1' } });
+  eq((await api('GET', '/api/me', { token: phoneToken })).data, null, 'signed out everywhere');
+  eq((await signInPhone({ phone: '0915550001', password: 'Reset-pass-1' }, '10.0.0.9')).status, 200, 'the new password works');
+  await refused('POST', `/api/admin/users/${await idOf(googleUser)}/password`, { token: admin, json: { password: 'Reset-pass-1' } }, 400, 'NOT_PHONE');
+});
+await check('the app is told phone sign-in is available', async () => {
+  eq((await good('GET', '/api/config')).phoneLogin, true, 'phoneLogin');
 });
 
 console.log('\nProduction configuration');

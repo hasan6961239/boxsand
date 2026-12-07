@@ -1,7 +1,26 @@
 import { body, member, readReceipt, serveImage, storeImage, type App, type Ctx } from './app';
 import { matchesHall } from '../../src/data/search';
 import { readSettings } from './settings';
-import { exchangeGrant, finishGoogleFlow, hallIdsOf, managesHall, publicUser, signIn, signOut, startGoogleFlow, verifyGoogleIdToken } from './auth';
+import { refusePhones } from './routes-owner';
+import {
+  attemptsLeft,
+  checkPassword,
+  clearAttempts,
+  countAttempt,
+  exchangeGrant,
+  finishGoogleFlow,
+  hallIdsOf,
+  hashPassword,
+  managesHall,
+  openSession,
+  publicUser,
+  signIn,
+  signOut,
+  startGoogleFlow,
+  validPassword,
+  verifyGoogleIdToken,
+  type User,
+} from './auth';
 import {
   bookingOut,
   cancelByCustomer,
@@ -43,6 +62,11 @@ async function visibleHall(c: Ctx, id: string): Promise<HallBundle> {
   return b;
 }
 
+/** Sign-ups from one network address, and wrong passwords per number and per address, in 15 minutes. */
+const MAX_SIGNUPS_PER_ADDRESS = 5;
+const MAX_FAILED_PER_PHONE = 5;
+const MAX_FAILED_PER_ADDRESS = 20;
+
 export function publicRoutes(app: App) {
   /** What a client needs to know before it can offer sign-in. */
   app.get('/api/config', async (c) => {
@@ -51,6 +75,7 @@ export function publicRoutes(app: App) {
     return c.json({
       googleReady: !!c.env.GOOGLE_WEB_CLIENT_ID,
       devLogin: c.env.DEV_LOGIN === 'true',
+      phoneLogin: true,
       support: support ? { whatsapp: support.supportWhatsapp, phone: support.supportPhone, email: support.supportEmail } : null,
     });
   });
@@ -203,6 +228,62 @@ export function publicRoutes(app: App) {
     return c.json({ token, user: publicUser(user, await hallIdsOf(c.env, user.id)) });
   });
 
+  /*
+   * A Libyan phone number and a password. The number is not confirmed by a code
+   * yet (texts and WhatsApp codes cost money per message); failed attempts are
+   * counted per number and per network address so passwords cannot be guessed.
+   */
+  app.post('/api/auth/phone/register', async (c) => {
+    const b = await body(c);
+    const ip = c.req.header('cf-connecting-ip') ?? 'unknown';
+    if (!(await attemptsLeft(c.env, `register:${ip}`, MAX_SIGNUPS_PER_ADDRESS))) {
+      fail(429, 'TOO_MANY', 'حاولت إنشاء حسابات كثيرة في وقت قصير. حاول بعد ربع ساعة.');
+    }
+    const name = str(b.name, 80).replace(/\s+/g, ' ');
+    if (name.length < 5 || name.split(' ').length < 2) fail(400, 'BAD_NAME', 'اكتب اسمك الكامل (الاسم واللقب).');
+    const phone = phoneOf(b.phone);
+    if (!phone) fail(400, 'BAD_PHONE', 'اكتب رقم هاتف ليبي صحيح، مثل 0912345678.');
+    const password = typeof b.password === 'string' ? b.password : '';
+    validPassword(password);
+    refusePhones({ name });
+    const now = Date.now();
+    await countAttempt(c.env, `register:${ip}`).run();
+    const made = await c.env.DB
+      .prepare(
+        `INSERT INTO users (id, email, name, phone, provider, provider_sub, password_hash, created_at, last_seen_at)
+         VALUES (?, NULL, ?, ?, 'phone', ?, ?, ?, ?) ON CONFLICT (provider, provider_sub) DO NOTHING RETURNING *`,
+      )
+      .bind(uid(), name, phone, phone, await hashPassword(c.env, password), now, now)
+      .first<User>();
+    if (!made) fail(409, 'PHONE_TAKEN', 'هذا الرقم مسجّل من قبل. سجّل دخولك بكلمة السر، أو تواصل مع الدعم إن نسيتها.');
+    const { token, user } = await openSession(c.env, made!);
+    return c.json({ token, user: publicUser(user, []) });
+  });
+
+  app.post('/api/auth/phone/login', async (c) => {
+    const b = await body(c);
+    const phone = phoneOf(b.phone);
+    const password = typeof b.password === 'string' ? b.password.slice(0, 100) : '';
+    if (!phone || !password) fail(400, 'BAD_LOGIN', 'اكتب رقم الهاتف وكلمة السر.');
+    const ip = c.req.header('cf-connecting-ip') ?? 'unknown';
+    const byPhone = `login:${phone}`;
+    const byAddress = `login-ip:${ip}`;
+    const [phoneOk, addressOk] = await Promise.all([attemptsLeft(c.env, byPhone, MAX_FAILED_PER_PHONE), attemptsLeft(c.env, byAddress, MAX_FAILED_PER_ADDRESS)]);
+    if (!phoneOk || !addressOk) fail(429, 'TOO_MANY', 'محاولات دخول خاطئة كثيرة. انتظر ربع ساعة ثم حاول من جديد.');
+    const found = await c.env.DB.prepare("SELECT * FROM users WHERE provider = 'phone' AND provider_sub = ?").bind(phone).first<User>();
+    const check = await checkPassword(c.env, password, found?.password_hash);
+    if (!found || !check.ok) {
+      await c.env.DB.batch([countAttempt(c.env, byPhone), countAttempt(c.env, byAddress)]);
+      fail(401, 'BAD_LOGIN', 'رقم الهاتف أو كلمة السر غير صحيحة.');
+    }
+    const after: D1PreparedStatement[] = [clearAttempts(c.env, byPhone)];
+    // A password stored with fewer rounds than today's is stored again, now that it is known.
+    if (check.stale) after.push(c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(c.env, password), found!.id));
+    await c.env.DB.batch(after);
+    const { token, user } = await openSession(c.env, found!);
+    return c.json({ token, user: publicUser(user, await hallIdsOf(c.env, user.id)) });
+  });
+
   /** Development and automated tests only; the binding is absent in production. */
   app.post('/api/auth/dev', async (c) => {
     if (c.env.DEV_LOGIN !== 'true') fail(404, 'NOT_FOUND', 'المسار غير موجود.');
@@ -223,13 +304,40 @@ export function publicRoutes(app: App) {
     return c.json(u ? publicUser(u, await hallIdsOf(c.env, u.id)) : null);
   });
 
+  /** A phone account changes its password; its other sessions (other phones) are signed out. */
+  app.post('/api/me/password', async (c) => {
+    const u = member(c);
+    if (u.provider !== 'phone') fail(400, 'NOT_PHONE', 'هذا الحساب يدخل عبر Google أو Apple، فلا كلمة سر له في التطبيق.');
+    const b = await body(c);
+    const current = typeof b.current === 'string' ? b.current.slice(0, 100) : '';
+    const next = typeof b.next === 'string' ? b.next : '';
+    const key = `password:${u.id}`;
+    if (!(await attemptsLeft(c.env, key, MAX_FAILED_PER_PHONE))) fail(429, 'TOO_MANY', 'محاولات خاطئة كثيرة. انتظر ربع ساعة ثم حاول من جديد.');
+    const row = await c.env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(u.id).first<{ password_hash: string | null }>();
+    if (!(await checkPassword(c.env, current, row?.password_hash)).ok) {
+      await countAttempt(c.env, key).run();
+      fail(401, 'BAD_PASSWORD', 'كلمة السر الحالية غير صحيحة.');
+    }
+    validPassword(next);
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(c.env, next), u.id),
+      c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').bind(u.id, c.get('session')),
+      clearAttempts(c.env, key),
+    ]);
+    return c.json({ ok: true });
+  });
+
   app.patch('/api/me', async (c) => {
     const u = member(c);
     const b = await body(c);
     const name = b.name === undefined ? u.name : str(b.name, 80);
     if (name.length < 2) fail(400, 'BAD_NAME', 'الاسم قصير جداً.');
     let phone = u.phone;
-    if (b.phone !== undefined) {
+    // A phone account's number is how it signs in; it does not change from here.
+    if (b.phone !== undefined && u.provider === 'phone' && phoneOf(b.phone) !== u.phone) {
+      fail(400, 'PHONE_IS_LOGIN', 'رقم الهاتف هو ما تدخل به لهذا الحساب، فلا يُغيَّر من هنا. لتغييره تواصل مع الدعم.');
+    }
+    if (b.phone !== undefined && u.provider !== 'phone') {
       phone = b.phone === '' || b.phone === null ? null : phoneOf(b.phone);
       if (b.phone && !phone) fail(400, 'BAD_PHONE', 'اكتب رقم هاتف ليبي صحيح، مثل 0912345678.');
     }

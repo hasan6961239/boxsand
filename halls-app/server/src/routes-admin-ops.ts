@@ -1,5 +1,5 @@
 import { admin, body, type App } from './app';
-import type { User } from './auth';
+import { hashPassword, validPassword, type User } from './auth';
 import { adminEdit, audit, bookingOut, deleteAccount } from './bookings';
 import { loadHall, openToCustomers, ownerHall, planEnded } from './halls';
 import { readSettings, writeSettings } from './settings';
@@ -273,6 +273,28 @@ export function adminOpsRoutes(app: App) {
     if (user!.role === 'admin') fail(409, 'ADMIN', 'ألغِ صلاحية المشرف عن هذا الحساب أولاً، ثم احذفه.');
     await audit(c.env, me, 'user.delete', id, user!.email ?? user!.name ?? '').run();
     await deleteAccount(c.env, user!);
+    return c.json({ ok: true });
+  });
+
+  /**
+   * A new password for a phone account whose owner forgot theirs (asked through
+   * support, until numbers are confirmed by a code). Every session it had ends.
+   */
+  app.post('/api/admin/users/:id/password', async (c) => {
+    const me = admin(c);
+    const id = c.req.param('id');
+    const user = await c.env.DB.prepare('SELECT id, provider, phone FROM users WHERE id = ?').bind(id).first<{ id: string; provider: string; phone: string | null }>();
+    if (!user) fail(404, 'NOT_FOUND', 'الحساب غير موجود.');
+    if (user!.provider !== 'phone') fail(400, 'NOT_PHONE', 'هذا الحساب يدخل عبر Google أو Apple، فلا كلمة سر له.');
+    const input = await body(c);
+    const password = typeof input.password === 'string' ? input.password : '';
+    validPassword(password);
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(c.env, password), id),
+      c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id),
+      c.env.DB.prepare('UPDATE devices SET user_id = NULL, session_hash = NULL WHERE user_id = ?').bind(id),
+      audit(c.env, me, 'user.password_reset', id, user!.phone ?? ''),
+    ]);
     return c.json({ ok: true });
   });
 
