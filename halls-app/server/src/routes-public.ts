@@ -3,6 +3,7 @@ import { matchesHall } from '../../src/data/search';
 import { readSettings } from './settings';
 import { refusePhones } from './routes-owner';
 import {
+  appleAudiences,
   attemptsLeft,
   checkPassword,
   clearAttempts,
@@ -18,6 +19,7 @@ import {
   signOut,
   startGoogleFlow,
   validPassword,
+  verifyAppleIdToken,
   verifyGoogleIdToken,
   type User,
 } from './auth';
@@ -76,6 +78,7 @@ export function publicRoutes(app: App) {
       googleReady: !!c.env.GOOGLE_WEB_CLIENT_ID,
       devLogin: c.env.DEV_LOGIN === 'true',
       phoneLogin: true,
+      appleReady: appleAudiences(c.env).length > 0,
       support: support ? { whatsapp: support.supportWhatsapp, phone: support.supportPhone, email: support.supportEmail } : null,
     });
   });
@@ -225,6 +228,18 @@ export function publicRoutes(app: App) {
   app.post('/api/auth/exchange', async (c) => {
     const b = await body(c);
     const { token, user } = await exchangeGrant(c.env, str(b.code, 80), str(b.verifier, 200));
+    return c.json({ token, user: publicUser(user, await hallIdsOf(c.env, user.id)) });
+  });
+
+  /**
+   * Sign in with Apple, from the iPhone app. Apple gives the person's name to the
+   * app on the first sign-in only, so the app sends it along; it names a new account.
+   */
+  app.post('/api/auth/apple', async (c) => {
+    const b = await body(c);
+    const who = await verifyAppleIdToken(str(b.idToken, 4000), c.env, str(b.nonce, 200));
+    const name = str(b.name, 80).replace(/\s+/g, ' ');
+    const { token, user } = await signIn(c.env, 'apple', { ...who, name: name || 'مستخدم Apple' });
     return c.json({ token, user: publicUser(user, await hallIdsOf(c.env, user.id)) });
   });
 

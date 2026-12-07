@@ -192,6 +192,7 @@ export const remoteApi: Api = {
   signInDev: async (email, name) => openSession(await post('/api/auth/dev', { email, name })),
   phoneRegister: async (name, phone, password) => openSession(await post('/api/auth/phone/register', { name, phone, password })),
   phoneSignIn: async (phone, password) => openSession(await post('/api/auth/phone/login', { phone, password })),
+  signInApple: async (idToken, nonce, name) => openSession(await post('/api/auth/apple', { idToken, nonce, name })),
   async changePassword(current, next) {
     await post('/api/me/password', { current, next });
   },

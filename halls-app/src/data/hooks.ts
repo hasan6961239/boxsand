@@ -5,6 +5,7 @@ import { Linking } from 'react-native';
 
 import { APP } from '@/config';
 import { api } from './api';
+import { startAppleSignIn } from './appleAuth';
 import { finishGoogleSignIn, startGoogleSignIn } from './auth';
 import { addMonths, monthEnd, monthStart } from './dates';
 import type { Booking, HallQuery, ISO, User } from './model';
@@ -102,6 +103,10 @@ export function useAuth() {
     dev: (email: string, name?: string) => enter(api.signInDev(email, name)),
     phoneRegister: (name: string, phone: string, password: string) => enter(api.phoneRegister(name, phone, password)),
     phoneSignIn: (phone: string, password: string) => enter(api.phoneSignIn(phone, password)),
+    apple: () =>
+      enter(
+        startAppleSignIn().then((grant) => (grant ? api.signInApple(grant.idToken, grant.nonce, grant.name) : null)),
+      ),
     signOut: async () => {
       // The phone forgets the session whether or not the server could be told.
       await api.signOut().catch(() => {});

@@ -221,6 +221,16 @@ function renderLogin(message) {
     box.append(h('p', { class: 'muted small' }, 'تسجيل الدخول عبر Google لم يُفعَّل على الخادم بعد.'));
   }
 
+  // Hall owners whose account signs in with a phone number and a password.
+  if (store.config?.phoneLogin) {
+    const phone = h('input', { type: 'text', inputmode: 'tel', autocomplete: 'tel', placeholder: '0912345678', 'aria-label': 'رقم الهاتف', dir: 'ltr' });
+    const password = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'كلمة السر', 'aria-label': 'كلمة السر' });
+    const form = h('form', { class: 'grid', style: 'display:none', onsubmit: (e) => (e.preventDefault(), finish('/api/auth/phone/login', { phone: phone.value, password: password.value })) },
+      phone, password, h('button', { class: 'btn primary' }, 'دخول'));
+    const toggle = h('button', { class: 'btn', type: 'button', onclick: () => { form.style.display = ''; toggle.remove(); phone.focus(); } }, 'الدخول برقم الهاتف وكلمة السر');
+    box.append(toggle, form);
+  }
+
   if (store.config?.devLogin) {
     const email = h('input', { type: 'email', placeholder: 'admin@example.com', 'aria-label': 'البريد', dir: 'ltr' });
     box.append(

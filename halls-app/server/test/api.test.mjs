@@ -22,6 +22,16 @@ function googleToken(claims, { key = privateKey, kid = 'test-key' } = {}) {
   return `${head}.${payload}.${sig}`;
 }
 
+/** A Sign in with Apple identity token, signed with the test key Apple's key list hands out here. */
+const APPLE_AUD = 'ly.salati.app';
+const nonceHash = (raw) => createHash('sha256').update(raw).digest('hex');
+function appleToken(claims, { key = privateKey } = {}) {
+  const head = b64({ alg: 'RS256', kid: 'test-key', typ: 'JWT' });
+  const payload = b64({ iss: 'https://appleid.apple.com', aud: APPLE_AUD, exp: Math.floor(Date.now() / 1000) + 600, email_verified: 'true', ...claims });
+  const sig = createSign('RSA-SHA256').update(`${head}.${payload}`).sign(key).toString('base64url');
+  return `${head}.${payload}.${sig}`;
+}
+
 /* ───────────── a stand-in for Firebase Cloud Messaging ───────────── */
 
 const fcmKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -68,12 +78,13 @@ function runtime(bindings) {
     bindings: { TIMEZONE: 'Africa/Tripoli', ...bindings },
     async outboundService(request) {
       if (request.url === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json({ keys: [jwk] });
+      if (request.url === 'https://appleid.apple.com/auth/keys') return Response.json({ keys: [jwk] });
       return (await fakeGoogleCloud(request)) ?? new Response('blocked in tests', { status: 502 });
     },
   });
 }
 
-const mf = runtime({ DEV_LOGIN: 'true', ADMIN_EMAILS: 'admin@example.com', GOOGLE_WEB_CLIENT_ID: GOOGLE_AUD, FCM_SERVICE_ACCOUNT: FCM_ACCOUNT, PASSWORD_PEPPER: 'test-pepper' });
+const mf = runtime({ DEV_LOGIN: 'true', ADMIN_EMAILS: 'admin@example.com', GOOGLE_WEB_CLIENT_ID: GOOGLE_AUD, FCM_SERVICE_ACCOUNT: FCM_ACCOUNT, PASSWORD_PEPPER: 'test-pepper', APPLE_CLIENT_IDS: APPLE_AUD });
 const db = await mf.getD1Database('DB');
 const migrations = join(here, '../migrations');
 const schema = readdirSync(migrations)
@@ -1221,6 +1232,28 @@ await check('the app is told phone sign-in is available', async () => {
   eq((await good('GET', '/api/config')).phoneLogin, true, 'phoneLogin');
 });
 
+console.log('\nSign in with Apple');
+await check('an Apple identity token for this app, answering this sign-in, opens an account named by the app', async () => {
+  const raw = 'nonce-for-this-sign-in-1';
+  const r = await good('POST', '/api/auth/apple', { json: { idToken: appleToken({ sub: 'apple-1', email: 'x7@privaterelay.appleid.com', nonce: nonceHash(raw) }), nonce: raw, name: 'ريم الفيتوري' } });
+  eq(r.user.provider, 'apple', 'provider');
+  eq(r.user.name, 'ريم الفيتوري', 'the name Apple gave the app');
+  eq(r.user.email, 'x7@privaterelay.appleid.com', 'the e-mail Apple vouches for');
+  const again = await good('POST', '/api/auth/apple', { json: { idToken: appleToken({ sub: 'apple-1', nonce: nonceHash('second') }), nonce: 'second' } });
+  eq(again.user.id, r.user.id, 'the same account the next time');
+  eq(again.user.name, 'ريم الفيتوري', 'the name is kept when Apple sends none');
+  eq((await good('GET', '/api/config')).appleReady, true, 'the app is told Apple is on');
+});
+await check('a token for another app, an old one, a replayed one or a forged one is refused', async () => {
+  const raw = 'n-2';
+  await refused('POST', '/api/auth/apple', { json: { idToken: appleToken({ sub: 'a-2', aud: 'com.other.app', nonce: nonceHash(raw) }), nonce: raw } }, 401, 'BAD_TOKEN');
+  await refused('POST', '/api/auth/apple', { json: { idToken: appleToken({ sub: 'a-3', exp: Math.floor(Date.now() / 1000) - 60, nonce: nonceHash(raw) }), nonce: raw } }, 401, 'BAD_TOKEN');
+  await refused('POST', '/api/auth/apple', { json: { idToken: appleToken({ sub: 'a-4', nonce: nonceHash('the-real-one') }), nonce: 'another' } }, 401, 'BAD_TOKEN');
+  await refused('POST', '/api/auth/apple', { json: { idToken: appleToken({ sub: 'a-5', iss: 'https://accounts.google.com', nonce: nonceHash(raw) }), nonce: raw } }, 401, 'BAD_TOKEN');
+  const { privateKey: stranger } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  await refused('POST', '/api/auth/apple', { json: { idToken: appleToken({ sub: 'a-6', nonce: nonceHash(raw) }, { key: stranger }), nonce: raw } }, 401, 'BAD_TOKEN');
+});
+
 console.log('\nProduction configuration');
 const prod = runtime({});
 const prodDb = await prod.getD1Database('DB');
@@ -1237,6 +1270,8 @@ await check('Google sign-in refuses everything until the client id is configured
   const cfg = (await call(prod, 'GET', '/api/config')).data;
   eq(cfg.googleReady, false, 'googleReady');
   eq(cfg.devLogin, false, 'devLogin');
+  eq(cfg.appleReady, false, 'appleReady');
+  eq((await call(prod, 'POST', '/api/auth/apple', { json: { idToken: 'x.y.z', nonce: 'n' } })).data.error.code, 'APPLE_NOT_CONFIGURED', 'Apple refused');
 });
 
 await mf.dispose();

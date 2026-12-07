@@ -23,6 +23,12 @@ export type Env = {
    * makes every stored password unusable.
    */
   PASSWORD_PEPPER?: string;
+  /**
+   * Comma-separated ids Sign in with Apple tokens are accepted for: the iPhone
+   * app's bundle id (ly.salati.app), and a Services ID for the web later.
+   * Empty: Sign in with Apple is off.
+   */
+  APPLE_CLIENT_IDS?: string;
 };
 
 /** An error whose message is written for the person using the app. */

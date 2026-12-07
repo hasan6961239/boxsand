@@ -16,7 +16,8 @@
         "CFBundleDevelopmentRegion": "ar",
         "CFBundleAllowMixedLocalizations": true,
         "ITSAppUsesNonExemptEncryption": false
-      }
+      },
+      "usesAppleSignIn": true
     },
     "android": {
       "package": "ly.salati.app",
@@ -83,7 +84,8 @@
             "./assets/sounds/ring.wav"
           ]
         }
-      ]
+      ],
+      "expo-apple-authentication"
     ]
   }
 }

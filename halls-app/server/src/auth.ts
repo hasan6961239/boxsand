@@ -89,6 +89,73 @@ export async function verifyGoogleIdToken(idToken: string, env: Env, expectedNon
   };
 }
 
+
+/* ───────────── Apple ───────────── */
+
+let appleKeys: { at: number; keys: Jwk[] } | null = null;
+
+async function appleJwks(): Promise<Jwk[]> {
+  if (appleKeys && Date.now() - appleKeys.at < 3_600_000) return appleKeys.keys;
+  const res = await fetch('https://appleid.apple.com/auth/keys');
+  if (!res.ok) throw new ApiError(503, 'APPLE_UNAVAILABLE', 'تعذّر الاتصال بـ Apple. حاول بعد قليل.');
+  const body = (await res.json()) as { keys: Jwk[] };
+  appleKeys = { at: Date.now(), keys: body.keys };
+  return body.keys;
+}
+
+/**
+ * Ids Apple issues our tokens to: the iPhone app's bundle id, and later the
+ * Services ID that sign-in on the web and on Android would use. Set in
+ * APPLE_CLIENT_IDS once the Apple developer account exists; empty means off.
+ */
+export const appleAudiences = (env: Env) => csv(env.APPLE_CLIENT_IDS);
+
+/**
+ * Checks an identity token from Sign in with Apple: Apple's signature, issuer,
+ * expiry, that it was issued for OUR app, and that it answers this sign-in
+ * (`rawNonce` hashes to the nonce the app put in the request).
+ */
+export async function verifyAppleIdToken(idToken: string, env: Env, rawNonce: string): Promise<Identity> {
+  const bad = () => new ApiError(401, 'BAD_TOKEN', 'تعذّر التحقق من حساب Apple. حاول مرة أخرى.');
+  const audiences = appleAudiences(env);
+  if (audiences.length === 0) throw new ApiError(503, 'APPLE_NOT_CONFIGURED', 'تسجيل الدخول عبر Apple غير مفعّل بعد.');
+  const parts = idToken.split('.');
+  if (parts.length !== 3) throw bad();
+  let header: { kid?: string; alg?: string };
+  let claims: Record<string, unknown>;
+  try {
+    header = JSON.parse(new TextDecoder().decode(b64url(parts[0])));
+    claims = JSON.parse(new TextDecoder().decode(b64url(parts[1])));
+  } catch {
+    throw bad();
+  }
+  if (header.alg !== 'RS256' || !header.kid) throw bad();
+
+  let jwk = (await appleJwks()).find((k) => k.kid === header.kid);
+  if (!jwk) {
+    appleKeys = null; // Apple rotated its keys since we cached them.
+    jwk = (await appleJwks()).find((k) => k.kid === header.kid);
+  }
+  if (!jwk) throw bad();
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64url(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+  if (!ok) throw bad();
+
+  if (claims.iss !== 'https://appleid.apple.com') throw bad();
+  if (typeof claims.aud !== 'string' || !audiences.includes(claims.aud)) throw bad();
+  if (typeof claims.exp !== 'number' || claims.exp * 1000 < Date.now()) throw bad();
+  if (typeof claims.sub !== 'string' || !claims.sub) throw bad();
+  if (!rawNonce || claims.nonce !== (await sha256(rawNonce))) throw bad();
+  const verified = claims.email_verified === true || claims.email_verified === 'true';
+  return {
+    sub: claims.sub,
+    email: verified && typeof claims.email === 'string' ? claims.email.toLowerCase() : null,
+    // Apple puts no name in the token: the app sends the one Apple gave it, on the first sign-in only.
+    name: '',
+    picture: null,
+  };
+}
+
 /* ───────────── sessions ───────────── */
 
 /** Finds or creates the account for an identity and opens a session for it. */

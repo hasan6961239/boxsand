@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import * as AppleAuthentication from 'expo-apple-authentication';
+import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 
+import { appleAvailable } from '@/data/appleAuth';
 import { useAuth, useConfig } from '@/data/hooks';
 import { messageOf, type User } from '@/data/model';
-import { space, useColors } from '@/theme';
+import { radius, space, useColors, useScheme } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Envelope, GoogleLogo, Info, Phone } from '@/ui/icons';
 import { Field, Note } from '@/ui/kit';
@@ -13,20 +15,30 @@ import { PhoneSignIn } from './PhoneSignIn';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /**
- * The ways into an account: Google (a verified e-mail, no password in the
- * app), or a Libyan phone number with a password. (A local development server
+ * The ways into an account: Apple (on iPhones, once it is set up), Google (a
+ * verified e-mail, no password in the app), or a Libyan phone number with a password. (A local development server
  * also lets a developer in by e-mail alone.)
  */
 export function SignInOptions({ onDone }: { onDone: (user: User) => void }) {
   const colors = useColors();
+  const scheme = useScheme();
   const auth = useAuth();
   const config = useConfig();
-  const [busy, setBusy] = useState<'google' | 'dev' | null>(null);
+  const [busy, setBusy] = useState<'google' | 'dev' | 'apple' | null>(null);
+  // Apple's sheet exists on iPhones only; the server must also have it set up.
+  const [appleHere, setAppleHere] = useState(false);
+  useEffect(() => {
+    let live = true;
+    appleAvailable().then((ok) => live && setAppleHere(ok));
+    return () => {
+      live = false;
+    };
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [phoneOpen, setPhoneOpen] = useState(false);
 
-  const run = async (key: 'google' | 'dev', start: () => Promise<User | null>) => {
+  const run = async (key: 'google' | 'dev' | 'apple', start: () => Promise<User | null>) => {
     setError(null);
     setBusy(key);
     try {
@@ -46,15 +58,26 @@ export function SignInOptions({ onDone }: { onDone: (user: User) => void }) {
   // Until the configuration has answered, the phone option is offered (an older server simply refuses it).
   const phoneLogin = config.data?.phoneLogin !== false;
 
+  const apple = appleHere && config.data?.appleReady === true;
+
   return (
     <View style={{ gap: space.md }}>
+      {apple ? (
+        <AppleAuthentication.AppleAuthenticationButton
+          buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+          buttonStyle={scheme === 'dark' ? AppleAuthentication.AppleAuthenticationButtonStyle.WHITE : AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+          cornerRadius={radius.md}
+          style={{ height: 54, opacity: busy && busy !== 'apple' ? 0.45 : 1 }}
+          onPress={() => (busy ? undefined : run('apple', auth.apple))}
+        />
+      ) : null}
       {onWeb ? null : (
         <Button
           label="المتابعة بحساب Google"
           variant="outline"
           leading={<GoogleLogo size={20} color={colors.ink} weight="bold" />}
           loading={busy === 'google'}
-          disabled={googleOff || busy === 'dev'}
+          disabled={googleOff || busy === 'dev' || busy === 'apple'}
           onPress={() => run('google', auth.google)}
         />
       )}

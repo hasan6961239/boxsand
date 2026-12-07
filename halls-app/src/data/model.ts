@@ -292,6 +292,8 @@ export type ServerConfig = {
   devLogin: boolean;
   /** Sign-in with a phone number and a password is offered. */
   phoneLogin?: boolean;
+  /** Sign in with Apple is set up on the server (it needs the Apple developer account). */
+  appleReady?: boolean;
   /** The app team's contacts, set from the developers' dashboard (empty strings when not set). */
   support?: { whatsapp: string; phone: string; email: string } | null;
 };
@@ -331,6 +333,8 @@ export interface Api {
   /** A new account with a Libyan phone number and a password (no code yet). */
   phoneRegister(name: string, phone: string, password: string): Promise<User>;
   phoneSignIn(phone: string, password: string): Promise<User>;
+  /** Sign in with Apple: the identity token, the nonce whose hash is in it, and the name Apple gave on a first sign-in. */
+  signInApple(idToken: string, nonce: string, name: string): Promise<User>;
   /** A phone account's new password; its other phones are signed out. */
   changePassword(current: string, next: string): Promise<void>;
   signOut(): Promise<void>;

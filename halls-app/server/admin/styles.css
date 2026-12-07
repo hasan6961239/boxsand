@@ -153,7 +153,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 
 label.f { display: grid; gap: 4px; font-size: 13px; color: var(--ink2); font-weight: 500; }
-input[type="text"], input[type="number"], input[type="search"], input[type="date"], input[type="time"], input[type="email"], select, textarea {
+input[type="text"], input[type="number"], input[type="search"], input[type="date"], input[type="time"], input[type="email"], input[type="password"], select, textarea {
   width: 100%;
   min-height: 42px;
   padding: 8px 12px;
