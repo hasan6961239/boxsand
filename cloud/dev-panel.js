@@ -876,7 +876,7 @@ h+='<span>حد كل المكتبات في اليوم</span><span><input id="aiD"
 var ord=[c.provider].concat((j.order||[]).filter(function(x){return x!==c.provider}));
 h+='<span>الاحتياطي</span><span><label><input type="checkbox" id="aiF"'+(c.fallback!==false?" checked":"")+'> لو العقل وقف (رصيد خلص أو عطل) يجاوب اللي بعده</label><br><small class="mut">الترتيب: '+ord.map(function(p){return'<span class="k"><bdi dir=ltr>'+PN[p]+"</bdi>"+(k[p]?' <span class="grn">✓</span>':" ✗")+"</span>"}).join(" ثم ")+"</small></span></div>";
 h+='<p><button class="btn" id="aiSave">احفظ</button> <button class="btn lt" id="aiTest">جرّب المساعد</button></p><div class="msg" id="aimsg"></div></div>';
-h+='<div><div class="kv"><span>المفاتيح في Cloudflare</span><b>'+Object.keys(PN).map(function(p){return PN[p]+(k[p]?' <span class="grn">✓</span>':' <span class="mut">✗</span>')}).join(" · ")+"</b>";
+h+='<div><div class="kv"><span>المفاتيح في Cloudflare</span><b>'+Object.keys(PN).map(function(p){return'<span class="k"><bdi dir=ltr>'+PN[p]+"</bdi>"+(k[p]?' <span class="grn">✓</span>':" ✗")+"</span>"}).join(" ")+"</b>";
 h+="<span>مكتبات شغّال عندها</span><b>"+j.libsOn+"</b><span>أسئلة اليوم</span><b>"+(+j.today.n||0)+' <small class="mut">('+tok(j.today.tin)+" كلمة داخلة · "+tok(j.today.tout)+" طالعة)</small></b>";
 h+="<span>آخر 30 يوم</span><b>"+(+j.month.n||0)+' سؤال <small class="mut">('+tok(j.month.tin)+" داخلة · "+tok(j.month.tout)+" طالعة)</small></b></div>";
 var B=function(t){return'<bdi dir="ltr" class="k">'+t+"</bdi>"};
