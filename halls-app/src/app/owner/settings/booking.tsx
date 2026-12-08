@@ -11,14 +11,14 @@ import { pastMidnight, spanMinutes, spanText, toInt } from '@/features/settings/
 import { makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Plus, Trash } from '@/ui/icons';
-import { Chip, Field, Segmented } from '@/ui/kit';
+import { Chip, Field, Segmented, Toggle } from '@/ui/kit';
 import { T } from '@/ui/T';
 
 const MAX_PERIODS = 6;
 /** Saturday first, as the Libyan week runs. */
 const WEEK = [6, 0, 1, 2, 3, 4, 5];
 
-type PeriodDraft = { key: string; id?: string; name: string; from: number; to: number; price: string; special: string };
+type PeriodDraft = { key: string; id?: string; name: string; from: number; to: number; price: string; special: string; enabled: boolean };
 
 type Form = {
   mode: BookingMode;
@@ -41,6 +41,7 @@ const formOf = (hall: OwnedHall): Form => ({
     to: p.to % 1440,
     price: String(p.price),
     special: p.specialPrice === p.price ? '' : String(p.specialPrice),
+    enabled: p.enabled !== false,
   })),
   openFrom: hall.hourly.openFrom,
   openTo: hall.hourly.openTo % 1440,
@@ -84,6 +85,7 @@ function BookingForm({ hall }: { hall: OwnedHall }) {
         if (!p.name.trim()) return save.refuse('اكتبوا اسماً لكل فترة.');
         if (toInt(p.price) <= 0) return save.refuse(`حدّدوا سعر فترة «${p.name.trim()}».`);
       }
+      if (!f.periods.some((p) => p.enabled)) return save.refuse('كل الفترات متوقفة. شغّلوا فترة واحدة على الأقل.');
       patch.periods = f.periods.map((p) => ({
         id: p.id,
         name: p.name.trim(),
@@ -91,6 +93,7 @@ function BookingForm({ hall }: { hall: OwnedHall }) {
         to: p.to,
         price: toInt(p.price),
         specialPrice: toInt(p.special) > 0 ? toInt(p.special) : toInt(p.price),
+        enabled: p.enabled,
       }));
     } else {
       if (toInt(f.hourPrice) <= 0) return save.refuse('حدّدوا سعر الساعة.');
@@ -109,7 +112,7 @@ function BookingForm({ hall }: { hall: OwnedHall }) {
 
   const addPeriod = () => {
     setAdded((n) => n + 1);
-    set({ periods: [...f.periods, { key: `new-${added}`, name: '', from: 1080, to: 0, price: '', special: '' }] });
+    set({ periods: [...f.periods, { key: `new-${added}`, name: '', from: 1080, to: 0, price: '', special: '', enabled: true }] });
   };
 
   return (
@@ -131,7 +134,10 @@ function BookingForm({ hall }: { hall: OwnedHall }) {
       </Section>
 
       {f.mode === 'periods' ? (
-        <Section title="الفترات" text="اسم الفترة يظهر للزبائن كما تكتبونه، ولا تُقبل فيه أرقام هواتف.">
+        <Section
+          title="الفترات"
+          text="اسم الفترة يظهر للزبائن كما تكتبونه، ولا تُقبل فيه أرقام هواتف. كل فترة حجز مستقل: الصباحية لزبون والمسائية لآخر. أوقفوا فترة لا تريدونها الآن بدل حذفها، فتبقى بأسعارها."
+        >
           {f.periods.map((p, i) => {
             const length = spanMinutes(p.from, p.to);
             return (
@@ -151,7 +157,16 @@ function BookingForm({ hall }: { hall: OwnedHall }) {
                     </T>
                   </Pressable>
                 </View>
-                <Field label="اسم الفترة" value={p.name} onChangeText={(name) => setPeriod(p.key, { name })} placeholder="سهرة، نهاري، يوم كامل…" maxLength={30} />
+                <View style={styles.switchRow}>
+                  <View style={{ flex: 1 }}>
+                    <T v="bodyM">{p.enabled ? 'متاحة للحجز' : 'متوقفة'}</T>
+                    <T v="small" color="ink2">
+                      {p.enabled ? 'تظهر للزبائن ويمكنهم حجزها.' : 'لا تظهر للزبائن. تستطيعون أنتم تسجيل حجز فيها يدوياً.'}
+                    </T>
+                  </View>
+                  <Toggle value={p.enabled} onChange={(enabled) => setPeriod(p.key, { enabled })} label={`الفترة ${i + 1} متاحة للحجز`} />
+                </View>
+                <Field label="اسم الفترة" value={p.name} onChangeText={(name) => setPeriod(p.key, { name })} placeholder="صباحية، مسائية، يوم كامل…" maxLength={30} />
                 <View style={styles.pair}>
                   <View style={{ flex: 1 }}>
                     <TimeField label="تبدأ" value={p.from} onChange={(from) => setPeriod(p.key, { from })} step={30} />
@@ -252,4 +267,5 @@ const useStyles = makeStyles((colors) => ({
   remove: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32 },
   pair: { flexDirection: 'row', gap: space.md },
   days: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
 }));

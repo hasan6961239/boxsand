@@ -2,9 +2,10 @@ import { View } from 'react-native';
 
 import { hoursText, money } from '@/data/format';
 import type { Hall, ISO, SlotChoice } from '@/data/model';
-import { depositFor, hourRate, isPeriodChoice, priceOf } from '@/data/slots';
+import { offerValue, pricesByEvent } from '@/data/offers';
+import { depositFor, isPeriodChoice, quoteOf } from '@/data/slots';
 import { makeStyles, radius, space, useColors } from '@/theme';
-import { BellRinging, ClockCountdown, type Icon } from '@/ui/icons';
+import { BellRinging, ClockCountdown, PriceTag as PriceTagIcon, SealPercent, type Icon } from '@/ui/icons';
 import { Divider } from '@/ui/kit';
 import { T } from '@/ui/T';
 
@@ -16,7 +17,12 @@ import { answerText, hoursSpan } from './words';
  */
 export function Quote({ hall, date, choice }: { hall: Hall; date: ISO; choice: SlotChoice }) {
   const styles = useStyles();
-  const price = priceOf(hall, date, choice);
+  const byEvent = pricesByEvent(hall);
+  // By occasion: the cheapest occasion here, and whether the occasions differ at all.
+  const quotes = byEvent ? hall.eventTypes!.map((t) => quoteOf(hall, date, choice, t.id)) : [quoteOf(hall, date, choice)];
+  const q = quotes.reduce((a, b) => (b.price < a.price ? b : a));
+  const varies = quotes.some((x) => x.price !== q.price);
+  const price = q.price;
   const deposit = depositFor(hall, price);
   const rest = Math.max(price - deposit, 0);
 
@@ -30,11 +36,20 @@ export function Quote({ hall, date, choice }: { hall: Hall; date: ISO; choice: S
             <T v="body">إيجار الصالة</T>
             {hours ? (
               <T v="small" color="ink2">
-                {hoursText(hours)} × {money(hourRate(hall, date))}
+                {hoursText(hours)} × {money(price / hours)}
               </T>
             ) : null}
           </View>
-          <T v="h3">{money(price)}</T>
+          <View style={{ alignItems: 'flex-end' }}>
+            {q.offer ? (
+              <T v="small" color="ink3" style={{ textDecorationLine: 'line-through' }}>
+                {money(q.list)}
+              </T>
+            ) : null}
+            <T v="h3" color={q.offer ? 'green' : 'ink'}>
+              {varies ? `من ${money(price)}` : money(price)}
+            </T>
+          </View>
         </View>
         {/* A hall that has not set its deposit yet has nothing to split the rent into. */}
         {deposit > 0 ? (
@@ -66,6 +81,8 @@ export function Quote({ hall, date, choice }: { hall: Hall; date: ISO; choice: S
       </View>
 
       <View style={{ gap: space.sm }}>
+        {q.offer ? <Fact icon={SealPercent} text={`${q.offer.title}: ${offerValue(q.offer, hours > 0 && q.offer.kind === 'price')} على هذا الموعد.`} /> : null}
+        {varies ? <Fact icon={PriceTagIcon} text="السعر يختلف حسب نوع المناسبة، وتختارها في الخطوة التالية فيظهر السعر النهائي." /> : null}
         <Fact icon={ClockCountdown} text={`يبقى الموعد محجوزاً لك ${hoursSpan(hall.holdHours)} حتى تحوّل العربون وترسل الإيصال.`} />
         <Fact icon={BellRinging} text={answerText(hall)} />
       </View>

@@ -2,7 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
-import { dayName, dayNum, fmtRemaining, guestsText, monthName, statusLabel, statusTone } from '@/data/format';
+import { dayName, dayNum, daysText, fmtDate, fmtRemaining, guestsText, money, monthName, statusLabel, statusTone } from '@/data/format';
 import type { Booking, BookingStatus, PaymentMethod } from '@/data/model';
 import { bookingSlot } from '@/data/slots';
 import { useOverlays } from '@/state/overlays';
@@ -13,6 +13,43 @@ import { T } from '@/ui/T';
 
 export function StatusTag({ status }: { status: BookingStatus }) {
   return <Tag label={statusLabel[status]} tone={statusTone[status]} />;
+}
+
+/**
+ * Every day of a booking of several days, with its occasion and price. Nothing
+ * for a booking of one day.
+ */
+export function GroupDays({ booking }: { booking: Pick<Booking, 'group' | 'id'> }) {
+  const styles = useStyles();
+  const colors = useColors();
+  const days = booking.group?.days ?? [];
+  if (days.length < 2) return null;
+  return (
+    <View style={styles.groupCard}>
+      <T v="h3">أيام الحجز: {daysText(days.length)}</T>
+      {days.map((d) => (
+        <View key={d.id} style={styles.groupDay}>
+          <View style={[styles.groupDot, { backgroundColor: d.id === booking.id ? colors.primary : colors.line }]} />
+          <View style={{ flex: 1 }}>
+            <T v="bodyM">{fmtDate(d.date)}</T>
+            <T v="small" color="ink2">
+              {[d.eventType, d.slotLabel].filter(Boolean).join(' · ')}
+            </T>
+          </View>
+          <View style={{ alignItems: 'flex-end' }}>
+            {d.listPrice > d.price ? (
+              <T v="caption" color="ink3" style={{ textDecorationLine: 'line-through' }}>
+                {money(d.listPrice)}
+              </T>
+            ) : null}
+            <T v="bodyM" color={d.listPrice > d.price ? 'green' : 'ink'}>
+              {money(d.price)}
+            </T>
+          </View>
+        </View>
+      ))}
+    </View>
+  );
 }
 
 /**
@@ -222,6 +259,16 @@ export function Progress({ status }: { status: BookingStatus }) {
 }
 
 const useStyles = makeStyles((colors) => ({
+  groupCard: {
+    gap: space.md,
+    padding: space.lg,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.surface,
+  },
+  groupDay: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  groupDot: { width: 10, height: 10, borderRadius: 5 },
   leaf: { width: 68, borderRadius: radius.md, paddingVertical: 8, alignItems: 'center' },
   leafNum: { fontFamily: fonts.display, fontSize: 26, lineHeight: 34 },
   ticket: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line },

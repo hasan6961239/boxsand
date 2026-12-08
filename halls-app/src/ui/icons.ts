@@ -130,4 +130,7 @@ export { WifiSlashIcon as WifiSlash } from 'phosphor-react-native/src/icons/Wifi
 export { XIcon as X } from 'phosphor-react-native/src/icons/X';
 export { XCircleIcon as XCircle } from 'phosphor-react-native/src/icons/XCircle';
 
+export { CalendarPlusIcon as CalendarPlus } from 'phosphor-react-native/src/icons/CalendarPlus';
+export { SealPercentIcon as SealPercent } from 'phosphor-react-native/src/icons/SealPercent';
+export { TagIcon as PriceTag } from 'phosphor-react-native/src/icons/Tag';
 export type { Icon, IconProps } from 'phosphor-react-native';

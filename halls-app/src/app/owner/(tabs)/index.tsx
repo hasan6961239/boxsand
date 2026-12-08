@@ -21,6 +21,7 @@ import { Button } from '@/ui/Button';
 import { Bell, CalendarDots, CaretDown, CheckCircle, EyeSlash, Prohibit, WhatsappLogo } from '@/ui/icons';
 import { IconButton, Loading, LoadError, SectionTitle } from '@/ui/kit';
 import { T } from '@/ui/T';
+import { isFirstDay } from '@/data/slots';
 
 /** How many of a kind the dashboard lists before pointing to the full list. */
 const SHOWN = 4;
@@ -152,14 +153,16 @@ function Sections({ all, onRefund, toBookings }: { all: Booking[]; onRefund: (b:
   const to = monthEnd(today);
 
   // The server sends the list in order of date and time; the most pressing answer comes first.
-  const waiting = all.filter((b) => b.status === 'review').sort((a, b) => (a.respondBy ?? 0) - (b.respondBy ?? 0));
-  const owed = all.filter((b) => b.refundDue);
+  // A booking of several days is one request, one hold, one debt; each of its days is one event.
+  const firsts = all.filter(isFirstDay);
+  const waiting = firsts.filter((b) => b.status === 'review').sort((a, b) => (a.respondBy ?? 0) - (b.respondBy ?? 0));
+  const owed = firsts.filter((b) => b.refundDue);
   const confirmed = all.filter((b) => b.status === 'confirmed');
   const todays = confirmed.filter((b) => b.date === today);
   const upcoming = confirmed.filter((b) => b.date > today);
-  const holds = all.filter((b) => b.status === 'tentative');
+  const holds = firsts.filter((b) => b.status === 'tentative');
   const thisMonth = confirmed.filter((b) => b.date >= from && b.date <= to);
-  const rent = thisMonth.reduce((sum, b) => sum + b.price, 0);
+  const rent = thisMonth.reduce((sum, b) => sum + (b.dayPrice ?? b.price), 0);
 
   return (
     <>

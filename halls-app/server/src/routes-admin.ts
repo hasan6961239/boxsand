@@ -1,7 +1,7 @@
 import { admin, body, type App } from './app';
 import { listedAdmin } from './auth';
 import { audit, bookingOut, ifUnstaffed } from './bookings';
-import { loadHall, loadHalls, ownerHall, planEnded } from './halls';
+import { FEATURES, allowedFeatures, loadHall, loadHalls, ownerHall, planEnded } from './halls';
 import { sendPush } from './push';
 import { applyHallSettings, refusePhones } from './routes-owner';
 import { addDays, fail, int, isISO, localClock, num, str, uid } from './util';
@@ -206,10 +206,18 @@ export function adminRoutes(app: App) {
       if (!(pct >= 0 && pct <= 50)) fail(400, 'BAD_INPUT', 'نسبة غير صالحة.');
       put('commission_pct', pct);
     }
+    // What this hall may use. Anything left out stays as it was; a feature is allowed unless switched off.
+    let features: string | undefined;
+    if (input.features !== undefined) {
+      const asked = (input.features ?? {}) as Record<string, unknown>;
+      const now = allowedFeatures(hall.hall);
+      features = JSON.stringify(Object.fromEntries(FEATURES.map((f) => [f, asked[f] === undefined ? now[f] : !!asked[f]])));
+      put('features', features);
+    }
     // Everything an owner may change, an admin may change on their behalf, in the
     // same transaction as the fields above: when any field is refused, none is saved.
     const adminOnly = set.length ? [c.env.DB.prepare(`UPDATE halls SET ${set.join(', ')} WHERE id = ?`).bind(...binds, hall.hall.id)] : [];
-    await applyHallSettings(c.env, me, hall, input, adminOnly);
+    await applyHallSettings(c.env, me, hall, input, adminOnly, features);
     return c.json(ownerHall(await loadHall(c.env, hall.hall.id, true)));
   });
 

@@ -8,6 +8,7 @@ import type { Booking } from '@/data/model';
 import { configureNotifications, onNotificationTap, onPushToken, registerForPush, type PushData } from '@/data/push';
 import { useOverlays } from '@/state/overlays';
 import { RingScreen } from './RingScreen';
+import { isFirstDay } from '@/data/slots';
 
 /** After "open the request": time to read the receipt and decide before it rings again. */
 const OPEN_QUIET_MS = 3 * 60_000;
@@ -66,7 +67,7 @@ function RingWatch() {
 
   const waiting: { booking: Booking; hallName: string; accent: (typeof halls)[number]['accent'] }[] = [];
   lists.forEach((q, i) => {
-    for (const b of q.data ?? []) if (b.status === 'review') waiting.push({ booking: b, hallName: halls[i].name, accent: halls[i].accent });
+    for (const b of q.data ?? []) if (b.status === 'review' && isFirstDay(b)) waiting.push({ booking: b, hallName: halls[i].name, accent: halls[i].accent });
   });
   waiting.sort((a, b) => (a.booking.respondBy ?? 0) - (b.booking.respondBy ?? 0));
 

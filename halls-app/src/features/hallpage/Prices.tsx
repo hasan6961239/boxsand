@@ -1,10 +1,13 @@
 import { Fragment } from 'react';
 import { View } from 'react-native';
 
+import { todayISO } from '@/data/dates';
 import { fmtRange, hoursText, money } from '@/data/format';
 import type { Hall } from '@/data/model';
+import { eventPrice, offerScope, offerValue, pricesByEvent, runningOffers } from '@/data/offers';
 import { openWindow } from '@/data/slots';
-import { makeStyles, radius, space } from '@/theme';
+import { makeStyles, radius, space, useColors } from '@/theme';
+import { SealPercent } from '@/ui/icons';
 import { Divider } from '@/ui/kit';
 import { T } from '@/ui/T';
 
@@ -41,6 +44,8 @@ export function Prices({ hall }: { hall: Hall }) {
           <Divider />
           <Line label="أقل مدة للحجز" value={hoursText(r.minHours)} />
         </View>
+        <EventPrices hall={hall} />
+        <Offers hall={hall} />
       </View>
     );
   }
@@ -86,6 +91,73 @@ export function Prices({ hall }: { hall: Hall }) {
           الأيام الخاصة في هذه الصالة: {specialDays}.
         </T>
       ) : null}
+      <EventPrices hall={hall} />
+      <Offers hall={hall} />
+    </View>
+  );
+}
+
+/** What each occasion costs, when the hall prices them separately. An occasion without its own price costs the period's. */
+function EventPrices({ hall }: { hall: Hall }) {
+  const styles = useStyles();
+  if (!pricesByEvent(hall)) return null;
+  const hourly = hall.bookingMode === 'hourly';
+  const slots: { id: string | null; name: string; base: number }[] = hourly
+    ? [{ id: null, name: 'الساعة', base: hall.hourly.price }]
+    : hall.periods.map((p) => ({ id: p.id, name: p.name, base: p.price }));
+  return (
+    <View style={{ gap: space.sm }}>
+      <T v="h3">الأسعار حسب نوع المناسبة</T>
+      <View style={styles.card}>
+        {hall.eventTypes!.map((t, i) => {
+          const own = slots.map((s) => ({ ...s, price: eventPrice(hall, t.id, s.id) }));
+          return (
+            <Fragment key={t.id}>
+              {i > 0 ? <Divider /> : null}
+              <View style={styles.line}>
+                <T v="bodyM" style={{ flex: 1 }}>
+                  {t.name}
+                </T>
+                <View style={{ alignItems: 'flex-end', gap: 2 }}>
+                  {own.map((s) => (
+                    <T key={s.id ?? 'hour'} v={slots.length > 1 ? 'small' : 'h3'} color={s.price ? 'ink' : 'ink2'}>
+                      {slots.length > 1 ? `${s.name}: ` : ''}
+                      {money(s.price?.price ?? s.base)}
+                      {hourly ? ' للساعة' : ''}
+                    </T>
+                  ))}
+                </View>
+              </View>
+            </Fragment>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+/** The hall's offers that are running or coming. */
+export function Offers({ hall }: { hall: Hall }) {
+  const styles = useStyles();
+  const colors = useColors();
+  const offers = runningOffers(hall, todayISO());
+  if (offers.length === 0) return null;
+  return (
+    <View style={{ gap: space.sm }}>
+      <T v="h3">العروض</T>
+      {offers.map((o) => (
+        <View key={o.id} style={styles.offer}>
+          <SealPercent size={22} color={colors.green} weight="fill" />
+          <View style={{ flex: 1, gap: 2 }}>
+            <T v="bodyM">
+              {o.title} · {offerValue(o, hall.bookingMode === 'hourly' && o.kind === 'price')}
+            </T>
+            <T v="small" color="ink2">
+              {offerScope(o, hall)}
+            </T>
+          </View>
+        </View>
+      ))}
     </View>
   );
 }
@@ -120,4 +192,12 @@ const useStyles = makeStyles((colors) => ({
     paddingHorizontal: space.lg,
   },
   line: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, minHeight: 52 },
+  offer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.greenSoft,
+  },
 }));

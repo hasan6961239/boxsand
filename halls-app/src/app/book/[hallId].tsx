@@ -6,15 +6,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
 import { fromISO, toISO, todayISO } from '@/data/dates';
-import { dayName, EVENT_TYPES, fmtRemaining, guestsText, hoursText, isLibyanMobile, money, num, weekdaysText } from '@/data/format';
+import { dayName, EVENT_TYPES, fmtDate, fmtRemaining, guestsText, hoursText, isLibyanMobile, money, num, weekdaysText } from '@/data/format';
 import { useAct, useCities, useHall, useSession } from '@/data/hooks';
 import { ApiError, messageOf, type Hall, type ISO, type SlotChoice } from '@/data/model';
-import { choiceFromParams, choiceLabel, depositFor, hourRate, isPeriodChoice, isSpecialDay, openWindow, priceOf } from '@/data/slots';
+import { offerValue, pricesByEvent } from '@/data/offers';
+import { choiceFromParams, choiceLabel, depositFor, isPeriodChoice, isSpecialDay, openWindow, quoteOf } from '@/data/slots';
 import { DateLeaf } from '@/features/booking';
+import { cannotAdd, ExtraDays } from '@/features/bookingflow/ExtraDays';
 import { useOverlays } from '@/state/overlays';
 import { AccentScope, makeStyles, radius, space, useColors, useShadow } from '@/theme';
 import { Button } from '@/ui/Button';
-import { CalendarStar, CalendarX, ClockCountdown, Info, Minus, Phone, Plus, Storefront, User } from '@/ui/icons';
+import { CalendarPlus, CalendarStar, CalendarX, ClockCountdown, Info, Minus, Phone, Plus, SealPercent, Storefront, User } from '@/ui/icons';
 import { Card, Chip, Divider, Empty, Field, Header, Loading, LoadError, Note, Row } from '@/ui/kit';
 import { T } from '@/ui/T';
 import { customerOnly } from '@/features/customerOnly';
@@ -79,6 +81,7 @@ function BookScreen() {
 
 function BookingForm({ hall: h, date, choice, toHall }: { hall: Hall; date: ISO; choice: SlotChoice; toHall: () => void }) {
   const styles = useStyles();
+  const colors = useColors();
   const shadow = useShadow();
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
@@ -88,7 +91,14 @@ function BookingForm({ hall: h, date, choice, toHall }: { hall: Hall; date: ISO;
   const create = useAct(api.createBooking);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
 
-  const [eventType, setEventType] = useState(EVENT_TYPES[0]);
+  // A hall that prices occasions separately offers its own list; the price follows the occasion.
+  const byEvent = pricesByEvent(h);
+  const types = byEvent ? h.eventTypes! : EVENT_TYPES.map((name) => ({ id: name, name }));
+  const [eventId, setEventId] = useState(types[0].id);
+  const eventOf = (id: string | null | undefined) => types.find((t) => t.id === id) ?? types[0];
+  // Other days booked with this one, each with its occasion.
+  const multiDay = !!h.features?.multiDay;
+  const [extra, setExtra] = useState<Record<ISO, string>>({});
   const [guests, setGuests] = useState<number | null>(null);
   // Null until typed in, so the account's details fill the form even when they arrive after it opens.
   const [nameDraft, setName] = useState<string | null>(null);
@@ -100,14 +110,40 @@ function BookingForm({ hall: h, date, choice, toHall }: { hall: Hall; date: ISO;
   const name = nameDraft ?? user?.name ?? '';
   const phone = phoneDraft ?? user?.phone ?? '';
 
-  const price = priceOf(h, date, choice);
-  const deposit = depositFor(h, price);
-  const rest = Math.max(0, price - deposit);
   const hourly = !isPeriodChoice(choice);
   const hours = hourly ? (choice.to - choice.from) / 60 : 0;
+  // Every day of the booking, in order, priced for its occasion: the same function the server uses.
+  const days = [{ date, eventId }, ...Object.entries(extra).map(([d, id]) => ({ date: d as ISO, eventId: id }))]
+    .sort((a, b) => (a.date < b.date ? -1 : 1))
+    .map((d) => {
+      const q = quoteOf(h, d.date, choice, byEvent ? d.eventId : null);
+      return { ...d, q, deposit: depositFor(h, q.price) };
+    });
+  const several = days.length > 1;
+  const first = days.find((d) => d.date === date)!;
+  const price = days.reduce((n, d) => n + d.q.price, 0);
+  const listPrice = days.reduce((n, d) => n + d.q.list, 0);
+  const deposit = days.reduce((n, d) => n + d.deposit, 0);
+  const rest = Math.max(0, price - deposit);
+  const offers = [...new Map(days.filter((d) => d.q.offer).map((d) => [d.q.offer!.id, d.q.offer!])).values()];
   // The same time on a day that is not one of the hall's special days, to say what the difference is.
-  const usual = isPeriodChoice(choice) ? (h.periods.find((p) => p.id === choice.periodId)?.price ?? price) : hours * h.hourly.price;
-  const special = isSpecialDay(h, date) && usual !== price;
+  const usualQuote = quoteOf(h, date, choice, byEvent ? eventId : null);
+  const usual = isPeriodChoice(choice) ? (h.periods.find((p) => p.id === choice.periodId)?.price ?? usualQuote.list) : hours * h.hourly.price;
+  const special = !byEvent && isSpecialDay(h, date) && usual !== first.q.list;
+
+  const toggleDay = (d: ISO) => {
+    if (extra[d] !== undefined) {
+      const { [d]: _, ...others } = extra;
+      setExtra(others);
+      return;
+    }
+    const why = cannotAdd([date, ...Object.keys(extra)] as ISO[], d);
+    if (why) {
+      toast(why);
+      return;
+    }
+    setExtra({ ...extra, [d]: eventId });
+  };
   const city = cities.data?.find((c) => c.id === h.cityId)?.name;
 
   const cap = h.capacity > 0 ? h.capacity : 1000;
@@ -125,8 +161,20 @@ function BookingForm({ hall: h, date, choice, toHall }: { hall: Hall; date: ISO;
       return;
     }
     try {
+      const ev = eventOf(eventId);
       const b = await create.mutateAsync([
-        { hallId: h.id, date, ...choice, eventType, guests: count, customerName: name.trim(), customerPhone: phone.trim(), notes: notes.trim() || undefined },
+        {
+          hallId: h.id,
+          date,
+          ...choice,
+          eventType: ev.name,
+          eventTypeId: byEvent ? ev.id : undefined,
+          days: several ? days.map((d) => ({ date: d.date, eventType: eventOf(d.eventId).name, eventTypeId: byEvent ? d.eventId : undefined })) : undefined,
+          guests: count,
+          customerName: name.trim(),
+          customerPhone: phone.trim(),
+          notes: notes.trim() || undefined,
+        },
       ]);
       // Replace, so "back" from the booking returns to the hall and not to this form.
       router.replace({ pathname: '/booking/[id]', params: { id: b.id, fresh: '1' } });
@@ -165,19 +213,75 @@ function BookingForm({ hall: h, date, choice, toHall }: { hall: Hall; date: ISO;
             <Note
               tone="brass"
               icon={CalendarStar}
-              text={`${dayName(date)} من الأيام المميزة في هذه الصالة (${weekdaysText(h.specialDays)})، وله سعره الخاص: ${money(price)} بدل ${money(usual)}.`}
+              text={`${dayName(date)} من الأيام المميزة في هذه الصالة (${weekdaysText(h.specialDays)})، وله سعره الخاص: ${money(first.q.list)} بدل ${money(usual)}.`}
             />
           ) : null}
+          {offers.map((o) => (
+            <Note key={o.id} tone="green" icon={SealPercent} text={`${o.title}: ${offerValue(o, hourly && o.kind === 'price')}. السعر أدناه بعد العرض.`} />
+          ))}
         </View>
 
         <View style={{ gap: space.md }}>
-          <T v="h2">نوع المناسبة</T>
+          <View>
+            <T v="h2">نوع المناسبة</T>
+            {byEvent ? (
+              <T v="small" color="ink2">
+                السعر يختلف حسب المناسبة في هذه الصالة.
+              </T>
+            ) : null}
+          </View>
           <View style={styles.wrap}>
-            {EVENT_TYPES.map((e) => (
-              <Chip key={e} label={e} selected={eventType === e} onPress={() => setEventType(e)} />
+            {types.map((t) => (
+              <Chip
+                key={t.id}
+                label={byEvent ? `${t.name} · ${money(quoteOf(h, date, choice, t.id).price)}` : t.name}
+                selected={eventId === t.id}
+                onPress={() => setEventId(t.id)}
+              />
             ))}
           </View>
         </View>
+
+        {multiDay ? (
+          <View style={{ gap: space.md }}>
+            <View>
+              <T v="h2">أيام أخرى مع هذا الحجز</T>
+              <T v="small" color="ink2">
+                مثل ليلة الحنّة قبل العرس. نفس {hourly ? 'الساعات' : 'الفترة'} في كل يوم، وتُحجز الأيام معاً بعربون وإيصال واحد.
+              </T>
+            </View>
+            <ExtraDays hall={h} date={date} choice={choice} chosen={Object.keys(extra) as ISO[]} onToggle={toggleDay} />
+            {several ? (
+              <Card style={{ gap: space.md }}>
+                {days.map((d) => (
+                  <View key={d.date} style={{ gap: 6 }}>
+                    <View style={styles.dayHead}>
+                      <CalendarPlus size={16} color={d.date === date ? colors.primaryText : colors.ink3} weight="bold" />
+                      <T v="bodyM" style={{ flex: 1 }}>
+                        {fmtDate(d.date)}
+                      </T>
+                      <T v="bodyM" color={d.q.offer ? 'green' : 'ink'}>
+                        {money(d.q.price)}
+                      </T>
+                    </View>
+                    {byEvent ? (
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                        {types.map((t) => (
+                          <Chip
+                            key={t.id}
+                            label={t.name}
+                            selected={d.eventId === t.id}
+                            onPress={() => (d.date === date ? setEventId(t.id) : setExtra({ ...extra, [d.date]: t.id }))}
+                          />
+                        ))}
+                      </ScrollView>
+                    ) : null}
+                  </View>
+                ))}
+              </Card>
+            ) : null}
+          </View>
+        ) : null}
 
         <View style={styles.guests}>
           <View style={{ flex: 1 }}>
@@ -232,8 +336,18 @@ function BookingForm({ hall: h, date, choice, toHall }: { hall: Hall; date: ISO;
         <View style={{ gap: space.md }}>
           <T v="h2">المبلغ</T>
           <Card style={{ gap: 2 }}>
-            <Row label={hourly ? `الإيجار · ${hoursText(hours)} × ${money(hourRate(h, date))}` : 'إيجار الصالة'} value={money(price)} />
-            <Row label="العربون، تحوّله بعد هذه الخطوة" value={money(deposit)} />
+            {listPrice !== price ? <Row label="السعر قبل العرض" value={money(listPrice)} /> : null}
+            <Row
+              label={
+                several
+                  ? `الإيجار · ${days.length} أيام`
+                  : hourly
+                    ? `الإيجار · ${hoursText(hours)} × ${money(price / hours)}`
+                    : 'إيجار الصالة'
+              }
+              value={money(price)}
+            />
+            <Row label={several ? `العربون (${days.length} أيام)، تحوّله بعد هذه الخطوة` : 'العربون، تحوّله بعد هذه الخطوة'} value={money(deposit)} />
             <Divider style={{ marginVertical: 6 }} />
             <Row label="الباقي تسدّده للصالة" value={money(rest)} strong />
           </Card>
@@ -284,6 +398,7 @@ function Stepper({ icon, onPress, disabled }: { icon: 'plus' | 'minus'; onPress:
 const useStyles = makeStyles((colors) => ({
   summary: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  dayHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   guests: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   stepBtn: {

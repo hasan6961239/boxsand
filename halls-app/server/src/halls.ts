@@ -1,3 +1,4 @@
+import type { PricingHall } from '../../src/data/pricing';
 import { addDays, dayNumber, fail, jsonArray, weekday, type Env, type ISO } from './util';
 
 export type HallRow = {
@@ -39,6 +40,10 @@ export type HallRow = {
   photo_uploads_day: string;
   plan_price: number;
   extra_amenities: string;
+  /** What the developers allow this hall (JSON); a feature is allowed unless set to false. */
+  features: string;
+  /** What the owner has turned on (JSON). */
+  options: string;
 };
 
 export type PeriodRow = {
@@ -51,7 +56,59 @@ export type PeriodRow = {
   special_price: number;
   position: number;
   active: number;
+  /** 0: kept, but not offered to customers (switched off by the owner). */
+  enabled: number;
 };
+
+export type EventTypeRow = { id: string; hall_id: string; name: string; position: number; active: number };
+export type EventPriceRow = { hall_id: string; event_type_id: string; period_id: string; price: number; special_price: number };
+export type OfferRow = {
+  id: string;
+  hall_id: string;
+  title: string;
+  kind: 'price' | 'percent' | 'amount';
+  value: number;
+  date_from: string;
+  date_to: string;
+  weekdays: string | null;
+  period_id: string | null;
+  event_type_id: string | null;
+  active: number;
+  created_at: number;
+};
+
+/** The features a hall can use; see migration 0008. */
+export const FEATURES = ['eventPricing', 'offers', 'multiDay', 'erp'] as const;
+export type Feature = (typeof FEATURES)[number];
+
+const jsonObject = (s: string | null | undefined): Record<string, unknown> => {
+  try {
+    const v = JSON.parse(s || '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+};
+
+/** What the developers allow this hall: everything, unless switched off. */
+export const allowedFeatures = (h: Pick<HallRow, 'features'>): Record<Feature, boolean> =>
+  Object.fromEntries(FEATURES.map((f) => [f, jsonObject(h.features)[f] !== false])) as Record<Feature, boolean>;
+
+/** What works for this hall now: allowed by the developers and turned on by its owner (the system itself needs no turning on). */
+export function hallFeatures(h: Pick<HallRow, 'features' | 'options'>): Record<Feature, boolean> {
+  const allowed = allowedFeatures(h);
+  const on = jsonObject(h.options);
+  return {
+    eventPricing: allowed.eventPricing && on.eventPricing === true,
+    offers: allowed.offers && on.offers === true,
+    multiDay: allowed.multiDay && on.multiDay === true,
+    erp: allowed.erp,
+  };
+}
+
+/** The owner's own switches, as stored. */
+export const ownerOptions = (h: Pick<HallRow, 'options'>): Record<string, boolean> =>
+  Object.fromEntries(FEATURES.filter((f) => f !== 'erp').map((f) => [f, jsonObject(h.options)[f] === true]));
 
 type PhotoRow = { id: string; hall_id: string; file_key: string; position: number };
 type PaymentRow = { id: string; hall_id: string; kind: 'bank' | 'wallet'; provider: string; holder: string; number: string; position: number };
@@ -86,7 +143,15 @@ export const OPEN_TO_CUSTOMERS = "published = 1 AND plan != 'suspended' AND (pla
 /** SQL condition for "this booking still occupies its time". Binds one value: now. */
 export const LIVE = "(b.status IN ('review', 'confirmed') OR (b.status = 'tentative' AND b.expires_at > ?))";
 
-export type HallBundle = { hall: HallRow; periods: PeriodRow[]; photos: PhotoRow[]; payments: PaymentRow[] };
+export type HallBundle = {
+  hall: HallRow;
+  periods: PeriodRow[];
+  photos: PhotoRow[];
+  payments: PaymentRow[];
+  eventTypes: EventTypeRow[];
+  eventPrices: EventPriceRow[];
+  offers: OfferRow[];
+};
 
 const placeholders = (n: number) => Array.from({ length: n }, () => '?').join(', ');
 
@@ -96,18 +161,25 @@ export async function loadHalls(env: Env, where: string, binds: unknown[], withP
   if (halls.length === 0) return [];
   const ids = halls.map((h) => h.id);
   const ph = placeholders(ids.length);
-  const [periods, photos, payments] = await env.DB.batch([
+  const [periods, photos, payments, eventTypes, eventPrices, offers] = await env.DB.batch([
     env.DB.prepare(`SELECT * FROM hall_periods WHERE hall_id IN (${ph}) ORDER BY position, start_min`).bind(...ids),
     env.DB.prepare(`SELECT * FROM hall_photos WHERE hall_id IN (${ph}) ORDER BY position`).bind(...ids),
     withPayments
       ? env.DB.prepare(`SELECT * FROM hall_payment_methods WHERE hall_id IN (${ph}) ORDER BY position`).bind(...ids)
       : env.DB.prepare('SELECT 1 WHERE 0'),
+    env.DB.prepare(`SELECT * FROM hall_event_types WHERE hall_id IN (${ph}) AND active = 1 ORDER BY position`).bind(...ids),
+    env.DB.prepare(`SELECT * FROM hall_event_prices WHERE hall_id IN (${ph})`).bind(...ids),
+    env.DB.prepare(`SELECT * FROM hall_offers WHERE hall_id IN (${ph}) ORDER BY date_from, created_at`).bind(...ids),
   ]);
+  const of = <T extends { hall_id: string }>(r: D1Result, id: string) => (r.results as T[]).filter((x) => x.hall_id === id);
   return halls.map((hall) => ({
     hall,
-    periods: (periods.results as PeriodRow[]).filter((p) => p.hall_id === hall.id),
-    photos: (photos.results as PhotoRow[]).filter((p) => p.hall_id === hall.id),
-    payments: (payments.results as PaymentRow[]).filter((p) => p.hall_id === hall.id),
+    periods: of<PeriodRow>(periods, hall.id),
+    photos: of<PhotoRow>(photos, hall.id),
+    payments: of<PaymentRow>(payments, hall.id),
+    eventTypes: of<EventTypeRow>(eventTypes, hall.id),
+    eventPrices: of<EventPriceRow>(eventPrices, hall.id),
+    offers: of<OfferRow>(offers, hall.id),
   }));
 }
 
@@ -118,11 +190,50 @@ export async function loadHall(env: Env, id: string, withPayments = false): Prom
 
 export const photoUrl = (key: string) => `/files/${key}`;
 
+/** Periods customers can book: not deleted, and not switched off by the owner. */
+export const sellable = (b: HallBundle) => b.periods.filter((p) => p.active && p.enabled !== 0);
+
 const fromPrice = (b: HallBundle) => {
-  if (b.hall.booking_mode === 'hourly') return b.hall.hour_price * b.hall.min_hours;
-  const prices = b.periods.filter((p) => p.active).map((p) => p.price);
+  const f = hallFeatures(b.hall);
+  const types = new Set(b.eventTypes.map((t) => t.id));
+  const eventPrices = f.eventPricing ? b.eventPrices.filter((e) => types.has(e.event_type_id)) : [];
+  if (b.hall.booking_mode === 'hourly') {
+    const rates = [b.hall.hour_price, ...eventPrices.filter((e) => e.period_id === '').map((e) => e.price)].filter((r) => r > 0);
+    return (rates.length ? Math.min(...rates) : 0) * b.hall.min_hours;
+  }
+  const ids = new Set(sellable(b).map((p) => p.id));
+  const prices = [...sellable(b).map((p) => p.price), ...eventPrices.filter((e) => ids.has(e.period_id)).map((e) => e.price)].filter((x) => x > 0);
   return prices.length ? Math.min(...prices) : 0;
 };
+
+export const offerOut = (o: OfferRow) => ({
+  id: o.id,
+  title: o.title,
+  kind: o.kind,
+  value: o.value,
+  from: o.date_from,
+  to: o.date_to,
+  weekdays: o.weekdays ? jsonArray<number>(o.weekdays, []) : null,
+  periodId: o.period_id,
+  eventTypeId: o.event_type_id,
+  active: !!o.active,
+});
+
+/** The prices and offers that apply to customers now, in the shape the shared price calculator reads. */
+export function pricingOf(b: HallBundle, today: ISO) {
+  const f = hallFeatures(b.hall);
+  const types = new Set(b.eventTypes.map((t) => t.id));
+  return {
+    features: { eventPricing: f.eventPricing, offers: f.offers, multiDay: f.multiDay },
+    eventTypes: f.eventPricing ? b.eventTypes.map((t) => ({ id: t.id, name: t.name })) : [],
+    eventPrices: f.eventPricing
+      ? b.eventPrices
+          .filter((e) => types.has(e.event_type_id))
+          .map((e) => ({ eventTypeId: e.event_type_id, periodId: e.period_id || null, price: e.price, specialPrice: e.special_price }))
+      : [],
+    offers: f.offers ? b.offers.filter((o) => o.active && o.date_to >= today).map(offerOut) : [],
+  };
+}
 
 /** What any visitor may see. The phone number is not part of it. */
 export function publicHall(b: HallBundle) {
@@ -142,9 +253,7 @@ export function publicHall(b: HallBundle) {
     extraAmenities: jsonArray<string>(h.extra_amenities, []).filter((a) => typeof a === 'string'),
     photos: b.photos.map((p) => ({ id: p.id, url: photoUrl(p.file_key) })),
     bookingMode: h.booking_mode,
-    periods: b.periods
-      .filter((p) => p.active)
-      .map((p) => ({ id: p.id, name: p.name, from: p.start_min, to: p.end_min, price: p.price, specialPrice: p.special_price })),
+    periods: sellable(b).map((p) => ({ id: p.id, name: p.name, from: p.start_min, to: p.end_min, price: p.price, specialPrice: p.special_price })),
     hourly: { openFrom: h.open_from, openTo: h.open_to, price: h.hour_price, specialPrice: h.special_hour_price, minHours: h.min_hours },
     specialDays: jsonArray<number>(h.special_days, [4, 5]),
     deposit: h.deposit,
@@ -160,8 +269,22 @@ export function publicHall(b: HallBundle) {
     published: !!h.published,
     featured: !!h.featured,
     fromPrice: fromPrice(b),
+    ...pricingOf(b, todayIn(Date.now())),
   };
 }
+
+/** What the shared price calculator needs, as customers see it today. */
+export const pricingHall = (b: HallBundle, now = Date.now()): PricingHall => ({
+  bookingMode: b.hall.booking_mode,
+  // Switched-off periods too: the hall's own bookings may still use them.
+  periods: b.periods.filter((p) => p.active).map((p) => ({ id: p.id, price: p.price, specialPrice: p.special_price })),
+  hourly: { price: b.hall.hour_price, specialPrice: b.hall.special_hour_price },
+  specialDays: jsonArray<number>(b.hall.special_days, [4, 5]),
+  ...pricingOf(b, todayIn(now)),
+});
+
+/** Today in Libya, for which offers are still running. */
+const todayIn = (now: number): ISO => new Date(now + 2 * 3_600_000).toISOString().slice(0, 10) as ISO;
 
 /** What the hall's own staff see: contact details and where deposits go. */
 export function ownerHall(b: HallBundle) {
@@ -173,6 +296,20 @@ export function ownerHall(b: HallBundle) {
     plan: b.hall.plan,
     planUntil: b.hall.plan_until || null,
     planPrice: b.hall.plan_price,
+    // Every period, switched off ones too, so editing them never loses one.
+    periods: b.periods
+      .filter((p) => p.active)
+      .map((p) => ({ id: p.id, name: p.name, from: p.start_min, to: p.end_min, price: p.price, specialPrice: p.special_price, enabled: p.enabled !== 0 })),
+    allowed: allowedFeatures(b.hall),
+    options: ownerOptions(b.hall),
+    erp: hallFeatures(b.hall).erp,
+    // For managing them: every occasion with its prices, every offer, past ones too.
+    eventTypesAll: b.eventTypes.map((t) => ({
+      id: t.id,
+      name: t.name,
+      prices: b.eventPrices.filter((e) => e.event_type_id === t.id).map((e) => ({ periodId: e.period_id || null, price: e.price, specialPrice: e.special_price })),
+    })),
+    offersAll: b.offers.map(offerOut),
   };
 }
 
@@ -251,7 +388,7 @@ export function dayOf(b: HallBundle, date: ISO, today: ISO, bookings: LiveBookin
     return out;
   }
 
-  const active = b.periods.filter((p) => p.active);
+  const active = sellable(b);
   for (const p of active) {
     const start = base + p.start_min;
     const end = start + periodSpan(p);

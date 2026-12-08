@@ -1351,6 +1351,256 @@ await check('the dashboard shows the texts sent, with the codes hidden', async (
 });
 await codesRt.dispose();
 
+console.log('\nPrices by occasion, periods switched off, offers, several days');
+const eOwner = await login('e.owner@example.com', 'صاحب صالة الأسعار');
+const eHall = await openHall('صالة الأسعار', eOwner);
+const eCust = await login('e.c1@example.com', 'زبون الأسعار');
+const eCust2 = await login('e.c2@example.com', 'زبون الأسعار الثاني');
+const eCust3 = await login('e.c3@example.com', 'زبون الأسعار الثالث');
+// Plain weekdays (not Thursday or Friday, the special days), far enough not to meet the other tests.
+const plain = (n) => {
+  let d = addDaysIso(today, n);
+  while ([4, 5].includes(new Date(`${d}T00:00:00Z`).getUTCDay())) d = addDaysIso(d, 1);
+  return d;
+};
+/** The next plain weekday at least two days after this one. */
+const plainAfter = (d) => plain(Math.round((Date.parse(`${d}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000) + 2);
+const D1 = plain(40);
+const D2 = plainAfter(D1);
+const D3 = plainAfter(D2);
+const D4 = plainAfter(D3);
+const D5 = plainAfter(plainAfter(D4));
+const D6 = plainAfter(D5);
+const ownerOf = (h) => good('GET', `/api/owner/halls/${h.id}`, { token: eOwner });
+const patchE = (json) => good('PATCH', `/api/owner/halls/${eHall.id}`, { token: eOwner, json });
+let eTypes;
+
+await check('a hall starts with one price for every occasion; the owner turns occasion prices on and gets the usual occasions', async () => {
+  let h = await ownerOf(eHall);
+  eq(h.allowed.eventPricing, true, 'allowed by default');
+  eq(h.options.eventPricing, false, 'off until the owner turns it on');
+  eq((await good('GET', `/api/halls/${eHall.id}`)).eventTypes.length, 0, 'no occasions shown');
+  h = await patchE({ options: { eventPricing: true } });
+  eq(h.eventTypesAll.map((t) => t.name).join('،'), 'عرس،خطوبة،حنّة،فاتحة،تخرّج،عقيقة،مناسبة أخرى', 'usual occasions');
+  eTypes = Object.fromEntries(h.eventTypesAll.map((t) => [t.name, t.id]));
+  const pid = h.periods[0].id;
+  h = await patchE({
+    eventTypes: h.eventTypesAll.map((t) => ({ id: t.id, name: t.name, prices: t.name === 'عرس' ? [{ periodId: pid, price: 7000, specialPrice: 8000 }] : [] })),
+  });
+  const pub = await good('GET', `/api/halls/${eHall.id}`);
+  eq(pub.features.eventPricing, true, 'on');
+  eq(pub.eventTypes.length, 7, 'occasions shown');
+  eq(pub.eventPrices.length, 1, 'one priced occasion');
+  eq(pub.eventPrices[0].price, 7000, 'wedding price');
+  eq(pub.fromPrice, 4000, 'from price is still the lowest');
+});
+await check('the booking costs what its occasion costs, on special days too; an occasion without its own price costs the period', async () => {
+  const pid = eHall.periods[0].id;
+  await refused('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, date: D1, periodId: pid, ...person, eventTypeId: 'gone' } }, 400, 'BAD_EVENT');
+  const wed = await good('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, date: D1, periodId: pid, ...person, eventTypeId: eTypes['عرس'] } });
+  eq(wed.price, 7000, 'wedding');
+  eq(wed.listPrice, 7000, 'no offer');
+  eq(wed.eventType, 'عرس', 'occasion name kept');
+  eq(wed.eventTypeId, eTypes['عرس'], 'occasion id kept');
+  eq(wed.deposit, 500, 'deposit');
+  await good('POST', `/api/bookings/${wed.id}/cancel`, { token: eCust });
+  // An app that only knows occasion names is matched by name; a name the hall does not list costs the general price.
+  const thu = nextDow(4, 40);
+  const special = await good('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, date: thu, periodId: pid, ...person, eventType: 'عرس' } });
+  eq(special.price, 8000, 'special-day wedding');
+  await good('POST', `/api/bookings/${special.id}/cancel`, { token: eCust });
+  const unknown = await good('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, date: D1, periodId: pid, ...person, eventType: 'عيد ميلاد' } });
+  eq(unknown.price, 4000, 'general price');
+  eq(unknown.eventTypeId, null, 'no occasion of the hall');
+  await good('POST', `/api/bookings/${unknown.id}/cancel`, { token: eCust });
+  const eng = await good('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, date: D1, periodId: pid, ...person, eventTypeId: eTypes['خطوبة'] } });
+  eq(eng.price, 4000, 'engagement at the period price');
+  await good('POST', `/api/bookings/${eng.id}/cancel`, { token: eCust });
+});
+await check('the developers can withhold occasion prices from a hall; its owner cannot turn them back on', async () => {
+  let h = await good('PATCH', `/api/admin/halls/${eHall.id}`, { token: admin, json: { features: { eventPricing: false } } });
+  eq(h.allowed.eventPricing, false, 'withheld');
+  eq(h.allowed.offers, true, 'the rest stays');
+  const pub = await good('GET', `/api/halls/${eHall.id}`);
+  eq(pub.features.eventPricing, false, 'off for customers');
+  eq(pub.eventTypes.length, 0, 'no occasions');
+  const b = await good('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, date: D1, periodId: eHall.periods[0].id, ...person, eventType: 'عرس' } });
+  eq(b.price, 4000, 'one price again');
+  await good('POST', `/api/bookings/${b.id}/cancel`, { token: eCust });
+  await refused('PATCH', `/api/owner/halls/${eHall.id}`, { token: eOwner, json: { options: { eventPricing: true } } }, 403, 'NOT_ALLOWED');
+  h = await good('PATCH', `/api/admin/halls/${eHall.id}`, { token: admin, json: { features: { eventPricing: true } } });
+  eq((await good('GET', `/api/halls/${eHall.id}`)).features.eventPricing, true, 'back, as the owner left it');
+});
+await check('a period switched off stays with its prices but cannot be booked by customers; the hall can still use it', async () => {
+  const h0 = await ownerOf(eHall);
+  let h = await patchE({ periods: [...h0.periods, { name: 'مسائية', from: 1080, to: 1380, price: 3000, specialPrice: 3500, enabled: false }] });
+  const evening = h.periods.find((p) => p.name === 'مسائية');
+  eq(evening.enabled, false, 'kept, off');
+  const pub = await good('GET', `/api/halls/${eHall.id}`);
+  ok(!pub.periods.some((p) => p.id === evening.id), 'hidden from customers');
+  const [day] = await good('GET', `/api/halls/${eHall.id}/availability?from=${D2}&to=${D2}`);
+  ok(!(evening.id in day.periods), 'not in the calendar');
+  await refused('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, date: D2, periodId: evening.id, ...person, eventTypeId: eTypes['عرس'] } }, 400, 'BAD_SLOT');
+  const manual = await good('POST', `/api/owner/halls/${eHall.id}/bookings`, { token: eOwner, json: { date: D2, periodId: evening.id, customerName: 'زبون هاتفي', customerPhone: '0913334444', eventType: 'عشاء' } });
+  eq(manual.price, 3000, 'the hall books it at its price');
+  await good('POST', `/api/owner/bookings/${manual.id}/decision`, { token: eOwner, json: { decision: 'cancel' } });
+  // An app that does not know the switch keeps it as it was.
+  h = await patchE({ periods: h.periods.map(({ enabled, ...p }) => p) });
+  eq(h.periods.find((p) => p.id === evening.id).enabled, false, 'still off');
+  await refused('PATCH', `/api/owner/halls/${eHall.id}`, { token: eOwner, json: { periods: h.periods.map((p) => ({ ...p, enabled: false })) } }, 400, 'NO_PERIODS');
+  h = await patchE({ periods: h.periods.map((p) => ({ ...p, enabled: true })) });
+  ok((await good('GET', `/api/halls/${eHall.id}`)).periods.some((p) => p.id === evening.id), 'on again');
+  await patchE({ periods: h.periods.map((p) => ({ ...p, enabled: p.id !== evening.id })) });
+});
+await check('offers lower the price on their dates, weekdays, period and occasion only; the lowest wins', async () => {
+  const pid = eHall.periods[0].id;
+  await refused('PATCH', `/api/owner/halls/${eHall.id}`, { token: eOwner, json: { offers: [{ title: 'خطأ', kind: 'percent', value: 95, from: D1, to: D3 }] } }, 400, 'BAD_INPUT');
+  await refused('PATCH', `/api/owner/halls/${eHall.id}`, { token: eOwner, json: { offers: [{ title: 'خطأ', kind: 'amount', value: 100, from: D3, to: D1 }] } }, 400, 'BAD_DATE');
+  const h = await patchE({
+    options: { offers: true },
+    offers: [
+      { title: 'عرض الشتاء', kind: 'percent', value: 25, from: D1, to: D1 },
+      { title: 'سعر خاص', kind: 'price', value: 2500, from: D1, to: D1, eventTypeId: eTypes['خطوبة'] },
+      { title: 'انتهى', kind: 'amount', value: 1000, from: addDaysIso(today, -10), to: addDaysIso(today, -1) },
+      { title: 'يوم آخر', kind: 'amount', value: 1000, from: D1, to: D1, weekdays: [(new Date(`${D1}T00:00:00Z`).getUTCDay() + 1) % 7] },
+    ],
+  });
+  eq(h.offersAll.length, 4, 'all kept for the owner');
+  const pub = await good('GET', `/api/halls/${eHall.id}`);
+  eq(pub.offers.map((o) => o.title).sort().join('،'), ['سعر خاص', 'عرض الشتاء', 'يوم آخر'].sort().join('،'), 'running offers shown, the past one not');
+  const wed = await good('POST', '/api/bookings', { token: eCust2, json: { hallId: eHall.id, date: D1, periodId: pid, ...person, eventTypeId: eTypes['عرس'] } });
+  eq(wed.listPrice, 7000, 'before the offer');
+  eq(wed.price, 5250, '25% off');
+  eq(wed.deposit, 500, 'deposit unchanged');
+  await good('POST', `/api/bookings/${wed.id}/cancel`, { token: eCust2 });
+  const eng = await good('POST', '/api/bookings', { token: eCust2, json: { hallId: eHall.id, date: D1, periodId: pid, ...person, eventTypeId: eTypes['خطوبة'] } });
+  eq(eng.price, 2500, 'the occasion\'s set price beats 25% off 4000');
+  await good('POST', `/api/bookings/${eng.id}/cancel`, { token: eCust2 });
+  const other = await good('POST', '/api/bookings', { token: eCust2, json: { hallId: eHall.id, date: D2, periodId: pid, ...person, eventTypeId: eTypes['عرس'] } });
+  eq(other.price, 7000, 'no offer on another day');
+  await good('POST', `/api/bookings/${other.id}/cancel`, { token: eCust2 });
+  await patchE({ options: { offers: false } });
+  eq((await good('GET', `/api/halls/${eHall.id}`)).offers.length, 0, 'turned off: none shown');
+  const off = await good('POST', '/api/bookings', { token: eCust2, json: { hallId: eHall.id, date: D1, periodId: pid, ...person, eventTypeId: eTypes['عرس'] } });
+  eq(off.price, 7000, 'turned off: full price');
+  await good('POST', `/api/bookings/${off.id}/cancel`, { token: eCust2 });
+  // An offer cannot name an occasion taken off the list in the same save; nothing of that save is kept.
+  const types = (await ownerOf(eHall)).eventTypesAll;
+  await refused(
+    'PATCH',
+    `/api/owner/halls/${eHall.id}`,
+    {
+      token: eOwner,
+      json: {
+        eventTypes: types.filter((t) => t.name !== 'عقيقة').map((t) => ({ id: t.id, name: t.name, prices: t.prices })),
+        offers: [{ title: 'للعقيقة', kind: 'amount', value: 100, from: D1, to: D1, eventTypeId: eTypes['عقيقة'] }],
+      },
+    },
+    400,
+    'BAD_INPUT',
+  );
+  eq((await ownerOf(eHall)).eventTypesAll.length, 7, 'the occasion is still there');
+});
+
+let group;
+await check('several days in one booking need the hall to take them; the days are checked', async () => {
+  const pid = eHall.periods[0].id;
+  const days = [{ date: D1, eventTypeId: eTypes['حنّة'] }, { date: D2, eventTypeId: eTypes['عرس'] }];
+  await refused('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, periodId: pid, ...person, days } }, 400, 'NO_MULTI_DAY');
+  await patchE({ options: { multiDay: true } });
+  eq((await good('GET', `/api/halls/${eHall.id}`)).features.multiDay, true, 'announced');
+  await refused('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, periodId: pid, ...person, days: [{ date: D1, eventTypeId: eTypes['عرس'] }, { date: D1, eventTypeId: eTypes['عرس'] }] } }, 400, 'SAME_DAY');
+  await refused('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, periodId: pid, ...person, days: [{ date: D1, eventTypeId: eTypes['عرس'] }, { date: addDaysIso(D1, 20), eventTypeId: eTypes['عرس'] }] } }, 400, 'GROUP_SPAN');
+  const eight = Array.from({ length: 8 }, (_, i) => ({ date: addDaysIso(D1, i), eventTypeId: eTypes['عرس'] }));
+  await refused('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, periodId: pid, ...person, days: eight } }, 400, 'TOO_MANY_DAYS');
+});
+await check('a booking of three days is three dates held together, each priced for its occasion, listed once for its customer', async () => {
+  const pid = eHall.periods[0].id;
+  const before = (await good('GET', '/api/notices', { token: eOwner })).length;
+  group = await good('POST', '/api/bookings', {
+    token: eCust,
+    json: {
+      hallId: eHall.id,
+      periodId: pid,
+      ...person,
+      days: [{ date: D3, eventTypeId: eTypes['عرس'] }, { date: D1, eventTypeId: eTypes['حنّة'] }, { date: D2, eventTypeId: eTypes['عرس'] }],
+    },
+  });
+  eq(group.date, D1, 'led by its first day');
+  eq(group.groupId, group.id, 'its id names the group');
+  eq(group.group.days.map((d) => d.date).join(','), [D1, D2, D3].join(','), 'days in order');
+  eq(group.group.days.map((d) => d.eventType).join(','), 'حنّة,عرس,عرس', 'occasion per day');
+  eq(group.group.price, 4000 + 7000 + 7000, 'total');
+  eq(group.group.deposit, 1500, 'a deposit per day');
+  const mine = await good('GET', '/api/bookings', { token: eCust });
+  eq(mine.filter((b) => b.status === 'tentative').length, 1, 'listed once');
+  const hallSide = (await good('GET', `/api/owner/halls/${eHall.id}/bookings`, { token: eOwner })).filter((b) => b.groupId === group.id);
+  eq(hallSide.length, 3, 'the hall sees each day');
+  ok(hallSide.every((b) => b.group && b.group.days.length === 3), 'each day knows its booking');
+  const calendar = await good('GET', `/api/halls/${eHall.id}/availability?from=${D1}&to=${D3}`);
+  eq(calendar.filter((d) => d.date === D1 || d.date === D2 || d.date === D3).map((d) => d.state).join(','), 'tentative,tentative,tentative', 'all three held');
+  const notices = await good('GET', '/api/notices', { token: eOwner });
+  eq(notices.length - before, 1, 'one notice to the hall');
+  ok(notices[0].body.includes('3 أيام'), 'the notice says how many days');
+});
+await check('a booking of several days counts as one hold', async () => {
+  const single = await good('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, date: D5, periodId: eHall.periods[0].id, ...person, eventTypeId: eTypes['عرس'] } });
+  await refused('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, date: D6, periodId: eHall.periods[0].id, ...person, eventTypeId: eTypes['عرس'] } }, 409, 'TOO_MANY_HOLDS');
+  await good('POST', `/api/bookings/${single.id}/cancel`, { token: eCust });
+});
+await check('when one of the days is taken, none is booked', async () => {
+  const pid = eHall.periods[0].id;
+  const r = await api('POST', '/api/bookings', { token: eCust2, json: { hallId: eHall.id, periodId: pid, ...person, days: [{ date: D4, eventTypeId: eTypes['عرس'] }, { date: D3, eventTypeId: eTypes['عرس'] }] } });
+  eq(r.status, 409, `refused: ${JSON.stringify(r.data)}`);
+  eq(r.data.error.code, 'SLOT_TAKEN', 'code');
+  ok(r.data.error.message.includes('لم يُحجز أي يوم'), 'says nothing was booked');
+  const left = (await good('GET', `/api/owner/halls/${eHall.id}/bookings`, { token: eOwner })).filter((b) => b.date === D4 && ['tentative', 'review', 'confirmed'].includes(b.status));
+  eq(left.length, 0, 'the free day was not kept');
+  eq((await good('GET', `/api/halls/${eHall.id}/availability?from=${D4}&to=${D4}`))[0].state, 'free', 'still free');
+});
+await check('one receipt sent from any day covers every day; the hall\'s answer from any day applies to all', async () => {
+  const second = group.group.days[1].id;
+  const sent = await good('POST', `/api/bookings/${second}/receipt`, { token: eCust, json: { reference: 'TRX-GROUP' } });
+  eq(sent.id, group.id, 'answered with the first day');
+  eq(sent.group.days.map((d) => d.status).join(','), 'review,review,review', 'all sent');
+  const third = group.group.days[2].id;
+  const done = await good('POST', `/api/owner/bookings/${third}/decision`, { token: eOwner, json: { decision: 'confirm' } });
+  eq(done.group.days.map((d) => d.status).join(','), 'confirmed,confirmed,confirmed', 'all confirmed');
+  const told = (await good('GET', '/api/notices', { token: eCust })).filter((n) => n.title === 'تم تأكيد حجزك');
+  eq(told.length, 1, 'the customer is told once');
+  eq(told[0].bookingId, group.id, 'about the first day');
+  // A cancellation by the hall covers every day, and the deposit is owed back once per booking.
+  const cancelled = await good('POST', `/api/owner/bookings/${group.id}/decision`, { token: eOwner, json: { decision: 'cancel', note: 'صيانة' } });
+  eq(cancelled.group.days.map((d) => d.status).join(','), 'cancelled,cancelled,cancelled', 'all cancelled');
+  ok(cancelled.refundDue, 'deposit owed');
+  const refunded = await good('POST', `/api/owner/bookings/${third}/refunded`, { token: eOwner });
+  ok(!refunded.refundDue, 'returned');
+  const rows = (await good('GET', `/api/owner/halls/${eHall.id}/bookings`, { token: eOwner })).filter((b) => b.groupId === group.id);
+  ok(rows.every((b) => !b.refundDue && b.refundedAt), 'every day marked returned');
+});
+await check('a hold of several days lapses whole, with one notice', async () => {
+  const pid = eHall.periods[0].id;
+  const g = await good('POST', '/api/bookings', { token: eCust3, json: { hallId: eHall.id, periodId: pid, ...person, days: [{ date: D1, eventTypeId: eTypes['عرس'] }, { date: D2, eventTypeId: eTypes['عرس'] }] } });
+  await db.prepare('UPDATE bookings SET expires_at = ? WHERE group_id = ?').bind(Date.now() - 1000, g.id).run();
+  await (await mf.getWorker()).scheduled({ cron: '* * * * *' });
+  const after = await good('GET', `/api/bookings/${g.id}`, { token: eCust3 });
+  eq(after.group.days.map((d) => d.status).join(','), 'expired,expired', 'both lapsed');
+  eq((await good('GET', '/api/notices', { token: eCust3 })).filter((n) => n.title === 'انتهت مهلة الحجز المبدئي').length, 1, 'one notice');
+});
+await check('a customer cancelling any day cancels the booking', async () => {
+  const pid = eHall.periods[0].id;
+  const g = await good('POST', '/api/bookings', { token: eCust3, json: { hallId: eHall.id, periodId: pid, ...person, days: [{ date: D1, eventTypeId: eTypes['عرس'] }, { date: D2, eventTypeId: eTypes['عرس'] }] } });
+  const c = await good('POST', `/api/bookings/${g.group.days[1].id}/cancel`, { token: eCust3 });
+  eq(c.group.days.map((d) => d.status).join(','), 'cancelled,cancelled', 'both cancelled');
+  eq((await good('GET', `/api/halls/${eHall.id}/availability?from=${D2}&to=${D2}`))[0].state, 'free', 'free again');
+});
+await check('the developers can stop a hall taking several days at once', async () => {
+  await good('PATCH', `/api/admin/halls/${eHall.id}`, { token: admin, json: { features: { multiDay: false } } });
+  eq((await good('GET', `/api/halls/${eHall.id}`)).features.multiDay, false, 'off for customers');
+  await refused('POST', '/api/bookings', { token: eCust3, json: { hallId: eHall.id, periodId: eHall.periods[0].id, ...person, days: [{ date: D1, eventTypeId: eTypes['عرس'] }, { date: D2, eventTypeId: eTypes['عرس'] }] } }, 400, 'NO_MULTI_DAY');
+  eq((await ownerOf(eHall)).options.multiDay, true, 'the owner\'s own switch is kept');
+});
+
 console.log('\nProduction configuration');
 const prod = runtime({});
 const prodDb = await prod.getD1Database('DB');

@@ -9,7 +9,7 @@ import { fmtDateLong, fmtPhone, guestsText, money, relDay } from '@/data/format'
 import { useAct, useBooking, useHall, useSession } from '@/data/hooks';
 import { ApiError, messageOf, type BookingDetail, type Hall } from '@/data/model';
 import { bookingSlot } from '@/data/slots';
-import { Ticket } from '@/features/booking';
+import { GroupDays, Ticket } from '@/features/booking';
 import { AwaitingHall } from '@/features/bookingflow/AwaitingHall';
 import { BookingHall } from '@/features/bookingflow/BookingHall';
 import { FLOW, FlowSteps } from '@/features/bookingflow/FlowSteps';
@@ -145,6 +145,7 @@ function BookingBody({ booking: b, hall, hallGone, fresh, onRefresh }: BodyProps
           <FlowSteps at={b.status === 'tentative' ? FLOW.transfer : b.status === 'review' ? FLOW.awaiting : FLOW.accepted} />
         ) : null}
         <Ticket booking={b} hallName={hallName} />
+        <GroupDays booking={b} />
 
         {b.status === 'tentative' && hallGone ? (
           <Note tone="amber" icon={Warning} text="هذه الصالة غير متاحة في التطبيق حالياً، وقد لا يُقبل إيصالك. لا تحوّل العربون قبل أن تعود الصالة إلى التطبيق." />
@@ -172,7 +173,8 @@ function BookingBody({ booking: b, hall, hallGone, fresh, onRefresh }: BodyProps
 
         {live ? (
           <Card style={{ gap: 2 }}>
-            <Row label="إيجار الصالة" value={money(b.price)} />
+            {b.listPrice && b.listPrice > b.price ? <Row label="السعر قبل العرض" value={money(b.listPrice)} /> : null}
+            <Row label={b.group && b.group.days.length > 1 ? `إيجار الصالة · ${b.group.days.length} أيام` : 'إيجار الصالة'} value={money(b.price)} />
             <Row label={b.status === 'confirmed' ? 'العربون المدفوع' : b.status === 'review' ? 'العربون المُرسَل' : 'العربون'} value={money(b.deposit)} />
             <Divider style={{ marginVertical: 6 }} />
             <Row label={past ? 'الباقي، يُسدَّد للصالة' : 'الباقي تسدّده للصالة'} value={money(rest)} strong />

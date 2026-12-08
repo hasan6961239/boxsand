@@ -25,7 +25,9 @@ import {
   type User,
 } from './auth';
 import {
-  bookingOut,
+  bookingFull,
+  bookingsOut,
+  leadOf,
   cancelByCustomer,
   createBooking,
   deleteAccount,
@@ -494,13 +496,14 @@ export function publicRoutes(app: App) {
 
   /* ───────────── customer bookings ───────────── */
 
-  app.post('/api/bookings', async (c) => c.json(bookingOut(await createBooking(c.env, member(c), await body(c)))));
+  app.post('/api/bookings', async (c) => c.json(await bookingFull(c.env, await createBooking(c.env, member(c), await body(c)))));
 
   app.get('/api/bookings', async (c) => {
     const u = c.get('user');
     if (!u) return c.json([]);
-    const rows = await c.env.DB.prepare('SELECT * FROM bookings WHERE user_id = ? ORDER BY date').bind(u.id).all();
-    return c.json(rows.results.map((r) => bookingOut(r as never)));
+    // A booking of several days is listed once, by its first day, with all its days.
+    const rows = await c.env.DB.prepare('SELECT * FROM bookings WHERE user_id = ? AND (group_id IS NULL OR group_id = id) ORDER BY date').bind(u.id).all();
+    return c.json(await bookingsOut(c.env, rows.results as never));
   });
 
   /** One booking, for its customer or the hall's staff, with where to send the deposit. */
@@ -513,13 +516,15 @@ export function publicRoutes(app: App) {
     // A customer still holding an unpaid date is shown no account to pay into
     // while the hall cannot take deposits; the receipt would be refused anyway.
     const closed = !staff && b.status === 'tentative' && !(await takesDeposits(c.env, hall.hall));
-    return c.json({ ...bookingOut(b), payments: closed ? [] : hall.payments.map(paymentOut) });
+    return c.json({ ...(await bookingFull(c.env, b)), payments: closed ? [] : hall.payments.map(paymentOut) });
   });
 
   app.post('/api/bookings/:id/receipt-image', async (c) => {
     const u = member(c);
-    const b = await getBooking(c.env, c.req.param('id'));
-    if (b.user_id !== u.id) fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
+    const asked = await getBooking(c.env, c.req.param('id'));
+    if (asked.user_id !== u.id) fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
+    // One receipt for every day of a booking, kept with its first day.
+    const b = await leadOf(c.env, asked);
     if (b.status !== 'tentative' && b.status !== 'review') fail(409, 'STATE', 'لا يمكن إرفاق إيصال لهذا الحجز.');
     const tooMany = () => fail(429, 'TOO_MANY', `رُفع ملف إيصال هذا الحجز ${MAX_RECEIPT_UPLOADS} مرات، وهو الحد الأقصى. أرسل رقم الحوالة، أو تواصل مع الصالة.`);
     if (b.receipt_uploads >= MAX_RECEIPT_UPLOADS) tooMany();
@@ -545,7 +550,7 @@ export function publicRoutes(app: App) {
     return serveImage(c.env, b.receipt_key!, 'private, max-age=600');
   });
 
-  app.post('/api/bookings/:id/receipt', async (c) => c.json(bookingOut(await submitReceipt(c.env, member(c), c.req.param('id'), await body(c)))));
-  app.post('/api/bookings/:id/cancel', async (c) => c.json(bookingOut(await cancelByCustomer(c.env, member(c), c.req.param('id')))));
-  app.post('/api/bookings/:id/rate', async (c) => c.json(bookingOut(await rate(c.env, member(c), c.req.param('id'), (await body(c)).stars))));
+  app.post('/api/bookings/:id/receipt', async (c) => c.json(await bookingFull(c.env, await submitReceipt(c.env, member(c), c.req.param('id'), await body(c)))));
+  app.post('/api/bookings/:id/cancel', async (c) => c.json(await bookingFull(c.env, await cancelByCustomer(c.env, member(c), c.req.param('id')))));
+  app.post('/api/bookings/:id/rate', async (c) => c.json(await bookingFull(c.env, await rate(c.env, member(c), c.req.param('id'), (await body(c)).stars))));
 }

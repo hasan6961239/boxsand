@@ -1,6 +1,7 @@
 import { purgeAuthFlows, type User } from './auth';
 import { sendPush } from './push';
-import { LIVE, isSpecialDay, loadHall, openToCustomers, openWindow, periodSpan, type HallBundle, type HallRow } from './halls';
+import { quote } from '../../src/data/pricing';
+import { LIVE, hallFeatures, loadHall, openToCustomers, openWindow, periodSpan, pricingHall, sellable, type HallBundle, type HallRow } from './halls';
 import { addDays, addWorkingMinutes, arDate, arDateSql, dayNumber, fail, int, isISO, isWorkingTime, localClock, phoneOf, str, uid, type Env, type ISO } from './util';
 
 export const MAX_ACTIVE_HOLDS = 2;
@@ -10,6 +11,9 @@ const MAX_BOOKINGS_PER_DAY = 10;
 export const MAX_RECEIPT_UPLOADS = 5;
 const MAX_RECEIPT_SENDS = 5;
 const MAX_DAYS_AHEAD = 366;
+/** Days one booking may cover, and how far apart its first and last day may be. */
+export const MAX_GROUP_DAYS = 7;
+const GROUP_SPAN_DAYS = 14;
 
 export type BookingRow = {
   id: string;
@@ -48,12 +52,77 @@ export type BookingRow = {
   receipt_sends: number;
   /** The media type of the stored receipt file; null for photos sent before PDFs were taken. */
   receipt_file: string | null;
+  /** Several days booked together share the first day's booking id; null for a single day. */
+  group_id: string | null;
+  event_type_id: string | null;
+  /** The price before an offer; null for bookings made before offers existed. */
+  list_price: number | null;
+  offer_id: string | null;
 };
+
+/** One day of a booking that covers several. */
+type GroupDay = Pick<BookingRow, 'id' | 'group_id' | 'date' | 'slot_label' | 'start_min' | 'end_min' | 'price' | 'list_price' | 'deposit' | 'status' | 'event_type'>;
+export type Groups = Map<string, GroupDay[]>;
+
+/** The days of the multi-day bookings among these rows, by group. */
+export async function groupsOf(env: Env, rows: Pick<BookingRow, 'group_id'>[]): Promise<Groups> {
+  const ids = [...new Set(rows.map((r) => r.group_id).filter((g): g is string => !!g))];
+  const groups: Groups = new Map();
+  // D1 takes at most 100 values per statement.
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    const found = await env.DB
+      .prepare(
+        `SELECT id, group_id, date, slot_label, start_min, end_min, price, list_price, deposit, status, event_type
+         FROM bookings WHERE group_id IN (${part.map(() => '?').join(', ')}) ORDER BY date`,
+      )
+      .bind(...part)
+      .all<GroupDay>();
+    for (const d of found.results) groups.set(d.group_id!, [...(groups.get(d.group_id!) ?? []), d]);
+  }
+  return groups;
+}
+
+const groupOut = (days: GroupDay[]) => ({
+  id: days[0].group_id,
+  days: days.map((d) => ({
+    id: d.id,
+    date: d.date,
+    slotLabel: d.slot_label,
+    from: d.start_min,
+    to: d.end_min,
+    price: d.price,
+    listPrice: d.list_price ?? d.price,
+    deposit: d.deposit,
+    status: d.status,
+    eventType: d.event_type,
+  })),
+  price: days.reduce((n, d) => n + d.price, 0),
+  listPrice: days.reduce((n, d) => n + (d.list_price ?? d.price), 0),
+  deposit: days.reduce((n, d) => n + d.deposit, 0),
+});
+
+/** The first day of a multi-day booking, where its receipt and answers live; the booking itself otherwise. */
+export async function leadOf(env: Env, b: BookingRow): Promise<BookingRow> {
+  return b.group_id && b.group_id !== b.id ? getBooking(env, b.group_id) : b;
+}
+
+/** How a booking's dates read in a notice: "يوم …" or "3 أيام تبدأ يوم …". */
+async function whenOf(env: Env, b: BookingRow): Promise<string> {
+  if (!b.group_id) return `يوم ${arDate(b.date)}`;
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM bookings WHERE group_id = ?').bind(b.group_id).first<{ n: number }>();
+  return (n?.n ?? 1) > 1 ? `${daysWord(n!.n)} تبدأ يوم ${arDate(b.date)}` : `يوم ${arDate(b.date)}`;
+}
+
+const daysWord = (n: number) => (n === 2 ? 'يومين' : n <= 10 ? `${n} أيام` : `${n} يوماً`);
+
+/** A booking and every day booked with it. */
+const ALL_DAYS = '(id = ? OR group_id = ?)';
 
 /** Where a booking's receipt photo is kept: one object per booking, replaced on re-upload. */
 export const receiptKey = (bookingId: string) => `receipts/${bookingId}`;
 
-export const bookingOut = (b: BookingRow) => ({
+export const bookingOut = (b: BookingRow, groups?: Groups) => ({
   id: b.id,
   code: b.code,
   hallId: b.hall_id,
@@ -90,7 +159,21 @@ export const bookingOut = (b: BookingRow) => ({
   refundDue: !!b.refund_due,
   refundedAt: b.refunded_at,
   rating: b.rating,
+  eventTypeId: b.event_type_id ?? null,
+  listPrice: b.list_price ?? b.price,
+  groupId: b.group_id ?? null,
+  group: b.group_id && groups?.get(b.group_id) ? groupOut(groups.get(b.group_id)!) : null,
 });
+
+/** A booking as sent to the apps, with its other days when it covers several. */
+export async function bookingFull(env: Env, b: BookingRow) {
+  return bookingOut(b, await groupsOf(env, [b]));
+}
+
+export async function bookingsOut(env: Env, rows: BookingRow[]) {
+  const groups = await groupsOf(env, rows);
+  return rows.map((b) => bookingOut(b, groups));
+}
 
 export async function getBooking(env: Env, id: string): Promise<BookingRow> {
   const row = await env.DB.prepare('SELECT * FROM bookings WHERE id = ?').bind(id).first<BookingRow>();
@@ -164,12 +247,17 @@ async function newCode(env: Env): Promise<string> {
   return `FR-${Date.now().toString().slice(-8)}`;
 }
 
-type Slot = { periodId: string | null; label: string; startMin: number; endMin: number; price: number };
+type Slot = { periodId: string | null; label: string; startMin: number; endMin: number; price: number; list: number; offerId: string | null };
+type EventChoice = { id: string | null; name: string };
 
-/** Turns "this period" or "these hours" into a priced stretch of time, or refuses. */
-function resolveSlot(b: HallBundle, date: ISO, input: { periodId?: unknown; from?: unknown; to?: unknown }): Slot {
+/**
+ * Turns "this period" or "these hours" into a priced stretch of time, or refuses.
+ * Customers may book only the periods the hall offers; the hall itself may
+ * also use one it switched off.
+ */
+function resolveSlot(b: HallBundle, date: ISO, input: { periodId?: unknown; from?: unknown; to?: unknown }, event: EventChoice, staff = false): Slot {
   const h = b.hall;
-  const special = isSpecialDay(h, date);
+  const pricing = pricingHall(b);
   if (h.booking_mode === 'hourly') {
     const [open, close] = openWindow(h);
     const from = int(input.from, 0, 2880);
@@ -178,22 +266,79 @@ function resolveSlot(b: HallBundle, date: ISO, input: { periodId?: unknown; from
     if (from < open || to > close || to <= from) fail(400, 'BAD_HOURS', 'الساعات المختارة خارج أوقات عمل الصالة.');
     const hours = (to - from) / 60;
     if (hours < h.min_hours) fail(400, 'TOO_SHORT', `أقل مدة للحجز في هذه الصالة ${h.min_hours} ساعات.`);
-    return { periodId: null, label: '', startMin: from, endMin: to, price: hours * (special ? h.special_hour_price : h.hour_price) };
+    const q = quote(pricing, date, { from, to }, event.id);
+    return { periodId: null, label: '', startMin: from, endMin: to, price: q.price, list: q.list, offerId: q.offer?.id ?? null };
   }
-  const p = b.periods.find((x) => x.id === input.periodId && x.active);
+  const p = (staff ? b.periods.filter((x) => x.active) : sellable(b)).find((x) => x.id === input.periodId);
   if (!p) return fail(400, 'BAD_SLOT', 'هذه الفترة غير متوفرة في الصالة.');
+  const q = quote(pricing, date, { periodId: p.id }, event.id);
   return {
     periodId: p.id,
     label: p.name,
     startMin: p.start_min,
     endMin: p.start_min + periodSpan(p),
-    price: special ? p.special_price : p.price,
+    price: q.price,
+    list: q.list,
+    offerId: q.offer?.id ?? null,
   };
+}
+
+/**
+ * The occasion booked. A hall that prices occasions separately prices it by
+ * the occasion chosen from its list; an app that only sends a name is
+ * matched by name, and an occasion the hall does not list costs its general price.
+ */
+function eventOf(b: HallBundle, input: { eventTypeId?: unknown; eventType?: unknown }, staff = false): EventChoice {
+  const name = str(input.eventType, 40);
+  if (!hallFeatures(b.hall).eventPricing || b.eventTypes.length === 0) return { id: null, name };
+  if (input.eventTypeId !== undefined && input.eventTypeId !== null && input.eventTypeId !== '') {
+    const t = b.eventTypes.find((x) => x.id === input.eventTypeId);
+    // The hall's own bookings may name anything; customers choose from the hall's list, which sets the price.
+    if (!t && !staff) fail(400, 'BAD_EVENT', 'غيّرت الصالة أنواع المناسبات. ارجع واختر نوع المناسبة من جديد.');
+    if (t) return { id: t.id, name: t.name };
+  }
+  // An app that knows only the names: matched by name, or else the hall's general price.
+  const t = b.eventTypes.find((x) => name && x.name === name);
+  return t ? { id: t.id, name: t.name } : { id: null, name };
+}
+
+type DayChoice = { date: ISO; event: EventChoice };
+
+/**
+ * The days asked for: one date, or several days (each with its occasion) when
+ * the hall takes bookings of more than one day.
+ */
+function daysOf(b: HallBundle, body: NewBooking, today: ISO, staff = false): DayChoice[] {
+  const one = (date: unknown, event: { eventTypeId?: unknown; eventType?: unknown }): DayChoice => {
+    if (!isISO(date)) fail(400, 'BAD_DATE', 'تاريخ غير صالح.');
+    if (!staff && (date as ISO) < today) fail(400, 'PAST', 'لا يمكن الحجز في تاريخ مضى.');
+    if (!staff && (date as ISO) > addDays(today, MAX_DAYS_AHEAD)) fail(400, 'TOO_FAR', 'يمكن الحجز حتى سنة مقدماً.');
+    return { date: date as ISO, event: eventOf(b, event, staff) };
+  };
+  if (!Array.isArray(body.days) || body.days.length <= 1) {
+    const first = Array.isArray(body.days) && body.days.length === 1 ? (body.days[0] as Record<string, unknown>) : null;
+    return [first ? one(first.date, { eventTypeId: first.eventTypeId ?? body.eventTypeId, eventType: first.eventType ?? body.eventType }) : one(body.date, body)];
+  }
+  if (!hallFeatures(b.hall).multiDay) fail(400, 'NO_MULTI_DAY', 'هذه الصالة لا تستقبل حجز أكثر من يوم في طلب واحد. احجز كل يوم وحده.');
+  if (body.days.length > MAX_GROUP_DAYS) fail(400, 'TOO_MANY_DAYS', `يمكن حجز ${MAX_GROUP_DAYS} أيام على الأكثر في طلب واحد.`);
+  const days = body.days.map((d) => {
+    const x = (d && typeof d === 'object' ? d : {}) as Record<string, unknown>;
+    return one(x.date, { eventTypeId: x.eventTypeId ?? body.eventTypeId, eventType: x.eventType ?? body.eventType });
+  });
+  days.sort((a, c) => (a.date < c.date ? -1 : a.date > c.date ? 1 : 0));
+  if (new Set(days.map((d) => d.date)).size !== days.length) fail(400, 'SAME_DAY', 'اخترت نفس اليوم مرتين.');
+  if (days[days.length - 1].date > addDays(days[0].date, GROUP_SPAN_DAYS - 1)) {
+    fail(400, 'GROUP_SPAN', `أيام الحجز الواحد تكون خلال ${GROUP_SPAN_DAYS} يوماً. للأيام الأبعد احجز كل مرة وحدها.`);
+  }
+  return days;
 }
 
 type NewBooking = {
   hallId?: unknown;
   date?: unknown;
+  /** Several days at once: [{ date, eventTypeId? }]. */
+  days?: unknown;
+  eventTypeId?: unknown;
   periodId?: unknown;
   from?: unknown;
   to?: unknown;
@@ -204,32 +349,92 @@ type NewBooking = {
   notes?: unknown;
 };
 
+type NewRow = Omit<
+  BookingRow,
+  'closed_by' | 'respond_by' | 'receipt_ref' | 'receipt_key' | 'receipt_method' | 'receipt_at' | 'decision_note' | 'refund_due' | 'refunded_at' | 'rating' | 'receipt_uploads' | 'receipt_sends' | 'receipt_file'
+>;
+
 /**
- * Inserts a booking only if nothing live overlaps its hours. The test and the
- * insert are one statement, and D1 runs writes one at a time, so two people
- * booking the same slot at the same instant cannot both get it.
+ * Inserts a booking, one row per day, only if nothing live overlaps any of its
+ * days. Each test and insert is one statement, and the whole batch is one
+ * transaction that D1 runs alone, so two people booking the same slot at the
+ * same instant cannot both get it, and a booking of several days is taken
+ * whole or not at all.
  */
-async function insertIfFree(env: Env, row: Omit<BookingRow, 'closed_by' | 'respond_by' | 'receipt_ref' | 'receipt_key' | 'receipt_method' | 'receipt_at' | 'decision_note' | 'refund_due' | 'refunded_at' | 'rating' | 'receipt_uploads' | 'receipt_sends' | 'receipt_file'>, now: number) {
+async function insertIfFree(env: Env, rows: NewRow[], now: number) {
   const db = env.DB;
-  const results = await db.batch([
+  const group = rows[0].group_id;
+  const statements = [
     // Lapsed holds on this hall stop counting first (and free the unique index).
-    db.prepare("UPDATE bookings SET status = 'expired', closed_by = 'system' WHERE hall_id = ? AND status = 'tentative' AND expires_at <= ?").bind(row.hall_id, now),
-    db
-      .prepare(
-        `INSERT INTO bookings (id, code, hall_id, user_id, date, period_id, slot_label, start_min, end_min, start_abs, end_abs,
-                               status, event_type, guests, customer_name, customer_phone, notes, price, deposit, source, created_at, expires_at)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-         WHERE NOT EXISTS (SELECT 1 FROM bookings b WHERE b.hall_id = ? AND b.start_abs < ? AND b.end_abs > ? AND ${LIVE})
-           AND NOT EXISTS (SELECT 1 FROM blocks k WHERE k.hall_id = ? AND k.date = ? AND (k.period_id IS NULL OR k.period_id = ?))`,
-      )
-      .bind(
-        row.id, row.code, row.hall_id, row.user_id, row.date, row.period_id, row.slot_label, row.start_min, row.end_min, row.start_abs, row.end_abs,
-        row.status, row.event_type, row.guests, row.customer_name, row.customer_phone, row.notes, row.price, row.deposit, row.source, row.created_at, row.expires_at,
-        row.hall_id, row.end_abs, row.start_abs, now,
-        row.hall_id, row.date, row.period_id,
-      ),
-  ]);
-  if (results[1].meta.changes !== 1) fail(409, 'SLOT_TAKEN', 'هذا الموعد لم يعد متاحاً. اختر موعداً آخر.');
+    db.prepare("UPDATE bookings SET status = 'expired', closed_by = 'system' WHERE hall_id = ? AND status = 'tentative' AND expires_at <= ?").bind(rows[0].hall_id, now),
+    ...rows.map((row, i) =>
+      db
+        .prepare(
+          `INSERT INTO bookings (id, code, hall_id, user_id, date, period_id, slot_label, start_min, end_min, start_abs, end_abs,
+                                 status, event_type, guests, customer_name, customer_phone, notes, price, deposit, source, created_at, expires_at,
+                                 group_id, event_type_id, list_price, offer_id)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           WHERE NOT EXISTS (SELECT 1 FROM bookings b WHERE b.hall_id = ? AND b.start_abs < ? AND b.end_abs > ? AND ${LIVE})
+             AND NOT EXISTS (SELECT 1 FROM blocks k WHERE k.hall_id = ? AND k.date = ? AND (k.period_id IS NULL OR k.period_id = ?))
+             ${i ? 'AND (SELECT COUNT(*) FROM bookings WHERE group_id = ?) = ?' : ''}`,
+        )
+        .bind(
+          row.id, row.code, row.hall_id, row.user_id, row.date, row.period_id, row.slot_label, row.start_min, row.end_min, row.start_abs, row.end_abs,
+          row.status, row.event_type, row.guests, row.customer_name, row.customer_phone, row.notes, row.price, row.deposit, row.source, row.created_at, row.expires_at,
+          row.group_id, row.event_type_id, row.list_price, row.offer_id,
+          row.hall_id, row.end_abs, row.start_abs, now,
+          row.hall_id, row.date, row.period_id,
+          // Each later day goes in only if every day before it did.
+          ...(i ? [group, i] : []),
+        ),
+    ),
+  ];
+  // A day that was taken undoes the days before it, inside the same transaction.
+  if (rows.length > 1) {
+    statements.push(db.prepare('DELETE FROM bookings WHERE group_id = ? AND (SELECT COUNT(*) FROM bookings WHERE group_id = ?) < ?').bind(group, group, rows.length));
+  }
+  const results = await db.batch(statements);
+  const taken = rows.findIndex((_, i) => results[i + 1].meta.changes !== 1);
+  if (taken === -1) return;
+  if (rows.length === 1) fail(409, 'SLOT_TAKEN', 'هذا الموعد لم يعد متاحاً. اختر موعداً آخر.');
+  fail(409, 'SLOT_TAKEN', `يوم ${arDate(rows[taken].date)} لم يعد متاحاً، فلم يُحجز أي يوم. غيّر هذا اليوم أو احذفه.`);
+}
+
+/** The rows of a booking: one per day, the first day's id shared by them all when there are several. */
+async function rowsFor(
+  env: Env,
+  hall: HallBundle,
+  days: DayChoice[],
+  body: NewBooking,
+  base: Omit<NewRow, 'id' | 'code' | 'date' | 'period_id' | 'slot_label' | 'start_min' | 'end_min' | 'start_abs' | 'end_abs' | 'event_type' | 'price' | 'deposit' | 'group_id' | 'event_type_id' | 'list_price' | 'offer_id'>,
+  staff: boolean,
+): Promise<NewRow[]> {
+  const code = await newCode(env);
+  const lead = uid();
+  return days.map((d, i) => {
+    const slot = resolveSlot(hall, d.date, body, d.event, staff);
+    const start = dayNumber(d.date) * 1440;
+    return {
+      ...base,
+      id: i === 0 ? lead : uid(),
+      code: i === 0 ? code : `${code}-${i + 1}`,
+      date: d.date,
+      period_id: slot.periodId,
+      slot_label: slot.label,
+      start_min: slot.startMin,
+      end_min: slot.endMin,
+      start_abs: start + slot.startMin,
+      end_abs: start + slot.endMin,
+      event_type: d.event.name,
+      price: slot.price,
+      // Never more than the rent itself: a short hourly booking can cost less than the hall's deposit.
+      deposit: Math.min(hall.hall.deposit, slot.price),
+      group_id: days.length > 1 ? lead : null,
+      event_type_id: d.event.id,
+      list_price: slot.list,
+      offer_id: slot.offerId,
+    };
+  });
 }
 
 export async function createBooking(env: Env, user: User, body: NewBooking): Promise<BookingRow> {
@@ -239,19 +444,21 @@ export async function createBooking(env: Env, user: User, body: NewBooking): Pro
   if (manages) fail(403, 'OWNER_ACCOUNT', 'حسابات أصحاب الصالات لا تحجز كزبائن. للحجز سجّل الخروج وادخل بحساب آخر.');
   const hall = await loadHall(env, str(body.hallId, 60));
   if (!(await takesDeposits(env, hall.hall))) fail(404, 'NOT_FOUND', 'هذه الصالة غير متاحة للحجز حالياً.');
-  if (!isISO(body.date)) fail(400, 'BAD_DATE', 'تاريخ غير صالح.');
-  const date = body.date as ISO;
   const today = localClock(now, env.TIMEZONE).date;
-  if (date < today) fail(400, 'PAST', 'لا يمكن الحجز في تاريخ مضى.');
-  if (date > addDays(today, MAX_DAYS_AHEAD)) fail(400, 'TOO_FAR', 'يمكن الحجز حتى سنة مقدماً.');
+  const days = daysOf(hall, body, today);
 
   const name = str(body.customerName, 80);
   const phone = phoneOf(body.customerPhone);
   if (name.length < 3) fail(400, 'BAD_NAME', 'اكتب اسم صاحب الحجز.');
   if (!phone) fail(400, 'BAD_PHONE', 'اكتب رقم هاتف ليبي صحيح، مثل 0912345678.');
 
+  // A booking of several days counts once.
   const mine = await env.DB
-    .prepare("SELECT COALESCE(SUM(status = 'tentative' AND expires_at > ?), 0) AS holds, COALESCE(SUM(created_at > ?), 0) AS today FROM bookings WHERE user_id = ?")
+    .prepare(
+      `SELECT COUNT(DISTINCT CASE WHEN status = 'tentative' AND expires_at > ? THEN COALESCE(group_id, id) END) AS holds,
+              COUNT(DISTINCT CASE WHEN created_at > ? THEN COALESCE(group_id, id) END) AS today
+       FROM bookings WHERE user_id = ?`,
+    )
     .bind(now, now - 86_400_000, user.id)
     .first<{ holds: number; today: number }>();
   if (mine!.holds >= MAX_ACTIVE_HOLDS) {
@@ -262,99 +469,79 @@ export async function createBooking(env: Env, user: User, body: NewBooking): Pro
     fail(429, 'TOO_MANY', `حجزت ${MAX_BOOKINGS_PER_DAY} مواعيد خلال يوم واحد، وهو الحد الأقصى. حاول غداً.`);
   }
 
-  const slot = resolveSlot(hall, date, body);
-  const base = dayNumber(date) * 1440;
-  const id = uid();
-  await insertIfFree(
+  const rows = await rowsFor(
     env,
+    hall,
+    days,
+    body,
     {
-      id,
-      code: await newCode(env),
       hall_id: hall.hall.id,
       user_id: user.id,
-      date,
-      period_id: slot.periodId,
-      slot_label: slot.label,
-      start_min: slot.startMin,
-      end_min: slot.endMin,
-      start_abs: base + slot.startMin,
-      end_abs: base + slot.endMin,
       status: 'tentative',
-      event_type: str(body.eventType, 40),
       guests: int(body.guests, 0, 100000, 0),
       customer_name: name,
       customer_phone: phone!,
       notes: str(body.notes, 300) || null,
-      price: slot.price,
-      // Never more than the rent itself: a short hourly booking can cost less than the hall's deposit.
-      deposit: Math.min(hall.hall.deposit, slot.price),
       source: 'app',
       created_at: now,
       expires_at: now + hall.hall.hold_hours * 3_600_000,
     },
-    now,
+    false,
   );
+  await insertIfFree(env, rows, now);
+  const id = rows[0].id;
+  const when = rows.length > 1 ? `${daysWord(rows.length)} تبدأ يوم ${arDate(rows[0].date)}` : `يوم ${arDate(rows[0].date)}`;
   await env.DB.batch([
     env.DB.prepare('UPDATE users SET phone = COALESCE(phone, ?) WHERE id = ?').bind(phone, user.id),
     notice(env, user.id, 'تم حفظ حجزك المبدئي', `${hall.hall.name} — حوّل العربون وارفع الإيصال لتأكيد الحجز.`, id),
   ]);
-  await noticeHall(env, hall.hall.id, 'حجز مبدئي جديد', `${name} حجز مبدئياً يوم ${arDate(date)}. بانتظار تحويل العربون.`, id);
+  await noticeHall(env, hall.hall.id, 'حجز مبدئي جديد', `${name} حجز مبدئياً ${when}. بانتظار تحويل العربون.`, id);
   return getBooking(env, id);
 }
 
 export async function createManualBooking(env: Env, actor: User, hallId: string, body: Record<string, unknown>): Promise<BookingRow> {
   const now = Date.now();
   const hall = await loadHall(env, hallId);
-  if (!isISO(body.date)) fail(400, 'BAD_DATE', 'تاريخ غير صالح.');
-  const date = body.date as ISO;
+  const days = daysOf(hall, body as NewBooking, localClock(now, env.TIMEZONE).date, true);
   const name = str(body.customerName, 80);
   const phone = phoneOf(body.customerPhone);
   if (name.length < 3) fail(400, 'BAD_NAME', 'اكتب اسم الزبون.');
   if (!phone) fail(400, 'BAD_PHONE', 'اكتب رقم هاتف ليبي صحيح.');
   const confirmed = body.status !== 'tentative';
-  const slot = resolveSlot(hall, date, body);
-  const base = dayNumber(date) * 1440;
-  const id = uid();
-  await insertIfFree(
+  const rows = await rowsFor(
     env,
+    hall,
+    days,
+    body as NewBooking,
     {
-      id,
-      code: await newCode(env),
       hall_id: hallId,
       user_id: null,
-      date,
-      period_id: slot.periodId,
-      slot_label: slot.label,
-      start_min: slot.startMin,
-      end_min: slot.endMin,
-      start_abs: base + slot.startMin,
-      end_abs: base + slot.endMin,
       status: confirmed ? 'confirmed' : 'tentative',
-      event_type: str(body.eventType, 40),
       guests: int(body.guests, 0, 100000, 0),
       customer_name: name,
       customer_phone: phone!,
       notes: str(body.notes, 300) || null,
-      price: slot.price,
-      // Never more than the rent itself: a short hourly booking can cost less than the hall's deposit.
-      deposit: Math.min(hall.hall.deposit, slot.price),
       source: 'manual',
       created_at: now,
       expires_at: confirmed ? null : now + hall.hall.hold_hours * 3_600_000,
     },
-    now,
+    true,
   );
-  await audit(env, actor, 'booking.manual', id, `${hall.hall.name} ${date}`).run();
-  return getBooking(env, id);
+  await insertIfFree(env, rows, now);
+  await audit(env, actor, 'booking.manual', rows[0].id, `${hall.hall.name} ${rows.map((r) => r.date).join(' ')}`).run();
+  return getBooking(env, rows[0].id);
 }
 
 /** The customer says the deposit was sent. From here the hall's phone rings until it answers. */
-export async function submitReceipt(env: Env, user: User, id: string, body: Record<string, unknown>): Promise<BookingRow> {
+export async function submitReceipt(env: Env, user: User, askedId: string, body: Record<string, unknown>): Promise<BookingRow> {
   const now = Date.now();
-  const b = await getBooking(env, id);
-  if (b.user_id !== user.id) fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
+  const asked = await getBooking(env, askedId);
+  if (asked.user_id !== user.id) fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
+  // One receipt for every day of the booking, kept with its first day.
+  const b = await leadOf(env, asked);
+  const id = b.id;
   if (b.status === 'tentative' && b.expires_at !== null && b.expires_at <= now) {
-    await env.DB.prepare("UPDATE bookings SET status = 'expired', closed_by = 'system' WHERE id = ? AND status = 'tentative'").bind(id).run();
+    await env.DB.prepare(`UPDATE bookings SET status = 'expired', closed_by = 'system' WHERE ${ALL_DAYS} AND status = 'tentative'`).bind(id, id).run();
     fail(409, 'EXPIRED', 'انتهت مهلة هذا الحجز المبدئي. احجز الموعد من جديد إن كان ما زال متاحاً.');
   }
   if (b.status !== 'tentative' && b.status !== 'review') fail(409, 'STATE', 'لا يمكن إرسال إيصال لهذا الحجز.');
@@ -373,58 +560,63 @@ export async function submitReceipt(env: Env, user: User, id: string, body: Reco
     fail(409, 'HALL_CLOSED', 'هذه الصالة لا تستقبل الحجوزات عبر التطبيق حالياً، فلا تحوّل العربون. إن كنت قد حوّلته فتواصل مع الصالة لاسترجاعه.');
   }
   const first = b.status === 'tentative';
-  const receipt = [reference || null, key, str(body.methodId, 60) || null, now];
+  // Every day carries the receipt (and the type of its file), so each day's page can show it.
+  const receipt = [reference || null, key, str(body.methodId, 60) || null, now, key ? b.receipt_file : null];
   const res = first
     ? await env.DB
         .prepare(
           `UPDATE bookings SET status = 'review', expires_at = NULL, respond_by = ?, receipt_ref = ?, receipt_key = ?, receipt_method = ?, receipt_at = ?,
-                  receipt_sends = receipt_sends + 1 WHERE id = ? AND status = 'tentative'`,
+                  receipt_file = COALESCE(?, receipt_file), receipt_sends = receipt_sends + 1 WHERE ${ALL_DAYS} AND status = 'tentative'`,
         )
-        .bind(addWorkingMinutes(now, hall.hall.respond_minutes, hall.hall.work_from, hall.hall.work_to, env.TIMEZONE), ...receipt, id)
+        .bind(addWorkingMinutes(now, hall.hall.respond_minutes, hall.hall.work_from, hall.hall.work_to, env.TIMEZONE), ...receipt, id, id)
         .run()
     : // A correction. The hall's time to answer keeps running from the first receipt: sending again buys no delay.
       await env.DB
         .prepare(
-          `UPDATE bookings SET receipt_ref = ?, receipt_key = ?, receipt_method = ?, receipt_at = ?, receipt_sends = receipt_sends + 1
-           WHERE id = ? AND status = 'review' AND receipt_sends < ?`,
+          `UPDATE bookings SET receipt_ref = ?, receipt_key = ?, receipt_method = ?, receipt_at = ?, receipt_file = COALESCE(?, receipt_file), receipt_sends = receipt_sends + 1
+           WHERE ${ALL_DAYS} AND status = 'review' AND (SELECT receipt_sends FROM bookings WHERE id = ?) < ?`,
         )
-        .bind(...receipt, id, MAX_RECEIPT_SENDS)
+        .bind(...receipt, id, id, id, MAX_RECEIPT_SENDS)
         .run();
-  if (res.meta.changes !== 1) fail(409, 'STATE', 'تغيّرت حالة الحجز. حدّث الصفحة.');
+  if (res.meta.changes < 1) fail(409, 'STATE', 'تغيّرت حالة الحجز. حدّث الصفحة.');
+  const when = await whenOf(env, b);
   if (first) {
     await notice(env, user.id, 'وصلنا إيصالك', 'أرسلنا الإيصال إلى الصالة. سيصلك إشعار عند ردّها.', id).run();
-    await noticeHall(env, b.hall_id, 'إيصال عربون بانتظار ردّك', `${b.customer_name} حوّل العربون لحجز يوم ${arDate(b.date)}. اقبل الحجز أو ارفضه.`, id, 'ring');
+    await noticeHall(env, b.hall_id, 'إيصال عربون بانتظار ردّك', `${b.customer_name} حوّل العربون لحجز ${when}. اقبل الحجز أو ارفضه.`, id, 'ring');
   } else {
     // An ordinary notice: the phones already rang for this request, and keep ringing until it is answered.
-    await noticeHall(env, b.hall_id, 'صحّح الزبون إيصال العربون', `${b.customer_name} عدّل إيصال حجز يوم ${arDate(b.date)}. راجعه قبل أن تقبل الحجز أو ترفضه.`, id);
+    await noticeHall(env, b.hall_id, 'صحّح الزبون إيصال العربون', `${b.customer_name} عدّل إيصال حجز ${when}. راجعه قبل أن تقبل الحجز أو ترفضه.`, id);
   }
   return getBooking(env, id);
 }
 
 const CANCELLED = 'ألغى الزبون الحجز';
 /** What the hall is told when a customer backs out. A deposit already sent has to come back. */
-const cancelledText = (name: string, date: string, paid: boolean) =>
-  paid ? `${name} ألغى حجز يوم ${date} بعد تحويل العربون. يجب إرجاع العربون له.` : `${name} ألغى حجز يوم ${date}.`;
+const cancelledText = (name: string, when: string, paid: boolean) =>
+  paid ? `${name} ألغى حجز ${when} بعد تحويل العربون. يجب إرجاع العربون له.` : `${name} ألغى حجز ${when}.`;
 
-export async function cancelByCustomer(env: Env, user: User, id: string): Promise<BookingRow> {
-  const b = await getBooking(env, id);
-  if (b.user_id !== user.id) fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
+export async function cancelByCustomer(env: Env, user: User, askedId: string): Promise<BookingRow> {
+  const asked = await getBooking(env, askedId);
+  if (asked.user_id !== user.id) fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
+  // Every day of the booking goes together.
+  const b = await leadOf(env, asked);
+  const id = b.id;
   if (b.status === 'confirmed') fail(409, 'CONFIRMED', 'الحجز المؤكد يُلغى بالتواصل مع الصالة مباشرة، وفق سياسة الإلغاء.');
   if (b.status !== 'tentative' && b.status !== 'review') fail(409, 'STATE', 'هذا الحجز غير نشط.');
   // A deposit already sent has to come back.
   const paid = b.status === 'review' ? 1 : 0;
   const res = await env.DB
-    .prepare("UPDATE bookings SET status = 'cancelled', closed_by = 'customer', expires_at = NULL, respond_by = NULL, refund_due = ? WHERE id = ? AND status IN ('tentative', 'review')")
-    .bind(paid, id)
+    .prepare(`UPDATE bookings SET status = 'cancelled', closed_by = 'customer', expires_at = NULL, respond_by = NULL, refund_due = ? WHERE ${ALL_DAYS} AND status IN ('tentative', 'review')`)
+    .bind(paid, id, id)
     .run();
-  if (res.meta.changes !== 1) fail(409, 'STATE', 'تغيّرت حالة الحجز. حدّث الصفحة.');
-  await noticeHall(env, b.hall_id, CANCELLED, cancelledText(b.customer_name, arDate(b.date), !!paid), id);
+  if (res.meta.changes < 1) fail(409, 'STATE', 'تغيّرت حالة الحجز. حدّث الصفحة.');
+  await noticeHall(env, b.hall_id, CANCELLED, cancelledText(b.customer_name, await whenOf(env, b), !!paid), id);
   return getBooking(env, id);
 }
 
 const LEFT = 'حذف الزبون حسابه: عربون يجب إرجاعه';
-const leftText = (name: string, date: string) =>
-  `${name} حذف حسابه بعد أن حوّل عربون حجز يوم ${date}، فأُلغي الحجز. يجب إرجاع العربون له، ورقم هاتفه محفوظ في الحجز.`;
+const leftText = (name: string, when: string) =>
+  `${name} حذف حسابه بعد أن حوّل عربون حجز ${when}، فأُلغي الحجز. يجب إرجاع العربون له، ورقم هاتفه محفوظ في الحجز.`;
 
 /** What a booking keeps of its customer once the account is gone and the hall no longer needs to reach them. */
 const FORGOTTEN = "customer_name = 'حساب محذوف', customer_phone = '', notes = NULL, receipt_ref = NULL, receipt_key = NULL";
@@ -476,27 +668,27 @@ export async function deleteAccount(env: Env, user: User): Promise<void> {
         `INSERT INTO notices (id, user_id, kind, title, body, booking_id, created_at)
          SELECT lower(hex(randomblob(16))), m.user_id, 'info', ?, replace(replace(?, '{date}', ${arDateSql('b.date')}), '{name}', b.customer_name), b.id, ?
          FROM bookings b JOIN hall_members m ON m.hall_id = b.hall_id JOIN users s ON s.id = m.user_id AND s.blocked = 0
-         WHERE b.user_id = ? AND ${which}`,
+         WHERE b.user_id = ? AND (b.group_id IS NULL OR b.group_id = b.id) AND ${which}`,
       )
       .bind(title, text, now, user.id, ...binds);
   const results = await db.batch([
-    tellHalls(LEFT, leftText('{name}', '{date}'), "b.status = 'review'"),
+    tellHalls(LEFT, leftText('{name}', 'يوم {date}'), "b.status = 'review'"),
     db
       .prepare(
         `INSERT INTO audit_log (id, actor_id, actor_email, action, target, detail, created_at)
          SELECT lower(hex(randomblob(16))), ?, ?, 'booking.account_deleted', b.id, 'عربون مستحق الإرجاع', ? FROM bookings b WHERE b.user_id = ? AND b.status = 'review'`,
       )
       .bind(user.id, user.email, now, user.id),
-    tellHalls(CANCELLED, cancelledText('{name}', '{date}', false), "b.status = 'tentative' AND b.expires_at > ?", now),
+    tellHalls(CANCELLED, cancelledText('{name}', 'يوم {date}', false), "b.status = 'tentative' AND b.expires_at > ?", now),
     // A deposit already sent is flagged for return, and that booking stays with the hall.
     db
-      .prepare("UPDATE bookings SET status = 'cancelled', closed_by = 'customer', respond_by = NULL, refund_due = 1 WHERE user_id = ? AND status = 'review' RETURNING id, hall_id, customer_name, date")
+      .prepare("UPDATE bookings SET status = 'cancelled', closed_by = 'customer', respond_by = NULL, refund_due = 1 WHERE user_id = ? AND status = 'review' RETURNING id, hall_id, customer_name, date, group_id")
       .bind(user.id),
     // Dates being held are released; whatever is closed with nothing owed goes with the account.
     db
       .prepare(
         `DELETE FROM bookings WHERE user_id = ? AND refund_due = 0 AND status IN ('tentative', 'expired', 'rejected', 'cancelled')
-         RETURNING id, hall_id, customer_name, date, status, expires_at, receipt_key, receipt_uploads`,
+         RETURNING id, hall_id, customer_name, date, status, expires_at, receipt_key, receipt_uploads, group_id`,
       )
       .bind(user.id),
     // What is left with nothing owed is confirmed bookings. Past ones lose the
@@ -510,14 +702,16 @@ export async function deleteAccount(env: Env, user: User): Promise<void> {
     ...halls.flatMap((h) => ifUnstaffed(env, user, h.id)),
   ]);
 
-  type Gone = Pick<BookingRow, 'id' | 'hall_id' | 'customer_name' | 'date' | 'status' | 'expires_at'> & ReceiptFile;
+  type Gone = Pick<BookingRow, 'id' | 'hall_id' | 'customer_name' | 'date' | 'status' | 'expires_at' | 'group_id'> & ReceiptFile;
   const paid = results[3].results as Gone[];
   const removed = results[4].results as Gone[];
+  // One push per booking, from its first day.
+  const lead = (b: Gone) => !b.group_id || b.group_id === b.id;
   const pushes = [
-    ...paid.map((b) => ({ b, title: LEFT, body: leftText(b.customer_name, arDate(b.date)) })),
+    ...paid.filter(lead).map((b) => ({ b, title: LEFT, body: leftText(b.customer_name, `يوم ${arDate(b.date)}`) })),
     ...removed
-      .filter((b) => b.status === 'tentative' && (b.expires_at ?? 0) > now)
-      .map((b) => ({ b, title: CANCELLED, body: cancelledText(b.customer_name, arDate(b.date), false) })),
+      .filter((b) => lead(b) && b.status === 'tentative' && (b.expires_at ?? 0) > now)
+      .map((b) => ({ b, title: CANCELLED, body: cancelledText(b.customer_name, `يوم ${arDate(b.date)}`, false) })),
   ];
   // The notices above are saved for everyone. Each push costs queries, so only the first few are sent.
   for (const p of pushes.slice(0, 8)) {
@@ -527,8 +721,11 @@ export async function deleteAccount(env: Env, user: User): Promise<void> {
   await dropReceipts(env, [...removed, ...(results[5].results as ReceiptFile[])]).catch((e) => console.error('receipt clean-up failed', e));
 }
 
-export async function decide(env: Env, actor: User, id: string, decision: unknown, noteRaw: unknown): Promise<BookingRow> {
-  const b = await getBooking(env, id);
+export async function decide(env: Env, actor: User, askedId: string, decision: unknown, noteRaw: unknown): Promise<BookingRow> {
+  // The answer is for the whole booking, every day of it.
+  const b = await leadOf(env, await getBooking(env, askedId));
+  const id = b.id;
+  const when = await whenOf(env, b);
   const note = str(noteRaw, 200) || null;
   const hall = await loadHall(env, b.hall_id);
   const sent = b.receipt_at !== null;
@@ -537,25 +734,25 @@ export async function decide(env: Env, actor: User, id: string, decision: unknow
   let toCustomer: [string, string];
   if (decision === 'confirm') {
     if (b.status !== 'tentative' && b.status !== 'review') fail(409, 'STATE', 'لا يمكن تأكيد هذا الحجز في حالته الحالية.');
-    sql = "UPDATE bookings SET status = 'confirmed', expires_at = NULL, respond_by = NULL WHERE id = ? AND status IN ('tentative', 'review')";
-    binds = [id];
-    toCustomer = ['تم تأكيد حجزك', `أكّدت ${hall.hall.name} استلام العربون. موعدكم يوم ${arDate(b.date)} محفوظ.`];
+    sql = `UPDATE bookings SET status = 'confirmed', expires_at = NULL, respond_by = NULL WHERE ${ALL_DAYS} AND status IN ('tentative', 'review')`;
+    binds = [id, id];
+    toCustomer = ['تم تأكيد حجزك', `أكّدت ${hall.hall.name} استلام العربون. موعدكم ${when} محفوظ.`];
   } else if (decision === 'reject') {
     if (b.status !== 'tentative' && b.status !== 'review') fail(409, 'STATE', 'لا يمكن رفض هذا الحجز في حالته الحالية.');
-    sql = "UPDATE bookings SET status = 'rejected', closed_by = 'hall', expires_at = NULL, respond_by = NULL, decision_note = ?, refund_due = ? WHERE id = ? AND status IN ('tentative', 'review')";
-    binds = [note, sent ? 1 : 0, id];
+    sql = `UPDATE bookings SET status = 'rejected', closed_by = 'hall', expires_at = NULL, respond_by = NULL, decision_note = ?, refund_due = ? WHERE ${ALL_DAYS} AND status IN ('tentative', 'review')`;
+    binds = [note, sent ? 1 : 0, id, id];
     toCustomer = ['لم يُقبل الحجز', (note ?? `تعذّر على ${hall.hall.name} قبول الحجز.`) + (sent ? ' سترجّع لك الصالة العربون.' : '')];
   } else if (decision === 'cancel') {
     if (b.status !== 'tentative' && b.status !== 'review' && b.status !== 'confirmed') fail(409, 'STATE', 'هذا الحجز غير نشط.');
     const owed = b.source === 'app' && (sent || b.status === 'confirmed') ? 1 : 0;
-    sql = "UPDATE bookings SET status = 'cancelled', closed_by = 'hall', expires_at = NULL, respond_by = NULL, decision_note = ?, refund_due = ? WHERE id = ? AND status IN ('tentative', 'review', 'confirmed')";
-    binds = [note, owed, id];
-    toCustomer = ['أُلغي الحجز من طرف الصالة', (note ?? `ألغت ${hall.hall.name} حجز يوم ${arDate(b.date)}.`) + (owed ? ' سترجّع لك الصالة العربون.' : '')];
+    sql = `UPDATE bookings SET status = 'cancelled', closed_by = 'hall', expires_at = NULL, respond_by = NULL, decision_note = ?, refund_due = ? WHERE ${ALL_DAYS} AND status IN ('tentative', 'review', 'confirmed')`;
+    binds = [note, owed, id, id];
+    toCustomer = ['أُلغي الحجز من طرف الصالة', (note ?? `ألغت ${hall.hall.name} حجز ${when}.`) + (owed ? ' سترجّع لك الصالة العربون.' : '')];
   } else {
     return fail(400, 'BAD_DECISION', 'إجراء غير معروف.');
   }
   const res = await env.DB.prepare(sql).bind(...binds).run();
-  if (res.meta.changes !== 1) fail(409, 'STATE', 'تغيّرت حالة الحجز. حدّث الصفحة.');
+  if (res.meta.changes < 1) fail(409, 'STATE', 'تغيّرت حالة الحجز. حدّث الصفحة.');
   const extra = [audit(env, actor, `booking.${decision}`, id, note ?? '')];
   if (b.user_id) extra.push(notice(env, b.user_id, toCustomer[0], toCustomer[1], id));
   await env.DB.batch(extra);
@@ -563,11 +760,12 @@ export async function decide(env: Env, actor: User, id: string, decision: unknow
   return getBooking(env, id);
 }
 
-export async function markRefunded(env: Env, actor: User, id: string): Promise<BookingRow> {
-  const b = await getBooking(env, id);
+export async function markRefunded(env: Env, actor: User, askedId: string): Promise<BookingRow> {
+  const b = await leadOf(env, await getBooking(env, askedId));
+  const id = b.id;
   if (!b.refund_due) fail(409, 'STATE', 'لا يوجد عربون مستحق الإرجاع لهذا الحجز.');
   const now = Date.now();
-  await env.DB.prepare('UPDATE bookings SET refund_due = 0, refunded_at = ? WHERE id = ?').bind(now, id).run();
+  await env.DB.prepare(`UPDATE bookings SET refund_due = 0, refunded_at = ? WHERE ${ALL_DAYS} AND refund_due = 1`).bind(now, id, id).run();
   const extra = [audit(env, actor, 'booking.refunded', id)];
   if (b.user_id) extra.push(notice(env, b.user_id, 'أُرجع العربون', 'سجّلت الصالة أنها أرجعت لك العربون. تواصل معها إن لم يصلك.', id));
   await env.DB.batch(extra);
@@ -577,8 +775,10 @@ export async function markRefunded(env: Env, actor: User, id: string): Promise<B
 
 export async function rate(env: Env, user: User, id: string, starsRaw: unknown): Promise<BookingRow> {
   const stars = int(starsRaw, 1, 5);
-  const b = await getBooking(env, id);
-  if (b.user_id !== user.id) fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
+  const asked = await getBooking(env, id);
+  if (asked.user_id !== user.id) fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
+  const b = await leadOf(env, asked);
+  id = b.id;
   const today = localClock(Date.now(), env.TIMEZONE).date;
   if (b.status !== 'confirmed' || b.date >= today) fail(409, 'STATE', 'يمكن التقييم بعد انتهاء المناسبة.');
   await env.DB.batch([
@@ -622,26 +822,35 @@ async function forgetDetached(env: Env, now: number): Promise<number> {
  */
 export async function sweep(env: Env, now = Date.now()): Promise<{ expired: number; unanswered: number; forgotten: number }> {
   const db = env.DB;
-  const lapsed = (await db.prepare("SELECT id, user_id, hall_id, date FROM bookings WHERE status = 'tentative' AND expires_at <= ? LIMIT 6").bind(now).all<BookingRow>()).results;
+  // A booking of several days is found by its first day; its other days share its clock and go with it.
+  const FIRST = '(group_id IS NULL OR group_id = id)';
+  const lapsed = (
+    await db.prepare(`SELECT id, user_id, hall_id, date, group_id FROM bookings WHERE status = 'tentative' AND expires_at <= ? AND ${FIRST} LIMIT 6`).bind(now).all<BookingRow>()
+  ).results;
   for (const b of lapsed) {
-    const res = await db.prepare("UPDATE bookings SET status = 'expired', closed_by = 'system' WHERE id = ? AND status = 'tentative'").bind(b.id).run();
-    if (res.meta.changes === 1 && b.user_id) {
-      await notice(env, b.user_id, 'انتهت مهلة الحجز المبدئي', `لم يصل العربون في الوقت المحدد، فأُتيح يوم ${arDate(b.date)} للحجز من جديد.`, b.id).run();
-      await sendPush(env, [b.user_id], { title: 'انتهت مهلة الحجز المبدئي', body: `أُتيح يوم ${arDate(b.date)} للحجز من جديد.`, bookingId: b.id });
+    const res = await db.prepare(`UPDATE bookings SET status = 'expired', closed_by = 'system' WHERE ${ALL_DAYS} AND status = 'tentative'`).bind(b.id, b.id).run();
+    if (res.meta.changes >= 1 && b.user_id) {
+      const freed = b.group_id ? 'أيام هذا الحجز' : `يوم ${arDate(b.date)}`;
+      await notice(env, b.user_id, 'انتهت مهلة الحجز المبدئي', `لم يصل العربون في الوقت المحدد، فأُتيح ${freed} للحجز من جديد.`, b.id).run();
+      await sendPush(env, [b.user_id], { title: 'انتهت مهلة الحجز المبدئي', body: `أُتيح ${freed} للحجز من جديد.`, bookingId: b.id });
     }
   }
-  const silent = (await db.prepare("SELECT id, user_id, hall_id, date, customer_name FROM bookings WHERE status = 'review' AND respond_by <= ? LIMIT 3").bind(now).all<BookingRow>()).results;
+  const silent = (
+    await db.prepare(`SELECT id, user_id, hall_id, date, customer_name, group_id FROM bookings WHERE status = 'review' AND respond_by <= ? AND ${FIRST} LIMIT 3`).bind(now).all<BookingRow>()
+  ).results;
   for (const b of silent) {
     const res = await db
-      .prepare("UPDATE bookings SET status = 'cancelled', closed_by = 'system', respond_by = NULL, refund_due = 1, decision_note = 'لم تردّ الصالة خلال المهلة' WHERE id = ? AND status = 'review'")
-      .bind(b.id)
+      .prepare(
+        `UPDATE bookings SET status = 'cancelled', closed_by = 'system', respond_by = NULL, refund_due = 1, decision_note = 'لم تردّ الصالة خلال المهلة' WHERE ${ALL_DAYS} AND status = 'review'`,
+      )
+      .bind(b.id, b.id)
       .run();
-    if (res.meta.changes !== 1) continue;
+    if (res.meta.changes < 1) continue;
     const extra = [audit(env, null, 'booking.unanswered', b.id, `hall ${b.hall_id}`)];
     if (b.user_id) extra.push(notice(env, b.user_id, 'أُلغي الحجز: لم تردّ الصالة', 'لم تردّ الصالة على طلبك خلال المهلة. سترجّع لك العربون، وتواصل معها إن تأخرت.', b.id));
     await db.batch(extra);
     await sendPush(env, [b.user_id], { title: 'أُلغي الحجز: لم تردّ الصالة', body: 'سترجّع لك الصالة العربون.', bookingId: b.id });
-    await noticeHall(env, b.hall_id, 'أُلغي حجز لعدم الرد', `لم يُردّ على حجز ${b.customer_name} ليوم ${arDate(b.date)} خلال المهلة فأُلغي. يجب إرجاع العربون للزبون.`, b.id);
+    await noticeHall(env, b.hall_id, 'أُلغي حجز لعدم الرد', `لم يُردّ على حجز ${b.customer_name} (${b.group_id ? `أيام تبدأ يوم ${arDate(b.date)}` : `يوم ${arDate(b.date)}`}) خلال المهلة فأُلغي. يجب إرجاع العربون للزبون.`, b.id);
   }
   await purgeAuthFlows(env).run();
   // On its own: if the photo storage refuses, the rest of the run and the ringing still happen.
@@ -659,7 +868,7 @@ export async function ringPending(env: Env, now = Date.now()): Promise<number> {
     .prepare(
       `SELECT b.id, b.customer_name, b.date, h.work_from, h.work_to, m.user_id
        FROM bookings b JOIN halls h ON h.id = b.hall_id JOIN hall_members m ON m.hall_id = b.hall_id
-       WHERE b.status = 'review' AND b.respond_by > ? ORDER BY b.respond_by LIMIT 40`,
+       WHERE b.status = 'review' AND b.respond_by > ? AND (b.group_id IS NULL OR b.group_id = b.id) ORDER BY b.respond_by LIMIT 40`,
     )
     .bind(now)
     .all<{ id: string; customer_name: string; date: ISO; work_from: number; work_to: number; user_id: string }>();
@@ -698,11 +907,13 @@ export async function adminEdit(env: Env, actor: User, id: string, input: Record
     const date = input.date === undefined ? b.date : input.date;
     if (!isISO(date)) fail(400, 'BAD_DATE', 'تاريخ غير صالح.');
     if ((date as ISO) < localClock(now, env.TIMEZONE).date) fail(400, 'PAST', 'لا يُنقل حجز إلى تاريخ مضى.');
-    const slot = resolveSlot(hall, date as ISO, {
-      periodId: input.periodId ?? b.period_id,
-      from: input.from ?? b.start_min,
-      to: input.to ?? b.end_min,
-    });
+    const slot = resolveSlot(
+      hall,
+      date as ISO,
+      { periodId: input.periodId ?? b.period_id, from: input.from ?? b.start_min, to: input.to ?? b.end_min },
+      { id: b.event_type_id, name: b.event_type },
+      true,
+    );
     move = { date: date as ISO, slot };
     const base = dayNumber(move.date) * 1440;
     put('date', move.date);

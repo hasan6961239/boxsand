@@ -1,7 +1,7 @@
 import { body, member, readImage, storeImage, type App, type Ctx } from './app';
 import { hallIdsOf, requireHallAccess, type User } from './auth';
-import { audit, bookingOut, createManualBooking, decide, getBooking, markRefunded } from './bookings';
-import { LIVE, loadHall, loadHalls, ownerHall, photoUrl, type HallBundle } from './halls';
+import { audit, bookingFull, bookingsOut, createManualBooking, decide, getBooking, markRefunded } from './bookings';
+import { FEATURES, LIVE, allowedFeatures, loadHall, loadHalls, ownerHall, photoUrl, type HallBundle } from './halls';
 import { fail, hasPhone, isISO, localClock, num, phoneOf, str, uid, workSpan, type Env } from './util';
 
 export const ACCENTS = ['wine', 'emerald', 'navy', 'plum', 'terracotta', 'teal', 'charcoal', 'gold'];
@@ -17,6 +17,11 @@ const MAX_PHOTOS = 12;
 /** Photo uploads per hall in one day. Each is a write against a small daily storage quota that all halls share. */
 const MAX_PHOTO_UPLOADS_PER_DAY = 30;
 const MAX_PERIODS = 6;
+const MAX_EVENT_TYPES = 12;
+const MAX_OFFERS = 20;
+/** What a hall that starts pricing occasions separately begins with. Prices are left to the owner. */
+// The same names the app has always offered, so that older apps match them, and the birth celebration.
+export const DEFAULT_EVENT_TYPES = ['عرس', 'خطوبة', 'حنّة', 'فاتحة', 'تخرّج', 'عقيقة', 'مناسبة أخرى'];
 /** The shortest working day a hall may set. Its hour to answer a request only runs inside that window. */
 const MIN_WORK_MINUTES = 240;
 
@@ -39,6 +44,8 @@ export function refusePhones(input: Record<string, unknown>) {
   const texts: [unknown, string][] = PUBLIC_TEXT.map(([key, label]) => [input[key], label]);
   if (Array.isArray(input.periods)) for (const p of input.periods) texts.push([(p as Record<string, unknown> | null)?.name, 'اسم الفترة']);
   if (Array.isArray(input.extraAmenities)) for (const a of input.extraAmenities) texts.push([a, 'المرافق']);
+  if (Array.isArray(input.eventTypes)) for (const t of input.eventTypes) texts.push([(t as Record<string, unknown> | null)?.name, 'اسم المناسبة']);
+  if (Array.isArray(input.offers)) for (const o of input.offers) texts.push([(o as Record<string, unknown> | null)?.title, 'عنوان العرض']);
   for (const [text, label] of texts) {
     if (typeof text === 'string' && hasPhone(text)) {
       fail(400, 'PHONE_IN_TEXT', `لا يُكتب رقم هاتف في ${label}. رقم الصالة يظهر للزبائن من زر «إظهار رقم الصالة» داخل التطبيق، ويُسجَّل لكم كل من طلبه.`);
@@ -59,7 +66,15 @@ async function hallOf(c: Ctx): Promise<{ user: User; hall: HallBundle }> {
  * (featured, plan, city, name…) are worked out in the admin routes and handed
  * in as `also`, so that one save is one transaction: a refused field saves nothing.
  */
-export async function applyHallSettings(env: Env, actor: User, b: HallBundle, input: Record<string, unknown>, also: D1PreparedStatement[] = []) {
+export async function applyHallSettings(
+  env: Env,
+  actor: User,
+  b: HallBundle,
+  input: Record<string, unknown>,
+  also: D1PreparedStatement[] = [],
+  /** What the developers allow, when this same save changes it. */
+  features?: string,
+) {
   const h = b.hall;
   const db = env.DB;
   const set: string[] = [];
@@ -124,6 +139,7 @@ export async function applyHallSettings(env: Env, actor: User, b: HallBundle, in
 
   // Periods: rows that are sent are kept or created; rows that are missing are retired.
   let activePeriods = b.periods.filter((p) => p.active).length;
+  let enabledPeriods = input.periods !== undefined ? 0 : b.periods.filter((p) => p.active && p.enabled !== 0).length;
   if (input.periods !== undefined) {
     const list = Array.isArray(input.periods) ? (input.periods as Record<string, unknown>[]) : [];
     if (list.length > MAX_PERIODS) fail(400, 'BAD_INPUT', `أقصى عدد للفترات ${MAX_PERIODS}.`);
@@ -136,19 +152,139 @@ export async function applyHallSettings(env: Env, actor: User, b: HallBundle, in
       const price = num(p.price, 1, 10_000_000, `سعر فترة «${name}»`);
       const special = num(p.specialPrice || p.price, 1, 10_000_000, `سعر الأيام الخاصة لفترة «${name}»`);
       const existing = b.periods.find((x) => x.id === p.id);
+      // Switched off: kept with its prices, but not offered to customers. An app that does not send it keeps what was set.
+      const enabled = p.enabled === undefined ? (existing ? existing.enabled : 1) : p.enabled ? 1 : 0;
+      if (enabled) enabledPeriods++;
       if (existing) {
         kept.add(existing.id);
         stmts.push(
-          db.prepare('UPDATE hall_periods SET name = ?, start_min = ?, end_min = ?, price = ?, special_price = ?, position = ?, active = 1 WHERE id = ?').bind(name, from, to % 1440, price, special, i, existing.id),
+          db
+            .prepare('UPDATE hall_periods SET name = ?, start_min = ?, end_min = ?, price = ?, special_price = ?, position = ?, active = 1, enabled = ? WHERE id = ?')
+            .bind(name, from, to % 1440, price, special, i, enabled, existing.id),
         );
       } else {
         stmts.push(
-          db.prepare('INSERT INTO hall_periods (id, hall_id, name, start_min, end_min, price, special_price, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(uid(), h.id, name, from, to % 1440, price, special, i),
+          db
+            .prepare('INSERT INTO hall_periods (id, hall_id, name, start_min, end_min, price, special_price, position, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .bind(uid(), h.id, name, from, to % 1440, price, special, i, enabled),
         );
       }
     });
     for (const p of b.periods) if (!kept.has(p.id)) stmts.push(db.prepare('UPDATE hall_periods SET active = 0 WHERE id = ?').bind(p.id));
     activePeriods = list.length;
+  }
+
+  // What the owner turns on, within what the developers allow.
+  const allowed = allowedFeatures({ features: features ?? h.features });
+  let options: Record<string, unknown> = {};
+  try {
+    options = JSON.parse(h.options || '{}') ?? {};
+  } catch {
+    options = {};
+  }
+  if (input.options !== undefined) {
+    const asked = (input.options ?? {}) as Record<string, unknown>;
+    for (const f of FEATURES) {
+      if (f === 'erp' || asked[f] === undefined) continue;
+      if (asked[f] && !allowed[f]) fail(403, 'NOT_ALLOWED', 'هذه الخاصية غير متاحة لصالتك حالياً. تواصل مع فريق التطبيق.');
+      options[f] = !!asked[f];
+    }
+    put('options', JSON.stringify(options));
+  }
+
+  // Occasions and their prices: the list sent replaces the list kept. An
+  // occasion left out is retired, not deleted, so bookings that name it keep it.
+  const periodIds = new Set(b.periods.filter((p) => p.active).map((p) => p.id));
+  const typeIds = new Set(b.eventTypes.map((t) => t.id));
+  // The occasions an offer may name: those kept, once the list sent replaces the list kept.
+  let offerTypeIds = typeIds;
+  if (input.eventTypes !== undefined) {
+    const list = Array.isArray(input.eventTypes) ? (input.eventTypes as Record<string, unknown>[]) : [];
+    if (list.length > MAX_EVENT_TYPES) fail(400, 'BAD_INPUT', `أقصى عدد لأنواع المناسبات ${MAX_EVENT_TYPES}.`);
+    const names = new Set<string>();
+    const kept = new Set<string>();
+    stmts.push(db.prepare('DELETE FROM hall_event_prices WHERE hall_id = ?').bind(h.id));
+    list.forEach((t, i) => {
+      const name = str(t.name, 30);
+      if (name.length < 2) fail(400, 'BAD_INPUT', 'اكتب اسماً لكل مناسبة.');
+      if (names.has(name)) fail(400, 'BAD_INPUT', `المناسبة «${name}» مكررة.`);
+      names.add(name);
+      const known = typeof t.id === 'string' && typeIds.has(t.id) ? t.id : null;
+      const id = known ?? uid();
+      if (known) {
+        kept.add(known);
+        stmts.push(db.prepare('UPDATE hall_event_types SET name = ?, position = ?, active = 1 WHERE id = ?').bind(name, i, id));
+      } else {
+        stmts.push(db.prepare('INSERT INTO hall_event_types (id, hall_id, name, position) VALUES (?, ?, ?, ?)').bind(id, h.id, name, i));
+      }
+      const prices = Array.isArray(t.prices) ? (t.prices as Record<string, unknown>[]) : [];
+      const seen = new Set<string>();
+      for (const pr of prices) {
+        const periodId = pr.periodId ? String(pr.periodId) : '';
+        // An empty box means "the period's own price".
+        if (pr.price === undefined || pr.price === null || pr.price === '' || Number(pr.price) === 0) continue;
+        if (periodId && !periodIds.has(periodId)) fail(400, 'BAD_INPUT', 'احفظ الفترات أولاً، ثم حدّد أسعار المناسبات.');
+        if (seen.has(periodId)) continue;
+        seen.add(periodId);
+        const price = num(pr.price, 1, 10_000_000, `سعر «${name}»`);
+        const special = pr.specialPrice ? num(pr.specialPrice, 1, 10_000_000, `سعر «${name}» في الأيام الخاصة`) : price;
+        stmts.push(
+          db.prepare('INSERT INTO hall_event_prices (hall_id, event_type_id, period_id, price, special_price) VALUES (?, ?, ?, ?, ?)').bind(h.id, id, periodId, price, special),
+        );
+      }
+    });
+    for (const t of b.eventTypes) if (!kept.has(t.id)) stmts.push(db.prepare('UPDATE hall_event_types SET active = 0 WHERE id = ?').bind(t.id));
+    offerTypeIds = kept;
+  } else if (input.options !== undefined && options.eventPricing && b.eventTypes.length === 0) {
+    // Turning occasion prices on for the first time starts from the usual occasions, priced like the periods.
+    DEFAULT_EVENT_TYPES.forEach((name, i) =>
+      stmts.push(db.prepare('INSERT INTO hall_event_types (id, hall_id, name, position) VALUES (?, ?, ?, ?)').bind(uid(), h.id, name, i)),
+    );
+  }
+
+  // Offers: the list sent replaces the list kept.
+  if (input.offers !== undefined) {
+    const list = Array.isArray(input.offers) ? (input.offers as Record<string, unknown>[]) : [];
+    if (list.length > MAX_OFFERS) fail(400, 'BAD_INPUT', `أقصى عدد للعروض ${MAX_OFFERS}.`);
+    const now = Date.now();
+    stmts.push(db.prepare('DELETE FROM hall_offers WHERE hall_id = ?').bind(h.id));
+    for (const o of list) {
+      const title = str(o.title, 40);
+      if (title.length < 2) fail(400, 'BAD_INPUT', 'اكتب عنواناً لكل عرض، مثل «عرض الصيف».');
+      const kind = o.kind === 'percent' || o.kind === 'amount' ? o.kind : o.kind === 'price' ? 'price' : fail(400, 'BAD_INPUT', `نوع العرض «${title}» غير معروف.`);
+      const value =
+        kind === 'percent'
+          ? num(o.value, 1, 90, `نسبة الخصم في «${title}»`)
+          : num(o.value, kind === 'price' ? 0 : 1, 10_000_000, kind === 'price' ? `سعر العرض «${title}»` : `قيمة الخصم في «${title}»`);
+      if (!isISO(o.from) || !isISO(o.to)) fail(400, 'BAD_DATE', `حدّد من أي يوم وإلى أي يوم يستمر العرض «${title}».`);
+      if ((o.to as string) < (o.from as string)) fail(400, 'BAD_DATE', `تاريخ نهاية العرض «${title}» قبل بدايته.`);
+      const weekdays = Array.isArray(o.weekdays) ? [...new Set(o.weekdays.filter((d) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6))].sort() : [];
+      const periodId = o.periodId ? String(o.periodId) : null;
+      if (periodId && !periodIds.has(periodId)) fail(400, 'BAD_INPUT', `الفترة المختارة في العرض «${title}» غير موجودة.`);
+      const eventTypeId = o.eventTypeId ? String(o.eventTypeId) : null;
+      if (eventTypeId && !offerTypeIds.has(eventTypeId)) fail(400, 'BAD_INPUT', `المناسبة المختارة في العرض «${title}» غير موجودة. احفظ المناسبات أولاً.`);
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO hall_offers (id, hall_id, title, kind, value, date_from, date_to, weekdays, period_id, event_type_id, active, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            str(o.id, 60) || uid(),
+            h.id,
+            title,
+            kind,
+            value,
+            o.from,
+            o.to,
+            weekdays.length && weekdays.length < 7 ? JSON.stringify(weekdays) : null,
+            periodId,
+            eventTypeId,
+            o.active === false ? 0 : 1,
+            now,
+          ),
+      );
+    }
   }
 
   let paymentCount = b.payments.length;
@@ -174,6 +310,7 @@ export async function applyHallSettings(env: Env, actor: User, b: HallBundle, in
   if (published) {
     const hourPrice = hourly.price !== undefined ? Number(hourly.price) : h.hour_price;
     if (mode === 'periods' && activePeriods === 0) fail(400, 'NO_PERIODS', 'أضف فترة واحدة على الأقل قبل إظهار الصالة للزبائن.');
+    if (mode === 'periods' && enabledPeriods === 0) fail(400, 'NO_PERIODS', 'كل الفترات متوقفة. شغّل فترة واحدة على الأقل، أو أخفِ الصالة.');
     if (mode === 'hourly' && hourPrice <= 0) fail(400, 'NO_PRICE', 'حدّد سعر الساعة قبل إظهار الصالة للزبائن.');
     if (paymentCount === 0) fail(400, 'NO_PAYMENT', 'أضف طريقة دفع واحدة على الأقل حتى يستطيع الزبائن تحويل العربون.');
     const deposit = input.deposit !== undefined ? Number(input.deposit) : h.deposit;
@@ -206,13 +343,14 @@ export function ownerRoutes(app: App) {
 
   app.get('/api/owner/halls/:id/bookings', async (c) => {
     const { hall } = await hallOf(c);
+    // Every day of a booking of several days, each on its own date, with the whole booking attached.
     const rows = await c.env.DB.prepare('SELECT * FROM bookings WHERE hall_id = ? ORDER BY date, start_min').bind(hall.hall.id).all();
-    return c.json(rows.results.map((r) => bookingOut(r as never)));
+    return c.json(await bookingsOut(c.env, rows.results as never));
   });
 
   app.post('/api/owner/halls/:id/bookings', async (c) => {
     const { user, hall } = await hallOf(c);
-    return c.json(bookingOut(await createManualBooking(c.env, user, hall.hall.id, await body(c))));
+    return c.json(await bookingFull(c.env, await createManualBooking(c.env, user, hall.hall.id, await body(c))));
   });
 
   app.post('/api/owner/bookings/:id/decision', async (c) => {
@@ -220,14 +358,14 @@ export function ownerRoutes(app: App) {
     const b = await getBooking(c.env, c.req.param('id'));
     await requireHallAccess(c.env, u, b.hall_id);
     const input = await body(c);
-    return c.json(bookingOut(await decide(c.env, u, b.id, input.decision, input.note)));
+    return c.json(await bookingFull(c.env, await decide(c.env, u, b.id, input.decision, input.note)));
   });
 
   app.post('/api/owner/bookings/:id/refunded', async (c) => {
     const u = member(c);
     const b = await getBooking(c.env, c.req.param('id'));
     await requireHallAccess(c.env, u, b.hall_id);
-    return c.json(bookingOut(await markRefunded(c.env, u, b.id)));
+    return c.json(await bookingFull(c.env, await markRefunded(c.env, u, b.id)));
   });
 
   /* ───────────── closing days ───────────── */

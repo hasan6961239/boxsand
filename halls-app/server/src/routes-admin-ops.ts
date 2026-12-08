@@ -1,6 +1,6 @@
 import { admin, body, type App } from './app';
 import { hashPassword, validPassword, type User } from './auth';
-import { adminEdit, audit, bookingOut, deleteAccount } from './bookings';
+import { adminEdit, audit, bookingFull, bookingOut, deleteAccount } from './bookings';
 import { loadHall, openToCustomers, ownerHall, planEnded } from './halls';
 import { codesEnabled } from './phonecodes';
 import { ResalaError, sentView } from './resala';
@@ -233,7 +233,7 @@ export function adminOpsRoutes(app: App) {
 
   app.patch('/api/admin/bookings/:id', async (c) => {
     const me = admin(c);
-    return c.json(bookingOut(await adminEdit(c.env, me, c.req.param('id'), await body(c))));
+    return c.json(await bookingFull(c.env, await adminEdit(c.env, me, c.req.param('id'), await body(c))));
   });
 
   /* ───────────── accounts ───────────── */

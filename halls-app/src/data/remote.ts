@@ -10,7 +10,7 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
 import { APP } from '@/config';
-import { ApiError, MAX_RECEIPT_BYTES, type Api, type Hall, type HallPhoto, type HallSummary, type OwnedHall, type ReceiptFile, type User } from './model';
+import { ApiError, MAX_RECEIPT_BYTES, type Api, type Booking, type BookingDetail, type Hall, type HallPhoto, type HallSummary, type OwnedHall, type ReceiptFile, type User } from './model';
 
 /** Set at build time, e.g. EXPO_PUBLIC_API_URL=https://farahna.example.workers.dev */
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
@@ -126,6 +126,17 @@ async function uploadReceipt(bookingId: string, file: ReceiptFile): Promise<stri
   return answer<{ key: string }>(res.status, res.body).key;
 }
 
+/**
+ * A booking of several days arrives one row per day. Everywhere a booking's
+ * money shows (what to transfer, what is owed back), it is the whole
+ * booking's: the day's own figures stay in `dayPrice` and `dayDeposit`.
+ */
+function whole<B extends Booking>(b: B): B {
+  if (!b.group) return b;
+  return { ...b, price: b.group.price, deposit: b.group.deposit, listPrice: b.group.listPrice, dayPrice: b.price, dayDeposit: b.deposit };
+}
+const wholeAll = <B extends Booking>(list: B[]): B[] => list.map(whole);
+
 const get = <T,>(path: string) => request<T>('GET', path);
 const post = <T,>(path: string, json?: unknown) => request<T>('POST', path, json === undefined ? undefined : { json });
 
@@ -230,12 +241,12 @@ export const remoteApi: Api = {
   listFavorites: () => get('/api/favorites'),
   toggleFavorite: (hallId) => post(`/api/favorites/${hallId}`),
 
-  createBooking: (input) => post('/api/bookings', input),
-  listMyBookings: () => get('/api/bookings'),
-  getBooking: (id) => get(`/api/bookings/${id}`),
+  createBooking: async (input) => whole(await post<Booking>('/api/bookings', input)),
+  listMyBookings: async () => wholeAll(await get<Booking[]>('/api/bookings')),
+  getBooking: async (id) => whole(await get<BookingDetail>(`/api/bookings/${id}`)),
   async submitReceipt(id, receipt) {
     const imageKey = receipt.file ? await uploadReceipt(id, receipt.file) : undefined;
-    return post(`/api/bookings/${id}/receipt`, { reference: receipt.reference, methodId: receipt.methodId, imageKey });
+    return whole(await post<Booking>(`/api/bookings/${id}/receipt`, { reference: receipt.reference, methodId: receipt.methodId, imageKey }));
   },
   async receiptImage(id, version) {
     const token = await getToken();
@@ -250,15 +261,15 @@ export const remoteApi: Api = {
     }
     return { uri, headers };
   },
-  cancelBooking: (id) => post(`/api/bookings/${id}/cancel`),
-  rateBooking: (id, stars) => post(`/api/bookings/${id}/rate`, { stars }),
+  cancelBooking: async (id) => whole(await post<Booking>(`/api/bookings/${id}/cancel`)),
+  rateBooking: async (id, stars) => whole(await post<Booking>(`/api/bookings/${id}/rate`, { stars })),
 
   listOwnedHalls: async () => (await get<OwnedHall[]>('/api/owner/halls')).map(withPhotos),
   getOwnedHall: async (id) => withPhotos(await get<OwnedHall>(`/api/owner/halls/${id}`)),
-  listHallBookings: (hallId) => get(`/api/owner/halls/${hallId}/bookings`),
-  decideBooking: (id, decision, note) => post(`/api/owner/bookings/${id}/decision`, { decision, note }),
-  markRefunded: (id) => post(`/api/owner/bookings/${id}/refunded`),
-  createManualBooking: (hallId, input) => post(`/api/owner/halls/${hallId}/bookings`, input),
+  listHallBookings: async (hallId) => wholeAll(await get<Booking[]>(`/api/owner/halls/${hallId}/bookings`)),
+  decideBooking: async (id, decision, note) => whole(await post<Booking>(`/api/owner/bookings/${id}/decision`, { decision, note })),
+  markRefunded: async (id) => whole(await post<Booking>(`/api/owner/bookings/${id}/refunded`)),
+  createManualBooking: async (hallId, input) => whole(await post<Booking>(`/api/owner/halls/${hallId}/bookings`, input)),
   listBlocks: (hallId) => get(`/api/owner/halls/${hallId}/blocks`),
   async setBlock(hallId, date, periodId, blocked, reason) {
     await post(`/api/owner/halls/${hallId}/blocks`, { date, periodId, blocked, reason });

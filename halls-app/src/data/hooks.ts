@@ -9,6 +9,7 @@ import { startAppleSignIn } from './appleAuth';
 import { finishGoogleSignIn, startGoogleSignIn } from './auth';
 import { addMonths, monthEnd, monthStart } from './dates';
 import type { Booking, HallQuery, ISO, User } from './model';
+import { isFirstDay } from './slots';
 
 const SESSION = ['session'] as const;
 const ONBOARDED = ['onboarded'] as const;
@@ -322,7 +323,7 @@ export function useWaitingByHall() {
   const lists = useQueries({
     queries: halls.map((h) => ({ queryKey: ['hallBookings', h.id], queryFn: () => api.listHallBookings(h.id), refetchInterval: LIVE_MS })),
   });
-  return halls.map((hall, i) => ({ hall, waiting: (lists[i]?.data ?? []).filter((b) => b.status === 'review') }));
+  return halls.map((hall, i) => ({ hall, waiting: (lists[i]?.data ?? []).filter((b) => b.status === 'review' && isFirstDay(b)) }));
 }
 
 /* ───────────── notices ───────────── */

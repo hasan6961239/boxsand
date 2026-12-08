@@ -13,6 +13,7 @@ import { fonts, makeStyles, radius, space, useColors, useScheme } from '@/theme'
 import { ListChecks, MagnifyingGlass, X } from '@/ui/icons';
 import { Chip, Empty, Loading, LoadError } from '@/ui/kit';
 import { T } from '@/ui/T';
+import { isFirstDay } from '@/data/slots';
 
 type Filter = 'review' | 'tentative' | 'confirmed' | 'closed';
 const FILTERS: readonly Filter[] = ['review', 'tentative', 'confirmed', 'closed'];
@@ -69,7 +70,8 @@ export default function OwnerBookings() {
   const all = bookings.data;
   const today = todayISO();
   const searching = text.trim().length > 0;
-  const found = useMemo(() => (all ?? []).filter((b) => matchesSearch(b, text)), [all, text]);
+  // A booking of several days is listed once, by its first day.
+  const found = useMemo(() => (all ?? []).filter((b) => isFirstDay(b) && matchesSearch(b, text)), [all, text]);
 
   const count = (f: Filter) => itemsFor(f, found, today).filter((i) => i.kind === 'booking').length;
   const counts: Record<Filter, number> = { review: count('review'), tentative: count('tentative'), confirmed: count('confirmed'), closed: count('closed') };

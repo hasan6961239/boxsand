@@ -8,7 +8,7 @@ import { fmtDateLong, fmtPhone, guestsText, money, relDay } from '@/data/format'
 import { useBooking } from '@/data/hooks';
 import { ApiError, type BookingDetail } from '@/data/model';
 import { bookingSlot } from '@/data/slots';
-import { closedByText, RefundTag, Ticket, useRemaining } from '@/features/booking';
+import { closedByText, GroupDays, RefundTag, Ticket, useRemaining } from '@/features/booking';
 import { ContactButtons } from '@/features/owner';
 import { Banner } from '@/features/ownerside/Banner';
 import { DecisionSheet, type Decision } from '@/features/ownerside/DecisionSheet';
@@ -83,6 +83,7 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
       >
         {/* The ticket's headline is the customer here: the hall's staff know which hall this is. */}
         <Ticket booking={b} hallName={b.customerName} />
+        <GroupDays booking={b} />
 
         {b.status === 'review' ? (
           <Banner
@@ -174,7 +175,8 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
           <Row label="الوقت" value={bookingSlot(b)} />
           {b.eventType || b.guests ? <Row label="المناسبة" value={[b.eventType, b.guests ? guestsText(b.guests) : ''].filter(Boolean).join(' · ')} /> : null}
           <Divider style={{ marginVertical: 6 }} />
-          <Row label="الإيجار" value={money(b.price)} />
+          {b.listPrice && b.listPrice > b.price ? <Row label="قبل العرض" value={money(b.listPrice)} /> : null}
+          <Row label={b.group && b.group.days.length > 1 ? `الإيجار · ${b.group.days.length} أيام` : 'الإيجار'} value={money(b.price)} />
           <Row label="العربون" value={money(b.deposit)} />
           {/* Only while the booking stands: nothing is left to pay on one that is over. */}
           {ended ? null : <Row label="الباقي على الزبون" value={money(rest)} strong />}

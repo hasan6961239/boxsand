@@ -4,8 +4,9 @@
  * server, which has the final say.
  */
 import { weekday } from './dates';
-import { fmtRange } from './format';
+import { daysText, fmtDate, fmtRange } from './format';
 import type { Booking, DayAvailability, Hall, HourlyRules, ISO, Period, SlotChoice } from './model';
+import { quote, type Quote } from './pricing';
 
 const HOUR = 60;
 
@@ -29,14 +30,20 @@ export const periodMinutes = (p: Pick<Period, 'from' | 'to'>): number => (p.to >
 
 export const isPeriodChoice = (c: SlotChoice): c is { periodId: string } => 'periodId' in c;
 
+/**
+ * What this choice costs on this date, for this occasion: the occasion's or
+ * the period's price, the special-day price, then the best offer. The server
+ * works it out with the same function.
+ */
+export const quoteOf = (hall: Hall, date: ISO, choice: SlotChoice, eventTypeId: string | null = null): Quote =>
+  quote({ ...hall, features: hall.features ?? undefined }, date, choice, eventTypeId);
+
 /** The rent for this choice on this date, before the deposit is taken off. */
-export function priceOf(hall: Hall, date: ISO, choice: SlotChoice): number {
-  if (isPeriodChoice(choice)) {
-    const p = hall.periods.find((x) => x.id === choice.periodId);
-    return p ? periodPrice(hall, p, date) : 0;
-  }
-  return ((choice.to - choice.from) / HOUR) * hourRate(hall, date);
-}
+export const priceOf = (hall: Hall, date: ISO, choice: SlotChoice, eventTypeId: string | null = null): number =>
+  quoteOf(hall, date, choice, eventTypeId).price;
+
+/** Whether some offer of the hall touches this date (for marking it on a calendar). */
+export const hasOffer = (hall: Hall, date: ISO): boolean => !!hall.features?.offers && (hall.offers ?? []).some((o) => date >= o.from && date <= o.to);
 
 /**
  * The deposit for a booking that costs `price`: the hall's deposit, but never
@@ -57,12 +64,25 @@ export function choiceLabel(hall: Hall, choice: SlotChoice): string {
   return fmtRange(choice.from, choice.to);
 }
 
-/** A booking's time as it was booked: "مسائية · 6 م – 12 ص", or "4 م – 9 م" for hours. */
-export const bookingSlot = (b: Pick<Booking, 'slotLabel' | 'from' | 'to'>): string =>
-  b.slotLabel ? `${b.slotLabel} · ${fmtRange(b.from, b.to)}` : fmtRange(b.from, b.to);
+/** " · 3 أيام" for a booking of several days, so every row that names its time says so. */
+const daysOf = (b: Pick<Booking, 'group'>): string => (b.group && b.group.days.length > 1 ? ` · ${daysText(b.group.days.length)}` : '');
+
+/** A booking's time as it was booked: "مسائية · 6 م – 12 ص", or "4 م – 9 م" for hours; " · 3 أيام" when it covers several. */
+export const bookingSlot = (b: Pick<Booking, 'slotLabel' | 'from' | 'to' | 'group'>): string =>
+  (b.slotLabel ? `${b.slotLabel} · ${fmtRange(b.from, b.to)}` : fmtRange(b.from, b.to)) + daysOf(b);
 
 /** The short form for a crowded row: the period's name, or the hours. */
-export const bookingSlotShort = (b: Pick<Booking, 'slotLabel' | 'from' | 'to'>): string => b.slotLabel || fmtRange(b.from, b.to);
+export const bookingSlotShort = (b: Pick<Booking, 'slotLabel' | 'from' | 'to' | 'group'>): string => (b.slotLabel || fmtRange(b.from, b.to)) + daysOf(b);
+
+/**
+ * The first day of a booking of several days stands for the whole booking
+ * wherever it is answered, paid or owed: in requests, holds, debts and rings.
+ * Calendars show every day.
+ */
+export const isFirstDay = (b: Pick<Booking, 'id' | 'groupId'>): boolean => !b.groupId || b.groupId === b.id;
+
+/** "الخميس 5 يناير، الجمعة 6 يناير" */
+export const groupDates = (b: Pick<Booking, 'group' | 'date'>): string => (b.group ? b.group.days.map((d) => fmtDate(d.date)).join('، ') : fmtDate(b.date));
 
 /** The same booking as a choice, e.g. to look its period up on the hall. */
 export const choiceOfBooking = (b: Pick<Booking, 'periodId' | 'from' | 'to'>): SlotChoice =>

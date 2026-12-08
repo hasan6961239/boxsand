@@ -60,6 +60,8 @@ export type Period = {
   price: number;
   /** Price on the hall's special days (by default Thursday and Friday). */
   specialPrice: number;
+  /** Owners only: false for a period switched off (kept, but not offered to customers). */
+  enabled?: boolean;
 };
 
 export type HourlyRules = {
@@ -80,6 +82,14 @@ export type PaymentMethod = {
 };
 
 export type HallPhoto = { id: string; url: string };
+
+/** An occasion a hall prices on its own (عرس، خطوبة، تخرّج…). */
+export type EventType = { id: string; name: string };
+export type { EventPrice, Offer } from './pricing';
+import type { EventPrice, Offer } from './pricing';
+
+/** What works for a hall now: allowed by the app team and turned on by its owner. */
+export type HallFeatures = { eventPricing: boolean; offers: boolean; multiDay: boolean };
 
 export type Hall = {
   id: string;
@@ -116,6 +126,13 @@ export type Hall = {
   published: boolean;
   featured: boolean;
   fromPrice: number;
+  /** Absent from servers older than occasion prices and offers. */
+  features?: HallFeatures;
+  /** The hall's occasions, when it prices them separately; empty otherwise. */
+  eventTypes?: EventType[];
+  eventPrices?: EventPrice[];
+  /** Offers running now or later. */
+  offers?: Offer[];
 };
 
 export type HallSummary = Hall & {
@@ -135,6 +152,13 @@ export type OwnedHall = Hall & {
   planUntil: ISO | null;
   /** What the hall pays per month or year on those plans. */
   planPrice: number;
+  /** What the app team allows this hall, and what its owner turned on. */
+  allowed?: HallFeatures & { erp: boolean };
+  options?: HallFeatures;
+  /** Every occasion with its own prices, for editing them. */
+  eventTypesAll?: (EventType & { prices: { periodId: string | null; price: number; specialPrice: number }[] })[];
+  /** Every offer, past ones too. */
+  offersAll?: (Offer & { active: boolean })[];
 };
 
 export type BookingStatus =
@@ -182,7 +206,22 @@ export type Booking = {
   refundDue: boolean;
   refundedAt: number | null;
   rating: number | null;
+  /** The hall's occasion, when it prices occasions separately. */
+  eventTypeId?: string | null;
+  /** The price before an offer; the same as `price` when none applied. For several days, all of them. */
+  listPrice?: number;
+  /** For a booking of several days `price` and `deposit` are the whole booking's; these are this day's own. */
+  dayPrice?: number;
+  dayDeposit?: number;
+  /** A booking of several days: the first day's id, shared by every day. */
+  groupId?: string | null;
+  group?: BookingGroup | null;
 };
+
+export type GroupDay = Pick<Booking, 'id' | 'date' | 'slotLabel' | 'from' | 'to' | 'price' | 'deposit' | 'status' | 'eventType'> & { listPrice: number };
+
+/** Every day of a booking of several days, with what they come to together. */
+export type BookingGroup = { id: string; days: GroupDay[]; price: number; listPrice: number; deposit: number };
 
 /** One booking opened by its customer or the hall, with where to send the deposit. */
 export type BookingDetail = Booking & { payments: PaymentMethod[] };
@@ -239,6 +278,9 @@ export type NewBooking = SlotChoice & {
   hallId: string;
   date: ISO;
   eventType: string;
+  eventTypeId?: string;
+  /** Several days at once, each with its occasion; the slot is the same every day. */
+  days?: { date: ISO; eventTypeId?: string; eventType?: string }[];
   guests: number;
   customerName: string;
   customerPhone: string;
@@ -247,6 +289,8 @@ export type NewBooking = SlotChoice & {
 
 export type ManualBooking = SlotChoice & {
   date: ISO;
+  eventType?: string;
+  eventTypeId?: string;
   customerName: string;
   customerPhone: string;
   status: 'tentative' | 'confirmed';
@@ -271,8 +315,14 @@ export type HallSettings = Partial<{
   specialDays: number[];
   bookingMode: BookingMode;
   hourly: Partial<HourlyRules>;
-  /** The full list: periods left out are retired. */
-  periods: (Omit<Period, 'id'> & { id?: string })[];
+  /** The full list: periods left out are retired. Switched off (`enabled: false`) they stay, but customers cannot book them. */
+  periods: (Omit<Period, 'id'> & { id?: string; enabled?: boolean })[];
+  /** The owner's switches, within what the app team allows. */
+  options: Partial<HallFeatures>;
+  /** The full list of occasions with their prices; an empty price uses the period's. */
+  eventTypes: { id?: string; name: string; prices: { periodId: string | null; price: number; specialPrice?: number }[] }[];
+  /** The full list of offers. */
+  offers: (Omit<Offer, 'id'> & { id?: string; active?: boolean })[];
   /** The full list: methods left out are removed. */
   payments: (Omit<PaymentMethod, 'id'> & { id?: string })[];
   published: boolean;

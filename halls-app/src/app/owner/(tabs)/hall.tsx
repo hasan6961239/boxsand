@@ -7,7 +7,7 @@ import { api } from '@/data/api';
 import { audienceLabel } from '@/data/format';
 import { useAct, useAuth, useContacts, useOwnerHall, useSession, useSupport } from '@/data/hooks';
 import { AppearanceRow } from '@/features/AppearanceRow';
-import { messageOf } from '@/data/model';
+import { messageOf, type OwnedHall } from '@/data/model';
 import { PhotoView } from '@/features/hall';
 import { Banner } from '@/features/ownerside/Banner';
 import { PlanEnded } from '@/features/ownerside/PlanEnded';
@@ -26,10 +26,17 @@ import {
 import { useOverlays } from '@/state/overlays';
 import { makeStyles, radius, space } from '@/theme';
 import { Button } from '@/ui/Button';
-import { AddressBook, Clock, Eye, HandCoins, Images, NotePencil, Phone, Prohibit, ShieldCheck, SignOut, Trash, User, Warning, WhatsappLogo } from '@/ui/icons';
+import { AddressBook, Clock, Eye, HandCoins, Images, NotePencil, Phone, Prohibit, SealPercent, ShieldCheck, SignOut, Trash, User, Warning, WhatsappLogo } from '@/ui/icons';
 import { Card, Note, Toggle } from '@/ui/kit';
 import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
+
+/** What the hall has turned on of occasion prices, offers and bookings of several days. */
+function pricingText(hall: OwnedHall): string {
+  const o = hall.options;
+  const on = [o?.eventPricing ? 'سعر لكل مناسبة' : '', o?.offers ? `${(hall.offersAll ?? []).filter((x) => x.active).length} عروض` : '', o?.multiDay ? 'حجز أكثر من يوم' : ''].filter(Boolean);
+  return on.length ? on.join(' · ') : 'سعر لكل مناسبة، عروض وتخفيضات، حجز أكثر من يوم';
+}
 
 /**
  * The hall as its staff manage it: how customers see it at a glance, whether
@@ -126,6 +133,7 @@ export default function HallHub() {
 
       <View style={styles.group}>
         <AreaRow icon={Clock} title="أوقات الحجز والأسعار" {...bookingStatus(hall)} onPress={go('booking')} />
+        <AreaRow icon={SealPercent} title="المناسبات والعروض" text={pricingText(hall)} onPress={go('pricing')} />
         <AreaRow icon={Images} title="صور الصالة" {...photosStatus(hall)} onPress={go('photos')} />
         <AreaRow icon={NotePencil} title="صفحة الصالة" {...pageStatus(hall)} onPress={go('page')} />
         <AreaRow icon={HandCoins} title="العربون وطرق الدفع" {...moneyStatus(hall)} onPress={go('money')} />
