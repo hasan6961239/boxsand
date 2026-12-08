@@ -872,12 +872,13 @@ if(i.backup){var b=Date.parse(String(i.backup).replace(" ","T"));if(b&&Date.now(
 if(l.errs24)a.push({t:l.errs24+" خطأ في آخر 24 ساعة"});
 var mx=0;D.libs.forEach(function(x){mx=Math.max(mx,verN(x.info&&x.info.ver))});if(i.ver&&verN(i.ver)<mx)a.push({w:1,t:"نسختها قديمة ("+i.ver+")"});return a}
 var AIC=null,PN={claude:"Claude",openai:"ChatGPT",gemini:"Gemini"},KN={claude:"ANTHROPIC_API_KEY",openai:"OPENAI_API_KEY",gemini:"GEMINI_API_KEY"},
-ML={claude:["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5"],openai:["gpt-5-mini","gpt-5"],gemini:["gemini-3.8-flash","gemini-3.5-flash-lite","gemini-flash-latest"]};
+ML={claude:["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5"],openai:["gpt-5-mini","gpt-5"],gemini:["gemini-3.8-flash","gemini-3.5-flash-lite"]},
+MLN={"claude-opus-5-5":"الأقوى والأغلى — Opus 5.5","claude-sonnet-5-5":"متوسط في القوة والسعر — Sonnet 5.5","claude-haiku-5-5":"الأسرع والأرخص — Haiku 5.5","gemini-3.8-flash":"مجاني — Gemini 3.8 Flash","gemini-3.5-flash-lite":"مجاني وأخف — Gemini 3.5 Flash-Lite"};
 function tok(n){n=+n||0;return n>=1e6?(n/1e6).toFixed(1)+" مليون":n>=1e3?Math.round(n/1e3)+" ألف":String(n)}
 function loadAi(){api("/a/ai").then(function(j){if(j.ok){AIC=j;renderAi()}}).catch(function(){})}
 function renderAi(){var j=AIC,c=j.conf,k=j.keys,E={low:"خفيف (أسرع وأرخص)",medium:"متوسط",high:"عميق (أبطأ وأغلى)"};
 var h='<div class="box pad"><h3>🤖 المساعد (الذكاء الاصطناعي)</h3><div class="grid2"><div><div class="kv"><span>العقل</span><select id="aiP">'+Object.keys(PN).map(function(p){return'<option value="'+p+'"'+(c.provider===p?" selected":"")+">"+PN[p]+(k[p]?" ✓":"")+"</option>"}).join("")+"</select>";
-h+='<span>الموديل</span><span><input id="aiM" dir="ltr" list="aiML" value="'+esc(c.model)+'" style="width:230px"><datalist id="aiML"></datalist></span>';
+h+='<span>الموديل</span><span><select id="aiMS"></select> <input id="aiM" dir="ltr" value="'+esc(c.model)+'" placeholder="اسم الموديل" style="width:210px;margin-top:6px" hidden></span>';
 h+='<span>التفكير</span><select id="aiE">'+Object.keys(E).map(function(e){return'<option value="'+e+'"'+(c.effort===e?" selected":"")+">"+E[e]+"</option>"}).join("")+"</select>";
 h+='<span>حد كل المكتبات في اليوم</span><span><input id="aiD" type="number" min="1" value="'+c.daycap+'" style="width:110px"> سؤال</span>';
 var ord=[c.provider].concat((j.order||[]).filter(function(x){return x!==c.provider}));
@@ -891,8 +892,10 @@ if(!k[c.provider]){var alt=c.fallback!==false&&ord.filter(function(p){return k[p
 h+='<div class="al w" style="margin-top:10px;cursor:default"><b>مفتاح <bdi dir="ltr">'+PN[c.provider]+"</bdi> مش موجود.</b>"+(alt?" توّا يجاوب الاحتياطي (<bdi dir=ltr>"+PN[alt]+"</bdi>).":"")+" تحطه هكي:<ol><li>في Cloudflare افتح الـ Worker، واضغط "+B("Settings")+"</li><li>اضغط "+B("Add variable")+"</li><li>الاسم: "+B(KN[c.provider])+"</li><li>الصق المفتاح في الخانة الثانية، وعلّم على "+B("Secret")+"</li><li>اضغط "+B("Add variable and deploy")+"</li></ol></div>"}
 h+='<p class="mut" style="font-size:13px;margin:10px 0 0">المساعد يجاوب عن المنظومة وشغل المكتبة بس، والأرقام من بيانات المكتبة نفسها. التشغيل لكل مكتبة من صفحتها.</p></div></div></div>';
 $("aiArea").innerHTML=h;
-var fill=function(){var p=$("aiP").value;$("aiML").innerHTML=ML[p].map(function(m){return'<option value="'+m+'">'}).join("")};fill();
-$("aiP").onchange=function(){var p=$("aiP").value;$("aiM").value=(c.models&&c.models[p])||j.defaults[p]||"";fill()};
+var fill=function(cur){var l=ML[$("aiP").value],has=l.indexOf(cur)>=0;
+$("aiMS").innerHTML=l.map(function(m){return'<option value="'+m+'"'+(m===cur?" selected":"")+">"+esc(MLN[m]||m)+"</option>"}).join("")+'<option value="*"'+(has?"":" selected")+">موديل ثاني (اكتب اسمه)</option>";$("aiM").value=cur;$("aiM").hidden=has};fill(c.model);
+$("aiMS").onchange=function(){var v=$("aiMS").value;if(v==="*"){$("aiM").hidden=false;$("aiM").focus()}else{$("aiM").value=v;$("aiM").hidden=true}};
+$("aiP").onchange=function(){var p=$("aiP").value;fill((c.models&&c.models[p])||j.defaults[p]||"")};
 $("aiSave").onclick=function(){var m=$("aimsg");api("/a/ai",{provider:$("aiP").value,model:$("aiM").value.trim(),effort:$("aiE").value,daycap:+$("aiD").value,fallback:$("aiF").checked}).then(function(r){m.className="msg "+(r.ok?"ok":"bad");m.textContent=r.ok?"انحفظ ✓":r.error;if(r.ok)api("/a/ai").then(function(x){if(x.ok){AIC=x;renderAi();$("aimsg").className="msg ok";$("aimsg").textContent="انحفظ ✓"}})})};
 $("aiTest").onclick=function(){var m=$("aimsg");m.className="msg";m.textContent="يجرّب… (احفظ قبل لو بدّلت حاجة)";api("/a/aitest",{}).then(function(r){m.className="msg "+(r.ok?"ok":"bad");if(!r.results||!r.results.length){m.textContent=r.error||"";return}
 m.innerHTML=r.results.map(function(x){return"<div><b><bdi dir=ltr>"+PN[x.p]+"</bdi>:</b> "+(x.nokey?'<span class="mut">ما فيش مفتاح</span>':x.ok?'<span class="grn">يخدم ✓</span> — '+esc(x.text):'<span class="red">ما خدمش ✗</span> <small dir="ltr">'+esc(x.error)+"</small>")+"</div>"}).join("")})}}
