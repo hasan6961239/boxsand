@@ -247,7 +247,7 @@ function BookingForm({ hall: h, date, choice, toHall }: { hall: Hall; date: ISO;
             <View>
               <T v="h2">أيام أخرى مع هذا الحجز</T>
               <T v="small" color="ink2">
-                مثل ليلة الحنّة قبل العرس. نفس {hourly ? 'الساعات' : 'الفترة'} في كل يوم، وتُحجز الأيام معاً بعربون وإيصال واحد.
+                مثل ليلة الحنّة قبل العرس. نفس {hourly ? 'الساعات' : 'الفترة'} في كل يوم، وتُحجز الأيام معاً بإيصال واحد، والعربون عن كل يوم.
               </T>
             </View>
             <ExtraDays hall={h} date={date} choice={choice} chosen={Object.keys(extra) as ISO[]} onToggle={toggleDay} />

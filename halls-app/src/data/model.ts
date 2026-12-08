@@ -6,6 +6,8 @@
 
 import type { AccentId } from '@/theme/accents';
 
+import type { EventPrice, Offer } from './pricing';
+
 /** Calendar day as 'YYYY-MM-DD'. */
 export type ISO = string;
 
@@ -85,8 +87,7 @@ export type HallPhoto = { id: string; url: string };
 
 /** An occasion a hall prices on its own (عرس، خطوبة، تخرّج…). */
 export type EventType = { id: string; name: string };
-export type { EventPrice, Offer } from './pricing';
-import type { EventPrice, Offer } from './pricing';
+export type { EventPrice, Offer };
 
 /** What works for a hall now: allowed by the app team and turned on by its owner. */
 export type HallFeatures = { eventPricing: boolean; offers: boolean; multiDay: boolean };

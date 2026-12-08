@@ -32,7 +32,9 @@ export function cannotAdd(days: ISO[], add: ISO): string | null {
 
 /**
  * The days around the chosen one, to book with it at the same time: free ones
- * can be added, taken ones show as taken.
+ * can be added, taken ones show as taken. Days before and after it sit in two
+ * rows, each starting from the nearest day, so the usual pick (the night before,
+ * the night after) needs no scrolling.
  */
 export function ExtraDays({
   hall,
@@ -58,44 +60,60 @@ export function ExtraDays({
     queryKey: ['avail', hall.id, 'around', from, to],
     queryFn: async () => Object.fromEntries((await api.getAvailability(hall.id, from, to)).map((d) => [d.date, d])),
   });
-  const days: ISO[] = [];
-  for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
+  const before: ISO[] = [];
+  const after: ISO[] = [];
+  for (let i = 1; i <= AROUND; i++) {
+    if (addDays(date, -i) >= from) before.push(addDays(date, -i));
+    after.push(addDays(date, i));
+  }
+
+  const pill = (d: ISO) => {
+    const on = chosen.includes(d);
+    const free = !avail.data ? false : freeOn(avail.data[d], choice);
+    const disabled = !on && !free;
+    return (
+      <Pressable
+        key={d}
+        disabled={disabled}
+        onPress={() => onToggle(d)}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: on, disabled }}
+        accessibilityLabel={`${dayName(d)} ${dayNum(d)} ${monthName(d)}${disabled ? '، غير متاح' : ''}`}
+        style={({ pressed }) => [
+          styles.day,
+          on ? { backgroundColor: colors.primary, borderColor: colors.primary } : null,
+          disabled ? { opacity: avail.isPending ? 0.5 : 0.35 } : null,
+          pressed ? { opacity: 0.8 } : null,
+        ]}
+      >
+        <T v="caption" color={on ? 'onPrimaryMuted' : 'ink2'} center numberOfLines={1}>
+          {dayName(d)}
+        </T>
+        <T v="h3" color={on ? 'white' : 'ink'} center style={disabled && !avail.isPending ? { textDecorationLine: 'line-through' } : null}>
+          {dayNum(d)}
+        </T>
+        <T v="caption" color={on ? 'onPrimaryMuted' : 'ink3'} center numberOfLines={1}>
+          {monthName(d)}
+        </T>
+      </Pressable>
+    );
+  };
+  const row = (title: string, days: ISO[]) => (
+    <View style={{ gap: 6 }}>
+      <T v="smallM" color="ink2">
+        {title}
+      </T>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+        {days.map(pill)}
+      </ScrollView>
+    </View>
+  );
 
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-      {days.map((d) => {
-        const main = d === date;
-        const on = main || chosen.includes(d);
-        const free = !avail.data ? false : freeOn(avail.data[d], choice);
-        const disabled = main || (!on && !free);
-        return (
-          <Pressable
-            key={d}
-            disabled={disabled}
-            onPress={() => onToggle(d)}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: on, disabled }}
-            accessibilityLabel={`${dayName(d)} ${dayNum(d)} ${monthName(d)}${main ? '، يومك المختار' : !free && !on ? '، غير متاح' : ''}`}
-            style={({ pressed }) => [
-              styles.day,
-              on ? { backgroundColor: colors.primary, borderColor: colors.primary } : null,
-              !on && !free ? { opacity: avail.isPending ? 0.5 : 0.35 } : null,
-              pressed ? { opacity: 0.8 } : null,
-            ]}
-          >
-            <T v="caption" color={on ? 'onPrimaryMuted' : 'ink2'} center numberOfLines={1}>
-              {dayName(d)}
-            </T>
-            <T v="h3" color={on ? 'white' : 'ink'} center style={!on && !free && !avail.isPending ? { textDecorationLine: 'line-through' } : null}>
-              {dayNum(d)}
-            </T>
-            <T v="caption" color={on ? 'onPrimaryMuted' : 'ink3'} center numberOfLines={1}>
-              {monthName(d)}
-            </T>
-          </Pressable>
-        );
-      })}
-    </ScrollView>
+    <View style={{ gap: space.md }}>
+      {before.length ? row(`قبل ${dayName(date)} ${dayNum(date)}`, before) : null}
+      {row(`بعد ${dayName(date)} ${dayNum(date)}`, after)}
+    </View>
   );
 }
 

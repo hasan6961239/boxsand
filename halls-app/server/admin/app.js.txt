@@ -259,6 +259,7 @@ const ICONS = {
   today: 'M3 11 12 4l9 7M5 9.5V20h5v-6h4v6h5V9.5',
   calendar: 'M4 5h16v15H4zM4 9.5h16M8.5 3v4M15.5 3v4M8 13h2M12 13h2M16 13h0M8 16.5h2M12 16.5h2',
   bell: 'M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9M10 20a2 2 0 0 0 4 0',
+  tag: 'M3 12.5V4h8.5L21 13.5 13.5 21zM7.5 8h.01',
 };
 const icon = (name, size = 18) => {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -329,8 +330,8 @@ async function route() {
   // A dialog belongs to the page it was opened on (the browser's Back button changes the page under it).
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   hideTip();
-  const [, name = 'overview', arg] = location.hash.split('/');
-  const views = { overview, users, halls: arg ? hallEditor : halls, bookings, subscriptions, settings, messages, contacts, audit };
+  const [, name = 'overview', arg, sub] = location.hash.split('/');
+  const views = { overview, users, halls: arg ? (sub === 'pricing' ? hallPricing : hallEditor) : halls, bookings, subscriptions, settings, messages, contacts, audit };
   const view = views[name] ?? overview;
   const id = views[name] ? name : 'overview';
   shell(id, loading());
@@ -767,6 +768,8 @@ async function hallEditor(id) {
       field('إلى', input('time', toTime(p.to ?? 0), { 'data-k': 'to' })),
       field('السعر', input('number', p.price ?? '', { 'data-k': 'price', min: 1 })),
       field('سعر الأيام الخاصة', input('number', p.specialPrice ?? '', { 'data-k': 'specialPrice', min: 1 })),
+      h('label', { class: 'check small', style: 'align-self:center', title: 'الفترة الموقوفة لا يراها الزبائن ولا يحجزونها، وتبقى للصالة للحجز اليدوي' },
+        h('input', { type: 'checkbox', checked: p.enabled !== false, 'data-k': 'enabled' }), 'متاحة للحجز'),
       h('button', { class: 'btn sm danger', type: 'button', onclick: () => row.remove() }, 'حذف'),
     );
     periodRows.append(row);
@@ -775,7 +778,7 @@ async function hallEditor(id) {
   const drawMode = () => {
     modeBox.replaceChildren(
       mode === 'periods'
-        ? h('div', { class: 'grid' }, h('p', { class: 'muted small' }, 'الزبون يختار فترة جاهزة. فترة تنتهي عند 00:00 أو قبل بدايتها تُعتبر ممتدة لما بعد منتصف الليل.'), periodRows, h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => addPeriod({}) }, 'إضافة فترة')))
+        ? h('div', { class: 'grid' }, h('p', { class: 'muted small' }, 'الزبون يختار فترة جاهزة، وكل فترة حجز مستقل (الصباحية لزبون والمسائية لآخر). أزل «متاحة للحجز» لتوقف فترة عن الزبائن دون حذفها. فترة تنتهي عند 00:00 أو قبل بدايتها تُعتبر ممتدة لما بعد منتصف الليل.'), periodRows, h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => addPeriod({}) }, 'إضافة فترة')))
         : h('div', { class: 'grid' }, h('p', { class: 'muted small' }, 'الزبون يختار من الساعة كم إلى كم، والسعر = عدد الساعات × سعر الساعة.'),
             h('div', { class: 'cols' }, field('تفتح من', f.openFrom), field('إلى', f.openTo), field('سعر الساعة', f.hourPrice), field('سعر الساعة في الأيام الخاصة', f.hourSpecial), field('أقل مدة (ساعات)', f.minHours))),
     );
@@ -850,14 +853,38 @@ async function hallEditor(id) {
     const o = row.dataset.id ? { id: row.dataset.id } : {};
     row.querySelectorAll('[data-k]').forEach((el) => {
       const k = el.dataset.k;
-      o[k] = el.type === 'time' ? fromTime(el.value) : el.type === 'number' ? Number(el.value) : el.value;
+      o[k] = el.type === 'checkbox' ? el.checked : el.type === 'time' ? fromTime(el.value) : el.type === 'number' ? Number(el.value) : el.value;
     });
     return o;
   });
 
+  // What the hall may use (the developers' say) and what it has switched on (its owner's, set here on their behalf).
+  const FEATURE_TEXT = {
+    eventPricing: ['سعر لكل نوع مناسبة', 'عرس، خطوبة، تخرّج… كلٌّ بسعره'],
+    offers: ['العروض والتخفيضات', 'أسعار مخفّضة في أيام محددة'],
+    multiDay: ['الحجز لأكثر من يوم', 'عدة أيام في طلب واحد'],
+    erp: ['المنظومة الداخلية', 'الموظفون، الأكل والضيافة، الحسابات'],
+  };
+  const allowedBoxes = {};
+  const onBoxes = {};
+  const featureRows = Object.entries(FEATURE_TEXT).map(([k, [title, text]]) => {
+    allowedBoxes[k] = h('input', { type: 'checkbox', checked: x.allowed?.[k] !== false });
+    // The internal system has no switch of the owner's: allowed is on.
+    onBoxes[k] = k === 'erp' ? null : h('input', { type: 'checkbox', checked: !!x.options?.[k], disabled: x.allowed?.[k] === false });
+    allowedBoxes[k].addEventListener('change', () => { if (onBoxes[k]) { onBoxes[k].disabled = !allowedBoxes[k].checked; if (!allowedBoxes[k].checked) onBoxes[k].checked = false; } });
+    return h('div', { class: 'card row', style: 'justify-content:space-between' },
+      h('div', {}, h('b', {}, title), h('div', { class: 'small muted' }, text)),
+      h('div', { class: 'row' },
+        h('label', { class: 'check small' }, allowedBoxes[k], 'مسموحة'),
+        onBoxes[k] ? h('label', { class: 'check small' }, onBoxes[k], 'مفعّلة في الصالة') : h('span', { class: 'small muted' }, 'تعمل متى سُمحت')));
+  });
+
   const save = async () => {
+    const features = Object.fromEntries(Object.keys(FEATURE_TEXT).map((k) => [k, allowedBoxes[k].checked]));
+    const options = Object.fromEntries(Object.keys(FEATURE_TEXT).filter((k) => onBoxes[k]).map((k) => [k, features[k] && onBoxes[k].checked]));
     const saved = await run(() =>
       api('PATCH', `/api/admin/halls/${id}`, {
+        features, options,
         name: f.name.value, cityId: f.cityId.value, area: f.area.value, address: f.address.value, audience: f.audience.value,
         capacity: Number(f.capacity.value), about: f.about.value, notes: f.notes.value, cancellation: f.cancellation.value, accent,
         amenities: amenityBoxes.map((l) => l.firstChild).filter((i) => i.checked).map((i) => i.value),
@@ -948,6 +975,10 @@ async function hallEditor(id) {
       h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'مرافق أخرى (تُكتب)'), extraChips, h('div', { class: 'row' }, extraInput, h('button', { class: 'btn sm', type: 'button', onclick: addExtra }, 'إضافة')))),
     section('نظام الحجز', h('div', { class: 'row' }, modeRadio('periods', 'فترات'), modeRadio('hourly', 'بالساعة')), modeBox,
       h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'الأيام ذات السعر الخاص'), h('div', { class: 'days' }, dayBoxes))),
+    section('خصائص الصالة',
+      h('p', { class: 'muted small' }, '«مسموحة» قرارك أنت: إن أزلتها لا يستطيع صاحب الصالة تشغيلها. «مفعّلة» اختيار صاحب الصالة، تستطيع ضبطه عنه هنا. إيقاف أي خاصية لا يمسّ الحجوزات الموجودة.'),
+      h('div', { class: 'grid' }, featureRows),
+      h('div', {}, h('a', { class: 'btn sm', href: `#/halls/${id}/pricing` }, 'أسعار المناسبات والعروض لهذه الصالة'))),
     section('العربون والردّ', h('div', { class: 'cols' }, field('العربون (د.ل)', f.deposit), field('مهلة تحويل العربون (ساعات)', f.holdHours), field('الدوام يبدأ', f.workFrom), field('الدوام ينتهي', f.workTo)),
       h('p', { class: 'muted small' }, 'مهلة تحويل العربون: مدة يبقى فيها الموعد محفوظاً للزبون حتى يحوّل العربون ويرسل الإيصال، وإلا يُلغى ويعود متاحاً (24 أو 48 ساعة مناسبة للتحويل المصرفي). بعد وصول الإيصال أمام الصالة ساعة واحدة من وقت الدوام لتقبل أو ترفض، وإلا يُلغى الحجز (لا يُقبل تلقائياً) ويُعلَّم العربون للإرجاع. الدوام 4 ساعات على الأقل؛ إن كانت النهاية قبل البداية فهو يمتد بعد منتصف الليل، ونفس الوقت في الخانتين يعني على مدار الساعة.')),
     section('التواصل', h('div', { class: 'cols' }, field('الهاتف', f.phone), field('واتساب', f.whatsapp))),
@@ -957,6 +988,15 @@ async function hallEditor(id) {
       h('div', { class: 'row' }, h('button', { class: 'btn sm primary', type: 'button', onclick: renew }, 'تسجيل دفعة وتجديد'), h('a', { class: 'small', href: '#/subscriptions' }, 'سجل الدفعات'))),
     h('div', { class: 'section row', style: 'justify-content:space-between' }, h('button', { class: 'btn danger', onclick: remove }, 'حذف الصالة'), h('button', { class: 'btn primary', onclick: save }, 'حفظ')),
   ];
+}
+
+/** A hall's occasions and offers, edited for its owner: the owner's own editor, saved through the developers' API. */
+async function hallPricing(id) {
+  const all = await api('GET', '/api/admin/halls');
+  const x = all.find((v) => v.id === id);
+  if (!x) return [pageHead('الصالة غير موجودة', null), h('a', { href: '#/halls' }, 'رجوع إلى الصالات')];
+  const { pricingEditor } = await import('/hall.js');
+  return pricingEditor(x, `/api/admin/halls/${id}`, () => route(), h('a', { class: 'btn', href: `#/halls/${id}` }, 'رجوع إلى الصالة'));
 }
 
 /* ───────────── bookings ───────────── */

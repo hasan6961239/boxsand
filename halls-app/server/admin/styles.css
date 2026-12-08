@@ -141,6 +141,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   font-weight: 600;
   white-space: nowrap;
 }
+/* A link drawn as a button reads as one: no underline, the button's own colour. */
+a.btn { text-decoration: none; color: var(--ink); }
 .btn:hover { background: var(--sand); }
 .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
 .btn.primary:hover { filter: brightness(1.08); }
@@ -193,7 +195,7 @@ tbody tr.click:hover { background: var(--bg); }
 .photo button { position: absolute; top: 6px; inset-inline-end: 6px; }
 .pick { position: relative; overflow: hidden; }
 .pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.period { display: grid; gap: 8px; grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr auto; align-items: end; }
+.period { display: grid; gap: 8px; grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr auto auto; align-items: end; }
 @media (max-width: 820px) { .period { grid-template-columns: 1fr 1fr; } }
 .days { display: flex; gap: 6px; flex-wrap: wrap; }
 .days label { cursor: pointer; }
@@ -367,3 +369,8 @@ button.alert { font: inherit; cursor: pointer; }
 
 .photo .cover { position: absolute; top: auto; bottom: 6px; inset-inline-start: 6px; inset-inline-end: auto; }
 .photo .tag.cover { background: var(--ink); color: var(--bg); }
+
+/* Occasion prices: a box in every cell. */
+table.prices td { padding: 6px 8px; }
+table.prices th { text-align: start; }
+table.prices input { width: 100%; }

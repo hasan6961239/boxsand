@@ -31,10 +31,12 @@ import { Card, Note, Toggle } from '@/ui/kit';
 import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
 
+const offersText = (n: number) => (n === 0 ? 'العروض مفعّلة' : n === 1 ? 'عرض واحد' : n === 2 ? 'عرضان' : n <= 10 ? `${n} عروض` : `${n} عرضاً`);
+
 /** What the hall has turned on of occasion prices, offers and bookings of several days. */
 function pricingText(hall: OwnedHall): string {
   const o = hall.options;
-  const on = [o?.eventPricing ? 'سعر لكل مناسبة' : '', o?.offers ? `${(hall.offersAll ?? []).filter((x) => x.active).length} عروض` : '', o?.multiDay ? 'حجز أكثر من يوم' : ''].filter(Boolean);
+  const on = [o?.eventPricing ? 'سعر لكل مناسبة' : '', o?.offers ? offersText((hall.offersAll ?? []).filter((x) => x.active).length) : '', o?.multiDay ? 'حجز أكثر من يوم' : ''].filter(Boolean);
   return on.length ? on.join(' · ') : 'سعر لكل مناسبة، عروض وتخفيضات، حجز أكثر من يوم';
 }
 
