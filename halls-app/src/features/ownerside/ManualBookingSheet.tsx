@@ -2,16 +2,16 @@ import { useState } from 'react';
 import { View } from 'react-native';
 
 import { api } from '@/data/api';
-import { fmtDateLong, hoursText, isLibyanMobile, money } from '@/data/format';
+import { EVENT_TYPES, fmtDateLong, hoursText, isLibyanMobile, money } from '@/data/format';
 import { useAct } from '@/data/hooks';
 import { messageOf, type DayAvailability, type ISO, type OwnedHall, type SlotChoice } from '@/data/model';
-import { priceOf } from '@/data/slots';
+import { quoteOf } from '@/data/slots';
 import { SlotPicker } from '@/features/SlotPicker';
 import { useOverlays } from '@/state/overlays';
 import { space } from '@/theme';
 import { Button } from '@/ui/Button';
 import { Info, Phone, User } from '@/ui/icons';
-import { Field, Note, Row, Segmented } from '@/ui/kit';
+import { Chip, Field, Note, Row, Segmented } from '@/ui/kit';
 import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
 import { useSheetTarget } from './useSheetTarget';
@@ -44,6 +44,10 @@ function ManualForm({ hall, target, day, visible, onClose }: Omit<Props, 'target
   const [phone, setPhone] = useState('');
   const [status, setStatus] = useState<'confirmed' | 'tentative'>('confirmed');
   const [notes, setNotes] = useState('');
+  // With occasion prices the hall picks one of its occasions, so the booking costs what that occasion costs.
+  const types = hall.features?.eventPricing ? (hall.eventTypes ?? []) : [];
+  const [eventId, setEventId] = useState<string | null>(null);
+  const [eventName, setEventName] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,7 +62,16 @@ function ManualForm({ hall, target, day, visible, onClose }: Omit<Props, 'target
     try {
       await create.mutateAsync([
         hall.id,
-        { date: target.date, ...choice, customerName: name.trim(), customerPhone: phone.trim(), status, notes: notes.trim() || undefined },
+        {
+          date: target.date,
+          ...choice,
+          eventTypeId: eventId ?? undefined,
+          eventType: eventId ? undefined : (eventName ?? undefined),
+          customerName: name.trim(),
+          customerPhone: phone.trim(),
+          status,
+          notes: notes.trim() || undefined,
+        },
       ]);
       toast(status === 'confirmed' ? 'أُضيف الحجز مؤكداً' : 'أُضيف الحجز مبدئياً');
       onClose();
@@ -87,8 +100,35 @@ function ManualForm({ hall, target, day, visible, onClose }: Omit<Props, 'target
               {hourly ? 'اختر ساعة البداية.' : 'اختر الفترة.'}
             </T>
           ) : null}
-          {choice ? <Row label="الإيجار" value={money(priceOf(hall, target.date, choice))} strong /> : null}
         </View>
+
+        <View style={{ gap: 6 }}>
+          <T v="smallM" color="ink2">
+            المناسبة{types.length ? '' : ' (اختياري)'}
+          </T>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {types.length
+              ? types.map((t) => <Chip key={t.id} label={t.name} selected={eventId === t.id} onPress={() => setEventId(eventId === t.id ? null : t.id)} />)
+              : EVENT_TYPES.map((n) => <Chip key={n} label={n} selected={eventName === n} onPress={() => setEventName(eventName === n ? null : n)} />)}
+          </View>
+        </View>
+
+        {choice
+          ? (() => {
+              const q = quoteOf(hall, target.date, choice, eventId);
+              return (
+                <View style={{ gap: 4 }}>
+                  <Row label="الإيجار" value={money(q.price)} strong />
+                  {q.offer ? <Row label={`قبل «${q.offer.title}»`} value={money(q.list)} /> : null}
+                  {types.length && !eventId ? (
+                    <T v="caption" color="ink3">
+                      اختر المناسبة ليُحسب سعرها؛ بدونها يُحسب سعر {hourly ? 'الساعة' : 'الفترة'} العادي.
+                    </T>
+                  ) : null}
+                </View>
+              );
+            })()
+          : null}
 
         <Field label="اسم الزبون" icon={User} value={name} onChangeText={setName} maxLength={80} error={touched ? nameErr : undefined} />
         <Field
