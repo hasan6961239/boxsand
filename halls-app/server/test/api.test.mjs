@@ -32,6 +32,26 @@ function appleToken(claims, { key = privateKey } = {}) {
   return `${head}.${payload}.${sig}`;
 }
 
+/* ───────────── a stand-in for Resala (SMS codes) ───────────── */
+
+const RESALA_PIN = '246810';
+const resalaSent = [];
+async function fakeResala(request) {
+  const url = new URL(request.url);
+  if (request.headers.get('authorization') !== 'Bearer rsl_test') return Response.json({ status: 403, type: 'Forbidden', message: 'malformed jwt token' }, { status: 403 });
+  if (url.pathname === '/api/v1/pins' && request.method === 'POST') {
+    const { phone } = await request.json();
+    if (phone === '218940000000') return Response.json({ status: 400, type: 'InsufficientCredit', message: 'رصيدك غير كافٍ' }, { status: 400 });
+    if (!/^2189[1-4]\d{7}$/.test(phone)) return Response.json({ status: 422, type: 'InputValidation', message: 'خطأ', errors: { phone: ['رقم غير صالح'] } }, { status: 422 });
+    resalaSent.push({ phone, test: url.searchParams.get('test'), len: url.searchParams.get('len') });
+    return Response.json({ id: `pin-${resalaSent.length}`, pin: RESALA_PIN, code: '218', region: 'LY', number: phone.slice(3), content: `رمز التحقق: ${RESALA_PIN} - Salati`, hit_count: 0, created_at: '2026-12-08T10:00:00Z', updated_at: '2026-12-08T10:00:00Z', user: { name: 'صاحب الحساب', phone: '218910000001' }, sender_name: 'Resala' }, { status: 201 });
+  }
+  if (url.pathname === '/api/v1/sent-view') {
+    return Response.json({ data: resalaSent.map((m, i) => ({ id: `m${i}`, code: '218', region: 'LY', number: m.phone.slice(3), content: `رمز التحقق: ${RESALA_PIN} - Salati`, source: 'pin', status: 'delivered', pages: 1, env: 'production', created_at: '2026-12-08T10:00:00Z', updated_at: '2026-12-08T10:00:00Z' })), meta: { total: resalaSent.length, per_page: 12, current_page: 1, last_page: 1 } });
+  }
+  return Response.json({ status: 404, type: 'NotFound', message: 'not found' }, { status: 404 });
+}
+
 /* ───────────── a stand-in for Firebase Cloud Messaging ───────────── */
 
 const fcmKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -79,6 +99,7 @@ function runtime(bindings) {
     async outboundService(request) {
       if (request.url === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json({ keys: [jwk] });
       if (request.url === 'https://appleid.apple.com/auth/keys') return Response.json({ keys: [jwk] });
+      if (request.url.startsWith('https://dev.resala.ly/api/v1/')) return fakeResala(request);
       return (await fakeGoogleCloud(request)) ?? new Response('blocked in tests', { status: 502 });
     },
   });
@@ -1253,6 +1274,82 @@ await check('a token for another app, an old one, a replayed one or a forged one
   const { privateKey: stranger } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   await refused('POST', '/api/auth/apple', { json: { idToken: appleToken({ sub: 'a-6', nonce: nonceHash(raw) }, { key: stranger }), nonce: raw } }, 401, 'BAD_TOKEN');
 });
+
+console.log('\nVerification codes by SMS (Resala)');
+// A server with the Resala key: phone accounts are confirmed by a code.
+const codesRt = runtime({ DEV_LOGIN: 'true', ADMIN_EMAILS: 'admin@example.com', PASSWORD_PEPPER: 'pepper', RESALA_API_KEY: 'rsl_test' });
+const codesDb = await codesRt.getD1Database('DB');
+for (const stmt of schema) await codesDb.prepare(stmt).run();
+const capi = (method, path, opts) => call(codesRt, method, path, opts);
+const cgood = async (method, path, opts) => {
+  const r = await capi(method, path, opts);
+  if (r.status !== 200) throw new Error(`${method} ${path} → ${r.status} ${JSON.stringify(r.data)}`);
+  return r.data;
+};
+const cerr = async (method, path, opts, status, code) => {
+  const r = await capi(method, path, opts);
+  eq(r.status, status, `${path} status`);
+  eq(r.data?.error?.code, code, `${path} code`);
+};
+await check('codes are announced only where the key is set, and sent without the code in the answer', async () => {
+  eq((await cgood('GET', '/api/config')).phoneCodes, true, 'on');
+  eq((await good('GET', '/api/config')).phoneCodes, false, 'off without the key');
+  const r = await cgood('POST', '/api/auth/phone/code', { json: { phone: '0911112222', purpose: 'register' }, ip: '10.3.0.1' });
+  eq(r.resendIn, 60, 'wait before another');
+  ok(!JSON.stringify(r).includes(RESALA_PIN), 'the code is not in the answer');
+  eq(resalaSent.at(-1).phone, '218911112222', 'sent to 218…');
+  eq(resalaSent.at(-1).len, '6', 'six digits');
+  await cerr('POST', '/api/auth/phone/code', { json: { phone: '0911112222', purpose: 'register' }, ip: '10.3.0.1' }, 429, 'WAIT');
+});
+await check('an account needs the right code; a code works once', async () => {
+  const form = { name: 'سالم القاضي', phone: '0911112222', password: 'Good-pass-1' };
+  await cerr('POST', '/api/auth/phone/register', { json: form, ip: '10.3.0.2' }, 400, 'BAD_CODE');
+  await cerr('POST', '/api/auth/phone/register', { json: { ...form, code: '111111' }, ip: '10.3.0.2' }, 400, 'BAD_CODE');
+  const made = await cgood('POST', '/api/auth/phone/register', { json: { ...form, code: RESALA_PIN }, ip: '10.3.0.2' });
+  eq(made.user.phone, '0911112222', 'created');
+  await cerr('POST', '/api/auth/phone/code', { json: { phone: '0911112222', purpose: 'register' }, ip: '10.3.0.3' }, 409, 'PHONE_TAKEN');
+  await cerr('POST', '/api/auth/phone/code', { json: { phone: '0921119999', purpose: 'reset' }, ip: '10.3.0.3' }, 404, 'NO_ACCOUNT');
+});
+await check('a forgotten password is replaced with a code sent to the number', async () => {
+  const old = (await cgood('POST', '/api/auth/phone/login', { json: { phone: '0911112222', password: 'Good-pass-1' }, ip: '10.3.0.4' })).token;
+  await cgood('POST', '/api/auth/phone/code', { json: { phone: '0911112222', purpose: 'reset' }, ip: '10.3.0.4' });
+  const r = await cgood('POST', '/api/auth/phone/reset', { json: { phone: '0911112222', code: RESALA_PIN, password: 'New-pass-22' }, ip: '10.3.0.4' });
+  ok(r.token, 'signed in');
+  eq((await capi('GET', '/api/me', { token: old })).data, null, 'older sessions end');
+  eq((await capi('POST', '/api/auth/phone/login', { json: { phone: '0911112222', password: 'New-pass-22' }, ip: '10.3.0.5' })).status, 200, 'the new password works');
+  await cerr('POST', '/api/auth/phone/reset', { json: { phone: '0911112222', code: RESALA_PIN, password: 'Other-pass-3' }, ip: '10.3.0.5' }, 400, 'NO_CODE');
+});
+await check('five wrong codes use up a code', async () => {
+  await cgood('POST', '/api/auth/phone/code', { json: { phone: '0931113333', purpose: 'register' }, ip: '10.3.0.6' });
+  const form = { name: 'هالة المصراتي', phone: '0931113333', password: 'Good-pass-1' };
+  for (let i = 0; i < 5; i++) await cerr('POST', '/api/auth/phone/register', { json: { ...form, code: `00000${i}` }, ip: '10.3.0.6' }, 400, 'BAD_CODE');
+  await cerr('POST', '/api/auth/phone/register', { json: { ...form, code: RESALA_PIN }, ip: '10.3.0.6' }, 429, 'CODE_LOCKED');
+});
+await check('numbers Resala cannot reach are refused before anything is spent', async () => {
+  const before = resalaSent.length;
+  await cerr('POST', '/api/auth/phone/code', { json: { phone: '0951234567', purpose: 'register' }, ip: '10.3.0.7' }, 400, 'NOT_REACHABLE');
+  eq(resalaSent.length, before, 'nothing sent');
+});
+await check('when the Resala account cannot send, the person is told and the developers are alerted', async () => {
+  const admin2 = (await cgood('POST', '/api/auth/dev', { json: { email: 'admin@example.com' } })).token;
+  await cerr('POST', '/api/auth/phone/code', { json: { phone: '0940000000', purpose: 'register' }, ip: '10.3.0.8' }, 503, 'SMS_UNAVAILABLE');
+  ok((await cgood('GET', '/api/notices', { token: admin2 })).some((n) => n.title === 'رسائل التحقق متوقفة'), 'admin alerted');
+});
+await check('the day\'s ceiling stops sending', async () => {
+  const day = new Date(Date.now() + 2 * 3_600_000).toISOString().slice(0, 10);
+  await codesDb.prepare('INSERT INTO sms_daily (day, sent) VALUES (?, 300) ON CONFLICT(day) DO UPDATE SET sent = 300').bind(day).run();
+  await cerr('POST', '/api/auth/phone/code', { json: { phone: '0914445555', purpose: 'register' }, ip: '10.3.0.9' }, 503, 'SMS_LIMIT');
+  await codesDb.prepare('UPDATE sms_daily SET sent = 3 WHERE day = ?').bind(day).run();
+});
+await check('the dashboard shows the texts sent, with the codes hidden', async () => {
+  const admin2 = (await cgood('POST', '/api/auth/dev', { json: { email: 'admin@example.com' } })).token;
+  const r = await cgood('GET', '/api/admin/sms', { token: admin2 });
+  eq(r.enabled, true, 'on');
+  ok(r.messages.length >= 1, 'messages listed');
+  ok(r.messages.every((m) => !m.content.includes(RESALA_PIN)), 'codes hidden');
+  eq(r.messages[0].to.startsWith('09'), true, 'numbers as people write them');
+});
+await codesRt.dispose();
 
 console.log('\nProduction configuration');
 const prod = runtime({});

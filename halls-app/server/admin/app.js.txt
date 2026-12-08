@@ -1250,9 +1250,33 @@ async function settings() {
       h('div', { class: 'grid' }, cityRows),
       h('div', { class: 'card newcity' }, field('مدينة جديدة', newCity.name), field('المعرّف بالإنجليزية', newCity.id),
         h('button', { class: 'btn sm primary', onclick: async () => { if (await run(() => api('POST', '/api/admin/cities', { name: newCity.name.value, id: newCity.id.value }), 'أُضيفت المدينة (مخفية)')) route(); } }, 'إضافة مدينة'))),
+    section('رسائل التحقق (SMS)', 'أكواد التحقق للدخول برقم الهاتف، تُرسل عبر «رسالة» بالدينار. الرصيد يُشحن من لوحة «رسالة».', await smsBox()),
     section('الصالات المميزة', 'تظهر أولاً في التطبيق وعليها شارة «مميزة».',
       allHalls.length ? h('div', { class: 'featured' }, featured) : h('div', { class: 'card empty' }, 'لا صالات بعد.')),
   ];
+}
+
+/** Whether verification texts are on, today's count, and the latest messages (codes hidden). */
+async function smsBox() {
+  const r = await api('GET', '/api/admin/sms').catch(() => null);
+  if (!r) return h('div', { class: 'card empty' }, 'تعذّر تحميل حالة الرسائل.');
+  if (!r.enabled) return h('div', { class: 'card' }, h('span', { class: 'tag' }, 'غير مفعّلة'), h('p', { class: 'muted small' }, 'تتفعّل حين يُضبط مفتاح «رسالة» على الخادم (RESALA_API_KEY). بدونها تُنشأ حسابات الهاتف بلا كود.'));
+  const ERR = { InsufficientCredit: 'انتهى رصيد «رسالة»: اشحن من لوحتهم.', AccountExpired: 'انتهت صلاحية حساب «رسالة».', Unauthorized: 'مفتاح «رسالة» غير مقبول.', TokenExpired: 'انتهت صلاحية مفتاح «رسالة».', Forbidden: 'مفتاح «رسالة» مرفوض.' };
+  const STATUS_AR = { delivered: ['وصلت', 'green'], sent: ['أُرسلت', ''], failed: ['فشلت', 'red'], pending: ['قيد الإرسال', 'amber'], queued: ['في الطابور', 'amber'] };
+  return h('div', { class: 'grid' },
+    h('div', { class: 'card row', style: 'justify-content:space-between' },
+      h('span', { class: 'row' }, h('span', { class: 'tag green' }, 'مفعّلة'), r.test ? h('span', { class: 'tag amber' }, 'وضع الاختبار: لا تُرسل فعلاً') : null),
+      h('span', { class: 'small' }, `اليوم: ${num(r.today)} من ${num(r.limit)} رسالة كحد أقصى`)),
+    r.error ? h('div', { class: 'banner red' }, h('b', {}, ERR[r.error] ?? 'تعذّر قراءة سجل «رسالة».')) : null,
+    r.messages.length === 0
+      ? h('div', { class: 'card empty' }, 'لم تُرسل رسائل بعد.')
+      : h('div', { class: 'tablewrap' }, h('table', { class: 'compact' },
+          h('thead', {}, h('tr', {}, ['الوقت', 'إلى', 'النص', 'الحالة'].map((x) => h('th', {}, x)))),
+          h('tbody', {}, r.messages.map((m) => {
+            const [label, tone] = STATUS_AR[m.status] ?? [m.status, ''];
+            return h('tr', {}, h('td', { class: 'small nowrap' }, fmtWhen(Date.parse(m.at))), h('td', { class: 'num' }, m.to), h('td', { class: 'small' }, m.content),
+              h('td', {}, h('span', { class: `tag ${tone}` }, label), m.test ? h('span', { class: 'tag' }, 'اختبار') : null));
+          })))));
 }
 
 /* ───────────── messages to many accounts ───────────── */

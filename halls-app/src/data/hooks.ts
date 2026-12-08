@@ -101,7 +101,8 @@ export function useAuth() {
     googleCode: (code: string) => enter(finishGoogleSignIn(code)),
     /** Local development servers only (see ServerConfig.devLogin). */
     dev: (email: string, name?: string) => enter(api.signInDev(email, name)),
-    phoneRegister: (name: string, phone: string, password: string) => enter(api.phoneRegister(name, phone, password)),
+    phoneRegister: (name: string, phone: string, password: string, code?: string) => enter(api.phoneRegister(name, phone, password, code)),
+    phoneReset: (phone: string, code: string, password: string) => enter(api.phoneReset(phone, code, password)),
     phoneSignIn: (phone: string, password: string) => enter(api.phoneSignIn(phone, password)),
     apple: () =>
       enter(

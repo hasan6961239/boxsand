@@ -2,6 +2,8 @@ import { admin, body, type App } from './app';
 import { hashPassword, validPassword, type User } from './auth';
 import { adminEdit, audit, bookingOut, deleteAccount } from './bookings';
 import { loadHall, openToCustomers, ownerHall, planEnded } from './halls';
+import { codesEnabled } from './phonecodes';
+import { ResalaError, sentView } from './resala';
 import { readSettings, writeSettings } from './settings';
 import { addDays, fail, int, localClock, str, uid } from './util';
 
@@ -296,6 +298,39 @@ export function adminOpsRoutes(app: App) {
       audit(c.env, me, 'user.password_reset', id, user!.phone ?? ''),
     ]);
     return c.json({ ok: true });
+  });
+
+  /**
+   * Verification texts: whether they are on, today's count against the daily
+   * ceiling, and the latest messages from Resala's log with the codes hidden.
+   */
+  app.get('/api/admin/sms', async (c) => {
+    admin(c);
+    const day = localClock(Date.now(), c.env.TIMEZONE).date;
+    const today = await c.env.DB.prepare('SELECT sent FROM sms_daily WHERE day = ?').bind(day).first<{ sent: number }>();
+    const out = { enabled: codesEnabled(c.env), test: c.env.RESALA_TEST === 'true', today: today?.sent ?? 0, limit: Number(c.env.SMS_DAILY_LIMIT) || 300 };
+    if (!out.enabled) return c.json({ ...out, messages: [], error: null });
+    try {
+      const log = await sentView(c.env, { page: int(c.req.query('page'), 1, 1000, 1) });
+      return c.json({
+        ...out,
+        total: log.meta.total,
+        messages: log.data.map((m) => ({
+          id: m.id,
+          to: `0${m.number}`,
+          // A code is a password for ten minutes: nobody reads it here.
+          content: m.content.replace(/\d{4,8}/g, (d) => '•'.repeat(d.length)),
+          status: m.status,
+          pages: m.pages,
+          test: m.env !== 'production',
+          at: m.created_at,
+        })),
+        error: null,
+      });
+    } catch (e) {
+      const type = e instanceof ResalaError ? e.type : 'Unknown';
+      return c.json({ ...out, messages: [], error: type });
+    }
   });
 
   /* ───────────── the app's settings ───────────── */

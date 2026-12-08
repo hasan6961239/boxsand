@@ -29,6 +29,12 @@ export type Env = {
    * Empty: Sign in with Apple is off.
    */
   APPLE_CLIENT_IDS?: string;
+  /** Secret: the Resala API key (starts with "rsl_"). Enables verification codes by SMS. */
+  RESALA_API_KEY?: string;
+  /** 'true' sends Resala requests in test mode: nothing is sent or charged. */
+  RESALA_TEST?: string;
+  /** Verification texts the whole app may send in a day (default 300). */
+  SMS_DAILY_LIMIT?: string;
 };
 
 /** An error whose message is written for the person using the app. */

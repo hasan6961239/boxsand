@@ -292,6 +292,8 @@ export type ServerConfig = {
   devLogin: boolean;
   /** Sign-in with a phone number and a password is offered. */
   phoneLogin?: boolean;
+  /** Phone numbers are confirmed by a code sent by SMS. */
+  phoneCodes?: boolean;
   /** Sign in with Apple is set up on the server (it needs the Apple developer account). */
   appleReady?: boolean;
   /** The app team's contacts, set from the developers' dashboard (empty strings when not set). */
@@ -331,7 +333,11 @@ export interface Api {
   signInWithGoogleCode(code: string, verifier: string): Promise<User>;
   signInDev(email: string, name?: string): Promise<User>;
   /** A new account with a Libyan phone number and a password (no code yet). */
-  phoneRegister(name: string, phone: string, password: string): Promise<User>;
+  phoneRegister(name: string, phone: string, password: string, code?: string): Promise<User>;
+  /** Sends a verification code by SMS (when the server has codes on). */
+  phoneCode(phone: string, purpose: 'register' | 'reset'): Promise<{ resendIn: number; length: number }>;
+  /** A forgotten password: the code sent to the number and a new password. Signs in. */
+  phoneReset(phone: string, code: string, password: string): Promise<User>;
   phoneSignIn(phone: string, password: string): Promise<User>;
   /** Sign in with Apple: the identity token, the nonce whose hash is in it, and the name Apple gave on a first sign-in. */
   signInApple(idToken: string, nonce: string, name: string): Promise<User>;

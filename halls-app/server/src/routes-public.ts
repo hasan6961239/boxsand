@@ -1,5 +1,6 @@
 import { body, member, readReceipt, serveImage, storeImage, type App, type Ctx } from './app';
 import { matchesHall } from '../../src/data/search';
+import { codesEnabled, sendCode, useCode } from './phonecodes';
 import { readSettings } from './settings';
 import { refusePhones } from './routes-owner';
 import {
@@ -78,6 +79,7 @@ export function publicRoutes(app: App) {
       googleReady: !!c.env.GOOGLE_WEB_CLIENT_ID,
       devLogin: c.env.DEV_LOGIN === 'true',
       phoneLogin: true,
+      phoneCodes: codesEnabled(c.env),
       appleReady: appleAudiences(c.env).length > 0,
       support: support ? { whatsapp: support.supportWhatsapp, phone: support.supportPhone, email: support.supportEmail } : null,
     });
@@ -248,6 +250,40 @@ export function publicRoutes(app: App) {
    * yet (texts and WhatsApp codes cost money per message); failed attempts are
    * counted per number and per network address so passwords cannot be guessed.
    */
+  /** A verification code by SMS, to make an account or to replace a forgotten password. */
+  app.post('/api/auth/phone/code', async (c) => {
+    if (!codesEnabled(c.env)) fail(404, 'NO_CODES', 'رسائل التحقق غير مفعّلة.');
+    const b = await body(c);
+    const phone = phoneOf(b.phone);
+    if (!phone) fail(400, 'BAD_PHONE', 'اكتب رقم هاتف ليبي صحيح، مثل 0912345678.');
+    const purpose = b.purpose === 'reset' ? 'reset' : 'register';
+    const exists = await c.env.DB.prepare("SELECT 1 AS x FROM users WHERE provider = 'phone' AND provider_sub = ?").bind(phone).first();
+    if (purpose === 'register' && exists) fail(409, 'PHONE_TAKEN', 'هذا الرقم مسجّل من قبل. سجّل دخولك، أو اختر «نسيت كلمة السر».');
+    if (purpose === 'reset' && !exists) fail(404, 'NO_ACCOUNT', 'لا يوجد حساب بهذا الرقم. أنشئ حساباً جديداً.');
+    return c.json(await sendCode(c.env, phone!, purpose, c.req.header('cf-connecting-ip') ?? 'unknown'));
+  });
+
+  /** A forgotten password: the code sent to the number, then a new password. Every other session ends. */
+  app.post('/api/auth/phone/reset', async (c) => {
+    if (!codesEnabled(c.env)) fail(404, 'NO_CODES', 'رسائل التحقق غير مفعّلة. تواصل مع الدعم لتغيير كلمة السر.');
+    const b = await body(c);
+    const phone = phoneOf(b.phone);
+    if (!phone) fail(400, 'BAD_PHONE', 'اكتب رقم هاتف ليبي صحيح، مثل 0912345678.');
+    const password = typeof b.password === 'string' ? b.password : '';
+    validPassword(password);
+    const found = await c.env.DB.prepare("SELECT * FROM users WHERE provider = 'phone' AND provider_sub = ?").bind(phone).first<User>();
+    if (!found) fail(404, 'NO_ACCOUNT', 'لا يوجد حساب بهذا الرقم.');
+    await useCode(c.env, phone!, 'reset', b.code);
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(c.env, password), found!.id),
+      c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(found!.id),
+      c.env.DB.prepare('UPDATE devices SET user_id = NULL, session_hash = NULL WHERE user_id = ?').bind(found!.id),
+      clearAttempts(c.env, `login:${phone}`),
+    ]);
+    const { token, user } = await openSession(c.env, found!);
+    return c.json({ token, user: publicUser(user, await hallIdsOf(c.env, user.id)) });
+  });
+
   app.post('/api/auth/phone/register', async (c) => {
     const b = await body(c);
     const ip = c.req.header('cf-connecting-ip') ?? 'unknown';
@@ -261,6 +297,12 @@ export function publicRoutes(app: App) {
     const password = typeof b.password === 'string' ? b.password : '';
     validPassword(password);
     refusePhones({ name });
+    // With codes on, the number must be shown to be the person's own first.
+    if (codesEnabled(c.env)) {
+      const taken = await c.env.DB.prepare("SELECT 1 AS x FROM users WHERE provider = 'phone' AND provider_sub = ?").bind(phone).first();
+      if (taken) fail(409, 'PHONE_TAKEN', 'هذا الرقم مسجّل من قبل. سجّل دخولك بكلمة السر، أو اختر «نسيت كلمة السر».');
+      await useCode(c.env, phone!, 'register', b.code);
+    }
     const now = Date.now();
     await countAttempt(c.env, `register:${ip}`).run();
     const made = await c.env.DB

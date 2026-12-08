@@ -190,7 +190,9 @@ export const remoteApi: Api = {
   googleStartUrl: (challenge, returnTo) => `${API_URL}/api/auth/google/start${query({ challenge, return: returnTo })}`,
   signInWithGoogleCode: async (code, verifier) => openSession(await post('/api/auth/exchange', { code, verifier })),
   signInDev: async (email, name) => openSession(await post('/api/auth/dev', { email, name })),
-  phoneRegister: async (name, phone, password) => openSession(await post('/api/auth/phone/register', { name, phone, password })),
+  phoneRegister: async (name, phone, password, code) => openSession(await post('/api/auth/phone/register', { name, phone, password, code })),
+  phoneCode: (phone, purpose) => post('/api/auth/phone/code', { phone, purpose }),
+  phoneReset: async (phone, code, password) => openSession(await post('/api/auth/phone/reset', { phone, code, password })),
   phoneSignIn: async (phone, password) => openSession(await post('/api/auth/phone/login', { phone, password })),
   signInApple: async (idToken, nonce, name) => openSession(await post('/api/auth/apple', { idToken, nonce, name })),
   async changePassword(current, next) {
