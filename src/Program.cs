@@ -37,7 +37,7 @@ namespace Qirtasiya
            وطرابلس تجريبية حتى يعتمدها المحل. ملف التثبيت: الرقم لويندوز، و«-test» في اسمه */
         const string AppVersionMisrata = "4.7";
         const string AppVersionTripoli = "4.7-test";
-        const string AppVersionKhwarizm = "1.0-test";
+        const string AppVersionKhwarizm = "1.1";
         static readonly string AppVersion = General ? AppVersionKhwarizm : Tripoli ? AppVersionTripoli : AppVersionMisrata;
 
         /* مجلد app المجاور للبرنامج كان يُقدَّم قبل الموارد المدمجة، والتثبيت
@@ -289,6 +289,282 @@ namespace Qirtasiya
             {
                 Log("بيانات الكتاب من الإنترنت: " + (err.Length > 0 ? err + " / " : "") + ex.Message);
                 return "{\"ok\":false,\"error\":\"ما قدرناش نوصلو للإنترنت — تأكد من الاتصال، أو اكتب البيانات بيدك\"}";
+            }
+        }
+
+        /* ---------- منظومة خوارزم: بيانات الكتاب من مصادر كثيرة (كل مصدر بطلب، والصفحة ترسم شريط التقدّم) ----------
+           مصراتة وطرابلس على /api/isbn كما هو. لا يُرسل غير رقم الكتاب.
+           QIRTASIYA_ISBN_FAKE (للاختبارات): عنوان خادم مزيّف يردّ بصيغة كل مصدر الحقيقية */
+        static readonly string[] IsbnSources = { "google", "openlib", "archive", "loc", "bnf", "dnb" };
+
+        static string IsbnUrl(string id, string real, string query)
+        {
+            string fake = Environment.GetEnvironmentVariable("QIRTASIYA_ISBN_FAKE");
+            return (string.IsNullOrEmpty(fake) ? real : fake.TrimEnd('/') + "/" + id) + "?" + query;
+        }
+
+        static string IsbnGet(string url, string accept)
+        {
+            HttpWebRequest rq = (HttpWebRequest)WebRequest.Create(url);
+            rq.Timeout = 9000;
+            rq.ReadWriteTimeout = 9000;
+            rq.UserAgent = "Khwarizm/" + AppVersion;
+            rq.Accept = accept;
+            using (HttpWebResponse rs = (HttpWebResponse)rq.GetResponse())
+            using (StreamReader rd = new StreamReader(rs.GetResponseStream(), Encoding.UTF8))
+                return rd.ReadToEnd();
+        }
+
+        /* 978xxxxxxxxxx ↔ xxxxxxxxxx: المكتبات تفهرس الكتاب بواحد منهما أو بالاثنين */
+        static string Isbn10Of(string c)
+        {
+            if (c.Length == 10) return c;
+            if (c.Length != 13 || !c.StartsWith("978", StringComparison.Ordinal)) return "";
+            string b = c.Substring(3, 9);
+            int s = 0;
+            for (int i = 0; i < 9; i++) s += (10 - i) * (b[i] - '0');
+            int k = (11 - s % 11) % 11;
+            return b + (k == 10 ? "X" : k.ToString(CultureInfo.InvariantCulture));
+        }
+
+        static string Isbn13Of(string c)
+        {
+            if (c.Length == 13) return c;
+            string b = "978" + c.Substring(0, 9);
+            int s = 0;
+            for (int i = 0; i < 12; i++) s += (b[i] - '0') * (i % 2 == 0 ? 1 : 3);
+            return b + ((10 - s % 10) % 10).ToString(CultureInfo.InvariantCulture);
+        }
+
+        static string IsbnClean(string v)
+        {
+            if (v == null) return "";
+            v = WebUtility.HtmlDecode(v);
+            v = System.Text.RegularExpressions.Regex.Replace(v, "\\s+", " ").Trim();
+            return v.Trim(' ', '/', ',', ':', ';', '=', '،', '؛').Trim();
+        }
+
+        static string IsbnHit(string src, string title, string author, string publisher, string year, long pages)
+        {
+            title = IsbnClean(title);
+            /* «اسم، 1913-1960» و«[Paris] : Gallimard»: تواريخ المؤلف ومدينة النشر مش من الاسم */
+            author = System.Text.RegularExpressions.Regex.Replace(author ?? "", ",?\\s*\\(?\\d{4}-(\\d{4})?\\)?", "");
+            publisher = System.Text.RegularExpressions.Regex.Replace(publisher ?? "", "\\[[^\\]]*\\]", "");
+            int pc = publisher.IndexOf(" : ", StringComparison.Ordinal);
+            if (pc >= 0) publisher = publisher.Substring(pc + 3);
+            if (title.Length == 0) return null;
+            System.Text.RegularExpressions.Match ym = System.Text.RegularExpressions.Regex.Match(year ?? "", "(1[5-9]|20)\\d\\d");
+            return "{\"ok\":true,\"found\":true,\"src\":" + JsonStr(src) + ",\"title\":" + JsonStr(title) + ",\"author\":" + JsonStr(IsbnClean(author)) +
+                ",\"publisher\":" + JsonStr(IsbnClean(publisher)) + ",\"year\":" + JsonStr(ym.Success ? ym.Value : "") +
+                ",\"pages\":" + (pages > 0 && pages < 20000 ? pages : 0).ToString(CultureInfo.InvariantCulture) + "}";
+        }
+
+        static string Rx(string s, string pattern)
+        {
+            System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(s, pattern);
+            return m.Success ? m.Groups[1].Value : "";
+        }
+
+        static long RxNum(string s, string pattern)
+        {
+            long n;
+            return long.TryParse(Rx(s, pattern), NumberStyles.None, CultureInfo.InvariantCulture, out n) ? n : 0;
+        }
+
+        static string JoinArr(List<object> a, string key)
+        {
+            List<string> r = new List<string>();
+            foreach (object o in a)
+            {
+                Dictionary<string, object> d = o as Dictionary<string, object>;
+                string v = d != null ? Json.Str(d, key) : Convert.ToString(o, CultureInfo.InvariantCulture);
+                if (!string.IsNullOrEmpty(v)) r.Add(v);
+            }
+            return string.Join("، ", r.ToArray());
+        }
+
+        static string IsbnFrom(string src, string i13, string i10)
+        {
+            if (src == "google")
+            {
+                foreach (string q in new string[] { i13, i10 })
+                {
+                    if (q.Length == 0) continue;
+                    Dictionary<string, object> g = Json.Parse(IsbnGet(IsbnUrl(src, "https://www.googleapis.com/books/v1/volumes", "q=isbn:" + q), "application/json")) as Dictionary<string, object>;
+                    List<object> items = g == null ? null : Json.Arr(g, "items");
+                    Dictionary<string, object> v = items != null && items.Count > 0 ? Json.Obj(items[0] as Dictionary<string, object>, "volumeInfo") : null;
+                    if (v == null) continue;
+                    string t = Json.Str(v, "title") + (Json.Str(v, "subtitle").Length > 0 ? " — " + Json.Str(v, "subtitle") : "");
+                    string hit = IsbnHit(src, t, JoinArr(Json.Arr(v, "authors"), ""), Json.Str(v, "publisher"), Json.Str(v, "publishedDate"), Json.Long(v, "pageCount", 0));
+                    if (hit != null) return hit;
+                }
+                return null;
+            }
+            if (src == "openlib")
+            {
+                string keys = "ISBN:" + i13 + (i10.Length > 0 ? ",ISBN:" + i10 : "");
+                Dictionary<string, object> o = Json.Parse(IsbnGet(IsbnUrl(src, "https://openlibrary.org/api/books", "bibkeys=" + keys + "&format=json&jscmd=data"), "application/json")) as Dictionary<string, object>;
+                foreach (string k in new string[] { "ISBN:" + i13, "ISBN:" + i10 })
+                {
+                    Dictionary<string, object> b = o == null ? null : Json.Obj(o, k);
+                    if (b == null) continue;
+                    List<object> pb = Json.Arr(b, "publishers");
+                    string hit = IsbnHit(src, Json.Str(b, "title"), JoinArr(Json.Arr(b, "authors"), "name"),
+                        pb.Count > 0 ? JoinArr(new List<object> { pb[0] }, "name") : "", Json.Str(b, "publish_date"), Json.Long(b, "number_of_pages", 0));
+                    if (hit != null) return hit;
+                }
+                return null;
+            }
+            if (src == "archive")
+            {
+                string q = "isbn%3A(" + i13 + (i10.Length > 0 ? "%20OR%20" + i10 : "") + ")";
+                Dictionary<string, object> o = Json.Parse(IsbnGet(IsbnUrl(src, "https://archive.org/advancedsearch.php",
+                    "q=" + q + "&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=publisher&fl%5B%5D=date&rows=1&output=json"), "application/json")) as Dictionary<string, object>;
+                List<object> docs = o == null ? null : Json.Arr(Json.Obj(o, "response"), "docs");
+                Dictionary<string, object> d = docs != null && docs.Count > 0 ? docs[0] as Dictionary<string, object> : null;
+                if (d == null) return null;
+                /* الحقل نص أو قائمة */
+                Func<string, string> f = delegate (string k)
+                {
+                    object v;
+                    if (!d.TryGetValue(k, out v) || v == null) return "";
+                    List<object> l = v as List<object>;
+                    return l != null ? JoinArr(l, "") : Convert.ToString(v, CultureInfo.InvariantCulture);
+                };
+                return IsbnHit(src, f("title"), f("creator"), f("publisher"), f("date"), 0);
+            }
+            if (src == "loc")
+            {
+                string q = "bath.isbn%3D" + i13 + (i10.Length > 0 ? "%20or%20bath.isbn%3D" + i10 : "");
+                string x = IsbnGet(IsbnUrl(src, "https://lx2.loc.gov/sru/lcdb", "version=1.1&operation=searchRetrieve&query=" + q + "&maximumRecords=1&recordSchema=mods"), "*/*");
+                int at = x.IndexOf("<mods", StringComparison.Ordinal);
+                if (at < 0) return null;
+                x = x.Substring(at);
+                /* الكتاب العربي: المكتبة تكتبه بالحروف اللاتينية، ومعه نسخة بالعربي (script="Arab") — هي الأولى */
+                string tiA = Rx(x, "<titleInfo[^>]*script=\"Arab\"[^>]*>([\\s\\S]*?)</titleInfo>");
+                string ti = tiA.Length > 0 ? tiA : Rx(x, "<titleInfo>([\\s\\S]*?)</titleInfo>");
+                string title = (Rx(ti, "<nonSort>([^<]*)</nonSort>") + Rx(ti, "<title>([^<]*)</title>")).Trim();
+                string sub = Rx(ti, "<subTitle>([^<]*)</subTitle>");
+                if (IsbnClean(sub).Length > 0) title = IsbnClean(title) + " — " + sub;
+                string nmA = Rx(x, "<name[^>]*script=\"Arab\"[^>]*>([\\s\\S]*?)</name>");
+                string nm = nmA.Length > 0 ? nmA : Rx(x, "<name type=\"personal\" usage=\"primary\"[^>]*>([\\s\\S]*?)</name>");
+                if (nm.Length == 0) nm = Rx(x, "<name[^>]*>([\\s\\S]*?)</name>");
+                string oiA = Rx(x, "<originInfo[^>]*script=\"Arab\"[^>]*>([\\s\\S]*?)</originInfo>");
+                string pub = Rx(oiA, "<publisher[^>]*>([^<]*)</publisher>");
+                if (pub.Length == 0) pub = Rx(x, "<publisher[^>]*>([^<]*)</publisher>");
+                if (pub.Length == 0) pub = Rx(x, "<agent>\\s*<namePart>([^<]*)</namePart>");
+                return IsbnHit(src, title, Rx(nm, "<namePart>([^<]*)</namePart>"), pub, Rx(x, "<dateIssued[^>]*>([^<]*)</dateIssued>"),
+                    RxNum(Rx(x, "<extent>([^<]*)</extent>"), "(\\d+)\\s*p"));
+            }
+            if (src == "bnf" || src == "dnb")
+            {
+                string x = src == "bnf"
+                    ? IsbnGet(IsbnUrl(src, "https://catalogue.bnf.fr/api/SRU", "version=1.2&operation=searchRetrieve&query=bib.isbn%20any%20%22" + i13 + (i10.Length > 0 ? "%20" + i10 : "") +
+                        "%22&recordSchema=dublincore&maximumRecords=1"), "*/*")
+                    : IsbnGet(IsbnUrl(src, "https://services.dnb.de/sru/dnb", "version=1.1&operation=searchRetrieve&query=num%3D" + i13 + "&recordSchema=oai_dc&maximumRecords=1"), "*/*");
+                if (RxNum(x, "numberOfRecords>(\\d+)<") == 0) return null;
+                /* «العنوان / المؤلف»، «اسم، (1913-1960). دوره»، «المدينة : الناشر» أو «الناشر (المدينة)» */
+                string t = Rx(x, "<dc:title>([^<]*)</dc:title>");
+                int sl = t.IndexOf(" / ", StringComparison.Ordinal);
+                if (sl > 0) t = t.Substring(0, sl);
+                string au = System.Text.RegularExpressions.Regex.Replace(Rx(x, "<dc:creator>([^<]*)</dc:creator>"), "\\s*[\\(\\[][^\\)\\]]*[\\)\\]]", "");
+                int dot = src == "bnf" ? au.IndexOf(". ", StringComparison.Ordinal) : -1;
+                if (dot > 0) au = au.Substring(0, dot);
+                if (t.StartsWith("[", StringComparison.Ordinal)) return null;   // جزء من مجلدات (DNB «[Hauptbd.]»)
+                string pub = System.Text.RegularExpressions.Regex.Replace(Rx(x, "<dc:publisher>([^<]*)</dc:publisher>"), "\\s*\\([^\\)]*\\)", "");
+                int col = pub.IndexOf(" : ", StringComparison.Ordinal);
+                if (col >= 0) pub = pub.Substring(col + 3);
+                string fm = Rx(x, "<dc:format>([^<]*)</dc:format>");
+                return IsbnHit(src, t, au, pub, Rx(x, "<dc:date>([^<]*)</dc:date>"), RxNum(fm, "(\\d+)\\s*(?:pages|p\\.|S\\.)"));
+            }
+            return null;
+        }
+
+        static bool IsbnPoolReady;
+
+        static string IsbnLookup2(string code, string src)
+        {
+            if (Array.IndexOf(IsbnSources, src) < 0) return "{\"ok\":false,\"error\":\"مصدر غير معروف\"}";
+            /* الصفحة تسأل المصادر الستة مع بعض: كل طلب يستنى الإنترنت في خيط، والخيوط تزيد بالشوية (نص ثانية لكل خيط)،
+               واتصالان فقط لكل خادم — فكانوا يمشوا واحد ورا واحد */
+            if (!IsbnPoolReady)
+            {
+                IsbnPoolReady = true;
+                try
+                {
+                    int w, io;
+                    ThreadPool.GetMinThreads(out w, out io);
+                    if (w < 16) ThreadPool.SetMinThreads(16, io);
+                    if (ServicePointManager.DefaultConnectionLimit < 8) ServicePointManager.DefaultConnectionLimit = 8;
+                }
+                catch { }
+            }
+            string i13 = Isbn13Of(code), i10 = Isbn10Of(code);
+            try
+            {
+                string hit = IsbnFrom(src, i13, i10);
+                return hit ?? "{\"ok\":true,\"found\":false,\"src\":" + JsonStr(src) + "}";
+            }
+            catch (Exception ex)
+            {
+                Log("بيانات الكتاب (" + src + "): " + ex.Message);
+                return "{\"ok\":false,\"src\":" + JsonStr(src) + ",\"error\":\"ما ردّش\"}";
+            }
+        }
+
+        /* ---------- منظومة خوارزم: مؤشر الإنترنت ----------
+           نفس فحص ويندوز لاتصال الإنترنت (msftconnecttest)، وإن ما ردّش: Cloudflare. نتيجة واحدة كل 20 ثانية لكل الصفحات */
+        static long NetCheckedTicks;
+        static bool NetLastOk;
+        static readonly object NetLock = new object();
+
+        static bool NetOnline()
+        {
+            lock (NetLock)
+            {
+                long now = DateTime.UtcNow.Ticks;
+                string fake = Environment.GetEnvironmentVariable("QIRTASIYA_NET_URL");
+                if (NetCheckedTicks != 0 && string.IsNullOrEmpty(fake) && now - NetCheckedTicks < TimeSpan.TicksPerSecond * 20) return NetLastOk;
+                string[] urls = string.IsNullOrEmpty(fake)
+                    ? new string[] { "http://www.msftconnecttest.com/connecttest.txt", "https://cloudflare.com/cdn-cgi/trace" }
+                    : new string[] { fake };
+                bool ok = false;
+                foreach (string u in urls)
+                {
+                    try
+                    {
+                        HttpWebRequest rq = (HttpWebRequest)WebRequest.Create(u);
+                        rq.Timeout = 4000;
+                        rq.ReadWriteTimeout = 4000;
+                        rq.UserAgent = "Khwarizm/" + AppVersion;
+                        using (HttpWebResponse rs = (HttpWebResponse)rq.GetResponse())
+                            if ((int)rs.StatusCode < 400) { ok = true; break; }
+                    }
+                    catch { }
+                }
+                NetLastOk = ok;
+                NetCheckedTicks = DateTime.UtcNow.Ticks;
+                return ok;
+            }
+        }
+
+        /* ---------- منظومة خوارزم: رمز خيارات المطور (رمز واحد لصاحب المنظومة) ----------
+           بصمته وحدها في البرنامج (BuildInfo.DevKey، يكتبها ملف البناء من خارج المستودع). خمس محاولات غلط = انتظار دقيقة */
+        static int DevFails;
+        static long DevWaitUntil;
+
+        static string DevUnlock(string code)
+        {
+            Activation.Secret sec = Activation.ParseSecret(BuildInfo.DevKey);
+            if (sec == null) return "{\"ok\":false,\"error\":\"خيارات المطور مش مفعّلة في هذه النسخة\"}";
+            lock (NetLock)
+            {
+                long now = DateTime.UtcNow.Ticks;
+                if (now < DevWaitUntil) return "{\"ok\":false,\"error\":\"محاولات كثيرة — استنى دقيقة وجرّب\"}";
+                string n = Activation.Normalize(code);
+                if (n.Length >= 10 && Activation.Matches(sec, n)) { DevFails = 0; Log("فُتحت خيارات المطور"); return "{\"ok\":true}"; }
+                if (++DevFails >= 5) { DevFails = 0; DevWaitUntil = now + TimeSpan.TicksPerMinute; }
+                return "{\"ok\":false,\"error\":\"الرمز غلط\"}";
             }
         }
 
@@ -3990,6 +4266,58 @@ namespace Qirtasiya
                 catch { }
                 ab.Append("]");
                 SendJson(s, ab.ToString());
+                return;
+            }
+
+            /* منظومة خوارزم: مصدر واحد في كل طلب (/api/isbn2?code=...&src=loc)، والصفحة تعدّ ما خلص منها */
+            if (path == "/api/isbn2" && General)
+            {
+                string code = "", src = "";
+                int qi = rawPath.IndexOf('?');
+                if (qi >= 0)
+                    foreach (string kv in rawPath.Substring(qi + 1).Split('&'))
+                    {
+                        int eq = kv.IndexOf('=');
+                        if (eq <= 0) continue;
+                        string k = kv.Substring(0, eq), v = Uri.UnescapeDataString(kv.Substring(eq + 1));
+                        if (k == "code") code = v; else if (k == "src") src = v;
+                    }
+                StringBuilder c2 = new StringBuilder();
+                foreach (char ch in code) if ((ch >= '0' && ch <= '9') || ch == 'X' || ch == 'x') c2.Append(char.ToUpperInvariant(ch));
+                code = c2.ToString();
+                bool okLen = code.Length == 13 ? code.IndexOf('X') < 0 : code.Length == 10 && code.Substring(0, 9).IndexOf('X') < 0;
+                if (!okLen) { SendJson(s, "{\"ok\":false,\"error\":\"رقم الباركود لازم يكون 13 رقم (أو 10)\"}"); return; }
+                SendJson(s, IsbnLookup2(code, src));
+                return;
+            }
+
+            if (path == "/api/net" && General)
+            {
+                SendJson(s, "{\"ok\":true,\"online\":" + (NetOnline() ? "true" : "false") + "}");
+                return;
+            }
+
+            if (path == "/api/dev-unlock" && method == "POST" && General)
+            {
+                SendJson(s, DevUnlock(ExtractJsonValue(Encoding.UTF8.GetString(body), "code")));
+                return;
+            }
+
+            if (path == "/api/log-tail" && General)
+            {
+                string tail = "";
+                try
+                {
+                    string lp = Path.Combine(DataDir, "log.txt");
+                    if (File.Exists(lp))
+                    {
+                        string[] logLines = File.ReadAllLines(lp, Encoding.UTF8);
+                        int from = Math.Max(0, logLines.Length - 40);
+                        tail = string.Join("\n", logLines, from, logLines.Length - from);
+                    }
+                }
+                catch (Exception ex) { tail = ex.Message; }
+                SendJson(s, "{\"ok\":true,\"log\":" + JsonStr(tail) + "}");
                 return;
             }
 

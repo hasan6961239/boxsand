@@ -23,11 +23,21 @@ var App = (function () {
       staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1,
       subjects: 1, exportPage: 1, oldImport: 1, authors: 1, devices: 1, fastSync: 1, hideMoney: 1, terms4: 1
     },
-    khwarizm: { staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1, single: 1 }
+    khwarizm: { staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1, single: 1, isbnMulti: 1, net: 1, devOpts: 1 }
   };
+  /* منظومة خوارزم: ما يطفيه صاحب المنظومة من «خيارات المطور» (S.meta.dev.off، يصل كل أجهزة المكتبة).
+     «page:<صفحة>» يخفيها من الشريط، و«feat:<ميزة>» يطفيها. مصراتة وطرابلس: لا شيء من هذا */
+  var DEV_FEATS = { staff: 1, firstCount: 1, zeroPrice: 1, net: 1 };
+  function edName() { return (document.body && document.body.getAttribute("data-edition")) || "misrata"; }
+  function devOff(k) {
+    if (edName() !== "khwarizm") return false;
+    var d = S && S.meta && S.meta.dev;
+    return !!(d && d.off && d.off[k]);
+  }
   function feat(f) {
-    var m = FEATS[(document.body && document.body.getAttribute("data-edition")) || "misrata"];
-    return !!(m && m[f]);
+    var m = FEATS[edName()];
+    if (!(m && m[f])) return false;
+    return !(DEV_FEATS[f] && devOff("feat:" + f));
   }
 
   /* ---------- النموذج الافتراضي ---------- */
@@ -1827,8 +1837,11 @@ var App = (function () {
      قبل تفعيل الموظفين، وفي مصراتة: كل شيء مسموح كما كان */
   function can(perm) { return typeof Staff === "undefined" || Staff.can(perm); }
   function allow(perm, retry) { return typeof Staff === "undefined" || Staff.allow(perm, retry); }
+  /* صفحات لا تنطفي من «خيارات المطور»: لوحة اليوم ونقطة البيع والإعدادات (فيها خيارات المطور نفسها) */
+  var DEV_FIXED = { dash: 1, pos: 1, settings: 1 };
   function pageOk(p) {
     if (p.x4 && !feat(p.x4)) return false;
+    if (p.k && !DEV_FIXED[p.k] && devOff("page:" + p.k)) return false;
     return !p.perm || can(p.perm);
   }
 
@@ -3350,6 +3363,64 @@ var App = (function () {
     var p = function (x) { return (x < 10 ? "0" : "") + x; };
     var el = document.getElementById("clock");
     if (el) el.textContent = dateAr(today()) + " — " + p(d.getHours()) + ":" + p(d.getMinutes());
+    paintNet();
+  }
+
+  /* ---------- منظومة خوارزم: مؤشر الإنترنت (جنب التاريخ) ----------
+     المحرك يفحص الاتصال (/api/net، نتيجة كل 20 ثانية). أخضر «متصل»، أحمر «غير متصل منذ…».
+     وقت الانقطاع يبقى بعد إعادة فتح الصفحة، إلا لو مرت أكثر من 5 دقائق بلا فحص (البرنامج كان مسكّر) */
+  var net = { on: null, down: 0, timer: null };
+  function agoAr(ms) {
+    var m = Math.floor(ms / 60000);
+    if (m < 1) return "أقل من دقيقة";
+    if (m === 1) return "دقيقة";
+    if (m === 2) return "دقيقتين";
+    if (m < 60) return m + (m <= 10 ? " دقائق" : " دقيقة");
+    var h = Math.floor(m / 60);
+    if (h === 1) return "ساعة";
+    if (h === 2) return "ساعتين";
+    if (h < 24) return h + (h <= 10 ? " ساعات" : " ساعة");
+    var dd = Math.floor(h / 24);
+    return dd === 1 ? "يوم" : dd === 2 ? "يومين" : dd + (dd <= 10 ? " أيام" : " يوم");
+  }
+  function netEl() {
+    var el = document.getElementById("netDot");
+    if (el || !feat("net")) return el;
+    var clock = document.getElementById("clock");
+    if (!clock || !clock.parentNode) return null;
+    el = document.createElement("div");
+    el.id = "netDot";
+    el.className = "net-dot";
+    clock.parentNode.insertBefore(el, clock);
+    return el;
+  }
+  function paintNet() {
+    var el = document.getElementById("netDot");
+    if (!feat("net")) { if (el) el.remove(); return; }
+    el = netEl();
+    if (!el) return;
+    var cls = net.on === null ? "wait" : net.on ? "on" : "off";
+    var txt = net.on === null ? "يفحص الاتصال…" : net.on ? "متصل بالإنترنت" : "غير متصل بالإنترنت منذ " + agoAr(Date.now() - net.down);
+    el.className = "net-dot " + cls;
+    el.innerHTML = '<i></i><span>' + esc(txt) + "</span>";
+  }
+  function netCheck() {
+    if (!feat("net")) { paintNet(); return; }
+    fetch("/api/net", { headers: { "X-Qirtasiya": "1" } }).then(function (r) { return r.json(); }).then(function (r) {
+      var on = !!(r && r.online), now = Date.now();
+      var st = null;
+      try { st = JSON.parse(localStorage.getItem("khw.net") || "null"); } catch (e) { }
+      if (on) net.down = 0;
+      else if (!net.down) net.down = (st && st.down && now - (st.seen || 0) < 300000) ? st.down : now;
+      net.on = on;
+      try { localStorage.setItem("khw.net", JSON.stringify({ down: net.down, seen: now })); } catch (e) { }
+      paintNet();
+    }).catch(function () { paintNet(); });
+  }
+  function netStart() {
+    if (!feat("net") || net.timer) return;
+    netCheck();
+    net.timer = setInterval(netCheck, 30000);
   }
 
   /* ---------- الإقلاع ---------- */
@@ -3509,6 +3580,7 @@ var App = (function () {
       if (typeof Expenses !== "undefined") setTimeout(function () { if (!readOnly) Expenses.recur(); }, 3000);
       window.addEventListener("hashchange", route);
       tickClock(); setInterval(tickClock, 20000);
+      netStart();
 
       document.addEventListener("keydown", function (e) {
         if (e.key === "F2") { e.preventDefault(); location.hash = "#/pos"; }
@@ -3586,7 +3658,12 @@ var App = (function () {
     isSecond: function () { return !!dev.second; },
     /* على الأساس الجديد (قرار 0025): النواة تعطي رقم ما رأته الشاشة مع كل تحميل */
     isX3: function () { return !!x3.rev; },
-    isX4: isX4, feat: feat, edition: function () { return EDITION; }, can: can, allow: allow, closeTop: closeTop, rebuildNav: function () { buildNav(); refreshBadges(); }, fitRail: fitRail,
+    isX4: isX4, feat: feat, devOff: devOff,
+    /* خيارات المطور: الصفحات اللي تنطفي (بأسمائها) */
+    devPages: function () {
+      return PAGES.filter(function (p) { return p.k && !p.inSet && !DEV_FIXED[p.k] && (!p.x4 || (FEATS[edName()] || {})[p.x4]); })
+        .map(function (p) { return [p.k, pageName(p)]; });
+    }, netStart: netStart, netCheck: netCheck, edition: function () { return EDITION; }, can: can, allow: allow, closeTop: closeTop, rebuildNav: function () { buildNav(); refreshBadges(); }, fitRail: fitRail,
     /* للاختبار: الحفظ بالفرق */
     __snap: {
       of: snapOf, text: snapText, patch: snapPatch, apply: x3Apply,

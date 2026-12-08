@@ -49,6 +49,36 @@ function siteServer() {
   });
   return new Promise(r => srv.listen(0, '127.0.0.1', () => r({ srv, url: 'http://127.0.0.1:' + srv.address().port + '/' })));
 }
+/* خادم مزيّف: كل مصدر كتب بصيغته الحقيقية (من ردود حقيقية، مختصرة)، و/net لمؤشر الإنترنت */
+function fakeSources() {
+  const AR = '9789770950685', AR10 = '9770950688';
+  const st = { netUp: true, port: 0 };
+  const srv = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x'), q = decodeURIComponent(u.search);
+    const send = (code, type, body, delay) => setTimeout(() => { res.writeHead(code, { 'Content-Type': type + '; charset=utf-8' }); res.end(body); }, delay || 0);
+    const has = q.includes(AR) || q.includes(AR10);
+    if (u.pathname === '/net') return send(st.netUp ? 200 : 503, 'text/plain', st.netUp ? 'Microsoft Connect Test' : 'down');
+    if (u.pathname === '/google') return send(429, 'application/json', JSON.stringify({ error: { code: 429, message: 'Quota exceeded' } }));
+    if (u.pathname === '/openlib') {
+      const key = q.includes('ISBN:' + AR) ? 'ISBN:' + AR : 'ISBN:' + AR10;
+      return send(200, 'application/json', JSON.stringify(has ? { [key]: { title: 'عزازيل', authors: [{ name: 'يوسف زيدان' }], publishers: [{ name: 'دار الشروق' }], publish_date: '2008', number_of_pages: 380 } } : {}));
+    }
+    if (u.pathname === '/archive') return send(200, 'application/json', JSON.stringify({ response: { numFound: has ? 1 : 0,
+      docs: has ? [{ title: 'عزازيل', creator: ['يوسف زيدان'], publisher: 'دار الشروق', date: '2008-01-01T00:00:00Z' }] : [] } }), 300);
+    if (u.pathname === '/loc') return send(200, 'text/xml', !has ? '<zs:searchRetrieveResponse><zs:numberOfRecords>0</zs:numberOfRecords></zs:searchRetrieveResponse>' :
+      '<zs:searchRetrieveResponse><zs:numberOfRecords>1</zs:numberOfRecords><zs:records><zs:record><zs:recordData><mods xmlns="http://www.loc.gov/mods/v3" version="3.8">' +
+      '<titleInfo><title>ʻAzāzīl :</title><subTitle>riwāyah</subTitle></titleInfo><titleInfo altRepGroup="01" script="Arab"><title>عزازيل :</title><subTitle>رواية</subTitle></titleInfo>' +
+      '<name type="personal" usage="primary"><namePart>Zaydān, Yūsuf,</namePart></name><name type="personal" altRepGroup="02" script="Arab"><namePart>زيدان، يوسف،</namePart></name>' +
+      '<originInfo><dateIssued encoding="marc">2008</dateIssued><publisher>Dār al-Shurūq</publisher><dateIssued>2008</dateIssued></originInfo>' +
+      '<originInfo altRepGroup="03" script="Arab"><publisher>دار الشروق،</publisher></originInfo>' +
+      '<physicalDescription><extent>380 p. ; 21 cm.</extent></physicalDescription><identifier type="isbn">9789770950685</identifier></mods></zs:recordData></zs:record></zs:records></zs:searchRetrieveResponse>', 600);
+    if (u.pathname === '/bnf') return send(200, 'text/xml', '<srw:searchRetrieveResponse><srw:numberOfRecords>0</srw:numberOfRecords></srw:searchRetrieveResponse>', 200);
+    if (u.pathname === '/dnb') return send(200, 'text/xml', '<searchRetrieveResponse><numberOfRecords>0</numberOfRecords></searchRetrieveResponse>', 1600);
+    send(404, 'text/plain', 'no');
+  });
+  return new Promise(r => srv.listen(0, '127.0.0.1', () => { st.port = srv.address().port; st.srv = srv; srv.unref(); r(st); }));
+}
+
 const lastModal = p => p.evaluate(() => { const m = [...document.querySelectorAll('#modalHost .modal')].pop(); return m ? m.innerText : ''; });
 async function saved(p) {
   const t0 = Date.now(); let saw = false, okAt = 0;
@@ -67,7 +97,11 @@ async function saved(p) {
   const tpl = path.join(tmp, 'tpl');
   fs.mkdirSync(tpl);
   console.log('يبني «منظومة خوارزم»…');
-  E.buildEngine(tpl, 'khwarizm');
+  E.buildEngine(tpl, 'khwarizm', { devCode: 'TestDev12345' });
+  /* مصادر الكتب ومؤشر الإنترنت على خادم مزيّف بصيغة كل مصدر الحقيقية (المحرك يسأله بدل الإنترنت) */
+  const fake = await fakeSources();
+  process.env.QIRTASIYA_ISBN_FAKE = 'http://127.0.0.1:' + fake.port;
+  process.env.QIRTASIYA_NET_URL = 'http://127.0.0.1:' + fake.port + '/net';
   const A = path.join(tmp, 'shop'), data = path.join(A, 'data');
   fs.mkdirSync(data, { recursive: true }); fs.mkdirSync(A + '-home', { recursive: true });
   E.copyEngine(tpl, A);
@@ -89,7 +123,7 @@ async function saved(p) {
     console.log('\n== 1. جهاز جديد بلا بيانات ==');
     let port = await E.waitPort(A);
     let info = (await E.call(port, '/api/info')).body;
-    ok(info.edition === 'khwarizm' && info.app === 'منظومة خوارزم للمكاتب' && /^1\.0/.test(info.version), 'الاسم «منظومة خوارزم» وإصدارها ' + info.version, info);
+    ok(info.edition === 'khwarizm' && info.app === 'منظومة خوارزم للمكاتب' && /^1\.1/.test(info.version), 'الاسم «منظومة خوارزم» وإصدارها ' + info.version, info);
     ok(info.db === true && info.x3 === true && !info.hasData, 'القاعدة من أول تشغيل، بشاشات 3.x، بلا خادم ربط ولا «هذا جهاز المحل»', info);
     ok(/[\\/]Khwarizm[\\/]data$/.test(info.dataDir) || info.dataDir === data, 'مجلد بياناتها ' + info.dataDir);
     ok(info.profitSet === false, 'ولا رمز أرباح بعد', info);
@@ -166,6 +200,89 @@ async function saved(p) {
     info = (await E.call(port, '/api/info')).body;
     r = await E.call(port, '/api/profit-unlock', { code: '4826' });
     ok(info.profitSet === true && r.body.ok === true, 'والرمز الجديد يفتحها بعدها', [info.profitSet, r.body]);
+
+    console.log('\n== 4ب. البحث عن الكتاب في مصادر كثيرة ==');
+    await p.evaluate(() => { location.hash = '#/stock'; App.route(); Inv.editBook(); }); await sleep(600);
+    await p.fill('#isbnQ', '9789770950685');
+    await p.click('#isbnGo'); await sleep(450);
+    let kpr = await p.evaluate(() => ({ pct: (document.getElementById('isbnPct') || {}).textContent, chips: document.querySelectorAll('.isbn-src').length,
+      wait: document.querySelectorAll('.isbn-src.wait').length, now: (document.getElementById('isbnNow') || {}).textContent }));
+    ok(kpr.chips === 6 && kpr.wait >= 1 && /^\d+%$/.test(kpr.pct) && parseInt(kpr.pct, 10) < 100 && /جاري البحث في: .*المكتبة الوطنية الألمانية/.test(kpr.now),
+      'وهو يدوّر: شريط بالنسبة (' + kpr.pct + ')، و6 مصادر، و«جاري البحث في: …»', kpr);
+    await p.waitForFunction(() => (document.getElementById('isbnPct') || {}).textContent === '100%', null, { timeout: 15000 }).catch(() => { });
+    kpr = await p.evaluate(() => ({ pct: document.getElementById('isbnPct').textContent, now: document.getElementById('isbnNow').textContent,
+      err: [...document.querySelectorAll('.isbn-src.err')].map(e => e.textContent), hit: document.querySelectorAll('.isbn-src.hit').length,
+      cards: [...document.querySelectorAll('#isbnHits .isbn-card.found')].map(c => c.innerText) }));
+    ok(kpr.pct === '100%' && /خلص البحث في 6 مصادر — لقينا 2 نتائج/.test(kpr.now) && kpr.hit === 3 && kpr.err.length === 1 && /Google/.test(kpr.err[0]),
+      'خلص: 100%، لقاه 3 مصادر وواحد ما ردّش (Google)، ونتيجتين', kpr);
+    ok(kpr.cards.length === 2 && /عزازيل/.test(kpr.cards[0]) && /Open Library/.test(kpr.cards[0]) && /أرشيف الإنترنت/.test(kpr.cards[0]) && /يوسف زيدان/.test(kpr.cards[0]) && /دار الشروق/.test(kpr.cards[0]),
+      'نفس الكتاب من مصدرين = نتيجة وحدة باسمي المصدرين', kpr.cards[0]);
+    ok(/عزازيل — رواية/.test(kpr.cards[1]) && /مكتبة الكونغرس/.test(kpr.cards[1]) && /380 صفحة/.test(kpr.cards[1]) && /المؤلف: زيدان، يوسف\n/.test(kpr.cards[1]) && /دار النشر: دار الشروق /.test(kpr.cards[1]),
+      'مكتبة الكونغرس: العنوان والمؤلف ودار النشر بالعربي (مش بالحروف اللاتينية) وعدد الصفحات', kpr.cards[1]);
+    await p.click('#isbnHits button:has-text("استعمل هذي") >> nth=0'); await sleep(300);
+    const kfilled = await p.evaluate(() => ({ t: document.getElementById('f_title').value, a: (document.getElementById('f_author') || {}).value, b: (document.getElementById('f_barcode') || {}).value }));
+    ok(kfilled.t === 'عزازيل' && kfilled.a === 'يوسف زيدان' && kfilled.b === '9789770950685', 'اختار النتيجة: عبّى العنوان والمؤلف والباركود', kfilled);
+    let kr2 = (await E.call(port, '/api/isbn2?code=978977095068&src=loc')).body;
+    ok(kr2.ok === false && /13/.test(kr2.error), 'رقم ناقص مرفوض', kr2);
+    kr2 = (await E.call(port, '/api/isbn2?code=9770950688&src=openlib')).body;
+    ok(kr2.found && kr2.title === 'عزازيل', 'الرقم القديم (10 أرقام) يلقى نفس الكتاب', kr2);
+    await p.evaluate(() => document.querySelectorAll('#modalHost .overlay').forEach(o => o.remove()));
+
+    console.log('\n== 4ج. مؤشر الإنترنت ==');
+    let knd = await p.evaluate(() => { const e = document.getElementById('netDot'); return e ? { cls: e.className, t: e.innerText } : null; });
+    ok(knd && / on/.test(knd.cls) && knd.t === 'متصل بالإنترنت', 'فوق جنب التاريخ: نقطة خضراء «متصل بالإنترنت»', knd);
+    fake.netUp = false;
+    await p.evaluate(() => App.netCheck()); await sleep(700);
+    knd = await p.evaluate(() => { const e = document.getElementById('netDot'); return { cls: e.className, t: e.innerText }; });
+    ok(/ off/.test(knd.cls) && knd.t === 'غير متصل بالإنترنت منذ أقل من دقيقة', 'انقطع: نقطة حمراء «غير متصل بالإنترنت منذ أقل من دقيقة»', knd);
+    await p.evaluate(() => localStorage.setItem('khw.net', JSON.stringify({ down: Date.now() - 5 * 60000 - 2000, seen: Date.now() })));
+    await p.reload(); await p.waitForFunction(() => window.App && App.S && App.S.meta && document.getElementById('view'), null, { timeout: 60000 }); await sleep(1800);
+    knd = await p.evaluate(() => { const e = document.getElementById('netDot'); return e && e.innerText; });
+    ok(knd === 'غير متصل بالإنترنت منذ 5 دقائق', 'بعد إعادة فتح الصفحة يكمّل العدّ: «منذ 5 دقائق»', knd);
+    fake.netUp = true;
+    await p.evaluate(() => App.netCheck()); await sleep(700);
+    knd = await p.evaluate(() => document.getElementById('netDot').innerText);
+    ok(knd === 'متصل بالإنترنت', 'رجع الاتصال: أخضر من جديد', knd);
+
+    console.log('\n== 4د. خيارات المطور ==');
+    await p.evaluate(() => { location.hash = '#/settings?tab=dev'; App.route(); }); await sleep(500);
+    ok(await p.evaluate(() => !!document.getElementById('devCode') && !document.querySelector('.dev-tg')), 'تبويب «خيارات المطور» مقفول برمز');
+    await p.fill('#devCode', 'Wrong12345'); await p.click('#devGo'); await sleep(900);
+    ok(await p.evaluate(() => /الرمز غلط/.test(document.getElementById('devMsg').textContent) && !document.querySelector('.dev-tg')), 'رمز غلط: «الرمز غلط» وتقعد مقفولة');
+    await p.fill('#devCode', 'testdev-12345'); await p.click('#devGo'); await sleep(1500);
+    const dvo = await p.evaluate(() => ({ n: document.querySelectorAll('.dev-tg').length, txt: document.getElementById('view').innerText }));
+    ok(dvo.n > 15 && /الصفحات في الشريط الجانبي/.test(dvo.txt) && /المميزات/.test(dvo.txt) && /مصادر البحث عن الكتاب/.test(dvo.txt) && /مكتبة الكونغرس/.test(dvo.txt),
+      'الرمز الصح (حروف كبيرة أو صغيرة وشرطة ما تفرق) يفتحها: الصفحات والمميزات والمصادر (' + dvo.n + ' مفتاح)', dvo.n);
+    ok(/رقم الترخيص/.test(dvo.txt) && /الكمبيوتر الرئيسي/.test(dvo.txt) && /v1\.1/.test(dvo.txt), 'ومعلومات: الإصدار ورقم الترخيص والجهاز', dvo.txt.slice(-300));
+    await p.click('.dev-tg:has-text("المصروفات") input'); await sleep(500);
+    await p.click('.dev-tg:has-text("مؤشر الإنترنت") input'); await sleep(500);
+    await p.click('.dev-tg:has-text("Google Books") input'); await sleep(800);
+    let kst = await p.evaluate(() => ({ off: Object.keys((App.S.meta.dev || {}).off || {}).sort(), nav: !!document.querySelector('.nav-item[data-k="expenses"]'),
+      dot: !!document.getElementById('netDot'), dash: !!document.querySelector('.nav-item[data-k="dash"]') }));
+    ok(kst.off.join(',') === 'feat:net,isbn:google,page:expenses' && !kst.nav && !kst.dot && kst.dash, 'طفّى المصروفات (اختفت من الشريط) ومؤشر الإنترنت ومصدر Google', kst);
+    ok(await p.evaluate(() => { location.hash = '#/expenses'; App.route(); return location.hash !== '#/expenses'; }), 'وصفحة المصروفات المطفية ما تنفتحش برابطها');
+    ok(await saved(p), 'وتحفظت في بيانات المكتبة');
+    const kdisk2 = JSON.parse(fs.readFileSync(path.join(data, 'store.json'), 'utf8'));
+    ok(kdisk2.meta.dev && kdisk2.meta.dev.off['page:expenses'] === 1, 'في store.json: meta.dev.off', kdisk2.meta.dev);
+    await p.evaluate(() => { location.hash = '#/stock'; App.route(); Inv.editBook(); }); await sleep(500);
+    await p.fill('#isbnQ', '9789770950685'); await p.click('#isbnGo');
+    await p.waitForFunction(() => (document.getElementById('isbnPct') || {}).textContent === '100%', null, { timeout: 15000 }).catch(() => { });
+    ok(await p.evaluate(() => document.querySelectorAll('.isbn-src').length === 5 && /خلص البحث في 5 مصادر/.test(document.getElementById('isbnNow').textContent)), 'البحث بعدها في 5 مصادر (بلا Google)');
+    await p.evaluate(() => document.querySelectorAll('#modalHost .overlay').forEach(o => o.remove()));
+    await p.evaluate(() => { location.hash = '#/settings?tab=dev'; App.route(); }); await sleep(400);
+    await p.click('.dev-tg:has-text("المصروفات") input'); await sleep(300);
+    await p.click('.dev-tg:has-text("مؤشر الإنترنت") input'); await sleep(300);
+    await p.click('.dev-tg:has-text("Google Books") input'); await sleep(500);
+    kst = await p.evaluate(() => ({ off: Object.keys((App.S.meta.dev || {}).off || {}), nav: !!document.querySelector('.nav-item[data-k="expenses"]'), dot: !!document.getElementById('netDot') }));
+    ok(kst.off.length === 0 && kst.nav && kst.dot, 'رجّعها: المصروفات ومؤشر الإنترنت رجعوا', kst);
+    await p.click('button:has-text("اقفل خيارات المطور")'); await sleep(300);
+    ok(await p.evaluate(() => !!document.getElementById('devCode')), '«اقفل خيارات المطور» يقفلها');
+    kr2 = (await E.call(port, '/api/dev-unlock', { code: 'TestDev12345' })).body;
+    ok(kr2.ok === true, 'والمحرك يفتحها بالرمز', kr2);
+    let kfails = 0;
+    for (let i = 0; i < 5; i++) kfails += (await E.call(port, '/api/dev-unlock', { code: 'nope' + i + 'xxxxxx' })).body.ok ? 0 : 1;
+    kr2 = (await E.call(port, '/api/dev-unlock', { code: 'TestDev12345' })).body;
+    ok(kfails === 5 && kr2.ok === false && /استنى دقيقة/.test(kr2.error), 'خمس محاولات غلط: يستنى دقيقة حتى بالرمز الصح', kr2);
 
     console.log('\n== 5. الأجهزة وتطبيق الهاتف ==');
     await p.evaluate(() => { location.hash = '#/settings?tab=devices'; App.route(); }); await sleep(800);
@@ -312,7 +429,7 @@ async function saved(p) {
 
     console.log('\n== 8. مصراتة وطرابلس كما كانتا ==');
     const eds = await p.evaluate(() => {
-      const fl = ['staff', 'logs', 'firstCount', 'zeroPrice', 'phoneShop', 'single', 'subjects', 'authors', 'devices', 'fastSync', 'hideMoney', 'terms4', 'oldImport', 'exportPage'];
+      const fl = ['staff', 'logs', 'firstCount', 'zeroPrice', 'phoneShop', 'single', 'subjects', 'authors', 'devices', 'fastSync', 'hideMoney', 'terms4', 'oldImport', 'exportPage', 'isbnMulti', 'net', 'devOpts'];
       const out = {};
       for (const ed of ['misrata', 'tripoli']) {
         document.body.setAttribute('data-edition', ed);
@@ -321,7 +438,7 @@ async function saved(p) {
       document.body.setAttribute('data-edition', 'khwarizm');
       return out;
     });
-    ok(eds.misrata.on.length === 0 && !eds.misrata.x4, 'مصراتة: لا شيء من هذا (كما كانت)', eds.misrata);
+    ok(eds.misrata.on.length === 0 && !eds.misrata.x4, 'مصراتة: لا شيء من هذا (كما كانت) — ولا البحث في مصادر كثيرة ولا مؤشر الإنترنت ولا خيارات المطور', eds.misrata);
     ok(eds.tripoli.x4 && eds.tripoli.on.length === 13 && !eds.tripoli.on.includes('single'), 'طرابلس: كل ما بُني لها، وبلا «مكتبة واحدة»', eds.tripoli);
     await p.close();
     const bad = ['log.txt'].map(f => fs.readFileSync(path.join(data, f), 'utf8') + fs.readFileSync(path.join(dataB, f), 'utf8')).join('').split('\n').filter(l => /Exception|   at |X3CHECK/.test(l));

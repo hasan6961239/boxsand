@@ -2052,3 +2052,34 @@ body.act-body{background:var(--bg,#f1f2f1);min-height:100vh;margin:0}
 .lic-join summary{cursor:pointer;font-weight:700;font-size:14px}
 .lic-join .inp{width:100%;margin-top:8px}
 .lic-join .btn{margin-top:10px;width:100%}
+
+/* ---------- منظومة خوارزم: مؤشر الإنترنت (جنب التاريخ) ---------- */
+#topbar .net-dot{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:99px;background:#fff;box-shadow:var(--shadow-1);font-size:12.5px;color:var(--muted);white-space:nowrap;margin-inline-end:8px}
+#topbar .net-dot i{width:9px;height:9px;border-radius:50%;background:#9aa3ab;flex:none}
+#topbar .net-dot.on i{background:#1fa463;box-shadow:0 0 0 3px rgba(31,164,99,.18)}
+#topbar .net-dot.off{color:#b3261e;font-weight:700}
+#topbar .net-dot.off i{background:#d93025;box-shadow:0 0 0 3px rgba(217,48,37,.2);animation:netPulse 1.6s ease-in-out infinite}
+@keyframes netPulse{50%{box-shadow:0 0 0 6px rgba(217,48,37,.05)}}
+
+/* ---------- منظومة خوارزم: البحث عن الكتاب في مصادر كثيرة ---------- */
+.isbn-prog{margin-top:10px}
+.isbn-bar{height:10px;border-radius:99px;background:var(--soft,#eef1f3);overflow:hidden}
+.isbn-bar>i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#0E6E62,#1aa093);transition:width .35s ease}
+.isbn-pct{display:flex;justify-content:space-between;font-size:13px;margin-top:6px;color:var(--muted)}
+.isbn-pct b{color:var(--text,#16181b);font-size:15px}
+.isbn-srcs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.isbn-src{font-size:12px;padding:3px 10px;border-radius:99px;background:var(--soft,#f1f3f5);color:var(--muted)}
+.isbn-src.wait{opacity:.75}
+.isbn-src.hit{background:#e3f4ee;color:#0b6b4f;font-weight:700}
+.isbn-src.err{background:#fdf1e6;color:#9a5a12}
+.isbn-hits .isbn-card.found{margin-top:8px}
+.isbn-hits .isbn-srcname{display:inline-block;font-size:12px;padding:1px 9px;border-radius:99px;background:#e6f4f3;color:#0E6E62;margin-inline-start:6px}
+
+/* ---------- منظومة خوارزم: خيارات المطور ---------- */
+.dev-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.dev-tg{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:var(--soft,#f4f6f8);cursor:pointer;font-size:14px}
+.dev-tg input{width:18px;height:18px;accent-color:#0E6E62;flex:none}
+.dev-tg.off{opacity:.6;text-decoration:line-through}
+.dev-info{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:14px}
+.dev-info b{font-family:var(--font-num)}
+.dev-log{max-height:260px;overflow:auto;background:#16181b;color:#d6dde3;border-radius:12px;padding:12px;font:12px/1.6 "DejaVu Sans Mono",Consolas,monospace;direction:ltr;text-align:left;white-space:pre-wrap}

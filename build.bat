@@ -72,6 +72,7 @@ REM منظومة خوارزم وحدها: ختم التراخيص ورقم وا�
 REM الملف المولَّد في build\ لا في src\ (src\BuildInfo.cs في المستودع): الختم لا يدخل git أبداً، ولا مصراتة وطرابلس
 set LK=
 set CT=
+set DK=
 if /i "!EDITION!"=="khwarizm" (
   if "!KHW_LICKEY!"=="" (
     echo   [خطأ] منظومة خوارزم تحتاج KHW_LICKEY ^(ختم التراخيص^) — بدونه تخرج مفتوحة بلا ترخيص.
@@ -93,8 +94,10 @@ if /i "!EDITION!"=="khwarizm" (
   del build\contact.tmp
   set LK=!KHW_LICKEY!
   set CT=!KHW_CONTACT!
+  REM رمز خيارات المطور: KHW_DEVKEY = ناتج tools\dev-key.py وهو بصمة الرمز لا الرمز. بدونه خيارات المطور مقفولة
+  set DK=!KHW_DEVKEY!
 )
-> build\BuildInfo.cs echo namespace Qirtasiya { static class BuildInfo { public const string Stamp = "!STAMP!"; public const string Edition = "!EDITION!"; public const string LicKey = "!LK!"; public const string Contact = "!CT!"; } }
+> build\BuildInfo.cs echo namespace Qirtasiya { static class BuildInfo { public const string Stamp = "!STAMP!"; public const string Edition = "!EDITION!"; public const string LicKey = "!LK!"; public const string Contact = "!CT!"; public const string DevKey = "!DK!"; } }
 
 echo   يبني... (بناء !STAMP!)
 "!CSC!" /nologo /target:winexe /optimize+ /out:%OUT% ^

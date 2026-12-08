@@ -583,12 +583,12 @@ var Inv = (function () {
       size: "wide",
       topHtml: b ? "" : '<div style="margin-bottom:14px">' + destTabs("shelf", "Inv.setNewDest") + "</div>" +
         '<button class="btn" style="margin-bottom:12px" onclick="Inv.smartPaste()">📋 لصق البيانات من جيميناي دفعة واحدة</button>' +
-        /* بيانات الكتاب من رقم الباركود (Google Books ثم Open Library، عبر المحرك) */
-        '<div class="isbn-box"><div class="isbn-h">امسح باركود الكتاب أولاً</div><div class="row isbn-row">' +
+        /* بيانات الكتاب من رقم الباركود (Google Books ثم Open Library، عبر المحرك؛ خوارزم: مصادر كثيرة، وتنطفي من خيارات المطور) */
+        (App.devOff && App.devOff("feat:isbn") ? "" : '<div class="isbn-box"><div class="isbn-h">امسح باركود الكتاب أولاً</div><div class="row isbn-row">' +
         '<input class="inp num" id="isbnQ" inputmode="numeric" autocomplete="off" placeholder="9789953000123" onkeydown="if(event.key===\'Enter\'){event.preventDefault();Inv.isbnLookup();}">' +
         '<button type="button" class="btn primary" id="isbnGo" onclick="Inv.isbnLookup()">🔎 جيب بياناته من الإنترنت</button></div>' +
         '<div class="muted small">يدوّر في الإنترنت بالرقم، ولو لقاه يعبّي العنوان والمؤلف ودار النشر — والسعر تكتبه إنت.</div>' +
-        '<div id="isbnRes"></div></div>',
+        '<div id="isbnRes"></div></div>'),
       values: b || {
         lib: lb.lib || S().meta.libraries[0] || "",
         shelf: lb.shelf || 1,
@@ -3323,6 +3323,7 @@ var Inv = (function () {
       return;
     }
     App.setField(document, "barcode", code);
+    if (App.feat && App.feat("isbnMulti")) { isbnMulti(code); return; }
     res.innerHTML = '<div class="isbn-card"><span class="muted">يدوّر في الإنترنت…</span></div>';
     if (go) go.disabled = true;
     App.apiJson("/api/isbn?code=" + encodeURIComponent(code)).then(function (r) {
@@ -3348,9 +3349,107 @@ var Inv = (function () {
       if (host) host.innerHTML = '<div class="isbn-card bad">ما قدرناش نوصلو للإنترنت — اكتب البيانات بيدك.</div>';
     });
   }
-  function isbnUse() {
-    var r = isbnGot;
+  /* ---------- منظومة خوارزم: مصادر كثيرة، كل مصدر بطلب، وشريط تقدّم ----------
+     كل النتائج تبان باسم مصدرها والمستخدم يختار؛ نفس العنوان من أكثر من مصدر = نتيجة وحدة (الأكمل) */
+  var ISBN_SRC = [
+    ["google", "Google Books"], ["openlib", "Open Library"], ["archive", "أرشيف الإنترنت"],
+    ["loc", "مكتبة الكونغرس"], ["bnf", "المكتبة الوطنية الفرنسية"], ["dnb", "المكتبة الوطنية الألمانية"]
+  ];
+  var isbnHits = [], isbnRun = 0;
+  function isbnSources() { return ISBN_SRC.filter(function (x) { return !(App.devOff && App.devOff("isbn:" + x[0])); }); }
+  function hitKey(r) { return App.norm(String(r.title || "").split(" / ")[0]).replace(/[^a-z0-9\u0621-\u064a]/g, ""); }
+  function hitScore(r) { return (r.author ? 2 : 0) + (r.publisher ? 2 : 0) + (r.year ? 1 : 0) + (r.pages ? 1 : 0); }
+  function isbnMulti(code) {
+    var res = document.getElementById("isbnRes"), go = document.getElementById("isbnGo");
+    var srcs = isbnSources();
+    if (!res) return;
+    if (!srcs.length) { res.innerHTML = '<div class="isbn-card">مصادر البحث كلها مطفية من «خيارات المطور» — اكتب بياناته بيدك (الباركود تعبّى).</div>'; return; }
+    var run = ++isbnRun, done = 0, errs = 0, state = {}, shown = 0;
+    isbnHits = []; isbnGot = null;
+    res.innerHTML = '<div class="isbn-prog"><div class="isbn-bar"><i id="isbnBar"></i></div>' +
+      '<div class="isbn-pct"><span id="isbnNow">جاري البحث…</span><b id="isbnPct">0%</b></div><div class="isbn-srcs" id="isbnSrcs"></div></div>' +
+      '<div class="isbn-hits" id="isbnHits"></div>';
+    if (go) go.disabled = true;
+    srcs.forEach(function (x) { state[x[0]] = "wait"; });
+    function paint(final) {
+      if (run !== isbnRun) return;
+      var bar = document.getElementById("isbnBar"), pct = document.getElementById("isbnPct"), now = document.getElementById("isbnNow"), chips = document.getElementById("isbnSrcs");
+      if (!bar) return;
+      /* الشريط يمشي بالشوية وهو يستنى، ويقفز لما يخلص مصدر: 0% … 100% */
+      var real = done / srcs.length * 100;
+      if (final) shown = 100;
+      else shown = Math.max(real, shown + (Math.min(real + 80 / srcs.length, 97) - shown) * 0.07);
+      bar.style.width = shown.toFixed(1) + "%";
+      pct.textContent = Math.floor(shown) + "%";
+      var waiting = srcs.filter(function (x) { return state[x[0]] === "wait"; }).map(function (x) { return x[1]; });
+      now.textContent = final ? "خلص البحث في " + srcs.length + " مصادر — " + (isbnHits.length ? "لقينا " + isbnHits.length + (isbnHits.length === 1 ? " نتيجة" : " نتائج") : "ما لقيناش الكتاب")
+        : "جاري البحث في: " + waiting.join("، ");
+      chips.innerHTML = srcs.map(function (x) {
+        var st = state[x[0]];
+        return '<span class="isbn-src ' + st + '">' + (st === "wait" ? "⏳ " : st === "hit" ? "✓ " : st === "err" ? "⚠ " : "— ") + App.esc(x[1]) + "</span>";
+      }).join("");
+    }
+    var creep = setInterval(function () { if (run !== isbnRun || done === srcs.length) { clearInterval(creep); return; } paint(); }, 200);
+    function addHit(r, name) {
+      r.srcNames = [name];
+      var k = hitKey(r), same = null;
+      isbnHits.forEach(function (h) { if (!same && k && hitKey(h) === k) same = h; });
+      if (same) {
+        if (hitScore(r) > hitScore(same)) { r.srcNames = same.srcNames.concat([name]); isbnHits[isbnHits.indexOf(same)] = r; }
+        else same.srcNames.push(name);
+      } else isbnHits.push(r);
+      isbnHits.sort(function (a, b) { return (b.srcNames.length - a.srcNames.length) || (hitScore(b) - hitScore(a)); });
+      paintHits();
+    }
+    function finish() {
+      clearInterval(creep);
+      var g = document.getElementById("isbnGo");
+      if (g) g.disabled = false;
+      paint(true);
+      var host = document.getElementById("isbnHits");
+      if (!host || isbnHits.length) return;
+      host.innerHTML = errs === srcs.length
+        ? '<div class="isbn-card bad">ما قدرناش نوصلو للإنترنت — تأكد من الاتصال، أو اكتب البيانات بيدك.</div>'
+        : '<div class="isbn-card">ما لقيناش الكتاب هذا في ' + srcs.length + " مصادر" + (errs ? " (" + errs + " منهم ما ردّوش)" : "") + " — اكتب بياناته بيدك (الباركود تعبّى).</div>";
+    }
+    paint();
+    srcs.forEach(function (x) {
+      App.apiJson("/api/isbn2?code=" + encodeURIComponent(code) + "&src=" + x[0]).then(function (r) {
+        if (run !== isbnRun) return;
+        if (r && r.ok && r.found) { state[x[0]] = "hit"; addHit(r, x[1]); }
+        else if (r && r.ok) state[x[0]] = "none";
+        else { state[x[0]] = "err"; errs++; }
+      }).catch(function () {
+        if (run !== isbnRun) return;
+        state[x[0]] = "err"; errs++;
+      }).then(function () {
+        if (run !== isbnRun) return;
+        done++;
+        if (done === srcs.length) finish(); else paint();
+      });
+    });
+  }
+  function paintHits() {
+    var host = document.getElementById("isbnHits");
+    if (!host) return;
+    host.innerHTML = isbnHits.map(function (r, i) {
+      var pub = r.publisher ? pubLike(r.publisher) : null;
+      var extra = [r.year ? "سنة " + r.year : "", r.pages ? r.pages + " صفحة" : ""].filter(Boolean).join(" · ");
+      return '<div class="isbn-card found"><div class="isbn-ic">📘</div><div class="isbn-info">' +
+        "<div><b>" + App.esc(r.title) + "</b>" + r.srcNames.map(function (n) { return '<span class="isbn-srcname">' + App.esc(n) + "</span>"; }).join("") + "</div>" +
+        (r.author ? "<div>المؤلف: <b>" + App.esc(r.author) + "</b></div>" : "") +
+        (r.publisher ? "<div>دار النشر: <b>" + App.esc(r.publisher) + "</b> " + (pub ? '<span class="badge ok">موجودة عندك' + (App.norm(pub.name) !== App.norm(r.publisher) ? ": " + App.esc(pub.name) : "") + "</span>" : '<span class="badge">مش في قائمتك</span>') + "</div>" : "") +
+        (extra ? '<div class="muted small">' + App.esc(extra) + "</div>" : "") +
+        '<div class="row" style="gap:8px;margin-top:8px"><button type="button" class="btn primary sm" onclick="Inv.isbnUse(' + i + ')">استعمل هذي</button>' +
+        (i === isbnHits.length - 1 ? '<button type="button" class="btn ghost sm" onclick="Inv.isbnNo()">لا، مش واحد منهم</button>' : "") + "</div></div></div>";
+    }).join("");
+  }
+  function isbnUse(i) {
+    var r = typeof i === "number" ? isbnHits[i] : isbnGot;
     if (!r) return;
+    isbnRun++;
+    var g = document.getElementById("isbnGo");
+    if (g) g.disabled = false;
     App.setField(document, "title", r.title || "");
     if (r.author) App.setField(document, "author", r.author);
     var pub = r.publisher ? pubLike(r.publisher) : null;
@@ -3364,7 +3463,9 @@ var Inv = (function () {
     if (pr) setTimeout(function () { pr.focus(); }, 50);
   }
   function isbnNo() {
-    isbnGot = null;
+    isbnGot = null; isbnHits = []; isbnRun++;
+    var g = document.getElementById("isbnGo");
+    if (g) g.disabled = false;
     var host = document.getElementById("isbnRes");
     if (host) host.innerHTML = '<div class="isbn-card">تمام — اكتب بياناته بيدك (الباركود تعبّى).</div>';
   }
@@ -3577,7 +3678,7 @@ var Inv = (function () {
     bulkSet: bulkSet, bulkDel: bulkDel, bulkAll: bulkAll,
     bulkQtyKey: bulkQtyKey, bulkFocusQty: bulkFocusQty,
     bulkPrice: bulkPrice, bpSet: bpSet, bpUndoLast: bpUndoLast, __bpPlan: bpPlan, __bp: bp,
-    isbnLookup: isbnLookup, isbnUse: isbnUse, isbnNo: isbnNo
+    isbnLookup: isbnLookup, isbnUse: isbnUse, isbnNo: isbnNo, isbnSrcList: function () { return ISBN_SRC.slice(); }
   };
 })();
 

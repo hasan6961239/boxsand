@@ -888,11 +888,16 @@ var Rep = (function () {
     { k: "staff", t: "الموظفون والصلاحيات", perm: "staff", x4: "staff" },
     { k: "devices", t: "الأجهزة والفروع", perm: ["settings", "devices"] },
     { k: "notify", t: "الإشعارات", perm: "settings" },
-    { k: "data", t: "النسخ الاحتياطي والبيانات", perm: "settings" }
+    { k: "data", t: "النسخ الاحتياطي والبيانات", perm: "settings" },
+    /* منظومة خوارزم: لصاحب المنظومة، برمز */
+    { k: "dev", t: "خيارات المطور", perm: "settings", x4: "devOpts" }
   ];
 
   function setTabs() {
-    return SET_TABS.filter(function (t) { return (!t.x4 || (App.feat && App.feat(t.x4))) && App.can(t.perm); });
+    return SET_TABS.filter(function (t) {
+      if (t.k === "devices" && App.devOff && App.devOff("feat:phone")) return false;
+      return (!t.x4 || (App.feat && App.feat(t.x4))) && App.can(t.perm);
+    });
   }
 
   function goSetTab(k) { setTab = k; App.rerender(); }
@@ -918,8 +923,118 @@ var Rep = (function () {
     if (setTab === "devices") return h + (one ? setPhone() : setDevices());
     if (setTab === "notify") return h + Notify.page();
     if (setTab === "data") return h + setData();
+    if (setTab === "dev") return h + setDev();
     return h + setGeneral();
   }
+
+  /* ---------- منظومة خوارزم: خيارات المطور ----------
+     تنفتح برمز صاحب المنظومة (المحرك يفحصه ببصمته)، وتنقفل بعد 20 دقيقة أو لما يتسكّر البرنامج.
+     ما ينطفي يتحفظ في بيانات المكتبة (meta.dev.off) فيوصل كل أجهزتها */
+  var devOpen = 0;
+  var DEV_FEATS_UI = [
+    ["feat:staff", "الموظفين وتسجيل الدخول بكلمة السر"],
+    ["feat:firstCount", "«الجرد الأول» في صفحة الجرد"],
+    ["feat:zeroPrice", "سؤال سعر الكتاب اللي سعره صفر عند البيع"],
+    ["feat:isbn", "البحث عن بيانات الكتاب في الإنترنت بالباركود"],
+    ["feat:net", "مؤشر الإنترنت فوق جنب التاريخ"],
+    ["feat:phone", "تبويب «الأجهزة وتطبيق الهاتف» في الإعدادات"]
+  ];
+  function devIsOpen() { return devOpen > 0 && Date.now() - devOpen < 20 * 60000; }
+  function setDev() {
+    if (!devIsOpen()) {
+      devOpen = 0;
+      return '<div class="card" style="max-width:560px"><div class="card-head"><h3>🔒 خيارات المطور</h3></div><div class="card-body">' +
+        '<p class="muted" style="line-height:1.8;margin:0 0 12px">لصاحب المنظومة بس: تشغيل وإطفاء الصفحات والمميزات، ومعلومات الترخيص. اكتب رمز المطور.</p>' +
+        '<div class="row" style="gap:8px"><input class="inp" type="password" id="devCode" autocomplete="off" placeholder="رمز المطور" style="flex:1" ' +
+        'onkeydown="if(event.key===\'Enter\'){event.preventDefault();Rep.devUnlock();}">' +
+        '<button class="btn primary" id="devGo" onclick="Rep.devUnlock()">افتح</button></div>' +
+        '<div id="devMsg" class="small" style="margin-top:8px;color:#b3261e"></div></div></div>';
+    }
+    var off = (S().meta.dev && S().meta.dev.off) || {};
+    var tg = function (k, label) {
+      var on = !off[k];
+      return '<label class="dev-tg' + (on ? "" : " off") + '"><input type="checkbox" data-dev="' + App.esc(k) + '" ' + (on ? "checked " : "") +
+        'onchange="Rep.devSet(this.getAttribute(\'data-dev\'), !this.checked)"><span>' + App.esc(label) + "</span></label>";
+    };
+    setTimeout(devLoad, 0);
+    return '<div class="grid g2">' +
+      '<div class="card" style="grid-column:1/-1"><div class="card-head"><h3>الصفحات في الشريط الجانبي</h3><div class="spacer"></div>' +
+      '<span class="muted small">اللي تطفيها تختفي من كل أجهزة المكتبة. لوحة اليوم ونقطة البيع والإعدادات ما تنطفيش.</span></div><div class="card-body"><div class="dev-grid">' +
+      App.devPages().map(function (p) { return tg("page:" + p[0], p[1]); }).join("") + "</div></div></div>" +
+      '<div class="card"><div class="card-head"><h3>المميزات</h3></div><div class="card-body"><div class="dev-grid" style="grid-template-columns:1fr">' +
+      DEV_FEATS_UI.map(function (f) { return tg(f[0], f[1]); }).join("") + "</div></div></div>" +
+      '<div class="card"><div class="card-head"><h3>مصادر البحث عن الكتاب</h3></div><div class="card-body"><div class="dev-grid" style="grid-template-columns:1fr">' +
+      Inv.isbnSrcList().map(function (x) { return tg("isbn:" + x[0], x[1]); }).join("") + "</div></div></div>" +
+      '<div class="card"><div class="card-head"><h3>معلومات</h3></div><div class="card-body"><div class="dev-info" id="devInfo"><span class="muted">يجيب المعلومات…</span></div></div></div>' +
+      '<div class="card"><div class="card-head"><h3>أدوات</h3></div><div class="card-body"><div class="row" style="gap:8px;flex-wrap:wrap">' +
+      '<button class="btn" onclick="Rep.backupNow()">نسخة احتياطية الآن</button>' +
+      '<button class="btn" onclick="Rep.devNet()">فحص الإنترنت الآن</button>' +
+      '<button class="btn" onclick="Rep.devLog()">اعرض سجل البرنامج</button>' +
+      '<button class="btn ghost" onclick="Rep.devLock()">🔒 اقفل خيارات المطور</button></div>' +
+      '<div id="devLogBox" style="margin-top:12px"></div></div></div></div>';
+  }
+  function devLoad() {
+    var box = document.getElementById("devInfo");
+    if (!box) return;
+    Promise.all([
+      App.apiJson("/api/info").catch(function () { return null; }),
+      fetch("/api/act/status", { headers: { "X-Qirtasiya": "1" } }).then(function (r) { return r.json(); }).catch(function () { return null; })
+    ]).then(function (rs) {
+      var info = rs[0] || {}, st = rs[1] || {};
+      var host = document.getElementById("devInfo");
+      if (!host) return;
+      var lic = !st.required ? "بلا ترخيص (نسخة تجربة)" : !st.active ? "مقفولة — تستنى كود" : st.forever ? "مدى الحياة (بيع)" : "اشتراك لين " + (st.until || "?");
+      var rows = [
+        ["المنظومة", (info.app || "") + " — v" + (info.version || "?") + (info.build ? " · " + info.build : "")],
+        ["رقم الترخيص", st.licNo || "—"],
+        ["الترخيص", lic],
+        ["هذا الجهاز", App.isSecond && App.isSecond() ? "كمبيوتر ثاني" : "الكمبيوتر الرئيسي"],
+        ["مجلد البيانات", info.dataDir || "—"]
+      ];
+      host.innerHTML = rows.map(function (r) { return "<span class=\"muted\">" + App.esc(r[0]) + "</span><b>" + App.esc(r[1]) + "</b>"; }).join("");
+    });
+  }
+  function devUnlock() {
+    var el = document.getElementById("devCode"), msg = document.getElementById("devMsg"), go = document.getElementById("devGo");
+    if (!el) return;
+    if (go) go.disabled = true;
+    App.apiJson("/api/dev-unlock", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: el.value })
+    }).then(function (r) {
+      if (go) go.disabled = false;
+      if (r && r.ok) { devOpen = Date.now(); App.rerender(); return; }
+      if (msg) msg.textContent = (r && r.error) || "الرمز غلط";
+      el.select();
+    }).catch(function () { if (go) go.disabled = false; if (msg) msg.textContent = "ما قدرناش نفحصو الرمز الحين."; });
+  }
+  function devSet(k, isOff) {
+    if (!devIsOpen()) { App.toast("خيارات المطور انقفلت — افتحها بالرمز من جديد.", "warn"); App.rerender(); return; }
+    var m = S().meta;
+    m.dev = m.dev || {};
+    m.dev.off = m.dev.off || {};
+    if (isOff) m.dev.off[k] = 1; else delete m.dev.off[k];
+    App.log("خيارات المطور", (isOff ? "أُطفئ: " : "شُغّل: ") + k);
+    App.save();
+    App.rebuildNav();
+    if (k === "feat:net") { App.netStart(); App.netCheck(); }
+    if (k === "feat:staff" && typeof Staff !== "undefined" && Staff.boot) Staff.boot();
+    App.rerender();
+  }
+  function devNet() {
+    App.toast("يفحص الاتصال…", "");
+    fetch("/api/net", { headers: { "X-Qirtasiya": "1" } }).then(function (r) { return r.json(); }).then(function (r) {
+      App.toast(r && r.online ? "متصل بالإنترنت ✓" : "غير متصل بالإنترنت", r && r.online ? "ok" : "bad");
+      App.netCheck();
+    }).catch(function () { App.toast("ما قدرناش نفحصو.", "bad"); });
+  }
+  function devLog() {
+    var box = document.getElementById("devLogBox");
+    if (!box) return;
+    App.apiJson("/api/log-tail").then(function (r) {
+      box.innerHTML = '<div class="dev-log">' + App.esc((r && r.log) || "السجل فاضي") + "</div>";
+    }).catch(function () { box.textContent = "ما قدرناش نقرو السجل."; });
+  }
+  function devLock() { devOpen = 0; App.rerender(); }
 
   function setGeneral() {
     var m = S().meta;
@@ -2026,7 +2141,7 @@ var Rep = (function () {
     copyDir: copyDir, linkMain: linkMain, linkSecond: linkSecond, linkNow: linkNow, linkStop: linkStop,
     phoneLink: phoneLink, phoneSecond: phoneSecond, phoneStop: phoneStop, phoneSite: phoneSite,
     dashboard: dashboard, reports: reports, settings: settings, firstRun: firstRun,
-    setTab: goSetTab, pickLogo: pickLogo, dropLogo: dropLogo, loadDevs: loadDevs,
+    setTab: goSetTab, devUnlock: devUnlock, devSet: devSet, devNet: devNet, devLog: devLog, devLock: devLock, pickLogo: pickLogo, dropLogo: dropLogo, loadDevs: loadDevs,
     syncDevicesNow: syncDevicesNow, syncBranchesNow: syncBranchesNow, setBranchEvery: setBranchEvery, unlinkDev: unlinkDev,
     setRange: setRange, quick: quick, printReport: printReport,
     setMeta: setMeta, setList: setList, letters: letters, allLetters: allLetters,
