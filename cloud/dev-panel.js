@@ -43,6 +43,8 @@
       بالترتيب Claude ← Gemini ← ChatGPT ← Groq، من اللي عندهم مفتاح بس، والخطأ يتسجّل في أخطاء المكتبة.
       المساعد مطفي لكل مكتبة لين تشغّله لها (من اللوحة أو من خيارات المطور في المنظومة).
 
+   أكواد الترخيص: من الصفحة الرئيسية «🔑 كود ترخيص جديد» (رقم الترخيص + المدة + كلمة السر)، أو «كود تجديد» في صفحة المكتبة.
+
    المسارات:
      POST /r/report        تقرير من كمبيوتر في مكتبة (X-Khw-Sig)، والرد أوامره مختومة
      POST /r/data?...      قطعة من بيانات المكتبة (لما تطلبها من اللوحة)
@@ -323,8 +325,32 @@ async function panelApi(request, env, path, url) {
     return json({ ok: true, rows: r });
   }
   if (path === "/a/usage") return usage(env);
+  if (path === "/a/newcode" && request.method === "POST") return newCode(request, env, body);
   if (path === "/a/ai" || path === "/a/ailib" || path === "/a/aitest") return aiPanel(request, env, path, body);
   return json({ ok: false, error: "not found" }, 404);
+}
+
+/* كود ترخيص لأي رقم (مكتبة جديدة أو بلا إنترنت) — بدل تطبيق «تراخيص خوارزم»، بكلمة سر اللوحة. لو المكتبة معروفة
+   في اللوحة واشتراكها لازال، المدة تبدأ بعد آخر يوم فيه (زي «كود تجديد») */
+async function newCode(request, env, body) {
+  const db = env.DB, no = clean8(body.no);
+  if (!no) return json({ ok: false, error: "رقم الترخيص لازم 8 أرقام (زي 1234-5678)" }, 400);
+  const n = Math.floor(Number(body.days));
+  if (body.days === "" || body.days === null || body.days === undefined || !(n === 0 || (n >= 1 && n <= 5000))) return json({ ok: false, error: "اختار المدة" }, 400);
+  const c = await checkPw(request, env, body.pw);
+  if (!c.ok) return json({ ok: false, error: c.error }, c.status);
+  const key = await sealKey(env);
+  if (!key) return json({ ok: false, error: "LIC_SEAL مش محطوط في Cloudflare" }, 500);
+  const lib = await db.prepare("SELECT name, info FROM libs WHERE no = ?").bind(no).first();
+  const info = lib ? parse(lib.info, {}) : {}, until = info.lic && !info.lic.forever ? dayOfDate(info.lic.until) : null;
+  let start = todayLy();
+  if (until !== null && until > start) start = until;
+  const day = n === 0 ? 0 : start + n + 1;
+  if (n !== 0 && !(day >= 1 && day <= 16383)) return json({ ok: false, error: "المدة غلط" }, 400);
+  const code = await makeCode(key, no, day), shown = no.slice(0, 4) + "-" + no.slice(4);
+  const last = day === 0 ? "مدى الحياة" : dateOf(day - 1), name = aiOneLine(body.lib, 60) || (lib && lib.name) || "";
+  await audit(db, request, "كود ترخيص جديد — " + shown + (name ? " (" + name + ")" : "") + " — " + (n === 0 ? "مدى الحياة" : n + " يوم، آخر يوم " + last));
+  return json({ ok: true, no: shown, code: code.slice(0, 4) + "-" + code.slice(4, 8) + "-" + code.slice(8), days: n, last, name });
 }
 
 async function command(request, env, body) {
@@ -856,6 +882,7 @@ textarea{width:100%;min-height:70px}
 <div class="top"><b>لوحة المطور — منظومة خوارزم</b><span><button id="audBtn" hidden>سجل الدخول والأوامر</button> <button id="outBtn" hidden>خروج</button></span></div>
 <div id="login" class="login card" hidden><h3>🔒 ادخل كلمة السر</h3><input type="password" id="pw" autocomplete="current-password"><button class="btn" id="go">دخول</button><div class="msg bad" id="lmsg"></div></div>
 <div id="main" class="wrap" hidden></div>
+<div id="codeArea" class="wrap" style="padding-top:0" hidden></div>
 <div id="aiArea" class="wrap" style="padding-top:0" hidden></div>
 <div id="lib" class="wrap" hidden></div>
 <script>
@@ -864,7 +891,7 @@ textarea{width:100%;min-height:70px}
 var $=function(i){return document.getElementById(i)};
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function api(p,b){return fetch(p,b===undefined?{credentials:"same-origin"}:{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","x-panel":"1"},body:JSON.stringify(b)}).then(function(r){if(r.status===401&&p!=="/a/login"&&p!=="/a/cmd"&&p!=="/a/forget"){show("login");throw new Error("login")}return r.json()})}
-function show(v){["login","main","lib"].forEach(function(x){$(x).hidden=x!==v});$("aiArea").hidden=v!=="main";if(v==="main"&&!AIC)loadAi();$("outBtn").hidden=$("audBtn").hidden=v==="login";if(v==="login")setTimeout(function(){$("pw").focus()},50)}
+function show(v){["login","main","lib"].forEach(function(x){$(x).hidden=x!==v});$("aiArea").hidden=$("codeArea").hidden=v!=="main";if(v==="main"&&!$("codeArea").innerHTML)renderCode();if(v==="main"&&!AIC)loadAi();$("outBtn").hidden=$("audBtn").hidden=v==="login";if(v==="login")setTimeout(function(){$("pw").focus()},50)}
 var D=null,CUR=null,SNAP=null,TAB="books",Q="";
 function today(){return Math.floor((Date.now()+72e5-Date.UTC(2026,0,1))/864e5)}
 function dayOf(v){var m=/^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(v||""));return m?Math.round((Date.UTC(+m[1],+m[2]-1,+m[3])-Date.UTC(2026,0,1))/864e5):null}
@@ -881,6 +908,21 @@ var AIC=null,PN={claude:"Claude",openai:"ChatGPT",gemini:"Gemini",groq:"Groq"},K
 ML={claude:["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5"],openai:["gpt-5-mini","gpt-5"],gemini:["gemini-3.8-flash","gemini-3.5-flash-lite"],groq:["openai/gpt-oss-120b","llama-3.3-70b-versatile"]},
 MLN={"claude-opus-5-5":"الأقوى والأغلى — Opus 5.5","claude-sonnet-5-5":"متوسط في القوة والسعر — Sonnet 5.5","claude-haiku-5-5":"الأسرع والأرخص — Haiku 5.5","gemini-3.8-flash":"مجاني — Gemini 3.8 Flash","gemini-3.5-flash-lite":"مجاني وأخف — Gemini 3.5 Flash-Lite","openai/gpt-oss-120b":"مجاني — GPT-OSS 120B","llama-3.3-70b-versatile":"مجاني — Llama 3.3 70B"};
 function tok(n){n=+n||0;return n>=1e6?(n/1e6).toFixed(1)+" مليون":n>=1e3?Math.round(n/1e3)+" ألف":String(n)}
+function renderCode(){var h='<div class="box pad"><h3>🔑 كود ترخيص جديد</h3><p class="mut" style="font-size:13px;margin:4px 0 10px">لمكتبة جديدة، أو مكتبة ما عندهاش إنترنت. رقم الترخيص يبان في شاشة التفعيل في المنظومة عندهم. لو المكتبة في اللوحة واشتراكها لازال، المدة تبدأ بعد آخر يوم فيه.</p><div class="kv">';
+h+='<span>رقم الترخيص</span><span><input id="ncNo" dir="ltr" inputmode="numeric" placeholder="1234-5678" style="width:160px"></span>';
+h+='<span>المدة</span><select id="ncDays" style="width:200px;justify-self:start"><option value="">— المدة —</option><option value="7">7 أيام</option><option value="30">شهر (30 يوم)</option><option value="90">3 أشهر</option><option value="365">سنة</option><option value="0">مدى الحياة</option></select>';
+h+='<span>اسم المكتبة (اختياري)</span><span><input id="ncLib" placeholder="مثلاً: مكتبة النصر" style="width:220px"></span>';
+h+='<span>واتساب المكتبة (اختياري)</span><span><input id="ncTel" dir="ltr" inputmode="tel" placeholder="091xxxxxxx" style="width:160px"></span>';
+h+='<span>كلمة سر اللوحة</span><span><input type="password" id="ncPw" style="width:160px"></span></div>';
+h+='<p><button class="btn" id="ncGo">اصنع الكود</button></p><div class="msg" id="ncMsg"></div><div id="ncOut"></div></div>';
+$("codeArea").innerHTML=h;
+$("ncGo").onclick=function(){var m=$("ncMsg"),d=$("ncDays").value;$("ncOut").innerHTML="";if(d===""){m.className="msg bad";m.textContent="اختار المدة";return}
+if(d==="0"&&!confirm("كود مدى الحياة ما يتسحبش. متأكد؟"))return;m.className="msg";m.textContent="…";
+api("/a/newcode",{no:$("ncNo").value,days:+d,lib:$("ncLib").value,pw:$("ncPw").value}).then(function(j){$("ncPw").value="";if(!j.ok){m.className="msg bad";m.textContent=j.error;return}m.textContent="";
+var what=j.days===0?"مدى الحياة":j.days+" يوم — آخر يوم "+j.last,text="كود تفعيل منظومة خوارزم للمكاتب"+(j.name?" — "+j.name:"")+"\\nرقم الترخيص: "+j.no+"\\nالكود: "+j.code+"\\nالمدة: "+what+"\\n\\nيُكتب في المنظومة على أي كمبيوتر في المكتبة (شاشة التفعيل، أو الإعدادات ← النسخ الاحتياطي والبيانات ← الاشتراك).";
+var n=String($("ncTel").value||"").replace(/\\D/g,"");if(/^0?9\\d{8}$/.test(n))n="218"+n.replace(/^0/,"");
+$("ncOut").innerHTML='<p>الكود: <span class="code" id="ncCode">'+esc(j.code)+'</span><br><small>رقم الترخيص <bdi dir=ltr>'+esc(j.no)+"</bdi>"+(j.name?" · "+esc(j.name):"")+" · "+(j.days===0?"مدى الحياة":j.days+" يوم — آخر يوم <bdi dir=ltr>"+esc(j.last)+"</bdi>")+'</small></p><p><button class="btn lt" id="ncCopy">نسخ الكود</button> <a class="btn" target="_blank" rel="noopener" href="https://wa.me/'+(n.length>=9?n:"")+"?text="+encodeURIComponent(text)+'">ابعته بالواتساب</a></p>';
+$("ncCopy").onclick=function(){var b=this;(navigator.clipboard?navigator.clipboard.writeText(j.code):Promise.reject()).then(function(){b.textContent="انسخ ✓"}).catch(function(){var r=document.createRange();r.selectNodeContents($("ncCode"));var s=getSelection();s.removeAllRanges();s.addRange(r)})}})}}
 function loadAi(){api("/a/ai").then(function(j){if(j.ok){AIC=j;renderAi()}}).catch(function(){})}
 function renderAi(){var j=AIC,c=j.conf,k=j.keys,E={low:"خفيف (أسرع وأرخص)",medium:"متوسط",high:"عميق (أبطأ وأغلى)"};
 var h='<div class="box pad"><h3>🤖 المساعد (الذكاء الاصطناعي)</h3><div class="grid2"><div><div class="kv"><span>العقل</span><select id="aiP">'+Object.keys(PN).map(function(p){return'<option value="'+p+'"'+(c.provider===p?" selected":"")+">"+PN[p]+(k[p]?" ✓":"")+"</option>"}).join("")+"</select>";

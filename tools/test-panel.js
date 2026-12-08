@@ -94,7 +94,7 @@ async function panelShots(browser, url, no) {
     let j = null; try { j = JSON.parse(t); } catch (e) { }
     return { status: r.status, j, t, h: r.headers };
   };
-  let eng = null, eng2 = null, browser = null;
+  let eng = null, eng2 = null, eng3 = null, browser = null;
   try {
     console.log('\n== 1. اللوحة ==');
     let r = await req('/');
@@ -256,6 +256,36 @@ async function panelShots(browser, url, no) {
     const st2 = await until(async () => { const x = (await E.call(port2, '/api/panel/status')).body; return x.error ? x : null; }, 20000);
     ok(st2 && /403/.test(st2.error) && !st2.lastOk, 'لوحة ما عندهاش ختم المنظومة: ما تقبلش تقاريرها، والمنظومة تقول السبب', st2);
 
+    console.log('\n== 5. كود ترخيص جديد من اللوحة (بدل تطبيق التراخيص) ==');
+    const D3 = mk('lib3', 'pc-panel-new');
+    eng3 = E.startEngine(D3, D3 + '-home');
+    const port3 = await E.waitPort(D3);
+    const s30 = (await E.call(port3, '/api/act/status')).body;
+    const no3 = String(s30.licNo || '').replace(/\D/g, '');
+    r = await req('/a/newcode', { body: { no: no3, days: 30, pw: 'غلط' } });
+    const r2 = await req('/a/newcode', { body: { no: no3, pw: PW } });
+    const r3 = await req('/a/newcode', { body: { no: '123', days: 30, pw: PW } });
+    ok(r.status === 401 && r2.status === 400 && /المدة/.test(r2.j.error) && r3.status === 400 && /8 أرقام/.test(r3.j.error), 'كلمة سر غلط، أو بلا مدة، أو رقم ناقص: مرفوض', [r.status, r2.j, r3.j]);
+    const pg = await (async () => {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      await ctx.addCookies([{ name: 'kp', value: cookie.slice(3), url: panel.url }]);
+      const q = await ctx.newPage(); const pe = []; q.on('pageerror', e => pe.push(e.message));
+      await q.goto(panel.url + '/'); await q.waitForSelector('#ncGo');
+      await q.fill('#ncNo', s30.licNo); await q.selectOption('#ncDays', '30'); await q.fill('#ncLib', 'مكتبة التجربة'); await q.fill('#ncTel', '0912345678'); await q.fill('#ncPw', PW);
+      await q.click('#ncGo');
+      await q.waitForSelector('#ncCode', { timeout: 10000 });
+      const o = await q.evaluate(() => ({ code: document.getElementById('ncCode').textContent, wa: document.querySelector('#ncOut a').href, pw: document.getElementById('ncPw').value, info: document.querySelector('#ncOut small').textContent }));
+      if (SHOTS) await (await q.$('#codeArea .box')).screenshot({ path: path.join(SHOTS, 'khw-panel-newcode.png') });
+      await ctx.close(); o.errs = pe; return o;
+    })();
+    const wt = decodeURIComponent(pg.wa.split('text=')[1] || '');
+    ok(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(pg.code) && pg.wa.startsWith('https://wa.me/218912345678?text=') && wt.includes(pg.code) && wt.includes(s30.licNo) && wt.includes('مكتبة التجربة') &&
+      pg.info.includes(fmt(today + 30)) && pg.pw === '' && pg.errs.length === 0, 'اللوحة: «كود ترخيص جديد» يطلع الكود، وزر واتساب برسالة جاهزة، وكلمة السر تتمسح', pg);
+    a = (await E.call(port3, '/api/act/activate', { code: pg.code })).body;
+    ok(a.ok && a.active && a.until === fmt(today + 30), 'والكود يفعّل المنظومة (شهر، آخر يوم ' + fmt(today + 30) + ')', a);
+    const au3 = (await req('/a/audit')).j;
+    ok(au3.rows.some(x => /كود ترخيص جديد/.test(x.what) && x.what.includes(s30.licNo) && /مكتبة التجربة/.test(x.what)), 'ويتسجّل في سجل الدخول والأوامر', au3.rows.slice(0, 2));
+
     const logs = fs.readFileSync(path.join(D, 'data', 'log.txt'), 'utf8').split('\n').filter(l => /Exception|   at /.test(l));
     ok(logs.length === 0 && errs.filter(e => !/خطأ تجربة للوحة/.test(e)).length === 0, 'بلا أخطاء في سجل البرنامج ولا في الشاشة', logs.concat(errs).slice(0, 4));
   } catch (e) {
@@ -264,6 +294,7 @@ async function panelShots(browser, url, no) {
     if (browser) await browser.close().catch(() => { });
     if (eng) E.stopEngine(eng);
     if (eng2) E.stopEngine(eng2);
+    if (eng3) E.stopEngine(eng3);
     await panel.close(); await bad.close();
   }
   console.log('\n  نجح: ' + pass + '    فشل: ' + fail);
