@@ -24,7 +24,7 @@ async function getClient() {
   const key = cleanKey(lib.settings.claudeKey);
   if (!key) throw new Error('أضف مفتاح Claude من الإعدادات أولاً');
   if (!sdk) {
-    try { sdk = await import('./vendor/anthropic-sdk.mjs'); } catch { throw new Error('ما قدرت نحمّل Claude — تأكد من الإنترنت وجرّب مرة ثانية'); }
+    try { sdk = await import('./vendor/anthropic-sdk.js'); } catch { throw new Error('ما قدرت نحمّل Claude — تأكد من الإنترنت وجرّب مرة ثانية'); }
   }
   if (!client || clientKey !== key) {
     // The key is the user's own: it stays on this device and is sent only to Anthropic.

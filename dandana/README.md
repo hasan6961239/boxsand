@@ -257,7 +257,7 @@ docker run -p 8765:8765 -e DANDANA_KEY=... dandana
 ## ملاحظات تقنية
 
 - بدون أي build: JavaScript modules عادية. المكتبة الخارجية الوحيدة هي SDK الرسمي لـ Claude
-  (`app/js/vendor/anthropic-sdk.mjs`، نسخة @anthropic-ai/sdk 1.13.0 مجمّعة بـ esbuild)، تنحمّل أول ما تستعمل ميزة من مميزات Claude. التخزين في IndexedDB (الملفات
+  (`app/js/vendor/anthropic-sdk.js`، نسخة @anthropic-ai/sdk 1.13.0 مجمّعة بـ esbuild)، تنحمّل أول ما تستعمل ميزة من مميزات Claude. التخزين في IndexedDB (الملفات
   في مخزن منفصل عن البيانات). Service worker يخزّن واجهة التطبيق للعمل بدون إنترنت.
 - iOS يسمح ببدء الصوت من الكود فقط بعد لمسة: التطبيق «يفتح» عنصر الصوت عند أول لمسة، وبعدها
   التنقل بين الأغاني وشاشة القفل يشتغلوا.

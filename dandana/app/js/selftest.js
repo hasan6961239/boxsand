@@ -1,4 +1,4 @@
-// iPhone app self-test, run by opening dandana://selftest (the build machine
+// iPhone / Android app self-test, run by opening dandana://selftest (the build machine
 // does this in a simulator). Checks the native engine, files and network
 // with two generated tones, then removes them. Results go to the log
 // (lines starting "SELFTEST") and to the screen.
@@ -114,6 +114,14 @@ export async function run() {
         if (!st.exists) return `missing ${media.fileOf(id)}`;
       }
       return `${made.length} files`;
+    });
+    await check('Claude SDK loads and reaches Anthropic', async () => {
+      // a made-up key: Anthropic must answer 401 (proves the module, CORS from the app and the error types)
+      const m = await import('./vendor/anthropic-sdk.js');
+      const c = new m.default({ apiKey: 'sk-ant-selftest-invalid', dangerouslyAllowBrowser: true, maxRetries: 0, timeout: 20000 });
+      try { await c.models.retrieve('claude-opus-5-5'); return 'unexpected success'; } catch (e) {
+        return e instanceof m.default.AuthenticationError ? '401 as expected' : `${e.name}: ${e.message}`;
+      }
     });
     await check('read file back (range)', async () => {
       const f = media.fileOf(made[0]);
