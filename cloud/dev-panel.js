@@ -402,9 +402,11 @@ async function usage(env) {
 const AI_PROV = {
   claude: { name: "Claude", key: "ANTHROPIC_API_KEY", model: "claude-opus-5-5", url: "https://api.anthropic.com", env: "AI_URL_CLAUDE" },
   openai: { name: "ChatGPT", key: "OPENAI_API_KEY", model: "gpt-5-mini", url: "https://api.openai.com", env: "AI_URL_OPENAI" },
-  gemini: { name: "Gemini", key: "GEMINI_API_KEY", model: "gemini-2.5-flash", url: "https://generativelanguage.googleapis.com", env: "AI_URL_GEMINI" }
+  gemini: { name: "Gemini", key: "GEMINI_API_KEY", model: "gemini-3.8-flash", url: "https://generativelanguage.googleapis.com", env: "AI_URL_GEMINI" }
 };
 const AI_ORDER = ["claude", "gemini", "openai"]; /* ترتيب الاحتياطي بعد العقل المختار */
+/* موديلات سكّرها صاحبها (أو ما عادتش متاحة للحسابات الجديدة) ⇒ البديل، حتى لو كانت محفوظة في الإعدادات */
+const AI_OLD = { "gemini-2.5-flash": "gemini-3.8-flash", "gemini-2.5-pro": "gemini-3.8-flash", "gemini-2.0-flash": "gemini-3.8-flash" };
 const AI_CAP0 = 50, AI_DAYCAP0 = 1000, AI_OUT = 8000;
 const AI_REFUSE = "ما نقدرش نساعد في هذا. اسألني عن المنظومة أو شغل المكتبة، مثلاً: «كم بعت اليوم؟»";
 
@@ -444,7 +446,12 @@ async function aiConf(db) {
   const c = { provider: "claude", model: "", effort: "medium", daycap: AI_DAYCAP0, fallback: "1" };
   for (const r of rows) c[String(r.k).slice(3)] = r.v;
   if (!AI_PROV[c.provider]) c.provider = "claude";
-  c.model = aiOneLine(c.model, 80) || AI_PROV[c.provider].model;
+  /* موديل محفوظ لكل عقل (ai.model.<عقل>)، والاحتياطي ياخذ موديل عقله المحفوظ أو الافتراضي */
+  const fix = m => { m = aiOneLine(m, 80); return AI_OLD[m] || m; };
+  c.models = {};
+  for (const k of Object.keys(AI_PROV)) { c.models[k] = fix(c["model." + k]) || AI_PROV[k].model; delete c["model." + k]; }
+  c.model = fix(c.model) || c.models[c.provider];
+  c.models[c.provider] = c.model;
   if (["low", "medium", "high"].indexOf(c.effort) < 0) c.effort = "medium";
   const d = Math.floor(Number(c.daycap));
   c.daycap = d >= 1 && d <= 1000000 ? d : AI_DAYCAP0;
@@ -633,7 +640,7 @@ const AI_RUN = {
 /* العقول اللي نجرّبوها بالترتيب: المختار أول (بموديله)، وبعده الاحتياطي (بموديلاته الأصلية)، اللي عنده مفتاح بس */
 function aiChain(env, conf, all) {
   const list = [conf.provider].concat(conf.fallback || all ? AI_ORDER.filter(x => x !== conf.provider) : []);
-  return list.filter(p => !!env[AI_PROV[p].key]).map(p => ({ p, conf: Object.assign({}, conf, { provider: p, model: p === conf.provider ? conf.model : AI_PROV[p].model }) }));
+  return list.filter(p => !!env[AI_PROV[p].key]).map(p => ({ p, conf: Object.assign({}, conf, { provider: p, model: p === conf.provider ? conf.model : (conf.models && conf.models[p]) || AI_PROV[p].model }) }));
 }
 /* المنظومة تستنى 120 ثانية: كل المحاولات في 105 ثانية، وما نبدوش محاولة جديدة لو باقي أقل من 15 */
 async function aiRun(env, conf, sys, msgs, tools) {
@@ -735,14 +742,14 @@ async function aiPanel(request, env, path, body) {
   const db = env.DB, now = Date.now(), day = todayLy();
   if (path === "/a/ai" && request.method === "POST") {
     const p = AI_PROV[body.provider] ? body.provider : "claude";
-    const model = aiOneLine(body.model, 80) || AI_PROV[p].model;
+    const model0 = aiOneLine(body.model, 80) || AI_PROV[p].model, model = AI_OLD[model0] || model0;
     if (!/^[A-Za-z0-9._:\/-]{2,80}$/.test(model)) return json({ ok: false, error: "اسم الموديل غلط" }, 400);
     const effort = ["low", "medium", "high"].indexOf(body.effort) >= 0 ? body.effort : "medium";
     const dc = Math.floor(Number(body.daycap));
     if (!(dc >= 1 && dc <= 1000000)) return json({ ok: false, error: "حد كل المكتبات غلط" }, 400);
     const up = "INSERT INTO conf (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v";
     const fb = body.fallback === false ? "0" : "1";
-    await db.batch([db.prepare(up).bind("ai.provider", p), db.prepare(up).bind("ai.model", model), db.prepare(up).bind("ai.effort", effort), db.prepare(up).bind("ai.daycap", String(dc)), db.prepare(up).bind("ai.fallback", fb)]);
+    await db.batch([db.prepare(up).bind("ai.provider", p), db.prepare(up).bind("ai.model", model), db.prepare(up).bind("ai.model." + p, model), db.prepare(up).bind("ai.effort", effort), db.prepare(up).bind("ai.daycap", String(dc)), db.prepare(up).bind("ai.fallback", fb)]);
     await audit(db, request, "إعدادات المساعد: " + AI_PROV[p].name + " / " + model + " / " + effort + " / حد " + dc + " / الاحتياطي " + (fb === "1" ? "شغّال" : "مطفي"));
     return json({ ok: true });
   }
@@ -865,7 +872,7 @@ if(i.backup){var b=Date.parse(String(i.backup).replace(" ","T"));if(b&&Date.now(
 if(l.errs24)a.push({t:l.errs24+" خطأ في آخر 24 ساعة"});
 var mx=0;D.libs.forEach(function(x){mx=Math.max(mx,verN(x.info&&x.info.ver))});if(i.ver&&verN(i.ver)<mx)a.push({w:1,t:"نسختها قديمة ("+i.ver+")"});return a}
 var AIC=null,PN={claude:"Claude",openai:"ChatGPT",gemini:"Gemini"},KN={claude:"ANTHROPIC_API_KEY",openai:"OPENAI_API_KEY",gemini:"GEMINI_API_KEY"},
-ML={claude:["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5"],openai:["gpt-5-mini","gpt-5"],gemini:["gemini-2.5-flash","gemini-2.5-pro"]};
+ML={claude:["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5"],openai:["gpt-5-mini","gpt-5"],gemini:["gemini-3.8-flash","gemini-3.5-flash-lite","gemini-flash-latest"]};
 function tok(n){n=+n||0;return n>=1e6?(n/1e6).toFixed(1)+" مليون":n>=1e3?Math.round(n/1e3)+" ألف":String(n)}
 function loadAi(){api("/a/ai").then(function(j){if(j.ok){AIC=j;renderAi()}}).catch(function(){})}
 function renderAi(){var j=AIC,c=j.conf,k=j.keys,E={low:"خفيف (أسرع وأرخص)",medium:"متوسط",high:"عميق (أبطأ وأغلى)"};
@@ -885,7 +892,7 @@ h+='<div class="al w" style="margin-top:10px;cursor:default"><b>مفتاح <bdi 
 h+='<p class="mut" style="font-size:13px;margin:10px 0 0">المساعد يجاوب عن المنظومة وشغل المكتبة بس، والأرقام من بيانات المكتبة نفسها. التشغيل لكل مكتبة من صفحتها.</p></div></div></div>';
 $("aiArea").innerHTML=h;
 var fill=function(){var p=$("aiP").value;$("aiML").innerHTML=ML[p].map(function(m){return'<option value="'+m+'">'}).join("")};fill();
-$("aiP").onchange=function(){$("aiM").value=j.defaults[$("aiP").value]||"";fill()};
+$("aiP").onchange=function(){var p=$("aiP").value;$("aiM").value=(c.models&&c.models[p])||j.defaults[p]||"";fill()};
 $("aiSave").onclick=function(){var m=$("aimsg");api("/a/ai",{provider:$("aiP").value,model:$("aiM").value.trim(),effort:$("aiE").value,daycap:+$("aiD").value,fallback:$("aiF").checked}).then(function(r){m.className="msg "+(r.ok?"ok":"bad");m.textContent=r.ok?"انحفظ ✓":r.error;if(r.ok)api("/a/ai").then(function(x){if(x.ok){AIC=x;renderAi();$("aimsg").className="msg ok";$("aimsg").textContent="انحفظ ✓"}})})};
 $("aiTest").onclick=function(){var m=$("aimsg");m.className="msg";m.textContent="يجرّب… (احفظ قبل لو بدّلت حاجة)";api("/a/aitest",{}).then(function(r){m.className="msg "+(r.ok?"ok":"bad");if(!r.results||!r.results.length){m.textContent=r.error||"";return}
 m.innerHTML=r.results.map(function(x){return"<div><b><bdi dir=ltr>"+PN[x.p]+"</bdi>:</b> "+(x.nokey?'<span class="mut">ما فيش مفتاح</span>':x.ok?'<span class="grn">يخدم ✓</span> — '+esc(x.text):'<span class="red">ما خدمش ✗</span> <small dir="ltr">'+esc(x.error)+"</small>")+"</div>"}).join("")})}}

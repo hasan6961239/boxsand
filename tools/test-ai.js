@@ -270,13 +270,14 @@ function startBrain() {
       o1[0].body.tools.every(t => t.type === 'function' && t.function.parameters),
       'ChatGPT: نفس الجواب، والمحادثة القديمة (من Claude) تتحوّل لصيغته', [a8, o1.map(x => x.url)]);
     r = await req('/a/ai', { provider: 'gemini', model: 'gemini-2.5-flash', effort: 'medium', daycap: 500 });
+    ok(r.j.ok && (await req('/a/ai')).j.conf.model === 'gemini-3.8-flash', 'موديل سكّره جوجل (gemini-2.5-flash) يتبدّل وحده بـ gemini-3.8-flash');
     n0 = seen.length;
     let a9 = await ask('كم كمية كتاب المساعد؟', 9);
     const g1 = seen.slice(n0);
     const gc = g1[1] && g1[1].body.contents || [];
     const gl = gc.filter(c => c.role === 'model').slice(-1)[0];
     const fd = g1[0] && g1[0].body.tools && g1[0].body.tools[0].functionDeclarations || [];
-    ok(/3 على الرف/.test(a9 || '') && g1[0] && g1[0].url === '/v1beta/models/gemini-2.5-flash:generateContent' && g1[0].headers['x-goog-api-key'] === KEYS.GEMINI_API_KEY &&
+    ok(/3 على الرف/.test(a9 || '') && g1[0] && g1[0].url === '/v1beta/models/gemini-3.8-flash:generateContent' && g1[0].headers['x-goog-api-key'] === KEYS.GEMINI_API_KEY &&
       /Only answer about this program/.test(g1[0].body.systemInstruction.parts[0].text) && fd.length > 5 && fd.find(f => f.name === 'search_items').parameters.type === 'OBJECT' &&
       gl && gl.parts[0].thoughtSignature === 'gsig-' + (n0 + 1),
       'Gemini: نفس الجواب، والتوقيع يرجع كما هو', [a9, g1.map(x => x.url), gl]);
@@ -295,17 +296,24 @@ function startBrain() {
     let f1 = await ask('كم كمية كتاب المساعد؟', 10);
     const fu = seen.slice(n0).map(x => x.url);
     const ef = await until(async () => { const x = await req('/a/lib?no=' + no); return x.j.errs.find(e => e.src === 'المساعد' && /Claude \(claude-opus-5-5\) — جاوب Gemini بداله/.test(e.msg) && /credit balance/.test(e.msg)); }, 10000);
-    ok(/3 على الرف/.test(f1 || '') && fu[0] === '/v1/messages' && /gemini-2\.5-flash:generateContent$/.test(fu[1] || '') && ef,
+    ok(/3 على الرف/.test(f1 || '') && fu[0] === '/v1/messages' && /gemini-3\.8-flash:generateContent$/.test(fu[1] || '') && ef,
       'رصيد Claude خلص: Gemini يجاوب بنفس الأرقام، والسبب يتسجّل في أخطاء المكتبة', [f1, fu, ef && ef.msg]);
+    await req('/a/ai', { provider: 'gemini', model: 'gemini-3.5-flash-lite', effort: 'medium', daycap: 1000 });
+    await req('/a/ai', { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', daycap: 1000 });
+    const ai2 = (await req('/a/ai')).j;
+    n0 = seen.length;
+    await ask('كم كمية كتاب المساعد؟', 11);
+    ok(ai2.conf.models.gemini === 'gemini-3.5-flash-lite' && ai2.conf.models.claude === 'claude-opus-5-5' && seen.slice(n0).some(x => /gemini-3\.5-flash-lite:generateContent$/.test(x.url)),
+      'كل عقل يتذكّر موديله: الاحتياطي يستعمل موديل Gemini المحفوظ', [ai2.conf.models, seen.slice(n0).map(x => x.url)]);
     FAIL.add('gemini');
     n0 = seen.length;
-    let f2 = await ask('كم كمية كتاب المساعد؟', 11);
+    let f2 = await ask('كم كمية كتاب المساعد؟', 12);
     const fu2 = seen.slice(n0).map(x => x.url);
     ok(/3 على الرف/.test(f2 || '') && fu2.includes('/v1/chat/completions') && fu2.filter(x => x === '/v1/chat/completions').length === 2, 'Claude وGemini واقفين: ChatGPT يجاوب', [f2, fu2]);
     r = await req('/a/ai', { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', daycap: 1000, fallback: false });
     FAIL.delete('gemini');
     n0 = seen.length;
-    let f3 = await ask('كم كمية كتاب المساعد؟', 12);
+    let f3 = await ask('كم كمية كتاب المساعد؟', 13);
     ok(r.j.ok && (await req('/a/ai')).j.conf.fallback === false && /الرصيد/.test(f3 || '') && seen.slice(n0).every(x => x.url === '/v1/messages'),
       'الاحتياطي مطفي: يوقف عند Claude، ورسالة «الرصيد» بسيطة', [f3, seen.slice(n0).map(x => x.url)]);
     await req('/a/ai', { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', daycap: 1000, fallback: true });
