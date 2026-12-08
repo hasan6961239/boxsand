@@ -364,7 +364,7 @@ type NewBooking = {
 
 type NewRow = Omit<
   BookingRow,
-  'closed_by' | 'respond_by' | 'receipt_ref' | 'receipt_key' | 'receipt_method' | 'receipt_at' | 'decision_note' | 'refund_due' | 'refunded_at' | 'rating' | 'receipt_uploads' | 'receipt_sends' | 'receipt_file'
+  'closed_by' | 'respond_by' | 'receipt_ref' | 'receipt_key' | 'receipt_method' | 'receipt_at' | 'decision_note' | 'refund_due' | 'refunded_at' | 'rating' | 'receipt_uploads' | 'receipt_sends' | 'receipt_file' | 'confirmed_at'
 >;
 
 /**
@@ -385,8 +385,8 @@ async function insertIfFree(env: Env, rows: NewRow[], now: number) {
         .prepare(
           `INSERT INTO bookings (id, code, hall_id, user_id, date, period_id, slot_label, start_min, end_min, start_abs, end_abs,
                                  status, event_type, guests, customer_name, customer_phone, notes, price, deposit, source, created_at, expires_at,
-                                 group_id, event_type_id, list_price, offer_id)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                                 group_id, event_type_id, list_price, offer_id, confirmed_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
            WHERE NOT EXISTS (SELECT 1 FROM bookings b WHERE b.hall_id = ? AND b.start_abs < ? AND b.end_abs > ? AND ${LIVE})
              AND NOT EXISTS (SELECT 1 FROM blocks k WHERE k.hall_id = ? AND k.date = ? AND (k.period_id IS NULL OR k.period_id = ?))
              ${i ? 'AND (SELECT COUNT(*) FROM bookings WHERE group_id = ?) = ?' : ''}`,
@@ -394,7 +394,7 @@ async function insertIfFree(env: Env, rows: NewRow[], now: number) {
         .bind(
           row.id, row.code, row.hall_id, row.user_id, row.date, row.period_id, row.slot_label, row.start_min, row.end_min, row.start_abs, row.end_abs,
           row.status, row.event_type, row.guests, row.customer_name, row.customer_phone, row.notes, row.price, row.deposit, row.source, row.created_at, row.expires_at,
-          row.group_id, row.event_type_id, row.list_price, row.offer_id,
+          row.group_id, row.event_type_id, row.list_price, row.offer_id, row.status === 'confirmed' ? row.created_at : null,
           row.hall_id, row.end_abs, row.start_abs, now,
           row.hall_id, row.date, row.period_id,
           // Each later day goes in only if every day before it did.
@@ -748,8 +748,8 @@ export async function decide(env: Env, actor: User, askedId: string, decision: u
   let toCustomer: [string, string];
   if (decision === 'confirm') {
     if (b.status !== 'tentative' && b.status !== 'review') fail(409, 'STATE', 'لا يمكن تأكيد هذا الحجز في حالته الحالية.');
-    sql = `UPDATE bookings SET status = 'confirmed', expires_at = NULL, respond_by = NULL WHERE ${ALL_DAYS} AND status IN ('tentative', 'review')`;
-    binds = [id, id];
+    sql = `UPDATE bookings SET status = 'confirmed', confirmed_at = ?, expires_at = NULL, respond_by = NULL WHERE ${ALL_DAYS} AND status IN ('tentative', 'review')`;
+    binds = [Date.now(), id, id];
     toCustomer = ['تم تأكيد حجزك', `أكّدت ${hall.hall.name} استلام العربون. موعدكم ${when} محفوظ.`];
   } else if (decision === 'reject') {
     if (b.status !== 'tentative' && b.status !== 'review') fail(409, 'STATE', 'لا يمكن رفض هذا الحجز في حالته الحالية.');

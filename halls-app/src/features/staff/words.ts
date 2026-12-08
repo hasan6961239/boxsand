@@ -33,7 +33,7 @@ export const PERM_TEXT: { perm: Perm; label: string; hint: string }[] = [
   { perm: 'settings', label: 'يعدّل إعدادات الصالة', hint: 'الصور والوصف والفترات والأسعار والعروض. طرق الدفع تبقى لك وحدك.' },
   { perm: 'staff', label: 'ينظّم الموظفين والحضور', hint: 'يوزّعهم على المناسبات ويسجّل حضورهم، ويضيف موظفين بلا حساب دخول.' },
   { perm: 'food', label: 'يدير الأكل والمخزن', hint: 'قائمة الأصناف والمتعهدين، وأكل كل مناسبة ومواعيده، ودخول المخزن وخروجه.' },
-  { perm: 'accounts', label: 'يسجّل دفع الأجور', hint: '' },
+  { perm: 'accounts', label: 'يدير الحسابات', hint: 'دفعات الزبائن والمصروفات والفواتير والتقارير، ويسجّل دفع الأجور.' },
 ];
 
 export const permLabel = (p: Perm) => PERM_TEXT.find((x) => x.perm === p)?.label ?? p;

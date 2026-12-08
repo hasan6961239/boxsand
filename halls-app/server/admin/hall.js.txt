@@ -22,6 +22,7 @@ const ROUTES = [
   ['staff', 'الموظفون والحضور', 'users', 'staff'],
   ['food', 'الضيافة والأكل', 'food', 'food'],
   ['store', 'المخزن', 'store', 'food'],
+  ['accounts', 'الحسابات', 'money', 'accounts'],
   ['mine', 'أيام عملي', 'shift', 'self'],
   ['hall', 'إعدادات الصالة', 'settings', 'settings'],
   ['pricing', 'المناسبات والعروض', 'tag', 'settings'],
@@ -36,7 +37,7 @@ const ROUTES = [
 const employee = () => store.me.staff ?? null;
 const can = (perm) => !employee() || employee().perms.includes(perm);
 /** Parts of the hall's own system (ERP), shown only while the app team allows it for the hall. */
-const ERP_PARTS = ['staff', 'food'];
+const ERP_PARTS = ['staff', 'food', 'accounts'];
 /** The sections this account sees in this hall. */
 const shownRoutes = () => ROUTES.filter(([, , , need]) =>
   need === 'self' ? !!employee() : ERP_PARTS.includes(need) ? !!hall()?.erp && can(need) : can(need));
@@ -197,7 +198,7 @@ async function route() {
   if (!store.me) return;
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   const [, name = ''] = location.hash.split('/');
-  const views = { today, bookings, calendar, staff: staffPage, food: foodPage, store: storePage, mine: myShifts, hall: settings, pricing, contacts };
+  const views = { today, bookings, calendar, staff: staffPage, food: foodPage, store: storePage, accounts: accountsPage, mine: myShifts, hall: settings, pricing, contacts };
   const allowed = shownRoutes().map(([id]) => id);
   const id = views[name] && allowed.includes(name) ? name : allowed[0] ?? 'mine';
   shell(id, loading());
@@ -294,6 +295,7 @@ async function bookingDialog(b, after) {
   const answer = can('decide');
   const crew = hall().erp && can('staff') && isLive(b) ? crewOf(b, () => d.close()) : null;
   const food = hall().erp && can('food') ? foodOfBooking(b, () => d.close()) : null;
+  const account = hall().erp && can('accounts') ? accountOfBooking(b) : null;
   const d = dialog(`${b.customerName} · ${b.code}`,
     h('div', { class: 'grid' },
       h('div', { class: 'row', style: 'gap:6px' }, statusTag(b), b.source === 'manual' ? h('span', { class: 'tag' }, 'حجز يدوي') : null,
@@ -319,6 +321,7 @@ async function bookingDialog(b, after) {
         h('span', { class: 'small' }, `${d.eventType || '—'} · ${slotText(d)}`),
         h('span', { class: 'small num' }, d.listPrice > d.price ? [h('s', { class: 'muted' }, money(d.listPrice)), ' '] : null, money(d.price))))) : null,
       receiptView(b),
+      account,
       crew,
       food,
     ),
@@ -928,7 +931,7 @@ const PERM_TEXT = [
   ['settings', 'يعدّل إعدادات الصالة', 'الصور والوصف والفترات والأسعار والعروض. طرق الدفع تبقى لك وحدك.'],
   ['staff', 'ينظّم الموظفين والحضور', 'يوزّعهم على المناسبات ويسجّل حضورهم، ويضيف موظفين بلا حساب دخول.'],
   ['food', 'يدير الأكل والمخزن', 'قائمة الأصناف والمتعهدين، وأكل كل مناسبة ومواعيده، ودخول المخزن وخروجه.'],
-  ['accounts', 'يسجّل دفع الأجور', ''],
+  ['accounts', 'يدير الحسابات', 'دفعات الزبائن والمصروفات والفواتير والتقارير، ويسجّل دفع الأجور.'],
 ];
 const SHIFT = { planned: ['لم يُسجَّل', ''], present: ['حاضر', 'green'], late: ['متأخر', 'amber'], absent: ['غائب', 'red'] };
 const staffState = { tab: 'day', day: null };
@@ -1248,7 +1251,7 @@ function foodOfBooking(b, closeDialog) {
       e.lines.length
         ? h('div', { class: 'row', style: 'gap:4px' }, e.lines.map((l) => h('span', { class: `tag ${FOOD_STATUS[l.status][1]}` }, `${l.name} · ${qtyText(l.qty, l.unit)}`)))
         : h('span', { class: 'small muted' }, 'لم يُضَف أكل لهذه المناسبة بعد.'),
-      e.lines.length ? h('span', { class: 'small muted' }, `قيمة الأكل للزبون ${money(e.totals.price)} · التكلفة على الصالة ${money(e.totals.cost)}`) : null,
+      e.lines.length ? h('span', { class: 'small muted' }, `قيمة الأكل للزبون ${money(e.totals.price)} · التكلفة على الصالة ${money(e.totals.cost)}`) : '',
       h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => { foodState.tab = 'day'; foodState.day = b.date; closeDialog(); location.hash = '#/food'; } }, e.lines.length ? 'أكل اليوم' : 'إضافة أكل')));
   }).catch(() => box.remove());
   return box;
@@ -1682,4 +1685,460 @@ function storeItemDialog(x, i) {
         const ok = await run(() => (i ? api('PATCH', `/api/owner/halls/${x.id}/store/${i.id}`, out) : api('POST', `/api/owner/halls/${x.id}/store`, out)), i ? 'حُفظ الصنف' : 'أُضيف الصنف للمخزن');
         if (ok) { d.close(); route(); }
       } }, i ? 'حفظ' : 'إضافة للمخزن')]);
+}
+
+/* ───────────── the accounts: what customers pay, what the hall spends, invoices ───────────── */
+
+/** The same words as the app, so both read alike. */
+const PAY_METHODS = { cash: 'نقداً', transfer: 'تحويل', card: 'بطاقة', cheque: 'صك', other: 'أخرى' };
+const SPEND_KINDS = {
+  food: 'أكل ومتعهدين', supplies: 'مستلزمات', utilities: 'كهرباء وماء واتصالات', maintenance: 'صيانة',
+  rent: 'إيجار', wages: 'رواتب وأجور', marketing: 'دعاية', other: 'أخرى',
+};
+const SPANS = { month: 'هذا الشهر', last: 'الشهر الماضي', quarter: 'آخر 3 أشهر', year: 'هذه السنة' };
+/** What is often added to a bill, offered as suggestions. */
+const EXTRAS = ['زينة إضافية', 'ساعة إضافية', 'تصوير', 'دي جي وصوت', 'كوشة', 'رسوم إلغاء'];
+const SAMPLE_TERMS = 'العربون لا يُرد بعد تأكيد الحجز.\nيُدفع باقي المبلغ قبل المناسبة بأسبوع.\nالصالة غير مسؤولة عن المفقودات.\nأي تلف في محتويات الصالة على صاحب المناسبة.';
+const MAX_MONEY = 10_000_000;
+const accountsState = { tab: 'summary', span: 'month' };
+
+/** "2,500 د.ل", or "−500 د.ل" for money given back or taken off: the sign stays on the left of its number. */
+const signed = (n) => (n < 0 ? `⁦−${num(-n)}⁩ د.ل` : money(n));
+const signedNum = (n) => (n < 0 ? `⁦−${num(-n)}⁩` : num(n));
+/** What is left on a booking, whichever way it goes: [words, amount, colour]. */
+const leftOf = (remaining) => (remaining > 0 ? ['الباقي على الزبون', money(remaining), 'amber-text']
+  : remaining < 0 ? ['للزبون عند الصالة', money(-remaining), 'red-text'] : ['الحساب مسدَّد', money(0), 'green-text']);
+const paymentTitle = (p) => (p.kind === 'deposit' ? 'العربون' : p.kind === 'refund' ? p.note || 'مُرجَع للزبون' : p.note || 'دفعة');
+const workDaysText = (n) => (n === 1 ? 'يوم عمل واحد' : n === 2 ? 'يوما عمل' : n <= 10 ? `${num(n)} أيام عمل` : `${num(n)} يوم عمل`);
+const bookingsText = (n) => (n === 1 ? 'حجز واحد' : n === 2 ? 'حجزان' : n <= 10 ? `${num(n)} حجوزات` : `${num(n)} حجزاً`);
+const eventsText = (n) => (n === 1 ? 'مناسبة واحدة' : n === 2 ? 'مناسبتان' : n <= 10 ? `${num(n)} مناسبات` : `${num(n)} مناسبة`);
+const expensesText = (n) => (n === 1 ? 'مصروف واحد' : n === 2 ? 'مصروفان' : n <= 10 ? `${num(n)} مصروفات` : `${num(n)} مصروفاً`);
+const countTimes = (n) => (n === 1 ? 'مرة واحدة' : n === 2 ? 'مرتان' : n <= 10 ? `${num(n)} مرات` : `${num(n)} مرة`);
+/** "مارس 2027" from "2027-03". */
+const monthName = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+const monthEndOf = (d) => { const [y, m] = d.split('-').map(Number); return `${d.slice(0, 7)}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`; };
+/** The first day of the month `n` months from the one `d` is in. */
+const plusMonths = (d, n) => { const [y, m] = d.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 10); };
+/** The days a span covers; the running ones to the end of their month or year. */
+function spanDays(span) {
+  const today = todayLocal();
+  if (span === 'last') { const m = plusMonths(today, -1); return { from: m, to: monthEndOf(m) }; }
+  if (span === 'quarter') return { from: plusMonths(today, -2), to: monthEndOf(today) };
+  if (span === 'year') return { from: `${today.slice(0, 4)}-01-01`, to: `${today.slice(0, 4)}-12-31` };
+  return { from: plusMonths(today, 0), to: monthEndOf(today) };
+}
+/** A sum typed in a box: whole dinars, in Arabic or Latin digits, with or without commas. */
+function amountOf(input) {
+  const v = latinDigits(input.value).replace(/[,،٬\s]/g, '');
+  if (!/^\d+$/.test(v) || Number(v) <= 0) return { error: 'اكتب المبلغ بالدينار، رقماً صحيحاً.' };
+  if (Number(v) > MAX_MONEY) return { error: 'المبلغ كبير جداً.' };
+  return { n: Number(v) };
+}
+/** Always inside a field(), whose words name it. */
+const moneyBox = (value) => h('input', { type: 'text', inputmode: 'numeric', dir: 'ltr', maxlength: 12, value: value ? String(value) : '', placeholder: '0' });
+/** The day money changed hands: never one still to come. */
+const dayBox = (value) => h('input', { type: 'date', value: value ?? todayLocal(), max: todayLocal() });
+/** Whatever the day box holds, or why it will not do. */
+function dayError(input, what) {
+  if (!input.value) return 'اختر اليوم.';
+  if (input.value > todayLocal()) return `لا يُسجَّل ${what} بتاريخ قادم.`;
+  return null;
+}
+/** Where the money went: a bar for each kind, the sum at its end. */
+function spendBars(rows) {
+  const top = Math.max(...rows.map((r) => r.value), 1);
+  return h('div', { class: 'barlist' }, rows.map((r) => h('div', { class: 'barrow' },
+    h('span', { class: 'small' }, r.label),
+    h('span', { class: 'bartrack', 'aria-hidden': 'true' }, h('span', { class: 'barfill', style: `width:${Math.max(1.5, (r.value / top) * 100)}%` })),
+    h('span', { class: 'small amt barvalue' }, money(r.value)))));
+}
+const kvLine = (k, v, cls = '') => h('div', { class: 'kv' }, h('span', { class: 'muted small' }, k), h('span', { class: `amt ${cls}` }, v));
+
+async function accountsPage() {
+  const x = hall();
+  const { tab, span } = accountsState;
+  const { from, to } = spanDays(span);
+  const base = `/api/owner/halls/${x.id}/accounts`;
+  const [report, expenses, settings] = await Promise.all([
+    api('GET', `${base}/report?from=${from}&to=${to}`),
+    tab === 'expenses' ? api('GET', `${base}/expenses?from=${from}&to=${to}`) : null,
+    tab === 'summary' ? api('GET', `${base}/settings`) : null,
+  ]);
+  const dues = report.dues;
+  const duesCount = dues.customers.length + dues.refunds.length + (dues.wages ? 1 : 0);
+  const tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'العرض' },
+    [['summary', 'الملخص'], ['expenses', 'المصروفات'], ['dues', duesCount ? `المستحقات (${num(duesCount)})` : 'المستحقات']].map(([k, label]) =>
+      h('button', { type: 'button', 'aria-pressed': String(tab === k), onclick: () => { accountsState.tab = k; route(); } }, label)));
+  // What is owed is owed today, whatever the span.
+  const spans = tab === 'dues' ? null : h('div', { class: 'card row', style: 'justify-content:space-between' },
+    h('div', { class: 'seg', role: 'group', 'aria-label': 'المدة' }, Object.entries(SPANS).map(([k, label]) =>
+      h('button', { type: 'button', 'aria-pressed': String(span === k), onclick: () => { accountsState.span = k; route(); } }, label))),
+    h('span', { class: 'small muted' }, `من ${fmtDay(from)} إلى ${fmtDay(to)}`));
+  const subs = {
+    summary: 'ما دخل الصالة وما صرفته، وقيمة المناسبات المؤكدة',
+    expenses: 'ما تدفعه الصالة: الكهرباء والماء، الصيانة، المتعهدون، المستلزمات، الرواتب…',
+    dues: 'ما بقي على الزبائن، وما على الصالة إرجاعه أو دفعه',
+  };
+  const add = tab === 'expenses' ? h('button', { class: 'btn primary', type: 'button', onclick: () => expenseDialog(x, null) }, 'مصروف جديد') : null;
+  const body = tab === 'expenses' ? expensesView(x, expenses) : tab === 'dues' ? duesView(x, report) : summaryView(x, report, settings.contractTerms);
+  return [pageHead('الحسابات', subs[tab], tabs, add), h('div', { class: 'grid' }, spans, body)];
+}
+
+function summaryView(x, r, terms) {
+  const spent = [
+    ...Object.entries(SPEND_KINDS).filter(([k]) => r.spent.byCategory[k] > 0).map(([k, label]) => ({ label, value: r.spent.byCategory[k] })),
+    r.spent.wages ? { label: 'أجور الحضور المدفوعة', value: r.spent.wages } : null,
+    r.spent.store ? { label: 'مشتريات المخزن', value: r.spent.store } : null,
+  ].filter(Boolean).sort((a, b) => b.value - a.value);
+  const empty = !r.sales.total && !r.received.total && !r.received.refunds && !r.spent.total;
+  const total = (k, v) => h('div', { class: 'kv' }, h('b', {}, k), h('b', { class: 'amt' }, v));
+  return h('div', { class: 'grid' },
+    h('div', { class: 'card', style: 'display:grid;gap:2px' },
+      h('span', { class: 'muted small' }, 'الصافي: ما دخل الصالة ناقص ما صرفته'),
+      h('b', { class: `amt ${r.net < 0 ? 'red-text' : r.net > 0 ? 'green-text' : ''}`, style: 'font-size:32px;line-height:1.35;justify-self:start' }, signed(r.net))),
+    h('div', { class: 'grid tiles' },
+      tileOf('دخل الصالة', money(r.received.total), r.received.refunds ? `بعد إرجاع ${money(r.received.refunds)}` : 'عربون ودفعات'),
+      tileOf('المصروفات', money(r.spent.total)),
+      tileOf('قيمة المناسبات المؤكدة', money(r.sales.total), r.sales.events ? eventsText(r.sales.events) : 'لا مناسبات'),
+      tileOf('على الزبائن الآن', money(r.dues.customersTotal), r.dues.customers.length ? bookingsText(r.dues.customers.length) : 'لا أحد')),
+    empty ? h('div', { class: 'card empty' }, 'لا حركة في هذه المدة. اختر مدة أخرى من الأعلى.') : null,
+    r.sales.total || r.received.total || r.received.refunds ? h('div', { class: 'cols', style: 'align-items:start;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr))' },
+      r.sales.total ? h('section', { class: 'card grid', style: 'gap:8px' }, h('h2', { style: 'margin:0' }, 'قيمة المناسبات المؤكدة'),
+        h('div', { class: 'kvs' }, kvLine('إيجار القاعة', money(r.sales.rent)), r.sales.food ? kvLine('الأكل المبيع', money(r.sales.food)) : null,
+          r.sales.charges ? kvLine('إضافات وخصومات', signed(r.sales.charges)) : null, total('المجموع', money(r.sales.total))),
+        h('span', { class: 'small muted' }, 'حسب يوم المناسبة، ما دُفع منه وما لم يُدفع.')) : null,
+      r.received.total || r.received.refunds ? h('section', { class: 'card grid', style: 'gap:8px' }, h('h2', { style: 'margin:0' }, 'ما دخل الصالة'),
+        h('div', { class: 'kvs' }, kvLine('عربون', money(r.received.deposits)), kvLine('دفعات', money(r.received.payments)),
+          r.received.refunds ? kvLine('أُرجع للزبائن', signed(-r.received.refunds)) : null, total('المجموع', signed(r.received.total))),
+        h('span', { class: 'small muted' }, 'حسب يوم استلام المال.')) : null) : null,
+    spent.length ? h('section', { class: 'card grid' }, h('h2', { style: 'margin:0' }, 'أين ذهب المال'), spendBars(spent)) : null,
+    r.months.length > 1 ? h('section', { class: 'card grid' }, h('h2', { style: 'margin:0' }, 'شهراً بشهر'),
+      h('div', { class: 'tablewrap' }, h('table', { class: 'compact' },
+        h('thead', {}, h('tr', {}, ['الشهر', 'دخل', 'صُرف', 'الصافي'].map((t) => h('th', {}, t)))),
+        h('tbody', {}, r.months.map((m) => h('tr', {},
+          h('td', {}, monthName(m.month)),
+          h('td', { class: 'amt' }, signedNum(m.received)),
+          h('td', { class: 'amt' }, num(m.spent)),
+          h('td', { class: `amt ${m.received - m.spent < 0 ? 'red-text' : ''}` }, h('b', {}, signedNum(m.received - m.spent)))))))),
+      h('span', { class: 'small muted' }, 'بالدينار الليبي.')) : null,
+    h('section', { class: 'card row', style: 'justify-content:space-between' },
+      h('div', { style: 'min-width:0;flex:1 1 260px' }, h('b', {}, 'شروط الحجز في الفاتورة'),
+        h('div', { class: 'small muted ellipsis' }, terms ? terms.split('\n')[0] : 'لم تُكتب بعد. تُطبع تحت كل فاتورة فوق التوقيعين.'),
+        h('div', { class: 'small muted' }, 'فاتورة كل حجز تُفتح من حسابه: من نافذة الحجز، أو من «المستحقات».')),
+      h('button', { class: 'btn sm', type: 'button', onclick: () => termsDialog(x, terms, () => route()) }, terms ? 'تعديل الشروط' : 'كتابة الشروط')));
+}
+
+function expensesView(x, e) {
+  return h('div', { class: 'grid' },
+    h('div', { class: 'grid tiles' },
+      tileOf('مجموع المصروفات', money(e.total), e.items.length ? expensesText(e.items.length) + (e.wages.amount || e.store.amount ? ' وما يُحسب وحده' : '') : 'لا مصروفات مسجّلة'),
+      e.wages.amount ? tileOf('أجور الحضور المدفوعة', money(e.wages.amount), `${workDaysText(e.wages.shifts)} · تُحسب من «الموظفون والحضور»`) : null,
+      e.store.amount ? tileOf('مشتريات المخزن', money(e.store.amount), `${countTimes(e.store.moves)} · تُحسب من «المخزن»`) : null),
+    e.items.length
+      ? h('div', { class: 'tablewrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['اليوم', 'النوع', 'المبلغ', 'التفاصيل', ''].map((t) => h('th', {}, t)))),
+          h('tbody', {}, e.items.map((it) => h('tr', { class: 'click', onclick: () => expenseDialog(x, it) },
+            h('td', { class: 'small nowrap' }, dayLabel(it.date)),
+            h('td', {}, SPEND_KINDS[it.category] ?? it.category),
+            h('td', { class: 'amt nowrap' }, h('b', {}, money(it.amount))),
+            h('td', { class: 'small' }, [it.party, it.note, it.booking ? `لمناسبة ${it.booking.customerName}` : ''].filter(Boolean).join(' · ') || '—',
+              it.byName ? h('div', { class: 'muted' }, `سجّله ${it.byName}`) : null),
+            h('td', {}, h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `تعديل مصروف ${money(it.amount)} يوم ${dayLabel(it.date)}`, onclick: (ev) => { ev.stopPropagation(); expenseDialog(x, it); } }, 'تعديل')))))))
+      : h('div', { class: 'card empty' }, 'لا مصروفات مسجّلة في هذه المدة. سجّل ما تدفعه الصالة: الكهرباء والماء، الصيانة، المتعهدين، المستلزمات، الرواتب الشهرية…'));
+}
+
+/** One expense, new or recorded; a wrong one can be taken out. */
+function expenseDialog(x, e) {
+  const f = {
+    category: h('select', {}, optionsOf(SPEND_KINDS, e?.category ?? 'supplies')),
+    amount: moneyBox(e?.amount),
+    date: dayBox(e?.date),
+    party: h('input', { type: 'text', maxlength: 60, value: e?.party ?? '', placeholder: 'مثال: شركة الكهرباء، فني التكييف' }),
+    note: h('input', { type: 'text', maxlength: 200, value: e?.note ?? '', placeholder: 'اختياري' }),
+  };
+  const hint = h('p', { class: 'small muted', style: 'margin:0' });
+  const explain = () => {
+    const k = f.category.value;
+    hint.textContent = k === 'wages' ? 'أجور الحضور التي تُسجَّل مدفوعة في «الموظفون والحضور» تُحسب وحدها. سجّل هنا ما سواها، كالرواتب الشهرية.'
+      : k === 'supplies' || k === 'food' ? 'مشتريات المخزن المكتوب مبلغها عند دخولها تُحسب وحدها، فلا تسجّلها هنا مرة ثانية.' : '';
+    hint.hidden = !hint.textContent;
+  };
+  f.category.addEventListener('change', explain);
+  explain();
+  const url = `/api/owner/halls/${x.id}/accounts/expenses`;
+  const remove = () => {
+    const c = dialog('حذف المصروف؟', h('p', { class: 'muted', style: 'margin:0' }, `سيُحذف مصروف ${money(e.amount)} (${SPEND_KINDS[e.category]}) يوم ${fmtDay(e.date)} من الحسابات.`),
+      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', `${url}/${e.id}`), 'حُذف المصروف'); c.close(); if (ok) route(); } }, 'حذف المصروف')]);
+  };
+  const d = dialog(e ? 'تعديل مصروف' : 'مصروف جديد',
+    h('div', { class: 'grid' },
+      h('div', { class: 'cols' }, field('النوع', f.category), field('المبلغ (د.ل)', f.amount)),
+      hint,
+      h('div', { class: 'cols' }, field('يوم الدفع', f.date), field('لمن دُفع (اختياري)', f.party)),
+      field('ملاحظة', f.note),
+      e?.booking ? h('p', { class: 'small muted', style: 'margin:0' }, `لمناسبة: ${e.booking.customerName} (${e.booking.code})`) : null,
+      e ? h('p', { class: 'small muted', style: 'margin:0' }, `سجّله ${e.byName || '—'} · ${fmtWhen(e.at)}`) : null),
+    [e ? h('button', { class: 'btn sm danger', type: 'button', onclick: remove }, 'حذف') : null,
+      h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const { n, error } = amountOf(f.amount);
+        const bad = error ?? dayError(f.date, 'مصروف');
+        if (bad) return toast(bad);
+        const out = { category: f.category.value, amount: n, date: f.date.value, party: f.party.value.trim(), note: f.note.value.trim() };
+        const ok = await run(() => (e ? api('PATCH', `${url}/${e.id}`, out) : api('POST', url, out)), e ? 'حُفظ المصروف' : `سُجّل مصروف ${money(n)}`);
+        if (ok) route();
+      } }, e ? 'حفظ التعديلات' : 'تسجيل المصروف')]);
+  if (!e) f.amount.focus();
+}
+
+function duesView(x, r) {
+  const { customers, refunds, wages, wageShifts } = r.dues;
+  if (!customers.length && !refunds.length && !wages) return h('div', { class: 'card empty' }, 'لا مستحقات: لا باقي على الزبائن، ولا عربون للإرجاع، ولا أجور غير مدفوعة.');
+  const open = (id) => accountDialog(x, id, () => route());
+  const openBtn = (row) => h('button', { class: 'btn sm', type: 'button', onclick: () => open(row.bookingId) }, 'الحساب');
+  const who = (row) => h('td', {}, h('button', { class: 'linkbtn', type: 'button', onclick: () => open(row.bookingId) }, h('b', {}, row.customerName)), h('div', { class: 'small muted num' }, row.code));
+  return h('div', { class: 'grid' },
+    h('div', { class: 'grid tiles' },
+      tileOf('على الزبائن', money(r.dues.customersTotal), customers.length ? bookingsText(customers.length) : 'لا أحد'),
+      refunds.length ? tileOf('عربون على الصالة إرجاعه', money(refunds.reduce((n, b) => n + b.amount, 0)), bookingsText(refunds.length), 'alert') : null,
+      wages ? tileOf('أجور لم تُدفع', money(wages), workDaysText(wageShifts)) : null),
+    refunds.length ? h('section', { class: 'section', style: 'margin-top:8px' }, h('h2', { style: 'margin:0' }, 'عربون على الصالة إرجاعه'),
+      h('div', { class: 'tablewrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['الزبون', 'العربون', 'يوم المناسبة', ''].map((t) => h('th', {}, t)))),
+        h('tbody', {}, refunds.map((row) => h('tr', {},
+          who(row),
+          h('td', { class: 'amt nowrap' }, h('b', { class: 'red-text' }, money(row.amount))),
+          h('td', { class: 'small nowrap' }, fmtDay(row.date)),
+          h('td', { class: 'nowrap' }, openBtn(row)))))))) : null,
+    customers.length ? h('section', { class: 'section', style: 'margin-top:8px' }, h('h2', { style: 'margin:0' }, 'الباقي على الزبائن'),
+      h('p', { class: 'small muted', style: 'margin:0' }, 'الحجوزات المؤكدة التي لم يُدفع كامل حسابها، الأقرب موعداً أولاً.'),
+      h('div', { class: 'tablewrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['الزبون', 'الباقي', 'الفاتورة', 'يوم المناسبة', ''].map((t) => h('th', {}, t)))),
+        h('tbody', {}, customers.map((row) => h('tr', {},
+          who(row),
+          h('td', { class: 'amt nowrap' }, h('b', { class: 'amber-text' }, money(row.remaining))),
+          h('td', { class: 'amt nowrap' }, money(row.bill)),
+          h('td', { class: 'small nowrap' }, fmtDay(row.date)),
+          h('td', { class: 'nowrap' }, openBtn(row)))))))) : null,
+    wages ? h('section', { class: 'section', style: 'margin-top:8px' }, h('h2', { style: 'margin:0' }, 'أجور لم تُدفع'),
+      h('div', { class: 'card row', style: 'justify-content:space-between' },
+        h('div', {}, h('b', {}, `أجور ${workDaysText(wageShifts)}`),
+          h('div', { class: 'small muted' }, can('staff') ? 'لمن حضر ولم تُسجَّل أجرته مدفوعة. تُدفع وتُسجَّل من «الموظفون والحضور».' : 'لمن حضر ولم تُسجَّل أجرته مدفوعة. تُسجَّل مدفوعة من «الموظفون والحضور».')),
+        h('div', { class: 'row' }, h('b', { class: 'amt', style: 'font-size:20px' }, money(wages)),
+          can('staff') ? h('a', { class: 'btn sm', href: '#/staff' }, 'الموظفون والحضور') : null))) : null);
+}
+
+/** A booking's account at a glance, inside its dialog: the bill, what was paid, what is left. */
+function accountOfBooking(b) {
+  const x = hall();
+  const box = h('div', { class: 'grid', style: 'gap:6px' }, h('b', { class: 'small' }, 'الحساب'), h('span', { class: 'small muted' }, '…'));
+  const draw = (a) => {
+    if (!a.booking.live && !a.lines.length && !a.payments.length) return box.remove();
+    const [label, value, tone] = leftOf(a.totals.remaining);
+    box.replaceChildren(
+      h('b', { class: 'small' }, 'الحساب'),
+      h('div', { class: 'kvs' },
+        kvLine(a.totals.food || a.totals.charges ? 'المجموع مع الأكل والإضافات' : 'المجموع', money(a.totals.bill)),
+        kvLine('المدفوع', money(a.totals.paid)),
+        h('div', { class: 'kv' }, h('b', { class: 'small' }, label), h('b', { class: `amt ${tone}` }, value))),
+      h('div', { class: 'row', style: 'gap:6px' },
+        a.booking.live && a.totals.remaining > 0 ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => paymentDialog(x, a, 'in', draw) }, 'تسجيل دفعة') : null,
+        h('button', { class: 'btn sm', type: 'button', onclick: () => accountDialog(x, b.id, load) }, 'الحساب والفاتورة')));
+  };
+  const load = () => api('GET', `/api/owner/halls/${x.id}/accounts/bookings/${b.id}`).then(draw).catch(() => box.remove());
+  load();
+  return box;
+}
+
+/**
+ * A booking's whole account: what it is billed, every payment in and out, and
+ * its invoice. `after` runs once it closes, if anything in it changed.
+ */
+async function accountDialog(x, bookingId, after) {
+  let changed = false;
+  let account = null;
+  const body = h('div', { class: 'grid' }, loading());
+  const invoice = h('button', { class: 'btn', type: 'button', disabled: true, onclick: () => openInvoice(x, account.booking.id) }, 'فتح الفاتورة');
+  const d = dialog('حساب الحجز', body, [invoice, h('button', { class: 'btn primary', type: 'button', onclick: () => d.close() }, 'إغلاق')]);
+  d.style.width = 'min(780px, calc(100vw - 24px))';
+  d.addEventListener('close', () => { if (changed) after?.(); });
+  const title = d.querySelector('h2');
+  const url = `/api/owner/halls/${x.id}/accounts`;
+  const apply = (a) => { changed = true; draw(a); };
+
+  const remove = (what, path, heading, done) => {
+    const c = dialog(heading, h('p', { class: 'muted', style: 'margin:0' }, `سيُحذف ${what} من حساب الحجز. للمسجّل خطأً فقط.`),
+      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn danger', onclick: async () => { const next = await run(() => api('DELETE', path), done); c.close(); if (next) apply(next); } }, 'تأكيد الحذف')]);
+  };
+  const refunded = (a) => {
+    const c = dialog('تسجيل إرجاع العربون', h('p', { class: 'muted', style: 'margin:0' }, `سجّل أنك أرجعت ${money(a.depositOwed)} إلى ${a.booking.customerName}. يصله إشعار بذلك.`),
+      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn primary', onclick: async () => {
+          const ok = await run(() => api('POST', `/api/owner/bookings/${a.booking.id}/refunded`), 'سُجّل إرجاع العربون');
+          c.close();
+          if (!ok) return;
+          const next = await run(() => api('GET', `${url}/bookings/${a.booking.id}`));
+          if (next) apply(next);
+          else changed = true;
+        } }, 'نعم، أرجعته')]);
+  };
+
+  const draw = (a) => {
+    account = a;
+    invoice.disabled = false;
+    const k = a.booking;
+    title.textContent = k.customerName;
+    const [leftLabel, leftValue, leftTone] = leftOf(a.totals.remaining);
+    const lineRow = (l) => h('tr', {},
+      h('td', {}, l.label, l.detail ? h('div', { class: 'small muted' }, l.kind === 'charge' ? `سجّله ${l.detail}` : l.detail) : null),
+      h('td', { class: `amt nowrap ${l.amount < 0 ? 'green-text' : ''}`, style: 'text-align:end;width:1%' }, signed(l.amount)),
+      h('td', { class: 'nowrap', style: 'width:1%' }, l.kind === 'charge' && l.id
+        ? h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `حذف ${l.label}`, onclick: () => remove(`«${l.label}» (${signed(l.amount)})`, `${url}/charges/${l.id}`, 'حذف البند؟', 'حُذف البند') }, '×')
+        : null));
+    const payRow = (p) => h('tr', {},
+      h('td', {}, paymentTitle(p), h('div', { class: 'small muted' }, [`${dayLabel(p.date)} ${p.date.slice(0, 4)}`, PAY_METHODS[p.method], p.auto ? 'من الحجز نفسه' : p.byName].filter(Boolean).join(' · '))),
+      h('td', { class: `amt nowrap ${p.kind === 'refund' ? 'red-text' : ''}`, style: 'text-align:end;width:1%' }, signed(p.kind === 'refund' ? -p.amount : p.amount)),
+      h('td', { class: 'nowrap', style: 'width:1%' }, p.id
+        ? h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `حذف ${paymentTitle(p)}`, onclick: () => remove(`${paymentTitle(p)} (${money(p.amount)}) يوم ${fmtDay(p.date)}`, `${url}/payments/${p.id}`, 'حذف الدفعة؟', 'حُذفت الدفعة') }, '×')
+        : null));
+    body.replaceChildren(...[
+      h('div', { class: 'grid', style: 'gap:2px' },
+        k.status !== 'confirmed' ? h('div', { class: 'row', style: 'gap:6px' }, statusTag({ status: k.status })) : null,
+        h('div', { class: 'small muted' }, [`رقم الحجز ${k.code}`, k.eventType, k.guests ? `${num(k.guests)} ضيف` : ''].filter(Boolean).join(' · ')),
+        k.customerPhone ? h('div', { class: 'small' }, 'هاتف الزبون: ', h('span', { class: 'num' }, k.customerPhone)) : null,
+        k.days.map((dd, i) => h('div', { class: 'small' }, `${k.days.length > 1 ? `اليوم ${i + 1}: ` : ''}${fmtDay(dd.date)} · ${dd.slotLabel ? `${dd.slotLabel} · ` : ''}${clock(dd.startMin)} – ${clock(dd.endMin)}`))),
+      h('div', { class: 'kvs' },
+        kvLine(a.totals.food || a.totals.charges ? 'المجموع مع الأكل والإضافات' : 'المجموع', money(a.totals.bill)),
+        kvLine('المدفوع', money(a.totals.paid)),
+        h('div', { class: 'kv' }, h('b', {}, leftLabel), h('b', { class: `amt ${leftTone}`, style: 'font-size:20px' }, leftValue))),
+      a.depositOwed
+        ? h('div', { class: 'alert amber', style: 'display:flex;flex-wrap:wrap' },
+            h('span', { style: 'flex:1 1 240px' }, `على الصالة إرجاع العربون (${money(a.depositOwed)}).${can('decide') ? ' بعد تسجيل إرجاعه يصل الزبون إشعار.' : ' يسجّل إرجاعه من يقبل الطلبات، فيصل الزبون إشعار.'}`),
+            can('decide') ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => refunded(a) }, 'تم إرجاع العربون') : null)
+        : !k.live && a.totals.remaining < 0
+          ? h('div', { class: 'alert amber' }, h('span', {}, 'انتهى الحجز وما زال للزبون مال عند الصالة. سجّل ما أرجعته له، أو أضف رسوم إلغاء إن احتفظت الصالة بجزء منه.'))
+          : null,
+      h('div', { class: 'row' },
+        h('button', { class: 'btn primary', type: 'button', onclick: () => paymentDialog(x, a, 'in', apply) }, 'تسجيل دفعة'),
+        h('button', { class: 'btn', type: 'button', disabled: a.totals.paid <= 0, onclick: () => paymentDialog(x, a, 'refund', apply) }, 'إرجاع مبلغ')),
+      h('div', { class: 'grid', style: 'gap:6px' },
+        h('h3', { style: 'margin:0' }, 'الفاتورة'),
+        a.lines.length
+          ? h('div', { class: 'tablewrap' }, h('table', { class: 'compact' }, h('tbody', {}, a.lines.map(lineRow))))
+          : h('p', { class: 'small muted', style: 'margin:0' }, 'لا بنود: الحجز منتهٍ فلا إيجار عليه.'),
+        h('div', { class: 'row', style: 'gap:6px' },
+          h('button', { class: 'btn sm', type: 'button', onclick: () => chargeDialog(x, a, 'add', apply) }, '+ إضافة على الفاتورة'),
+          h('button', { class: 'btn sm', type: 'button', onclick: () => chargeDialog(x, a, 'discount', apply) }, '− خصم'))),
+      h('div', { class: 'grid', style: 'gap:6px' },
+        h('h3', { style: 'margin:0' }, 'الدفعات'),
+        a.payments.length
+          ? h('div', { class: 'tablewrap' }, h('table', { class: 'compact' }, h('tbody', {}, a.payments.map(payRow))))
+          : h('p', { class: 'small muted', style: 'margin:0' }, 'لم يُدفع شيء بعد.')),
+      h('p', { class: 'small muted', style: 'margin:0' },
+        'الفاتورة صفحة للطباعة أو الحفظ PDF: بيانات الحجز وبنوده ودفعاته، وشروط الحجز وتوقيع الطرفين. ',
+        h('button', { class: 'linkbtn', type: 'button', style: 'color:var(--primary);text-decoration:underline', onclick: async () => {
+          const s = await run(() => api('GET', `${url}/settings`));
+          if (s) termsDialog(x, s.contractTerms);
+        } }, 'شروط الحجز')),
+    ].filter(Boolean));
+  };
+
+  const a = await run(() => api('GET', `${url}/bookings/${bookingId}`));
+  if (a) draw(a);
+  else body.replaceChildren(h('p', { class: 'muted' }, 'تعذّر تحميل الحساب.'));
+}
+
+/** Money the customer paid, or money given back to them. */
+function paymentDialog(x, a, kind, done) {
+  const owed = Math.max(0, kind === 'in' ? a.totals.remaining : -a.totals.remaining);
+  const f = {
+    amount: moneyBox(owed),
+    method: h('select', {}, optionsOf(PAY_METHODS, 'cash')),
+    date: dayBox(),
+    note: h('input', { type: 'text', maxlength: 200, placeholder: kind === 'in' ? 'اختياري، مثلاً: الدفعة الثانية، رقم الصك' : 'اختياري، مثلاً: إرجاع بعد الإلغاء' }),
+  };
+  const name = a.booking.customerName;
+  const d = dialog(kind === 'in' ? `دفعة من ${name}` : `إرجاع مبلغ إلى ${name}`,
+    h('div', { class: 'grid' },
+      h('p', { class: 'small muted', style: 'margin:0' }, kind === 'in'
+        ? (owed ? `الباقي على الزبون ${money(owed)}. اكتب ما دفعه الآن، كله أو جزءاً منه.` : 'الحساب مسدَّد. سجّل الدفعة إن دفع الزبون مقابل شيء أُضيف لاحقاً.')
+        : `المدفوع على الحجز ${money(a.totals.paid)}${owed ? `، وللزبون عند الصالة ${money(owed)}` : ''}.`),
+      h('div', { class: 'cols' }, field('المبلغ (د.ل)', f.amount), field('طريقة الدفع', f.method), field('اليوم', f.date)),
+      field('ملاحظة', f.note)),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const { n, error } = amountOf(f.amount);
+        const bad = error ?? (kind === 'refund' && n > a.totals.paid ? `المدفوع على هذا الحجز ${money(a.totals.paid)} فقط.` : null) ?? dayError(f.date, 'مبلغ');
+        if (bad) return toast(bad);
+        const next = await run(() => api('POST', `/api/owner/halls/${x.id}/accounts/bookings/${a.booking.id}/payments`,
+          { kind, amount: n, method: f.method.value, date: f.date.value, note: f.note.value.trim() }), kind === 'in' ? `سُجّلت دفعة ${money(n)}` : `سُجّل إرجاع ${money(n)} للزبون`);
+        if (next) { d.close(); done(next); }
+      } }, kind === 'in' ? 'تسجيل الدفعة' : 'تسجيل الإرجاع')]);
+  f.amount.focus();
+  f.amount.select();
+}
+
+/** Something added to the bill (decoration, an extra hour…), or taken off it. */
+function chargeDialog(x, a, kind, done) {
+  const label = h('input', { type: 'text', maxlength: 80, placeholder: kind === 'add' ? 'مثال: زينة إضافية' : 'مثال: خصم للأقارب' });
+  const amount = moneyBox('');
+  const d = dialog(kind === 'add' ? 'إضافة على الفاتورة' : 'خصم من الفاتورة',
+    h('div', { class: 'grid' },
+      field(kind === 'add' ? 'البند' : 'سبب الخصم', label),
+      kind === 'add' ? h('div', { class: 'row', style: 'gap:6px' }, EXTRAS.map((t) => h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { label.value = t; amount.focus(); } }, t))) : null,
+      field('المبلغ (د.ل)', amount),
+      h('p', { class: 'small muted', style: 'margin:0' }, kind === 'add' ? 'يُضاف المبلغ لمجموع الفاتورة وللباقي على الزبون.' : 'يُنقص المبلغ من مجموع الفاتورة.')),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const text = label.value.trim();
+        if (text.length < 2) return toast(kind === 'add' ? 'اكتب ما يُضاف.' : 'اكتب سبب الخصم.');
+        const { n, error } = amountOf(amount);
+        if (error) return toast(error);
+        const next = await run(() => api('POST', `/api/owner/halls/${x.id}/accounts/bookings/${a.booking.id}/charges`, { label: text, amount: kind === 'add' ? n : -n }),
+          kind === 'add' ? `أُضيف «${text}» على الفاتورة` : `سُجّل خصم ${money(n)}`);
+        if (next) { d.close(); done(next); }
+      } }, kind === 'add' ? 'إضافة' : 'تسجيل الخصم')]);
+  label.focus();
+}
+
+/** The terms printed under every invoice, above the two signatures. */
+function termsDialog(x, terms, done) {
+  const text = h('textarea', { maxlength: 3000, rows: 9, placeholder: SAMPLE_TERMS }, terms);
+  const sample = h('button', { class: 'btn sm', type: 'button', hidden: !!terms.trim(), onclick: () => { text.value = SAMPLE_TERMS; sample.hidden = true; text.focus(); } }, 'ابدأ بشروط مقترحة');
+  text.addEventListener('input', () => { sample.hidden = !!text.value.trim(); });
+  const d = dialog('شروط الحجز في الفاتورة',
+    h('div', { class: 'grid' },
+      h('p', { class: 'small muted', style: 'margin:0' }, 'تُطبع تحت كل فاتورة فوق توقيع الصالة والزبون. اكتب كل شرط في سطر.'),
+      field('الشروط', text),
+      h('div', {}, sample)),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const saved = await run(() => api('PATCH', `/api/owner/halls/${x.id}/accounts/settings`, { contractTerms: text.value }), 'حُفظت شروط الحجز');
+        if (saved) { d.close(); done?.(saved.contractTerms); }
+      } }, 'حفظ الشروط')]);
+  text.focus();
+}
+
+/** The invoice in a new tab. The tab opens before the wait, so the browser does not take it for a pop-up. */
+async function openInvoice(x, bookingId) {
+  const w = window.open('', '_blank');
+  try {
+    w.document.title = 'الفاتورة';
+    w.document.body.style.cssText = 'font:16px/1.8 system-ui,sans-serif;padding:40px;text-align:center;direction:rtl';
+    w.document.body.textContent = 'جارٍ فتح الفاتورة…';
+  } catch {}
+  const r = await run(() => api('POST', `/api/owner/halls/${x.id}/accounts/bookings/${bookingId}/invoice`));
+  if (!r) return w?.close();
+  const href = new URL(r.path, location.href).href;
+  if (w) {
+    w.opener = null;
+    w.location.replace(href);
+    return;
+  }
+  // The browser kept the tab from opening: a link the person clicks opens it.
+  const c = dialog('الفاتورة جاهزة', h('p', { class: 'muted', style: 'margin:0' }, 'الرابط صالح لربع ساعة. افتحه للطباعة أو الحفظ PDF.'),
+    [h('button', { class: 'btn', onclick: () => c.close() }, 'إغلاق'),
+      h('a', { class: 'btn primary', href, target: '_blank', rel: 'noopener', onclick: () => c.close() }, 'فتح الفاتورة')]);
 }

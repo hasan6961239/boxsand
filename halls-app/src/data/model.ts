@@ -434,6 +434,78 @@ export type StoreMove = {
   at: number;
 };
 
+/* ───────────── the hall's accounts ───────────── */
+
+export type PayMethod = 'cash' | 'transfer' | 'card' | 'cheque' | 'other';
+export type ExpenseCategory = 'food' | 'supplies' | 'utilities' | 'maintenance' | 'rent' | 'wages' | 'marketing' | 'other';
+
+/** A line of a booking's bill: the rent of a day, food sold, or an extra (a negative one is a discount). */
+export type BillLine = { kind: 'rent' | 'food' | 'charge'; id: string | null; label: string; detail: string; amount: number };
+
+/** Money that changed hands: the deposit and its return come from the booking itself (`auto`), the rest was written in. */
+export type AccountPayment = { id: string | null; kind: 'deposit' | 'in' | 'refund'; amount: number; method: PayMethod; date: ISO; note: string; byName: string; auto: boolean };
+
+/** One booking's account: every day of it, its bill, what was paid, and what is left. */
+export type BookingAccount = {
+  booking: {
+    id: string;
+    code: string;
+    customerName: string;
+    /** Null for those not allowed to see the hall's customers. */
+    customerPhone: string | null;
+    eventType: string;
+    guests: number;
+    status: BookingStatus;
+    /** False once the booking is over (cancelled, rejected…): it owes no rent then. */
+    live: boolean;
+    date: ISO;
+    days: { id: string; date: ISO; slotLabel: string; startMin: number; endMin: number; status: BookingStatus; price: number }[];
+  };
+  lines: BillLine[];
+  payments: AccountPayment[];
+  /** `remaining` below zero: the customer's money at the hall. */
+  totals: { rent: number; food: number; charges: number; bill: number; paid: number; remaining: number };
+  /** A deposit the hall must still give back. */
+  depositOwed: number;
+};
+
+export type Expense = {
+  id: string;
+  category: ExpenseCategory;
+  amount: number;
+  date: ISO;
+  party: string;
+  note: string;
+  bookingId: string | null;
+  booking: { code: string; customerName: string } | null;
+  byName: string;
+  at: number;
+};
+export type ExpenseInput = { category: ExpenseCategory; amount: number; date?: ISO; party?: string; note?: string; bookingId?: string | null };
+
+/** What a stretch of days took and spent. Wages paid in attendance and store purchases are counted from their own records. */
+export type Expenses = { items: Expense[]; wages: { amount: number; shifts: number }; store: { amount: number; moves: number }; total: number };
+
+export type AccountsReport = {
+  from: ISO;
+  to: ISO;
+  /** What confirmed events in these days are worth, by the day of the event. */
+  sales: { rent: number; food: number; charges: number; events: number; total: number };
+  /** Money in and back out, by the day it changed hands. */
+  received: { deposits: number; payments: number; refunds: number; total: number };
+  spent: { byCategory: Record<ExpenseCategory, number>; wages: number; store: number; total: number };
+  net: number;
+  months: { month: string; sales: number; received: number; spent: number }[];
+  /** Owed today, whatever the days asked for. */
+  dues: {
+    customers: { bookingId: string; code: string; customerName: string; date: ISO; bill: number; remaining: number }[];
+    customersTotal: number;
+    refunds: { bookingId: string; code: string; customerName: string; date: ISO; amount: number }[];
+    wages: number;
+    wageShifts: number;
+  };
+};
+
 export type City = { id: string; name: string; live: boolean };
 
 export type Notice = {
@@ -666,6 +738,23 @@ export interface Api {
     input: { itemId: string; kind: 'in' | 'out'; qty: number; cost?: number | null; party?: string; bookingId?: string | null; date?: ISO; note?: string },
   ): Promise<{ item: StoreItem; move: StoreMove }>;
   undoStoreMove(hallId: string, moveId: string): Promise<{ item: StoreItem }>;
+
+  // the hall's accounts
+  bookingAccount(hallId: string, bookingId: string): Promise<BookingAccount>;
+  addPayment(hallId: string, bookingId: string, input: { kind: 'in' | 'refund'; amount: number; method: PayMethod; date?: ISO; note?: string }): Promise<BookingAccount>;
+  removePayment(hallId: string, paymentId: string): Promise<BookingAccount>;
+  /** A negative amount is a discount. */
+  addCharge(hallId: string, bookingId: string, input: { label: string; amount: number }): Promise<BookingAccount>;
+  removeCharge(hallId: string, chargeId: string): Promise<BookingAccount>;
+  /** A short-lived link to the booking's printable invoice and contract. */
+  invoiceLink(hallId: string, bookingId: string): Promise<string>;
+  listExpenses(hallId: string, from: ISO, to: ISO): Promise<Expenses>;
+  addExpense(hallId: string, input: ExpenseInput): Promise<Expense>;
+  updateExpense(hallId: string, expenseId: string, patch: Partial<ExpenseInput>): Promise<Expense>;
+  removeExpense(hallId: string, expenseId: string): Promise<void>;
+  accountsReport(hallId: string, from: ISO, to: ISO): Promise<AccountsReport>;
+  getAccountsSettings(hallId: string): Promise<{ contractTerms: string }>;
+  saveAccountsSettings(hallId: string, patch: { contractTerms: string }): Promise<{ contractTerms: string }>;
 
   // notices
   listNotices(): Promise<Notice[]>;

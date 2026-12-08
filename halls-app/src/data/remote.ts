@@ -329,6 +329,25 @@ export const remoteApi: Api = {
   addStoreMove: (hallId, input) => post(`/api/owner/halls/${hallId}/store/moves`, input),
   undoStoreMove: (hallId, moveId) => request('DELETE', `/api/owner/halls/${hallId}/store/moves/${moveId}`),
 
+  bookingAccount: (hallId, bookingId) => get(`/api/owner/halls/${hallId}/accounts/bookings/${bookingId}`),
+  addPayment: (hallId, bookingId, input) => post(`/api/owner/halls/${hallId}/accounts/bookings/${bookingId}/payments`, input),
+  removePayment: (hallId, paymentId) => request('DELETE', `/api/owner/halls/${hallId}/accounts/payments/${paymentId}`),
+  addCharge: (hallId, bookingId, input) => post(`/api/owner/halls/${hallId}/accounts/bookings/${bookingId}/charges`, input),
+  removeCharge: (hallId, chargeId) => request('DELETE', `/api/owner/halls/${hallId}/accounts/charges/${chargeId}`),
+  async invoiceLink(hallId, bookingId) {
+    const { path } = await post<{ path: string }>(`/api/owner/halls/${hallId}/accounts/bookings/${bookingId}/invoice`);
+    return `${API_URL}${path}`;
+  },
+  listExpenses: (hallId, from, to) => get(`/api/owner/halls/${hallId}/accounts/expenses${query({ from, to })}`),
+  addExpense: (hallId, input) => post(`/api/owner/halls/${hallId}/accounts/expenses`, input),
+  updateExpense: (hallId, expenseId, patch) => request('PATCH', `/api/owner/halls/${hallId}/accounts/expenses/${expenseId}`, { json: patch }),
+  async removeExpense(hallId, expenseId) {
+    await request('DELETE', `/api/owner/halls/${hallId}/accounts/expenses/${expenseId}`);
+  },
+  accountsReport: (hallId, from, to) => get(`/api/owner/halls/${hallId}/accounts/report${query({ from, to })}`),
+  getAccountsSettings: (hallId) => get(`/api/owner/halls/${hallId}/accounts/settings`),
+  saveAccountsSettings: (hallId, patch) => request('PATCH', `/api/owner/halls/${hallId}/accounts/settings`, { json: patch }),
+
   listNotices: () => get('/api/notices'),
   async markNoticesRead() {
     await post('/api/notices/read');

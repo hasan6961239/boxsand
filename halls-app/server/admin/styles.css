@@ -394,3 +394,6 @@ table.prices input { width: 100%; }
 .linkbtn:hover b, .linkbtn:focus-visible b { text-decoration: underline; }
 /* A wide table inside a dialog scrolls within it, instead of pushing the dialog past a phone's edge. */
 dialog .in > *, dialog .grid > * { min-width: 0; }
+
+/* accounts: sums read as in the app (the currency after the number, right to left); a sign stays on the left of its number */
+.amt { font-variant-numeric: tabular-nums; unicode-bidi: isolate; white-space: nowrap; }

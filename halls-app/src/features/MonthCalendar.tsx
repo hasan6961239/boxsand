@@ -22,6 +22,8 @@ type Props = {
   flagged?: Set<ISO>;
   /** Customers cannot page back before the current month. */
   allowPast?: boolean;
+  /** Only days up to this one can be picked (a day money changed hands): later days are dimmed, earlier ones plain. */
+  upTo?: ISO;
 };
 
 const stateLabel: Record<DayState, string> = {
@@ -53,7 +55,7 @@ function lookFor(state: DayState, mode: Mode, colors: Palette): Look {
   }
 }
 
-export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode = 'customer', flagged, allowPast }: Props) {
+export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode = 'customer', flagged, allowPast, upTo }: Props) {
   const colors = useColors();
   const styles = useStyles();
   const first = monthStart(month);
@@ -61,6 +63,7 @@ export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode =
   const count = daysInMonth(first);
   const lead = weekColumn(first);
   const canGoBack = allowPast || first > monthStart(today);
+  const canGoOn = !upTo || first < monthStart(upTo);
 
   const cells: (ISO | null)[] = [
     ...Array.from({ length: lead }, () => null),
@@ -81,7 +84,9 @@ export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode =
               onPress={canGoBack ? () => onMonth(addMonths(first, -1)) : undefined}
             />
           </View>
-          <IconButton icon={CaretLeft} label="الشهر التالي" size={36} onPress={() => onMonth(addMonths(first, 1))} />
+          <View style={{ opacity: canGoOn ? 1 : 0.3 }}>
+            <IconButton icon={CaretLeft} label="الشهر التالي" size={36} onPress={canGoOn ? () => onMonth(addMonths(first, 1)) : undefined} />
+          </View>
         </View>
       </View>
 
@@ -97,17 +102,18 @@ export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode =
         {cells.map((date, i) => {
           if (!date) return <View key={`x${i}`} style={styles.cell} />;
           const info = days?.[date];
-          const state: DayState = info?.state ?? (date < today ? 'past' : 'free');
+          const later = !!upTo && date > upTo;
+          const state: DayState = info?.state ?? (upTo ? (later ? 'past' : 'free') : date < today ? 'past' : 'free');
           const isSel = selected === date;
           const look = lookFor(state, mode, colors);
-          const disabled = !onSelect || (state === 'past' && mode === 'customer');
+          const disabled = !onSelect || later || (state === 'past' && mode === 'customer');
           return (
             <View key={date} style={styles.cell}>
               <Pressable
                 disabled={disabled}
                 onPress={() => onSelect?.(date)}
                 accessibilityRole="button"
-                accessibilityLabel={`${fmtDate(date)}، ${stateLabel[state]}`}
+                accessibilityLabel={`${fmtDate(date)}، ${later ? 'لم يأتِ بعد' : upTo ? 'متاح' : stateLabel[state]}`}
                 accessibilityState={{ selected: isSel, disabled }}
                 style={({ pressed }) => [
                   styles.tile,

@@ -44,6 +44,8 @@ export type HallRow = {
   features: string;
   /** What the owner has turned on (JSON). */
   options: string;
+  /** Printed under a booking's invoice, as its contract (migration 0011). */
+  contract_terms?: string;
 };
 
 export type PeriodRow = {

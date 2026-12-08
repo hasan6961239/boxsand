@@ -15,6 +15,7 @@ import { DecisionSheet, type Decision } from '@/features/ownerside/DecisionSheet
 import { ReceiptCard } from '@/features/ownerside/ReceiptCard';
 import { RefundSheet } from '@/features/ownerside/RefundSheet';
 import { isOver, momentText } from '@/features/ownerside/words';
+import { AccountCard, useAccountsShown } from '@/features/accounts/AccountCard';
 import { FoodCard } from '@/features/food/FoodCard';
 import { Crew } from '@/features/staff/Crew';
 import { makeStyles, space, useColors } from '@/theme';
@@ -63,6 +64,8 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
   const [refreshing, setRefreshing] = useState(false);
   // Accepting, rejecting, cancelling and refunds are the owner's, or an employee's the owner allowed.
   const answers = useSession().can('decide');
+  // With the accounts open, what is left is worked out there, with the food, extras and payments.
+  const accounts = useAccountsShown(b.hallId);
 
   const late = isOver(answerLeft);
   const manual = b.source === 'manual';
@@ -185,7 +188,7 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
           <Row label={b.group && b.group.days.length > 1 ? `الإيجار · ${b.group.days.length} أيام` : 'الإيجار'} value={money(b.price)} />
           <Row label="العربون" value={money(b.deposit)} />
           {/* Only while the booking stands: nothing is left to pay on one that is over. */}
-          {ended ? null : <Row label="الباقي على الزبون" value={money(rest)} strong />}
+          {ended || accounts ? null : <Row label="الباقي على الزبون" value={money(rest)} strong />}
           {b.notes ? (
             <View style={{ paddingTop: 8 }}>
               <T v="small" color="ink2">
@@ -198,6 +201,7 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
           <Row label="أُنشئ الحجز" value={momentText(b.createdAt)} />
         </Card>
 
+        <AccountCard booking={b} />
         <Crew booking={b} />
         <FoodCard booking={b} />
 

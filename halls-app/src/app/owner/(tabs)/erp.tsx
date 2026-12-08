@@ -3,13 +3,14 @@ import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { todayISO } from '@/data/dates';
+import { monthEnd, monthStart, todayISO } from '@/data/dates';
 import { num } from '@/data/format';
-import { useFood, useOwnerHall, useSession, useShifts, useStore } from '@/data/hooks';
+import { useAccountsReport, useFood, useOwnerHall, useSession, useShifts, useStore } from '@/data/hooks';
+import { signed } from '@/features/accounts/words';
 import { dishesText } from '@/features/food/words';
 import { peopleText } from '@/features/staff/words';
 import { makeStyles, radius, space, useColors } from '@/theme';
-import { CaretLeft, CookingPot, Lock, Package, UsersThree, type Icon } from '@/ui/icons';
+import { CaretLeft, CookingPot, Lock, Package, UsersThree, Wallet, type Icon } from '@/ui/icons';
 import { Empty, Tag } from '@/ui/kit';
 import { T } from '@/ui/T';
 
@@ -29,12 +30,18 @@ export default function Erp() {
   const shifts = useShifts(hallId, today, today, erp);
   const food = useFood(hallId, today, today, erp);
   const store = useStore(hallId, erp);
+  const accounts = useAccountsReport(hallId, monthStart(today), monthEnd(today), erp);
   const [refreshing, setRefreshing] = useState(false);
 
   if (!hall) return null;
   const refresh = async () => {
     setRefreshing(true);
-    await Promise.all([can('staff') ? shifts.refetch() : null, can('food') ? food.refetch() : null, can('food') ? store.refetch() : null]).catch(() => {});
+    await Promise.all([
+      can('staff') ? shifts.refetch() : null,
+      can('food') ? food.refetch() : null,
+      can('food') ? store.refetch() : null,
+      can('accounts') ? accounts.refetch() : null,
+    ]).catch(() => {});
     setRefreshing(false);
   };
 
@@ -76,6 +83,20 @@ export default function Erp() {
     });
   }
 
+  if (can('accounts')) {
+    const r = accounts.data;
+    const refunds = r?.dues.refunds.length ?? 0;
+    parts.push({
+      key: 'accounts',
+      title: 'الحسابات',
+      text: 'دفعات الزبائن والباقي عليهم، والمصروفات، وفاتورة كل حجز، وتقرير الدخل والصرف.',
+      status: r ? `صافي الشهر: ${signed(r.net)}` : undefined,
+      alert: refunds ? `${num(refunds)} عربون للإرجاع` : r?.dues.customers.length ? `${num(r.dues.customers.length)} زبون عليه باقي` : undefined,
+      icon: Wallet,
+      href: '/owner/accounts',
+    });
+  }
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <ScrollView
@@ -86,7 +107,7 @@ export default function Erp() {
         <View style={styles.pad}>
           <T v="h1">المنظومة</T>
           <T v="small" color="ink2">
-            إدارة الصالة من الداخل: الفريق والمطبخ والمخزن
+            إدارة الصالة من الداخل: الفريق والمطبخ والمخزن والحسابات
           </T>
         </View>
         {!erp ? (

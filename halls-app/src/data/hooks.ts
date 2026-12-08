@@ -361,6 +361,44 @@ export function useStoreMoves(hallId: string | undefined, itemId: string | undef
   });
 }
 
+/** One booking's account: its bill, what was paid and what is left. */
+export function useBookingAccount(hallId: string | undefined, bookingId: string | undefined, erp = true) {
+  const { can } = useSession();
+  return useQuery({
+    queryKey: ['accounts', hallId, 'booking', bookingId],
+    queryFn: () => api.bookingAccount(hallId!, bookingId!),
+    enabled: !!hallId && !!bookingId && erp && can('accounts'),
+  });
+}
+
+/** What the hall spent in a stretch of days. */
+export function useExpenses(hallId: string | undefined, from: ISO, to: ISO, erp = true) {
+  const { can } = useSession();
+  return useQuery({
+    queryKey: ['accounts', hallId, 'expenses', from, to],
+    queryFn: () => api.listExpenses(hallId!, from, to),
+    enabled: !!hallId && erp && can('accounts'),
+    placeholderData: (prev) => prev,
+  });
+}
+
+/** The statement of a stretch of days, and what is owed today. */
+export function useAccountsReport(hallId: string | undefined, from: ISO, to: ISO, erp = true) {
+  const { can } = useSession();
+  return useQuery({
+    queryKey: ['accounts', hallId, 'report', from, to],
+    queryFn: () => api.accountsReport(hallId!, from, to),
+    enabled: !!hallId && erp && can('accounts'),
+    placeholderData: (prev) => prev,
+  });
+}
+
+/** The terms printed under every invoice. */
+export function useAccountsSettings(hallId: string | undefined, erp = true) {
+  const { can } = useSession();
+  return useQuery({ queryKey: ['accounts', hallId, 'settings'], queryFn: () => api.getAccountsSettings(hallId!), enabled: !!hallId && erp && can('accounts') });
+}
+
 // Which of its halls an account is looking at. Kept outside React so every
 // owner screen agrees, and remembered between launches.
 const ACTIVE_HALL_KEY = 'farahna.activeHall';

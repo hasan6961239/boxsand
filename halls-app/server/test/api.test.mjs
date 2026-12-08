@@ -2006,6 +2006,200 @@ await check('with the system withheld by the developers, the kitchen closes and 
   eq((await good('GET', `/api/halls/${wHall.id}`)).menu.length, 2, 'back');
 });
 
+console.log('\nAccounts: each booking\'s bill and payments, expenses, the statement and the invoice');
+const accUrl = `/api/owner/halls/${wHall.id}/accounts`;
+const A1 = plain(150);
+const A2 = plainAfter(A1);
+const A3 = plainAfter(A2);
+const A4 = plainAfter(A3);
+const acc = {};
+const htmlOf = (r) => new TextDecoder().decode(r.data);
+
+await check('the accounts are reached with their own permission; reception and the kitchen are refused', async () => {
+  acc.staff = await good('POST', staffUrl, { token: wOwner, json: { name: 'منى المحاسبة', job: 'accountant', perms: ['accounts'], username: 'mona.acc', password: 'mona-pass-1' } });
+  acc.token = await staffLogin('mona.acc', 'mona-pass-1');
+  acc.booking = await good('POST', `/api/owner/halls/${wHall.id}/bookings`, { token: wOwner, json: { date: A1, periodId: wHall.periods[0].id, customerName: 'عرس آل منصور', customerPhone: '0925550003', guests: 150, eventType: 'عرس', status: 'confirmed' } });
+  const a = await good('GET', `${accUrl}/bookings/${acc.booking.id}`, { token: acc.token });
+  eq(a.booking.code, acc.booking.code, 'the booking');
+  eq(a.booking.customerPhone, null, 'no phone without the bookings permission');
+  eq((await good('GET', `${accUrl}/bookings/${acc.booking.id}`, { token: wOwner })).booking.customerPhone, '0925550003', 'the owner sees it');
+  await refused('GET', `${accUrl}/bookings/${acc.booking.id}`, { token: wDesk }, 403, 'NO_PERMISSION');
+  await refused('GET', `${accUrl}/report?from=${today}`, { token: wCook }, 403, 'NO_PERMISSION');
+  await refused('GET', `${accUrl}/bookings/${acc.booking.id}`, { token: owner }, 404, 'NOT_FOUND');
+  await refused('GET', `/api/owner/halls/${hall.id}/accounts/bookings/${acc.booking.id}`, { token: owner }, 404, 'NOT_FOUND');
+  await refused('GET', `${accUrl}/bookings/nope`, { token: wOwner }, 404, 'NOT_FOUND');
+});
+
+await check('a booking\'s bill: the rent, the food sold, extras and discounts; paid: the deposit, then payments', async () => {
+  let a = await good('GET', `${accUrl}/bookings/${acc.booking.id}`, { token: acc.token });
+  eq(a.lines.map((l) => `${l.kind}:${l.amount}`).join(), `rent:${acc.booking.price}`, 'the rent alone');
+  eq(a.payments.map((p) => `${p.kind}:${p.amount}:${p.method}:${p.auto}`).join(), `deposit:${acc.booking.deposit}:cash:true`, 'the deposit, taken by hand');
+  eq(a.totals.remaining, acc.booking.price - acc.booking.deposit, 'what is left');
+  await good('POST', `${foodUrl}/bookings/${acc.booking.id}/lines`, { token: wOwner, json: { lines: [{ name: 'تمر وحليب', category: 'hospitality', unit: 'tray', qty: 10, price: 20 }, { name: 'ماء', category: 'drinks', unit: 'person', qty: 150, price: 0 }] } });
+  a = await good('POST', `${accUrl}/bookings/${acc.booking.id}/charges`, { token: acc.token, json: { label: 'زينة إضافية', amount: 300 } });
+  a = await good('POST', `${accUrl}/bookings/${acc.booking.id}/charges`, { token: acc.token, json: { label: 'خصم للجيران', amount: -100 } });
+  eq(a.lines.map((l) => `${l.kind}:${l.label}:${l.amount}`).join('|'), `rent:إيجار القاعة:${acc.booking.price}|food:تمر وحليب:200|charge:زينة إضافية:300|charge:خصم للجيران:-100`, 'every line; food given free is left out');
+  eq(a.totals.bill, acc.booking.price + 400, 'the bill');
+  await refused('POST', `${accUrl}/bookings/${acc.booking.id}/charges`, { token: acc.token, json: { label: 'صفر', amount: 0 } }, 400, 'BAD_INPUT');
+  await refused('POST', `${accUrl}/bookings/${acc.booking.id}/charges`, { token: acc.token, json: { label: 'x', amount: 5 } }, 400, 'BAD_NAME');
+  await refused('POST', `${accUrl}/bookings/${acc.booking.id}/charges`, { token: acc.token, json: { label: 'كسور', amount: 2.5 } }, 400, 'BAD_INPUT');
+  a = await good('POST', `${accUrl}/bookings/${acc.booking.id}/payments`, { token: acc.token, json: { amount: 1000, method: 'card', note: 'دفعة ثانية' } });
+  const pay = a.payments.find((p) => p.note === 'دفعة ثانية');
+  eq(pay.date, today, 'paid today');
+  eq(pay.byName, 'منى المحاسبة', 'who took it');
+  eq(a.totals.paid, acc.booking.deposit + 1000, 'paid so far');
+  eq(a.totals.remaining, acc.booking.price + 400 - acc.booking.deposit - 1000, 'left');
+  await refused('POST', `${accUrl}/bookings/${acc.booking.id}/payments`, { token: acc.token, json: { amount: 100, date: addDaysIso(today, 5) } }, 400, 'BAD_DATE');
+  await refused('POST', `${accUrl}/bookings/${acc.booking.id}/payments`, { token: acc.token, json: { amount: 0 } }, 400, 'BAD_INPUT');
+  await refused('POST', `${accUrl}/bookings/${acc.booking.id}/payments`, { token: acc.token, json: { kind: 'refund', amount: acc.booking.deposit + 1001 } }, 409, 'TOO_MUCH');
+  // A payment written by mistake goes, and so does an extra.
+  const extra = await good('POST', `${accUrl}/bookings/${acc.booking.id}/payments`, { token: acc.token, json: { amount: 50, date: addDaysIso(today, -3) } });
+  const wrong = extra.payments.find((p) => p.amount === 50);
+  eq(extra.payments.map((p) => p.amount).indexOf(50) < extra.payments.map((p) => p.amount).indexOf(1000), true, 'listed by day');
+  a = await good('DELETE', `${accUrl}/payments/${wrong.id}`, { token: acc.token });
+  eq(a.totals.paid, acc.booking.deposit + 1000, 'back as it was');
+  await refused('DELETE', `${accUrl}/payments/${wrong.id}`, { token: acc.token }, 404, 'NOT_FOUND');
+  acc.discount = a.lines.find((l) => l.amount === -100).id;
+  acc.paymentId = pay.id;
+  await refused('POST', `${accUrl}/bookings/${acc.booking.id}/payments`, { token: wDesk, json: { amount: 10 } }, 403, 'NO_PERMISSION');
+});
+
+await check('several days are one account, opened from any of its days', async () => {
+  await good('PATCH', `/api/owner/halls/${wHall.id}`, { token: wOwner, json: { options: { multiDay: true } } });
+  const b = await good('POST', `/api/owner/halls/${wHall.id}/bookings`, { token: wOwner, json: { periodId: wHall.periods[0].id, customerName: 'أفراح آل عمر', customerPhone: '0925550004', status: 'confirmed', days: [{ date: A2, eventType: 'حنة' }, { date: A3, eventType: 'عرس' }] } });
+  const second = b.group.days[1].id;
+  const a = await good('GET', `${accUrl}/bookings/${second}`, { token: wOwner });
+  eq(a.booking.id, b.id, 'held by the first day');
+  eq(a.lines.filter((l) => l.kind === 'rent').length, 2, 'the rent of each day');
+  eq(a.lines[0].label.startsWith('إيجار اليوم 1'), true, 'labelled by day');
+  eq(a.totals.paid, b.group.deposit, 'the deposits of both days');
+  const p = await good('POST', `${accUrl}/bookings/${second}/payments`, { token: wOwner, json: { amount: 200 } });
+  eq(p.totals.paid, b.group.deposit + 200, 'kept on the booking, whichever day it was taken on');
+  acc.multi = b;
+});
+
+await check('a deposit sent from the app counts once the hall confirms it, and goes when it is given back', async () => {
+  let b = await good('POST', '/api/bookings', { token: wCust, json: { hallId: wHall.id, date: A4, periodId: wHall.periods[0].id, ...person } });
+  eq((await good('GET', `${accUrl}/bookings/${b.id}`, { token: wOwner })).totals.paid, 0, 'nothing yet');
+  await good('POST', `/api/bookings/${b.id}/receipt`, { token: wCust, json: { reference: 'TR-77' } });
+  eq((await good('GET', `${accUrl}/bookings/${b.id}`, { token: wOwner })).totals.paid, 0, 'not until the hall checks it');
+  await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: wOwner, json: { decision: 'confirm' } });
+  let a = await good('GET', `${accUrl}/bookings/${b.id}`, { token: wOwner });
+  eq(a.payments.map((p) => `${p.kind}:${p.method}:${p.date}`).join(), `deposit:transfer:${today}`, 'a transfer, on the day it was sent');
+  await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: wOwner, json: { decision: 'cancel', note: 'عطل في القاعة' } });
+  a = await good('GET', `${accUrl}/bookings/${b.id}`, { token: wOwner });
+  eq(a.lines.length, 0, 'a cancelled booking owes nothing');
+  eq(a.totals.remaining, -b.deposit, 'the deposit is the customer\'s');
+  eq(a.depositOwed, b.deposit, 'and is owed back');
+  const report = await good('GET', `${accUrl}/report?from=${today}&to=${today}`, { token: wOwner });
+  ok(report.dues.refunds.some((r) => r.bookingId === b.id && r.amount === b.deposit), 'listed as owed back');
+  await good('POST', `/api/owner/bookings/${b.id}/refunded`, { token: wOwner });
+  a = await good('GET', `${accUrl}/bookings/${b.id}`, { token: wOwner });
+  eq(a.payments.map((p) => p.kind).join(), 'deposit,refund', 'given back');
+  eq(a.totals.remaining, 0, 'square');
+  eq(a.depositOwed, 0, 'nothing owed');
+  acc.app = b;
+});
+
+await check('a deposit taken by hand stays after a cancellation, until the hall writes down giving it back', async () => {
+  const b = await good('POST', `/api/owner/halls/${wHall.id}/bookings`, { token: wOwner, json: { date: plainAfter(A4), periodId: wHall.periods[0].id, customerName: 'خطوبة آل علي', customerPhone: '0925550005', status: 'confirmed' } });
+  await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: wOwner, json: { decision: 'cancel' } });
+  let a = await good('GET', `${accUrl}/bookings/${b.id}`, { token: wOwner });
+  eq(a.totals.paid, b.deposit, 'still held');
+  eq(a.totals.remaining, -b.deposit, 'the customer\'s money');
+  // The hall keeps half as a fee and gives the rest back.
+  await good('POST', `${accUrl}/bookings/${b.id}/charges`, { token: wOwner, json: { label: 'رسوم إلغاء', amount: b.deposit / 2 } });
+  a = await good('POST', `${accUrl}/bookings/${b.id}/payments`, { token: wOwner, json: { kind: 'refund', amount: b.deposit / 2, method: 'cash' } });
+  eq(a.totals.bill, b.deposit / 2, 'the fee is the bill');
+  eq(a.totals.remaining, 0, 'square');
+  // A booking still on hold has no deposit in yet.
+  const held = await good('POST', `/api/owner/halls/${wHall.id}/bookings`, { token: wOwner, json: { date: plainAfter(plainAfter(A4)), periodId: wHall.periods[0].id, customerName: 'حجز مبدئي', customerPhone: '0925550006', status: 'tentative' } });
+  eq((await good('GET', `${accUrl}/bookings/${held.id}`, { token: wOwner })).totals.paid, 0, 'nothing on a hold');
+  await good('POST', `/api/owner/bookings/${held.id}/decision`, { token: wOwner, json: { decision: 'confirm' } });
+  eq((await good('GET', `${accUrl}/bookings/${held.id}`, { token: wOwner })).totals.paid, held.deposit, 'in once confirmed');
+});
+
+await check('expenses: written in, linked to an event, changed and removed; wages and store purchases counted from their own records', async () => {
+  const e = await good('POST', `${accUrl}/expenses`, { token: acc.token, json: { category: 'utilities', amount: 250, party: 'شركة الكهرباء', note: 'فاتورة الشهر' } });
+  eq(e.date, today, 'today');
+  eq(e.byName, 'منى المحاسبة', 'who wrote it');
+  const f = await good('POST', `${accUrl}/expenses`, { token: acc.token, json: { category: 'food', amount: 1200, party: 'مطبخ الأفراح', bookingId: acc.multi.group.days[1].id, date: addDaysIso(today, -2) } });
+  eq(f.bookingId, acc.multi.id, 'linked to the booking, not one of its days');
+  eq(f.booking.customerName, 'أفراح آل عمر', 'named');
+  const odd = await good('POST', `${accUrl}/expenses`, { token: acc.token, json: { category: 'party', amount: 10 } });
+  eq(odd.category, 'other', 'an unknown kind is other');
+  await refused('POST', `${accUrl}/expenses`, { token: acc.token, json: { category: 'rent', amount: 0 } }, 400, 'BAD_INPUT');
+  await refused('POST', `${accUrl}/expenses`, { token: acc.token, json: { category: 'rent', amount: 10, date: addDaysIso(today, 4) } }, 400, 'BAD_DATE');
+  await refused('POST', `${accUrl}/expenses`, { token: acc.token, json: { category: 'rent', amount: 10, bookingId: acc.booking.id + 'x' } }, 400, 'BAD_INPUT');
+  const changed = await good('PATCH', `${accUrl}/expenses/${odd.id}`, { token: acc.token, json: { amount: 40, category: 'maintenance', bookingId: null } });
+  eq(`${changed.amount}:${changed.category}:${changed.bookingId}`, '40:maintenance:null', 'changed');
+  const list = await good('GET', `${accUrl}/expenses?from=${addDaysIso(today, -7)}&to=${today}`, { token: acc.token });
+  eq(list.items.slice(0, 3).map((x) => x.amount).join(), '40,250,1200', 'latest first');
+  eq(list.total, list.items.reduce((n, x) => n + x.amount, 0) + list.wages.amount + list.store.amount, 'the total');
+  await good('DELETE', `${accUrl}/expenses/${odd.id}`, { token: acc.token });
+  await refused('PATCH', `${accUrl}/expenses/${odd.id}`, { token: acc.token, json: { amount: 1 } }, 404, 'NOT_FOUND');
+  // A wage marked paid in attendance counts as spent on its day.
+  const before = (await good('GET', `${accUrl}/expenses?from=${A1}&to=${A1}`, { token: wOwner })).wages.amount;
+  const [shift] = await good('POST', shiftsUrl, { token: wOwner, json: { staffIds: [wStaff.waiter.id], date: A1, wage: 70 } });
+  await good('PATCH', `${shiftsUrl}/${shift.id}`, { token: wOwner, json: { status: 'present' } });
+  const unpaid = (await good('GET', `${accUrl}/report?from=${A1}&to=${A1}`, { token: wOwner })).dues;
+  ok(unpaid.wages >= 70 && unpaid.wageShifts >= 1, 'an unpaid wage is owed');
+  await good('PATCH', `${shiftsUrl}/${shift.id}`, { token: wOwner, json: { paid: true } });
+  eq((await good('GET', `${accUrl}/expenses?from=${A1}&to=${A1}`, { token: wOwner })).wages.amount, before + 70, 'counted once paid');
+  await refused('GET', `${accUrl}/expenses?from=${today}&to=${addDaysIso(today, -1)}`, { token: wOwner }, 400, 'BAD_DATE');
+  await refused('GET', `${accUrl}/expenses?from=${today}&to=${addDaysIso(today, 400)}`, { token: wOwner }, 400, 'BAD_DATE');
+});
+
+await check('the statement: sales by the day of the event, money in and out by the day it moved, and what is owed', async () => {
+  const r = await good('GET', `${accUrl}/report?from=${addDaysIso(today, -7)}&to=${addDaysIso(A4, 10)}`, { token: acc.token });
+  ok(r.sales.rent >= acc.booking.price + acc.multi.group.price, 'the rent of confirmed events');
+  ok(r.sales.food >= 200, 'the food sold');
+  eq(r.sales.total, r.sales.rent + r.sales.food + r.sales.charges, 'sales add up');
+  eq(r.received.total, r.received.deposits + r.received.payments - r.received.refunds, 'money in adds up');
+  ok(r.received.payments >= 1200, 'payments taken');
+  ok(r.spent.byCategory.utilities >= 250 && r.spent.byCategory.food >= 1200, 'by kind');
+  eq(r.net, r.received.total - r.spent.total, 'net');
+  eq(r.months.reduce((n, m) => n + m.received, 0), r.received.total, 'months add up to the whole');
+  const mine = r.dues.customers.find((x) => x.bookingId === acc.booking.id);
+  eq(mine.remaining, acc.booking.price + 400 - acc.booking.deposit - 1000, 'what the customer still owes');
+  eq(r.dues.customers.some((x) => x.bookingId === acc.app.id), false, 'not a cancelled booking');
+  // Only what moved inside the days asked for.
+  const old = await good('GET', `${accUrl}/report?from=${addDaysIso(today, -60)}&to=${addDaysIso(today, -30)}`, { token: acc.token });
+  eq(old.received.total, 0, 'nothing came in then');
+});
+
+await check('the invoice and contract: the hall\'s terms, a short-lived link, every value escaped', async () => {
+  await refused('PATCH', `${accUrl}/settings`, { token: wDesk, json: { contractTerms: 'x' } }, 403, 'NO_PERMISSION');
+  const s = await good('PATCH', `${accUrl}/settings`, { token: wOwner, json: { contractTerms: '  العربون لا يُرد بعد التأكيد.\r\nيُدفع الباقي قبل المناسبة بأسبوع.  ' } });
+  eq(s.contractTerms, 'العربون لا يُرد بعد التأكيد.\nيُدفع الباقي قبل المناسبة بأسبوع.', 'kept, tidied');
+  eq((await good('GET', `${accUrl}/settings`, { token: acc.token })).contractTerms, s.contractTerms, 'read back');
+  await good('POST', `${accUrl}/bookings/${acc.booking.id}/charges`, { token: wOwner, json: { label: '<img src=x onerror=alert(1)>', amount: 5 } });
+  const link = await good('POST', `${accUrl}/bookings/${acc.booking.id}/invoice`, { token: wOwner });
+  ok(link.path.startsWith('/invoice/') && link.expiresIn === 900, 'a link for a while');
+  const r = await api('GET', link.path);
+  eq(r.status, 200, 'opens without signing in');
+  const html = htmlOf(r);
+  ok(html.includes(acc.booking.code) && html.includes('عرس آل منصور'), 'the booking');
+  ok(html.includes('0925550003'), 'the phone, for the owner');
+  ok(html.includes('العربون لا يُرد بعد التأكيد.'), 'the terms');
+  ok(html.includes('&lt;img src=x onerror=alert(1)&gt;') && !html.includes('<img'), 'escaped');
+  ok(/script-src 'nonce-[\w-]+'/.test(r.headers.get('content-security-policy')), 'scripts locked to the page\'s own');
+  eq(r.headers.get('cache-control'), 'no-store', 'not cached');
+  const mine = await good('POST', `${accUrl}/bookings/${acc.booking.id}/invoice`, { token: acc.token });
+  eq(htmlOf(await api('GET', mine.path)).includes('0925550003'), false, 'no phone for those who cannot see customers');
+  eq((await api('GET', '/invoice/not-a-real-token-at-all-0000')).status, 404, 'an unknown link');
+  eq((await api('GET', '/invoice/x')).status, 404, 'a malformed link');
+  await refused('POST', `${accUrl}/bookings/${acc.booking.id}/invoice`, { token: wCook }, 403, 'NO_PERMISSION');
+});
+
+await check('with the system withheld, the accounts close', async () => {
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { erp: false } } });
+  await refused('GET', `${accUrl}/report?from=${today}`, { token: wOwner }, 403, 'ERP_OFF');
+  await refused('POST', `${accUrl}/bookings/${acc.booking.id}/invoice`, { token: wOwner }, 403, 'ERP_OFF');
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { erp: true } } });
+  eq((await good('GET', `${accUrl}/report?from=${today}`, { token: wOwner })).from, today, 'open again');
+});
+
 console.log('\nProduction configuration');
 const prod = runtime({});
 const prodDb = await prod.getD1Database('DB');

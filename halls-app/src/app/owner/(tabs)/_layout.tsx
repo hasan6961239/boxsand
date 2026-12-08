@@ -23,7 +23,7 @@ export default function OwnerTabs() {
         }
       : {}),
     // The internal system: the team, the kitchen and the store, for whoever may use one of them.
-    ...(hall?.erp && (can('staff') || can('food')) ? { erp: { label: 'المنظومة', icon: SquaresFour } } : {}),
+    ...(hall?.erp && (can('staff') || can('food') || can('accounts')) ? { erp: { label: 'المنظومة', icon: SquaresFour } } : {}),
     hall: staff && !can('settings') ? { label: 'حسابي', icon: UserCircle } : { label: 'الصالة', icon: Gear },
   };
 
