@@ -3487,9 +3487,16 @@ var App = (function () {
   }
 
   function applyPreset() {
-    if (S.branch && S.branch.id) return Promise.resolve();
+    /* منظومة خوارزم: مكتبة واحدة فرعها «shop» دائماً. ملف من منظومة قرطاسية (فرعه misrata أو tripoli)
+       كان يبقي فرعه القديم: القاعدة تُربط بـ«shop» والشاشة ترفع ورقة المحل باسم آخر، فالهاتف يقول
+       «فرع لم يصل بعد» (حصل في تجربة ملف مصراتة 2026-12-09) */
+    if (S.branch && S.branch.id && !act.general) return Promise.resolve();
     return api("/api/preset").then(function (r) { return r.json(); }).then(function (p) {
       if (!p || !p.ok || !p.branchId) return;
+      if (S.branch && S.branch.id) {
+        if (act.general && S.branch.id !== p.branchId) { S.branch.id = p.branchId; save(); }
+        return;
+      }
       S.branch.id = p.branchId;
       if (p.branchName && !S.branch.name) S.branch.name = p.branchName;
       if (p.city && !S.branch.city && !hasBadChars(p.city)) S.branch.city = p.city;

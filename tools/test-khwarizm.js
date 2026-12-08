@@ -123,7 +123,7 @@ async function saved(p) {
     console.log('\n== 1. جهاز جديد بلا بيانات ==');
     let port = await E.waitPort(A);
     let info = (await E.call(port, '/api/info')).body;
-    ok(info.edition === 'khwarizm' && info.app === 'منظومة خوارزم للمكاتب' && /^1\.1/.test(info.version), 'الاسم «منظومة خوارزم» وإصدارها ' + info.version, info);
+    ok(info.edition === 'khwarizm' && info.app === 'منظومة خوارزم للمكاتب' && /^1\.2/.test(info.version), 'الاسم «منظومة خوارزم» وإصدارها ' + info.version, info);
     ok(info.db === true && info.x3 === true && !info.hasData, 'القاعدة من أول تشغيل، بشاشات 3.x، بلا خادم ربط ولا «هذا جهاز المحل»', info);
     ok(/[\\/]Khwarizm[\\/]data$/.test(info.dataDir) || info.dataDir === data, 'مجلد بياناتها ' + info.dataDir);
     ok(info.profitSet === false, 'ولا رمز أرباح بعد', info);
@@ -417,7 +417,7 @@ async function saved(p) {
     E.copyEngine(tpl, B);
     const books = [];
     for (let i = 0; i < 40; i++) books.push({ id: 'o' + i, code: 'K' + String(i + 1).padStart(4, '0'), title: 'كتاب قديم ' + i, qty: 3, price: 12, cost: 7, lib: 'A', shelf: '1' });
-    fs.writeFileSync(path.join(dataB, 'store.json'), JSON.stringify({ meta: { setupDone: true, shopName: 'مكتبة منقولة', currency: 'د.ل' }, branch: { id: 'shop', name: 'مكتبة منقولة', no: 1 },
+    fs.writeFileSync(path.join(dataB, 'store.json'), JSON.stringify({ meta: { setupDone: true, shopName: 'مكتبة منقولة', currency: 'د.ل' }, branch: { id: 'misrata', name: 'مكتبة منقولة', no: 1 },
       books, stationery: [], customers: [], invoices: [], payments: [], counters: { invoice: 0, book: 40, stat: 0 } }));
     eng = E.startEngine(B, B + '-home'); port = await E.waitPort(B);
     info = (await E.call(port, '/api/info')).body;
@@ -426,6 +426,18 @@ async function saved(p) {
     const st3 = await p.evaluate(() => ({ n: App.S.books.length, name: App.S.meta.shopName, welcome: /أهلاً بك/.test(([...document.querySelectorAll('#modalHost .modal')].pop() || {}).innerText || '') }));
     ok(st3.n === 40 && st3.name === 'مكتبة منقولة' && !st3.welcome, 'والكتب كلها في الشاشة، بلا «أهلاً بك»', st3);
     ok(fs.readdirSync(path.join(dataB, 'backups')).some(f => /^backup-.*\.json$/.test(f) || /after-adopt/.test(f)), 'ونسخة من الملف قبل أخذه، ونسخة من القاعدة بعده');
+    /* ملف من منظومة قرطاسية (فرعه misrata): الفرع يصير «shop» في الشاشة، وإلا الهاتف يقول «فرع لم يصل بعد» */
+    await p.waitForFunction(() => App.S.branch.id === 'shop', null, { timeout: 15000 }).catch(() => { });
+    ok(await p.evaluate(() => App.S.branch.id) === 'shop', 'store.json من منظومة قرطاسية (فرعه misrata): الفرع «shop»');
+    /* «استبدال البيانات من ملف» بملف فرعه misrata (زي تجربة ملف مصراتة): بعد إعادة التحميل يرجع «shop» */
+    await p.evaluate(() => { const d = JSON.parse(JSON.stringify(App.S)); d.branch.id = 'misrata';
+      return App.apiWrite('/api/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) }); });
+    await p.reload(); await p.waitForFunction(() => window.App && App.S && App.S.branch, null, { timeout: 60000 });
+    await p.waitForFunction(() => App.S.branch.id === 'shop', null, { timeout: 15000 }).catch(() => { });
+    await sleep(800);
+    const br7 = await p.evaluate(() => App.S.branch.id);
+    await p.reload(); await p.waitForFunction(() => window.App && App.S && App.S.branch, null, { timeout: 60000 }); await sleep(800);
+    ok(br7 === 'shop' && await p.evaluate(() => App.S.branch.id) === 'shop', 'استبدال البيانات بملف فرعه misrata: الفرع يرجع «shop» ويتحفظ', br7);
 
     console.log('\n== 8. مصراتة وطرابلس كما كانتا ==');
     const eds = await p.evaluate(() => {

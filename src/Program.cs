@@ -37,7 +37,7 @@ namespace Qirtasiya
            وطرابلس تجريبية حتى يعتمدها المحل. ملف التثبيت: الرقم لويندوز، و«-test» في اسمه */
         const string AppVersionMisrata = "4.7";
         const string AppVersionTripoli = "4.7-test";
-        const string AppVersionKhwarizm = "1.1";
+        const string AppVersionKhwarizm = "1.2";
         static readonly string AppVersion = General ? AppVersionKhwarizm : Tripoli ? AppVersionTripoli : AppVersionMisrata;
 
         /* مجلد app المجاور للبرنامج كان يُقدَّم قبل الموارد المدمجة، والتثبيت
@@ -3626,7 +3626,8 @@ namespace Qirtasiya
                 Dictionary<string, object> br = Json.Obj(st, "branch") ?? new Dictionary<string, object>();
                 Dictionary<string, object> meta = Json.Obj(st, "meta") ?? new Dictionary<string, object>();
                 Dictionary<string, object> b = new Dictionary<string, object>();
-                b["id"] = Json.Str(br, "id").Trim().Length > 0 ? Json.Str(br, "id").Trim().ToLowerInvariant() : DefBranch;
+                /* خوارزم: مكتبة واحدة فرعها «shop» دائماً، حتى لو الملف من منظومة قرطاسية (فرعه misrata/tripoli) */
+                b["id"] = !General && Json.Str(br, "id").Trim().Length > 0 ? Json.Str(br, "id").Trim().ToLowerInvariant() : DefBranch;
                 b["name"] = Json.Str(br, "name").Length > 0 ? Json.Str(br, "name") : Json.Str(meta, "shopName");
                 b["city"] = Json.Str(br, "city");
                 b["no"] = Json.Long(br, "no", DefBranchNo);
