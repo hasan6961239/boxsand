@@ -8,7 +8,7 @@
      3) Claude: السؤال يمر للعقل بالقواعد والأدوات، الأداة تتنفذ في المنظومة والجواب بالأرقام الحقيقية،
         وكتلة التفكير ترجع كما هي، والأرباح مقفولة لين رمز الأرباح.
      4) الحد اليومي، والرفض، وخطأ العقل يوصل اللوحة.
-     5) ChatGPT وGemini بنفس المحادثة.
+     5) ChatGPT وGemini بنفس المحادثة، والاحتياطي: لو Claude وقف (الرصيد) يجاوب Gemini وبعده ChatGPT.
      6) صاحب المكتبة يخفي الدائرة، واللوحة تطفيه، وختم غلط مرفوض.
        node tools/test-ai.js
      QI_SHOTS=مجلد: لقطات (الدائرة، المحادثة، الإعدادات، خيارات المطور، لوحة المطور)
@@ -43,7 +43,7 @@ function b32dec(t) {
 const sign = (prefix, body) => crypto.createHmac('sha256', b32dec(SEAL)).update(prefix + body).digest('hex');
 
 /* ---------- العقل المزيّف: نفس «المخ» بثلاث صيغ ---------- */
-const seen = [];
+const seen = [], FAIL = new Set();
 function brain(n) {
   if (n.last.kind === 'user') {
     const t = n.last.text;
@@ -74,6 +74,9 @@ function startBrain() {
         seen.push(rec);
         const send = (code, o) => { rs.writeHead(code, { 'content-type': 'application/json' }); rs.end(JSON.stringify(o)); };
         let n, out;
+        if (u === '/v1/messages' && FAIL.has('claude')) return send(400, { type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API.' } });
+        if (u === '/v1/chat/completions' && FAIL.has('openai')) return send(429, { error: { type: 'insufficient_quota', message: 'You exceeded your current quota.' } });
+        if (/:generateContent$/.test(u) && FAIL.has('gemini')) return send(429, { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded.' } });
         if (u === '/v1/messages') {
           const last = b.messages[b.messages.length - 1];
           const tr = last.content.filter(x => x.type === 'tool_result');
@@ -283,6 +286,35 @@ function startBrain() {
     r = await req('/a/aitest', {});
     ok(r.j.ok && r.j.text, '«جرّب المساعد» من اللوحة يخدم', r.j);
     await req('/a/ai', { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', daycap: 1000 });
+
+    console.log('\n== 5ب. الاحتياطي: لو العقل وقف يجاوب اللي بعده ==');
+    const ai1 = (await req('/a/ai')).j;
+    ok(ai1.conf.fallback === true && JSON.stringify(ai1.order) === '["claude","gemini","openai"]', 'الاحتياطي مشغّل من الأول، والترتيب Claude ← Gemini ← ChatGPT', [ai1.conf.fallback, ai1.order]);
+    FAIL.add('claude');
+    n0 = seen.length;
+    let f1 = await ask('كم كمية كتاب المساعد؟', 10);
+    const fu = seen.slice(n0).map(x => x.url);
+    const ef = await until(async () => { const x = await req('/a/lib?no=' + no); return x.j.errs.find(e => e.src === 'المساعد' && /Claude \(claude-opus-5-5\) — جاوب Gemini بداله/.test(e.msg) && /credit balance/.test(e.msg)); }, 10000);
+    ok(/3 على الرف/.test(f1 || '') && fu[0] === '/v1/messages' && /gemini-2\.5-flash:generateContent$/.test(fu[1] || '') && ef,
+      'رصيد Claude خلص: Gemini يجاوب بنفس الأرقام، والسبب يتسجّل في أخطاء المكتبة', [f1, fu, ef && ef.msg]);
+    FAIL.add('gemini');
+    n0 = seen.length;
+    let f2 = await ask('كم كمية كتاب المساعد؟', 11);
+    const fu2 = seen.slice(n0).map(x => x.url);
+    ok(/3 على الرف/.test(f2 || '') && fu2.includes('/v1/chat/completions') && fu2.filter(x => x === '/v1/chat/completions').length === 2, 'Claude وGemini واقفين: ChatGPT يجاوب', [f2, fu2]);
+    r = await req('/a/ai', { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', daycap: 1000, fallback: false });
+    FAIL.delete('gemini');
+    n0 = seen.length;
+    let f3 = await ask('كم كمية كتاب المساعد؟', 12);
+    ok(r.j.ok && (await req('/a/ai')).j.conf.fallback === false && /الرصيد/.test(f3 || '') && seen.slice(n0).every(x => x.url === '/v1/messages'),
+      'الاحتياطي مطفي: يوقف عند Claude، ورسالة «الرصيد» بسيطة', [f3, seen.slice(n0).map(x => x.url)]);
+    await req('/a/ai', { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', daycap: 1000, fallback: true });
+    FAIL.clear(); FAIL.add('gemini');
+    r = await req('/a/aitest', {});
+    const rs = {}; (r.j.results || []).forEach(x => { rs[x.p] = x; });
+    ok(r.j.ok && rs.claude && rs.claude.ok && rs.gemini && !rs.gemini.ok && /429/.test(rs.gemini.error) && rs.openai && rs.openai.ok && rs.openai.model === 'gpt-5-mini',
+      '«جرّب المساعد» يجرّب كل عقل عنده مفتاح، ويقول اللي ما خدمش', r.j.results);
+    FAIL.clear();
 
     console.log('\n== 6. الإخفاء والإطفاء والختم ==');
     await p.evaluate(() => { AI.toggle(false); location.hash = '#/settings?tab=general'; }); await sleep(800);

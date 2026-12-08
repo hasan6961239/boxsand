@@ -38,6 +38,8 @@
         OPENAI_API_KEY      لـ ChatGPT  (platform.openai.com ← API keys)
         GEMINI_API_KEY      لـ Gemini   (aistudio.google.com ← Get API key)
       يكفي واحد بس. ثم Deploy، وفي اللوحة: «المساعد» ← اختار العقل ← «جرّب المساعد».
+      الاحتياطي (مشغّل من الأول): لو العقل المختار وقف (رصيد خلص، مفتاح غلط، عطل)، يجاوب اللي بعده
+      بالترتيب Claude ← Gemini ← ChatGPT، من اللي عندهم مفتاح بس، والخطأ يتسجّل في أخطاء المكتبة.
       المساعد مطفي لكل مكتبة لين تشغّله لها (من اللوحة أو من خيارات المطور في المنظومة).
 
    المسارات:
@@ -402,6 +404,7 @@ const AI_PROV = {
   openai: { name: "ChatGPT", key: "OPENAI_API_KEY", model: "gpt-5-mini", url: "https://api.openai.com", env: "AI_URL_OPENAI" },
   gemini: { name: "Gemini", key: "GEMINI_API_KEY", model: "gemini-2.5-flash", url: "https://generativelanguage.googleapis.com", env: "AI_URL_GEMINI" }
 };
+const AI_ORDER = ["claude", "gemini", "openai"]; /* ترتيب الاحتياطي بعد العقل المختار */
 const AI_CAP0 = 50, AI_DAYCAP0 = 1000, AI_OUT = 8000;
 const AI_REFUSE = "ما نقدرش نساعد في هذا. اسألني عن المنظومة أو شغل المكتبة، مثلاً: «كم بعت اليوم؟»";
 
@@ -438,13 +441,14 @@ function aiSystem(ctx) {
 
 async function aiConf(db) {
   const rows = (await db.prepare("SELECT k, v FROM conf WHERE k LIKE 'ai.%'").all()).results || [];
-  const c = { provider: "claude", model: "", effort: "medium", daycap: AI_DAYCAP0 };
+  const c = { provider: "claude", model: "", effort: "medium", daycap: AI_DAYCAP0, fallback: "1" };
   for (const r of rows) c[String(r.k).slice(3)] = r.v;
   if (!AI_PROV[c.provider]) c.provider = "claude";
   c.model = aiOneLine(c.model, 80) || AI_PROV[c.provider].model;
   if (["low", "medium", "high"].indexOf(c.effort) < 0) c.effort = "medium";
   const d = Math.floor(Number(c.daycap));
   c.daycap = d >= 1 && d <= 1000000 ? d : AI_DAYCAP0;
+  c.fallback = String(c.fallback) !== "0";
   return c;
 }
 
@@ -498,14 +502,15 @@ function aiTools(list) {
 
 function aiErr(status, msg) {
   const e = new Error("HTTP " + status + (msg ? ": " + str(msg, 300) : ""));
-  e.user = status === 429 || status === 529 || status === 503 ? "المساعد مشغول توّا — جرّب بعد دقيقة." :
+  e.user = /credit balance|insufficient_quota|billing/i.test(String(msg || "")) ? "المساعد مش جاهز توّا (الرصيد) — بلّغ صاحب المنظومة." :
+    status === 429 || status === 529 || status === 503 ? "المساعد مشغول توّا — جرّب بعد دقيقة." :
     status === 401 || status === 403 ? "المساعد مش جاهز (المفتاح) — بلّغ صاحب المنظومة." : "";
   return e;
 }
 
-async function aiFetch(url, headers, body) {
+async function aiFetch(url, headers, body, ms) {
   const init = { method: "POST", headers: Object.assign({ "content-type": "application/json" }, headers), body: JSON.stringify(body) };
-  if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) init.signal = AbortSignal.timeout(100000);
+  if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) init.signal = AbortSignal.timeout(Math.max(5000, Math.min(100000, Number(ms) || 100000)));
   const r = await fetch(url, init);
   const t = await r.text();
   const j = parse(t, null);
@@ -547,7 +552,7 @@ const AI_RUN = {
     const headers = { "x-api-key": key, "anthropic-version": "2026-10-21" };
     if (modern) body.output_config = { effort: conf.effort };
     if (/^claude-(opus|sonnet)-5/.test(model)) { headers["anthropic-beta"] = "server-side-fallback-2026-07-01"; body.fallbacks = "default"; }
-    const j = await aiFetch(aiBase(env, "claude") + "/v1/messages", headers, body);
+    const j = await aiFetch(aiBase(env, "claude") + "/v1/messages", headers, body, conf.ms);
     const u = j.usage || {};
     const tin = (Number(u.input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0), tout = Number(u.output_tokens) || 0;
     if (j.stop_reason === "refusal") return { text: AI_REFUSE, calls: [], raw: null, tin, tout };
@@ -571,7 +576,7 @@ const AI_RUN = {
     }
     const body = { model: conf.model, messages, max_completion_tokens: AI_OUT };
     if (tools.length) body.tools = tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.params } }));
-    const j = await aiFetch(aiBase(env, "openai") + "/v1/chat/completions", { authorization: "Bearer " + key }, body);
+    const j = await aiFetch(aiBase(env, "openai") + "/v1/chat/completions", { authorization: "Bearer " + key }, body, conf.ms);
     const u = j.usage || {}, tin = Number(u.prompt_tokens) || 0, tout = Number(u.completion_tokens) || 0;
     const ch = j.choices && j.choices[0], msg = ch && ch.message || {};
     if (msg.refusal) return { text: AI_REFUSE, calls: [], raw: null, tin, tout };
@@ -611,7 +616,7 @@ const AI_RUN = {
     };
     const body = { systemInstruction: { parts: [{ text: sys.join("\n\n") }] }, contents, generationConfig: { maxOutputTokens: AI_OUT } };
     if (tools.length) body.tools = [{ functionDeclarations: tools.map(t => { const d = { name: t.name, description: t.description }; if (t.params.properties && Object.keys(t.params.properties).length) d.parameters = up(t.params); return d; }) }];
-    const j = await aiFetch(aiBase(env, "gemini") + "/v1beta/models/" + encodeURIComponent(conf.model) + ":generateContent", { "x-goog-api-key": key }, body);
+    const j = await aiFetch(aiBase(env, "gemini") + "/v1beta/models/" + encodeURIComponent(conf.model) + ":generateContent", { "x-goog-api-key": key }, body, conf.ms);
     const u = j.usageMetadata || {}, tin = Number(u.promptTokenCount) || 0, tout = (Number(u.candidatesTokenCount) || 0) + (Number(u.thoughtsTokenCount) || 0);
     const cand = j.candidates && j.candidates[0];
     const parts = cand && cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
@@ -624,6 +629,24 @@ const AI_RUN = {
     return { text, calls, raw: parts, tin, tout };
   }
 };
+
+/* العقول اللي نجرّبوها بالترتيب: المختار أول (بموديله)، وبعده الاحتياطي (بموديلاته الأصلية)، اللي عنده مفتاح بس */
+function aiChain(env, conf, all) {
+  const list = [conf.provider].concat(conf.fallback || all ? AI_ORDER.filter(x => x !== conf.provider) : []);
+  return list.filter(p => !!env[AI_PROV[p].key]).map(p => ({ p, conf: Object.assign({}, conf, { provider: p, model: p === conf.provider ? conf.model : AI_PROV[p].model }) }));
+}
+/* المنظومة تستنى 120 ثانية: كل المحاولات في 105 ثانية، وما نبدوش محاولة جديدة لو باقي أقل من 15 */
+async function aiRun(env, conf, sys, msgs, tools) {
+  const chain = aiChain(env, conf), fails = [], end = Date.now() + 105000;
+  for (const a of chain) {
+    const left = end - Date.now();
+    if (fails.length && left < 15000) break;
+    a.conf.ms = Math.min(100000, left);
+    try { return { res: await AI_RUN[a.p](env, a.conf, sys, msgs, tools, env[AI_PROV[a.p].key]), prov: a.p, fails }; }
+    catch (e) { fails.push({ p: a.p, model: a.conf.model, e }); }
+  }
+  return { res: null, prov: "", fails, none: !chain.length };
+}
 
 async function aiLog(db, no, msg) {
   const now = Date.now();
@@ -670,20 +693,21 @@ async function aiAsk(request, env) {
       return aiOut(env, Object.assign({ ok: false, error: "المساعد وصل حده اليومي — جرّب بكرة إن شاء الله." }, st));
     }
   }
-  const key = env[p.key];
-  if (!key) {
-    await aiLog(db, no, "مفتاح " + p.name + " (" + p.key + ") مش محطوط في أسرار لوحة المطور");
+  const out = await aiRun(env, conf, aiSystem(r.ctx), msgs, aiTools(r.tools));
+  if (out.none) {
+    await aiLog(db, no, "مفتاح " + p.name + " (" + p.key + ") مش محطوط في أسرار لوحة المطور" + (conf.fallback ? "، ولا مفتاح لعقل احتياطي" : ""));
     return aiOut(env, Object.assign({ ok: false, error: "المساعد مش جاهز بعد — بلّغ صاحب المنظومة." }, st));
   }
-  let res;
-  try { res = await AI_RUN[conf.provider](env, conf, aiSystem(r.ctx), msgs, aiTools(r.tools), key); }
-  catch (e) {
-    await aiLog(db, no, p.name + " (" + conf.model + "): " + str(e && e.message, 400));
-    return aiOut(env, Object.assign({ ok: false, error: (e && e.user) || "المساعد ما ردّش توّا — جرّب بعد شوية." }, st));
+  const instead = out.res ? " — جاوب " + AI_PROV[out.prov].name + " بداله" : "";
+  for (const f of out.fails) await aiLog(db, no, AI_PROV[f.p].name + " (" + f.model + ")" + instead + ": " + str(f.e && f.e.message, 400));
+  if (!out.res) {
+    const u = out.fails.map(f => f.e && f.e.user).find(Boolean);
+    return aiOut(env, Object.assign({ ok: false, error: u || "المساعد ما ردّش توّا — جرّب بعد شوية." }, st));
   }
+  const res = out.res;
   await db.prepare("INSERT INTO aiuse (no, day, n, calls, tin, tout) VALUES (?, ?, ?, 1, ?, ?) ON CONFLICT (no, day) DO UPDATE SET n = n + excluded.n, calls = calls + 1, tin = tin + excluded.tin, tout = tout + excluded.tout")
     .bind(no, day, isNew ? 1 : 0, Math.floor(res.tin) || 0, Math.floor(res.tout) || 0).run();
-  return aiOut(env, { ok: true, turn: { prov: conf.provider, raw: res.raw, text: res.text, calls: res.calls }, on: true, cap: st.cap, used: st.used + (isNew ? 1 : 0) });
+  return aiOut(env, { ok: true, turn: { prov: out.prov, raw: res.raw, text: res.text, calls: res.calls }, on: true, cap: st.cap, used: st.used + (isNew ? 1 : 0) });
 }
 
 /* تشغيل/إطفاء من خيارات المطور في المنظومة (رمز المطور مفتوح هناك): {no, on, at} مختوم khw-ai-set| — الأحدث يغلب */
@@ -717,8 +741,9 @@ async function aiPanel(request, env, path, body) {
     const dc = Math.floor(Number(body.daycap));
     if (!(dc >= 1 && dc <= 1000000)) return json({ ok: false, error: "حد كل المكتبات غلط" }, 400);
     const up = "INSERT INTO conf (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v";
-    await db.batch([db.prepare(up).bind("ai.provider", p), db.prepare(up).bind("ai.model", model), db.prepare(up).bind("ai.effort", effort), db.prepare(up).bind("ai.daycap", String(dc))]);
-    await audit(db, request, "إعدادات المساعد: " + AI_PROV[p].name + " / " + model + " / " + effort + " / حد " + dc);
+    const fb = body.fallback === false ? "0" : "1";
+    await db.batch([db.prepare(up).bind("ai.provider", p), db.prepare(up).bind("ai.model", model), db.prepare(up).bind("ai.effort", effort), db.prepare(up).bind("ai.daycap", String(dc)), db.prepare(up).bind("ai.fallback", fb)]);
+    await audit(db, request, "إعدادات المساعد: " + AI_PROV[p].name + " / " + model + " / " + effort + " / حد " + dc + " / الاحتياطي " + (fb === "1" ? "شغّال" : "مطفي"));
     return json({ ok: true });
   }
   if (path === "/a/ailib" && request.method === "POST") {
@@ -731,16 +756,20 @@ async function aiPanel(request, env, path, body) {
     return json(Object.assign({ ok: true }, await aiState(db, no)));
   }
   if (path === "/a/aitest" && request.method === "POST") {
-    const conf = await aiConf(db), p = AI_PROV[conf.provider], key = env[p.key];
-    if (!key) return json({ ok: false, error: "حط " + p.key + " في أسرار Cloudflare (Settings ← Variables and Secrets) وبعدين Deploy" });
-    try {
-      const res = await AI_RUN[conf.provider](env, conf, aiSystem({ shop: "تجربة", today: dateOf(day) }), [{ role: "user", text: "سلّم عليّ بجملة وحدة وقولي شن تقدر تعمل." }], [], key);
-      await audit(db, request, "تجربة المساعد: نجحت");
-      return json({ ok: true, text: str(res.text, 1000), tin: res.tin, tout: res.tout });
-    } catch (e) {
-      await audit(db, request, "تجربة المساعد: فشلت");
-      return json({ ok: false, error: p.name + ": " + str(e && e.message, 400) });
-    }
+    /* كل عقل عنده مفتاح يتجرّب (مع بعض)، عشان تعرف الاحتياطي جاهز قبل ما تحتاجه */
+    const conf = await aiConf(db), p = AI_PROV[conf.provider];
+    const sys = aiSystem({ shop: "تجربة", today: dateOf(day) }), msgs = [{ role: "user", text: "سلّم عليّ بجملة وحدة وقولي شن تقدر تعمل." }];
+    const chain = aiChain(env, conf, true);
+    if (!chain.length) return json({ ok: false, error: "ما فيش مفتاح لأي عقل: حط " + p.key + " في أسرار Cloudflare وبعدين Deploy", results: [] });
+    const results = await Promise.all(chain.map(async a => {
+      a.conf.ms = 45000;
+      try { const res = await AI_RUN[a.p](env, a.conf, sys, msgs, [], env[AI_PROV[a.p].key]); return { p: a.p, model: a.conf.model, ok: true, text: str(res.text, 600) }; }
+      catch (e) { return { p: a.p, model: a.conf.model, ok: false, error: str(e && e.message, 300) }; }
+    }));
+    for (const k of Object.keys(AI_PROV)) if (!results.some(x => x.p === k)) results.push({ p: k, nokey: true });
+    const first = results.find(x => x.p === conf.provider && x.ok) || results.find(x => x.ok);
+    await audit(db, request, "تجربة المساعد: " + results.filter(x => !x.nokey).map(x => AI_PROV[x.p].name + (x.ok ? " ✓" : " ✗")).join("، "));
+    return json({ ok: !!first, text: first ? first.text : "", results, error: first ? "" : "ولا عقل ردّ" });
   }
   /* GET /a/ai */
   const conf = await aiConf(db);
@@ -748,7 +777,7 @@ async function aiPanel(request, env, path, body) {
   const t = await db.prepare("SELECT COALESCE(SUM(n), 0) AS n, COALESCE(SUM(calls), 0) AS calls, COALESCE(SUM(tin), 0) AS tin, COALESCE(SUM(tout), 0) AS tout FROM aiuse WHERE day = ?").bind(day).first();
   const m = await db.prepare("SELECT COALESCE(SUM(n), 0) AS n, COALESCE(SUM(tin), 0) AS tin, COALESCE(SUM(tout), 0) AS tout FROM aiuse WHERE day > ?").bind(day - 30).first();
   const on = await db.prepare("SELECT COUNT(*) AS n FROM libs WHERE ai = 1").first();
-  return json({ ok: true, conf, keys, defaults: { claude: AI_PROV.claude.model, openai: AI_PROV.openai.model, gemini: AI_PROV.gemini.model }, today: t, month: m, libsOn: Number(on && on.n) || 0 });
+  return json({ ok: true, conf, keys, order: AI_ORDER, defaults: { claude: AI_PROV.claude.model, openai: AI_PROV.openai.model, gemini: AI_PROV.gemini.model }, today: t, month: m, libsOn: Number(on && on.n) || 0 });
 }
 
 export default {
@@ -784,7 +813,9 @@ const PAGE = `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:14px}
 .card{background:var(--card);border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px #0001}
 .card small{color:var(--mut)}.card .v{font-size:26px;font-weight:700;margin-top:4px}
-.red{color:var(--red)}.amb{color:var(--amb)}.grn{color:var(--grn)}.mut{color:var(--mut)}
+.red{color:var(--red)}.amb{color:var(--amb)}.grn{color:var(--grn)}
+.k{font-family:ui-monospace,monospace;font-size:13px;background:#eef6f5;padding:1px 6px;border-radius:5px}
+.al ol{margin:6px 0 0;padding-inline-start:22px}.al li{margin:3px 0}.mut{color:var(--mut)}
 table{width:100%;border-collapse:collapse;background:var(--card);font-size:14px}
 th{background:#e8ece9;text-align:right;padding:9px;font-size:13px;color:#445;position:sticky;top:0}
 td{padding:9px;border-top:1px solid var(--line);vertical-align:top}
@@ -841,18 +872,23 @@ function renderAi(){var j=AIC,c=j.conf,k=j.keys,E={low:"خفيف (أسرع وأ�
 var h='<div class="box pad"><h3>🤖 المساعد (الذكاء الاصطناعي)</h3><div class="grid2"><div><div class="kv"><span>العقل</span><select id="aiP">'+Object.keys(PN).map(function(p){return'<option value="'+p+'"'+(c.provider===p?" selected":"")+">"+PN[p]+(k[p]?" ✓":"")+"</option>"}).join("")+"</select>";
 h+='<span>الموديل</span><span><input id="aiM" dir="ltr" list="aiML" value="'+esc(c.model)+'" style="width:230px"><datalist id="aiML"></datalist></span>';
 h+='<span>التفكير</span><select id="aiE">'+Object.keys(E).map(function(e){return'<option value="'+e+'"'+(c.effort===e?" selected":"")+">"+E[e]+"</option>"}).join("")+"</select>";
-h+='<span>حد كل المكتبات في اليوم</span><span><input id="aiD" type="number" min="1" value="'+c.daycap+'" style="width:110px"> سؤال</span></div>';
+h+='<span>حد كل المكتبات في اليوم</span><span><input id="aiD" type="number" min="1" value="'+c.daycap+'" style="width:110px"> سؤال</span>';
+var ord=[c.provider].concat((j.order||[]).filter(function(x){return x!==c.provider}));
+h+='<span>الاحتياطي</span><span><label><input type="checkbox" id="aiF"'+(c.fallback!==false?" checked":"")+'> لو العقل وقف (رصيد خلص أو عطل) يجاوب اللي بعده</label><br><small class="mut">الترتيب: '+ord.map(function(p){return'<span class="k"><bdi dir=ltr>'+PN[p]+"</bdi>"+(k[p]?' <span class="grn">✓</span>':" ✗")+"</span>"}).join(" ثم ")+"</small></span></div>";
 h+='<p><button class="btn" id="aiSave">احفظ</button> <button class="btn lt" id="aiTest">جرّب المساعد</button></p><div class="msg" id="aimsg"></div></div>';
 h+='<div><div class="kv"><span>المفاتيح في Cloudflare</span><b>'+Object.keys(PN).map(function(p){return PN[p]+(k[p]?' <span class="grn">✓</span>':' <span class="mut">✗</span>')}).join(" · ")+"</b>";
 h+="<span>مكتبات شغّال عندها</span><b>"+j.libsOn+"</b><span>أسئلة اليوم</span><b>"+(+j.today.n||0)+' <small class="mut">('+tok(j.today.tin)+" كلمة داخلة · "+tok(j.today.tout)+" طالعة)</small></b>";
 h+="<span>آخر 30 يوم</span><b>"+(+j.month.n||0)+' سؤال <small class="mut">('+tok(j.month.tin)+" داخلة · "+tok(j.month.tout)+" طالعة)</small></b></div>";
-if(!k[c.provider])h+='<div class="al w" style="margin-top:10px;cursor:default">مفتاح '+PN[c.provider]+' مش موجود: Cloudflare ← الـ Worker ← Settings ← Variables and Secrets ← Add ← Secret باسم <b dir="ltr">'+KN[c.provider]+"</b> ← Deploy.</div>";
+var B=function(t){return'<bdi dir="ltr" class="k">'+t+"</bdi>"};
+if(!k[c.provider]){var alt=c.fallback!==false&&ord.filter(function(p){return k[p]})[0];
+h+='<div class="al w" style="margin-top:10px;cursor:default"><b>مفتاح <bdi dir="ltr">'+PN[c.provider]+"</bdi> مش موجود.</b>"+(alt?" توّا يجاوب الاحتياطي (<bdi dir=ltr>"+PN[alt]+"</bdi>).":"")+" تحطه هكي:<ol><li>في Cloudflare افتح الـ Worker، واضغط "+B("Settings")+"</li><li>اضغط "+B("Add variable")+"</li><li>الاسم: "+B(KN[c.provider])+"</li><li>الصق المفتاح في الخانة الثانية، وعلّم على "+B("Secret")+"</li><li>اضغط "+B("Add variable and deploy")+"</li></ol></div>"}
 h+='<p class="mut" style="font-size:13px;margin:10px 0 0">المساعد يجاوب عن المنظومة وشغل المكتبة بس، والأرقام من بيانات المكتبة نفسها. التشغيل لكل مكتبة من صفحتها.</p></div></div></div>';
 $("aiArea").innerHTML=h;
 var fill=function(){var p=$("aiP").value;$("aiML").innerHTML=ML[p].map(function(m){return'<option value="'+m+'">'}).join("")};fill();
 $("aiP").onchange=function(){$("aiM").value=j.defaults[$("aiP").value]||"";fill()};
-$("aiSave").onclick=function(){var m=$("aimsg");api("/a/ai",{provider:$("aiP").value,model:$("aiM").value.trim(),effort:$("aiE").value,daycap:+$("aiD").value}).then(function(r){m.className="msg "+(r.ok?"ok":"bad");m.textContent=r.ok?"انحفظ ✓":r.error;if(r.ok)api("/a/ai").then(function(x){if(x.ok){AIC=x;renderAi();$("aimsg").className="msg ok";$("aimsg").textContent="انحفظ ✓"}})})};
-$("aiTest").onclick=function(){var m=$("aimsg");m.className="msg";m.textContent="يجرّب… (احفظ قبل لو بدّلت حاجة)";api("/a/aitest",{}).then(function(r){m.className="msg "+(r.ok?"ok":"bad");m.textContent=r.ok?"يخدم ✓ — ردّ: "+r.text:r.error})}}
+$("aiSave").onclick=function(){var m=$("aimsg");api("/a/ai",{provider:$("aiP").value,model:$("aiM").value.trim(),effort:$("aiE").value,daycap:+$("aiD").value,fallback:$("aiF").checked}).then(function(r){m.className="msg "+(r.ok?"ok":"bad");m.textContent=r.ok?"انحفظ ✓":r.error;if(r.ok)api("/a/ai").then(function(x){if(x.ok){AIC=x;renderAi();$("aimsg").className="msg ok";$("aimsg").textContent="انحفظ ✓"}})})};
+$("aiTest").onclick=function(){var m=$("aimsg");m.className="msg";m.textContent="يجرّب… (احفظ قبل لو بدّلت حاجة)";api("/a/aitest",{}).then(function(r){m.className="msg "+(r.ok?"ok":"bad");if(!r.results||!r.results.length){m.textContent=r.error||"";return}
+m.innerHTML=r.results.map(function(x){return"<div><b><bdi dir=ltr>"+PN[x.p]+"</bdi>:</b> "+(x.nokey?'<span class="mut">ما فيش مفتاح</span>':x.ok?'<span class="grn">يخدم ✓</span> — '+esc(x.text):'<span class="red">ما خدمش ✗</span> <small dir="ltr">'+esc(x.error)+"</small>")+"</div>"}).join("")})}}
 function load(){return api("/a/libs").then(function(j){if(!j.ok)return;D=j;renderMain();if(j.usage)api("/a/usage").then(function(u){D.u=u;renderMain()})})}
 function renderMain(){var libs=D.libs,exp=0,errs=0;libs.forEach(function(l){var f=left(l.info);if(f&&f.d>=0&&f.d<=7)exp++;errs+=l.errs24});
 var u=D.u,us=!D.usage?'<small class="mut">حط CF_API_TOKEN وCF_ACCOUNT_ID</small>':!u?"…":u.ok?Math.round(u.total*100/u.limit)+"%":'<small class="red">'+esc(u.error)+"</small>";
