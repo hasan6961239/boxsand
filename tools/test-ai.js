@@ -31,7 +31,7 @@ async function until(f, ms, step) {
 
 /* ختم تجربة (ليس ختم صاحب المنظومة)، ومفاتيح مزيّفة */
 const SEAL = 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U', PW = 'Panel-Test-2026!', DEVC = 'TestDev12345';
-const KEYS = { ANTHROPIC_API_KEY: 'sk-ant-test-0000', OPENAI_API_KEY: 'sk-openai-test-0000', GEMINI_API_KEY: 'gm-test-0000' };
+const KEYS = { ANTHROPIC_API_KEY: 'sk-ant-test-0000', OPENAI_API_KEY: 'sk-openai-test-0000', GEMINI_API_KEY: 'gm-test-0000', GROQ_API_KEY: 'gq-test-0000' };
 const SHOTS = process.env.QI_SHOTS || '';
 const pad = n => String(n).padStart(2, '0');
 const now0 = new Date(), TODAY = now0.getFullYear() + '-' + pad(now0.getMonth() + 1) + '-' + pad(now0.getDate()), MONTH1 = TODAY.slice(0, 8) + '01';
@@ -70,12 +70,13 @@ function startBrain() {
     const srv = http.createServer((req, rs) => {
       const ch = []; req.on('data', d => ch.push(d)); req.on('end', () => {
         let b = {}; try { b = JSON.parse(Buffer.concat(ch).toString('utf8')); } catch (e) { }
-        const u = req.url.split('?')[0], rec = { url: u, headers: req.headers, body: b };
+        const u = req.url.split('?')[0].replace(/^\/groq\//, '/'), rec = { url: u, groq: /^\/groq\//.test(req.url), headers: req.headers, body: b };
         seen.push(rec);
         const send = (code, o) => { rs.writeHead(code, { 'content-type': 'application/json' }); rs.end(JSON.stringify(o)); };
         let n, out;
         if (u === '/v1/messages' && FAIL.has('claude')) return send(400, { type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API.' } });
-        if (u === '/v1/chat/completions' && FAIL.has('openai')) return send(429, { error: { type: 'insufficient_quota', message: 'You exceeded your current quota.' } });
+        if (rec.groq && FAIL.has('groq')) return send(429, { error: { message: 'Rate limit reached' } });
+        if (u === '/v1/chat/completions' && !rec.groq && FAIL.has('openai')) return send(429, { error: { type: 'insufficient_quota', message: 'You exceeded your current quota.' } });
         if (/:generateContent$/.test(u) && FAIL.has('gemini')) return send(429, { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded.' } });
         if (u === '/v1/messages') {
           const last = b.messages[b.messages.length - 1];
@@ -124,7 +125,7 @@ function startBrain() {
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qai-'));
   const brainSrv = await startBrain();
-  const panel = await C.start({ file: 'dev-panel.js', env: Object.assign({ LIC_SEAL: SEAL, DEV_PASSWORD: PW, AI_URL_CLAUDE: brainSrv.url, AI_URL_OPENAI: brainSrv.url, AI_URL_GEMINI: brainSrv.url }, KEYS) });
+  const panel = await C.start({ file: 'dev-panel.js', env: Object.assign({ LIC_SEAL: SEAL, DEV_PASSWORD: PW, AI_URL_CLAUDE: brainSrv.url, AI_URL_OPENAI: brainSrv.url, AI_URL_GEMINI: brainSrv.url, AI_URL_GROQ: brainSrv.url + '/groq' }, KEYS) });
   let cookie = '';
   const req = async (u, body) => {
     const h = { cookie };
@@ -290,7 +291,7 @@ function startBrain() {
 
     console.log('\n== 5ب. الاحتياطي: لو العقل وقف يجاوب اللي بعده ==');
     const ai1 = (await req('/a/ai')).j;
-    ok(ai1.conf.fallback === true && JSON.stringify(ai1.order) === '["claude","gemini","openai"]', 'الاحتياطي مشغّل من الأول، والترتيب Claude ← Gemini ← ChatGPT', [ai1.conf.fallback, ai1.order]);
+    ok(ai1.conf.fallback === true && JSON.stringify(ai1.order) === '["claude","gemini","openai","groq"]', 'الاحتياطي مشغّل من الأول، والترتيب Claude ← Gemini ← ChatGPT ← Groq', [ai1.conf.fallback, ai1.order]);
     FAIL.add('claude');
     n0 = seen.length;
     let f1 = await ask('كم كمية كتاب المساعد؟', 10);
@@ -310,17 +311,24 @@ function startBrain() {
     let f2 = await ask('كم كمية كتاب المساعد؟', 12);
     const fu2 = seen.slice(n0).map(x => x.url);
     ok(/3 على الرف/.test(f2 || '') && fu2.includes('/v1/chat/completions') && fu2.filter(x => x === '/v1/chat/completions').length === 2, 'Claude وGemini واقفين: ChatGPT يجاوب', [f2, fu2]);
+    FAIL.add('openai');
+    n0 = seen.length;
+    let fq = await ask('كم كمية كتاب المساعد؟', 13);
+    const gq = seen.slice(n0).filter(x => x.groq);
+    ok(/3 على الرف/.test(fq || '') && gq.length === 2 && gq[0].headers.authorization === 'Bearer ' + KEYS.GROQ_API_KEY && gq[0].body.model === 'openai/gpt-oss-120b' && gq[0].body.max_completion_tokens === 2500,
+      'وChatGPT زادة واقف: Groq المجاني يجاوب (آخر احتياطي)', [fq, seen.slice(n0).map(x => (x.groq ? 'groq:' : '') + x.url)]);
+    FAIL.delete('openai');
     r = await req('/a/ai', { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', daycap: 1000, fallback: false });
     FAIL.delete('gemini');
     n0 = seen.length;
-    let f3 = await ask('كم كمية كتاب المساعد؟', 13);
+    let f3 = await ask('كم كمية كتاب المساعد؟', 14);
     ok(r.j.ok && (await req('/a/ai')).j.conf.fallback === false && /الرصيد/.test(f3 || '') && seen.slice(n0).every(x => x.url === '/v1/messages'),
       'الاحتياطي مطفي: يوقف عند Claude، ورسالة «الرصيد» بسيطة', [f3, seen.slice(n0).map(x => x.url)]);
     await req('/a/ai', { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', daycap: 1000, fallback: true });
     FAIL.clear(); FAIL.add('gemini');
     r = await req('/a/aitest', {});
     const rs = {}; (r.j.results || []).forEach(x => { rs[x.p] = x; });
-    ok(r.j.ok && rs.claude && rs.claude.ok && rs.gemini && !rs.gemini.ok && /429/.test(rs.gemini.error) && rs.openai && rs.openai.ok && rs.openai.model === 'gpt-5-mini',
+    ok(r.j.ok && rs.claude && rs.claude.ok && rs.gemini && !rs.gemini.ok && /429/.test(rs.gemini.error) && rs.openai && rs.openai.ok && rs.openai.model === 'gpt-5-mini' && rs.groq && rs.groq.ok,
       '«جرّب المساعد» يجرّب كل عقل عنده مفتاح، ويقول اللي ما خدمش', r.j.results);
     FAIL.clear();
 

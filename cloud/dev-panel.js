@@ -37,9 +37,10 @@
         ANTHROPIC_API_KEY   لـ Claude   (console.anthropic.com ← API Keys)
         OPENAI_API_KEY      لـ ChatGPT  (platform.openai.com ← API keys)
         GEMINI_API_KEY      لـ Gemini   (aistudio.google.com ← Get API key)
+        GROQ_API_KEY        لـ Groq     (console.groq.com ← API Keys) — مجاني، احتياطي أخير
       يكفي واحد بس. ثم Deploy، وفي اللوحة: «المساعد» ← اختار العقل ← «جرّب المساعد».
       الاحتياطي (مشغّل من الأول): لو العقل المختار وقف (رصيد خلص، مفتاح غلط، عطل)، يجاوب اللي بعده
-      بالترتيب Claude ← Gemini ← ChatGPT، من اللي عندهم مفتاح بس، والخطأ يتسجّل في أخطاء المكتبة.
+      بالترتيب Claude ← Gemini ← ChatGPT ← Groq، من اللي عندهم مفتاح بس، والخطأ يتسجّل في أخطاء المكتبة.
       المساعد مطفي لكل مكتبة لين تشغّله لها (من اللوحة أو من خيارات المطور في المنظومة).
 
    المسارات:
@@ -402,9 +403,11 @@ async function usage(env) {
 const AI_PROV = {
   claude: { name: "Claude", key: "ANTHROPIC_API_KEY", model: "claude-opus-5-5", url: "https://api.anthropic.com", env: "AI_URL_CLAUDE" },
   openai: { name: "ChatGPT", key: "OPENAI_API_KEY", model: "gpt-5-mini", url: "https://api.openai.com", env: "AI_URL_OPENAI" },
-  gemini: { name: "Gemini", key: "GEMINI_API_KEY", model: "gemini-3.8-flash", url: "https://generativelanguage.googleapis.com", env: "AI_URL_GEMINI" }
+  gemini: { name: "Gemini", key: "GEMINI_API_KEY", model: "gemini-3.8-flash", url: "https://generativelanguage.googleapis.com", env: "AI_URL_GEMINI" },
+  /* Groq بصيغة ChatGPT نفسها؛ حده المجاني صغير في الكلمات بالدقيقة، فالجواب أقصر */
+  groq: { name: "Groq", key: "GROQ_API_KEY", model: "openai/gpt-oss-120b", url: "https://api.groq.com/openai", env: "AI_URL_GROQ", out: 2500 }
 };
-const AI_ORDER = ["claude", "gemini", "openai"]; /* ترتيب الاحتياطي بعد العقل المختار */
+const AI_ORDER = ["claude", "gemini", "openai", "groq"]; /* ترتيب الاحتياطي بعد العقل المختار */
 /* موديلات سكّرها صاحبها (أو ما عادتش متاحة للحسابات الجديدة) ⇒ البديل، حتى لو كانت محفوظة في الإعدادات */
 const AI_OLD = { "gemini-2.5-flash": "gemini-3.8-flash", "gemini-2.5-pro": "gemini-3.8-flash", "gemini-2.0-flash": "gemini-3.8-flash" };
 const AI_CAP0 = 50, AI_DAYCAP0 = 1000, AI_OUT = 8000;
@@ -571,6 +574,7 @@ const AI_RUN = {
   },
 
   async openai(env, conf, sys, msgs, tools, key) {
+    const pv = conf.provider === "groq" ? "groq" : "openai";
     const messages = [{ role: "system", content: sys.join("\n\n") }];
     for (const m of msgs) {
       if (m.role === "user") messages.push({ role: "user", content: m.text });
@@ -581,9 +585,9 @@ const AI_RUN = {
         messages.push(o);
       } else if (m.role === "tool") for (const r of m.results) messages.push({ role: "tool", tool_call_id: aiId(r.id), content: r.content });
     }
-    const body = { model: conf.model, messages, max_completion_tokens: AI_OUT };
+    const body = { model: conf.model, messages, max_completion_tokens: AI_PROV[pv].out || AI_OUT };
     if (tools.length) body.tools = tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.params } }));
-    const j = await aiFetch(aiBase(env, "openai") + "/v1/chat/completions", { authorization: "Bearer " + key }, body, conf.ms);
+    const j = await aiFetch(aiBase(env, pv) + "/v1/chat/completions", { authorization: "Bearer " + key }, body, conf.ms);
     const u = j.usage || {}, tin = Number(u.prompt_tokens) || 0, tout = Number(u.completion_tokens) || 0;
     const ch = j.choices && j.choices[0], msg = ch && ch.message || {};
     if (msg.refusal) return { text: AI_REFUSE, calls: [], raw: null, tin, tout };
@@ -592,6 +596,8 @@ const AI_RUN = {
     if (ch && ch.finish_reason === "length") return { text: (text ? text + "\n\n" : "") + "(الجواب طويل بزاف — اسأل عن جزء أصغر)", calls: [], raw: null, tin, tout };
     return { text, calls, raw: null, tin, tout };
   },
+
+  groq(env, conf, sys, msgs, tools, key) { return AI_RUN.openai(env, Object.assign({}, conf, { provider: "groq" }), sys, msgs, tools, key); },
 
   async gemini(env, conf, sys, msgs, tools, key) {
     const contents = [];
@@ -784,7 +790,7 @@ async function aiPanel(request, env, path, body) {
   const t = await db.prepare("SELECT COALESCE(SUM(n), 0) AS n, COALESCE(SUM(calls), 0) AS calls, COALESCE(SUM(tin), 0) AS tin, COALESCE(SUM(tout), 0) AS tout FROM aiuse WHERE day = ?").bind(day).first();
   const m = await db.prepare("SELECT COALESCE(SUM(n), 0) AS n, COALESCE(SUM(tin), 0) AS tin, COALESCE(SUM(tout), 0) AS tout FROM aiuse WHERE day > ?").bind(day - 30).first();
   const on = await db.prepare("SELECT COUNT(*) AS n FROM libs WHERE ai = 1").first();
-  return json({ ok: true, conf, keys, order: AI_ORDER, defaults: { claude: AI_PROV.claude.model, openai: AI_PROV.openai.model, gemini: AI_PROV.gemini.model }, today: t, month: m, libsOn: Number(on && on.n) || 0 });
+  return json({ ok: true, conf, keys, order: AI_ORDER, defaults: Object.fromEntries(Object.keys(AI_PROV).map(k => [k, AI_PROV[k].model])), today: t, month: m, libsOn: Number(on && on.n) || 0 });
 }
 
 export default {
@@ -871,9 +877,9 @@ if(l.last_at&&Date.now()-l.last_at>2*864e5)a.push({w:1,t:"ما اتصلتش "+ag
 if(i.backup){var b=Date.parse(String(i.backup).replace(" ","T"));if(b&&Date.now()-b>7*864e5)a.push({w:1,t:"آخر نسخة احتياطية "+ago(b)})}
 if(l.errs24)a.push({t:l.errs24+" خطأ في آخر 24 ساعة"});
 var mx=0;D.libs.forEach(function(x){mx=Math.max(mx,verN(x.info&&x.info.ver))});if(i.ver&&verN(i.ver)<mx)a.push({w:1,t:"نسختها قديمة ("+i.ver+")"});return a}
-var AIC=null,PN={claude:"Claude",openai:"ChatGPT",gemini:"Gemini"},KN={claude:"ANTHROPIC_API_KEY",openai:"OPENAI_API_KEY",gemini:"GEMINI_API_KEY"},
-ML={claude:["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5"],openai:["gpt-5-mini","gpt-5"],gemini:["gemini-3.8-flash","gemini-3.5-flash-lite"]},
-MLN={"claude-opus-5-5":"الأقوى والأغلى — Opus 5.5","claude-sonnet-5-5":"متوسط في القوة والسعر — Sonnet 5.5","claude-haiku-5-5":"الأسرع والأرخص — Haiku 5.5","gemini-3.8-flash":"مجاني — Gemini 3.8 Flash","gemini-3.5-flash-lite":"مجاني وأخف — Gemini 3.5 Flash-Lite"};
+var AIC=null,PN={claude:"Claude",openai:"ChatGPT",gemini:"Gemini",groq:"Groq"},KN={claude:"ANTHROPIC_API_KEY",openai:"OPENAI_API_KEY",gemini:"GEMINI_API_KEY",groq:"GROQ_API_KEY"},
+ML={claude:["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5"],openai:["gpt-5-mini","gpt-5"],gemini:["gemini-3.8-flash","gemini-3.5-flash-lite"],groq:["openai/gpt-oss-120b","llama-3.3-70b-versatile"]},
+MLN={"claude-opus-5-5":"الأقوى والأغلى — Opus 5.5","claude-sonnet-5-5":"متوسط في القوة والسعر — Sonnet 5.5","claude-haiku-5-5":"الأسرع والأرخص — Haiku 5.5","gemini-3.8-flash":"مجاني — Gemini 3.8 Flash","gemini-3.5-flash-lite":"مجاني وأخف — Gemini 3.5 Flash-Lite","openai/gpt-oss-120b":"مجاني — GPT-OSS 120B","llama-3.3-70b-versatile":"مجاني — Llama 3.3 70B"};
 function tok(n){n=+n||0;return n>=1e6?(n/1e6).toFixed(1)+" مليون":n>=1e3?Math.round(n/1e3)+" ألف":String(n)}
 function loadAi(){api("/a/ai").then(function(j){if(j.ok){AIC=j;renderAi()}}).catch(function(){})}
 function renderAi(){var j=AIC,c=j.conf,k=j.keys,E={low:"خفيف (أسرع وأرخص)",medium:"متوسط",high:"عميق (أبطأ وأغلى)"};
