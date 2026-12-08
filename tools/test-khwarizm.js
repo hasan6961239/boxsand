@@ -33,6 +33,11 @@ const E = require('./engine');
 const C = require('./fake-cloud');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const App_r3 = x => Math.round((+x || 0) * 1000) / 1000;
+/* ربط ChatGPT يحفظ اللقطة 20 ثانية في ذاكرة الـ Worker (نفس هذه العملية): نقدّم الساعة بدل الانتظار */
+const realNow = Date.now; let mcpShift = 0;
+Date.now = () => realNow() + mcpShift;
+function shiftMcp() { mcpShift += 21000; }
 let pass = 0, fail = 0;
 const ok = (c, n, d) => { if (c) { pass++; console.log('  PASS  ' + n); } else { fail++; console.log('  FAIL  ' + n + (d === undefined ? '' : ' — ' + JSON.stringify(d).slice(0, 500))); } };
 /* موقع تطبيق الهاتف (site/) كما يُرفع: config.js بلا فرع ولا اسم (التطبيق العام) */
@@ -107,7 +112,8 @@ async function saved(p) {
   E.copyEngine(tpl, A);
   process.env.QIRTASIYA_X3_CHECK = '1';
   let eng = E.startEngine(A, A + '-home');
-  const cloud = await C.start({ secret: 'khw-key' });
+  const MCPK = 'demoMcpKey_khwarizm_0123456789';
+  const cloud = await C.start({ secret: 'khw-key', env: { MCP_KEY: MCPK } });
   const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox'] });
   const errs = [];
   let site = null, eng2 = null;
@@ -123,7 +129,7 @@ async function saved(p) {
     console.log('\n== 1. جهاز جديد بلا بيانات ==');
     let port = await E.waitPort(A);
     let info = (await E.call(port, '/api/info')).body;
-    ok(info.edition === 'khwarizm' && info.app === 'منظومة خوارزم للمكاتب' && /^1\.2/.test(info.version), 'الاسم «منظومة خوارزم» وإصدارها ' + info.version, info);
+    ok(info.edition === 'khwarizm' && info.app === 'منظومة خوارزم للمكاتب' && /^1\.3/.test(info.version), 'الاسم «منظومة خوارزم» وإصدارها ' + info.version, info);
     ok(info.db === true && info.x3 === true && !info.hasData, 'القاعدة من أول تشغيل، بشاشات 3.x، بلا خادم ربط ولا «هذا جهاز المحل»', info);
     ok(/[\\/]Khwarizm[\\/]data$/.test(info.dataDir) || info.dataDir === data, 'مجلد بياناتها ' + info.dataDir);
     ok(info.profitSet === false, 'ولا رمز أرباح بعد', info);
@@ -253,7 +259,7 @@ async function saved(p) {
     const dvo = await p.evaluate(() => ({ n: document.querySelectorAll('.dev-tg').length, txt: document.getElementById('view').innerText }));
     ok(dvo.n > 15 && /الصفحات في الشريط الجانبي/.test(dvo.txt) && /المميزات/.test(dvo.txt) && /مصادر البحث عن الكتاب/.test(dvo.txt) && /مكتبة الكونغرس/.test(dvo.txt),
       'الرمز الصح (حروف كبيرة أو صغيرة وشرطة ما تفرق) يفتحها: الصفحات والمميزات والمصادر (' + dvo.n + ' مفتاح)', dvo.n);
-    ok(/رقم الترخيص/.test(dvo.txt) && /الكمبيوتر الرئيسي/.test(dvo.txt) && /v1\.1/.test(dvo.txt), 'ومعلومات: الإصدار ورقم الترخيص والجهاز', dvo.txt.slice(-300));
+    ok(/رقم الترخيص/.test(dvo.txt) && /الكمبيوتر الرئيسي/.test(dvo.txt) && /v1\.3/.test(dvo.txt), 'ومعلومات: الإصدار ورقم الترخيص والجهاز', dvo.txt.slice(-300));
     await p.click('.dev-tg:has-text("المصروفات") input'); await sleep(500);
     await p.click('.dev-tg:has-text("مؤشر الإنترنت") input'); await sleep(500);
     await p.click('.dev-tg:has-text("Google Books") input'); await sleep(800);
@@ -348,6 +354,48 @@ async function saved(p) {
     ok(pinv && pinv.items.length === 1 && q1 === q0 - 1, 'بيعة من الهاتف وصلت المنظومة فاتورةً، والكمية نقصت', [pinv && pinv.items, q0, q1]);
     await ctx.close();
 
+    console.log('\n== 5أ. ربط ChatGPT: مجموع الربح بمفتاح مطفي من الأول ==');
+    const mcpCall = async (name, args) => {
+      const r = await fetch(cloud.url + '/mcp/' + MCPK, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args || {} } }) });
+      const j = await r.json();
+      try { return JSON.parse(j.result.content[0].text); } catch (e) { return j; }
+    };
+    const allSnap = async () => ((await (await fetch(cloud.url + '/all', { headers: { 'X-Shop-Key': 'khw-key' } })).json()).branches || []).find(b => b.branch && b.branch.id === 'shop') || {};
+    await p.evaluate(() => { location.hash = '#/settings?tab=devices'; App.route(); }); await sleep(1200);
+    const pf0 = await p.evaluate(() => ({ box: !!([...document.querySelectorAll('#view label')].find(l => /مشاركة مجموع الربح/.test(l.innerText))), on: Stock.shareProfitOn(), pf: Stock.snapshot().pf }));
+    ok(pf0.box && !pf0.on && pf0.pf === undefined, 'المفتاح «مشاركة مجموع الربح» موجود ومطفي، واللقطة بلا ربح', pf0);
+    await p.evaluate(() => Stock.sync(true)); await sleep(1500);
+    let sn = await allSnap();
+    ok(sn.pf === undefined && sn.items && sn.items.length && !JSON.stringify(sn).includes('"cost"'), 'خادم المكتبة: بلا ربح ولا سعر شراء', Object.keys(sn));
+    shiftMcp();
+    let mp = await mcpCall('profit');
+    ok(mp.enabled === false, 'ChatGPT يقول إن الربح مطفي', mp);
+    mp = await mcpCall('search', { query: 'خوارزم للتجربة' });
+    ok(mp.results && mp.results[0] && mp.results[0].title === 'كتاب خوارزم للتجربة' && !('cost' in mp.results[0]), 'ChatGPT يلقى كتاب المنظومة، بلا سعر الشراء', mp);
+    const expProfit = await p.evaluate(() => { const t = App.today(); return App.S.invoices.filter(v => v.date === t).reduce((s, v) => s + App.num(v.profit), 0); });
+    await p.evaluate(() => App.lockProfit());
+    await p.evaluate(() => { const b = [...document.querySelectorAll('#view label')].find(l => /مشاركة مجموع الربح/.test(l.innerText)); b.querySelector('input').click(); });
+    await sleep(800);
+    ok(!(await p.evaluate(() => Stock.shareProfitOn())), 'الأرباح مقفولة برمزها: ما يتشغّلش', '');
+    ok(await p.evaluate(() => App.unlockProfit('4826')), 'فتحنا الأرباح برمزها');
+    await p.evaluate(() => { location.hash = '#/settings?tab=devices'; App.route(); }); await sleep(1200);
+    await p.evaluate(() => { const b = [...document.querySelectorAll('#view label')].find(l => /مشاركة مجموع الربح/.test(l.innerText)); b.querySelector('input').click(); });
+    await sleep(2500);
+    const pf1 = await p.evaluate(() => ({ on: Stock.shareProfitOn(), m: App.S.meta.shareProfit, pf: Stock.snapshot().pf }));
+    ok(pf1.on && pf1.m === true && pf1.pf && pf1.pf.d === App_r3(expProfit) && pf1.pf.m >= pf1.pf.d && expProfit > 0, 'شغّلناه: اللقطة فيها ربح اليوم والشهر بس', [pf1, expProfit]);
+    for (let i = 0; i < 20 && !(sn = await allSnap()).pf; i++) await sleep(400);
+    ok(sn.pf && sn.pf.d === pf1.pf.d && !JSON.stringify(sn).includes('"cost"') && !JSON.stringify(sn).includes('"profit"'), 'وصل خادم المكتبة مجموع بس — بلا سعر شراء ولا ربح لكل فاتورة', sn.pf);
+    shiftMcp();
+    mp = await mcpCall('profit');
+    ok(mp.enabled === true && mp.today_profit === pf1.pf.d && mp.month_profit === pf1.pf.m, 'ChatGPT يشوف مجموع الربح', mp);
+    const pfMis = await p.evaluate(() => { document.body.setAttribute('data-edition', 'misrata'); const r = { on: Stock.shareProfitOn(), pf: Stock.snapshot().pf }; document.body.setAttribute('data-edition', 'khwarizm'); return r; });
+    ok(!pfMis.on && pfMis.pf === undefined, 'مصراتة: ما يطلعش ربح أبداً حتى لو الإعداد موجود', pfMis);
+    await p.evaluate(() => { location.hash = '#/settings?tab=devices'; App.route(); }); await sleep(1200);
+    await p.evaluate(() => { const b = [...document.querySelectorAll('#view label')].find(l => /مشاركة مجموع الربح/.test(l.innerText)); b.querySelector('input').click(); });
+    await sleep(2500);
+    for (let i = 0; i < 20 && (sn = await allSnap()).pf; i++) await sleep(400);
+    ok(!(await p.evaluate(() => Stock.shareProfitOn())) && sn.pf === undefined, 'طفيناه: الربح يختفي من خادم المكتبة', sn.pf);
+
     console.log('\n== 5ب. كمبيوتر ثانٍ ==');
     const P2 = path.join(tmp, 'pc2');
     fs.mkdirSync(path.join(P2, 'data'), { recursive: true }); fs.mkdirSync(P2 + '-home', { recursive: true });
@@ -441,7 +489,7 @@ async function saved(p) {
 
     console.log('\n== 8. مصراتة وطرابلس كما كانتا ==');
     const eds = await p.evaluate(() => {
-      const fl = ['staff', 'logs', 'firstCount', 'zeroPrice', 'phoneShop', 'single', 'subjects', 'authors', 'devices', 'fastSync', 'hideMoney', 'terms4', 'oldImport', 'exportPage', 'isbnMulti', 'net', 'devOpts', 'panel', 'ai'];
+      const fl = ['staff', 'logs', 'firstCount', 'zeroPrice', 'phoneShop', 'single', 'subjects', 'authors', 'devices', 'fastSync', 'hideMoney', 'terms4', 'oldImport', 'exportPage', 'isbnMulti', 'net', 'devOpts', 'panel', 'ai', 'chatgpt'];
       const out = {};
       for (const ed of ['misrata', 'tripoli']) {
         document.body.setAttribute('data-edition', ed);

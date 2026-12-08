@@ -460,13 +460,388 @@ async function v2(request, env, op, q) {
   return json({ ok: false, error: "المسار غير معروف" }, 404);
 }
 
+/* ============================================================
+   ربط ChatGPT (MCP) — قراءة بس (منظومة خوارزم، 2026-12-08)
+   ------------------------------------------------------------
+   مطفي إلا لو في الـ Worker سر اسمه MCP_KEY (20 حرف أو أكثر، غير SHOP_SECRET).
+   الرابط اللي يتحط في ChatGPT (موصل جديد، بلا تسجيل دخول):
+       https://<عنوان الخادم>/mcp/<MCP_KEY>
+   ChatGPT ما يقبلش ترويسة خاصة، فالسر في الرابط نفسه. لو ضاع الرابط: بدّل MCP_KEY في
+   كلاودفلير، والقديم يوقف فوراً.
+
+   يقرأ لقطة المكتبة اللي ترفعها المنظومة كل دقيقة (branch:shop في KV) بس، وما يكتب حتى شي:
+   الكتب وكمياتها وأسعار بيعها وأماكنها، مبيعات الأيام، آخر الفواتير، التنبيهات، والديون.
+   سعر الشراء ما يوصلش للخادم أصلاً. مجموع الربح (اليوم والشهر) يجي بس لو صاحب المكتبة
+   شغّل «مشاركة مجموع الربح» في المنظومة (pf في اللقطة). أرقام هواتف الزبائن والموردين
+   ما تطلعش لـ ChatGPT. اشتراك المكتبة منتهي (نفس قفل تطبيق الهاتف): الأدوات توقف.
+   مكتبة كبيرة (فوق 5000 صنف) لقطتها بلا كتب: البحث عن الكتب يقول إنه مش متاح.
+   ============================================================ */
+const MCP_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const MCP_CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST,GET,DELETE,OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type,Accept,Authorization,Mcp-Session-Id,Mcp-Protocol-Version,Last-Event-ID",
+  "Access-Control-Expose-Headers": "Mcp-Session-Id",
+};
+const MCP_RO = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const MCP_INFO =
+  "Read-only access to ONE bookstore's live data from the Khwarizm shop system (منظومة خوارزم). " +
+  "Data is the snapshot the shop computer uploads about every minute: every result has as_of and minutes_since_upload; " +
+  "if it is more than ~30 minutes old, tell the user the shop computer is probably off and the numbers are from that time. " +
+  "Item names, authors and customers are mostly Arabic: search with Arabic spellings (try a shorter word if nothing is found). " +
+  "Money is in the shop currency (field currency, usually LYD / د.ل). Purchase prices and per-item profit are never available. " +
+  "Answer in the user's language and dialect.";
+const mcpObj = (props, req) => ({ type: "object", properties: props || {}, required: req || [], additionalProperties: false });
+const MCP_LIMIT = { type: "integer", minimum: 1, maximum: 50, description: "Max rows to return" };
+const MCP_TOOLS = [
+  {
+    name: "search", title: "البحث عن كتاب أو صنف",
+    description: "Search the shop's books and stationery by title, author/brand, publisher, category, barcode or code. " +
+      "Returns matches with quantity in stock (qty, on_shelves / in_storeroom), sale price, and place in the shop. " +
+      "Use it for questions like: do we have X? how many copies? what is its price? where is it?",
+    inputSchema: mcpObj({ query: { type: "string", description: "Words from the title/author, or a barcode" }, limit: MCP_LIMIT }, ["query"]),
+    annotations: MCP_RO,
+  },
+  {
+    name: "fetch", title: "تفاصيل صنف",
+    description: "Full details of one item by its id (from search results): publisher, note, unit, wholesale price, minimum qty, last sale date, idle days.",
+    inputSchema: mcpObj({ id: { type: "string", description: "Item id from search results" } }, ["id"]),
+    annotations: MCP_RO,
+  },
+  {
+    name: "overview", title: "نظرة عامة على المكتبة",
+    description: "Shop name, data time, number of titles (books / stationery), total pieces, stock value at sale price, counts of out-of-stock and low items, customers count.",
+    inputSchema: mcpObj(),
+    annotations: MCP_RO,
+  },
+  {
+    name: "sales_summary", title: "المبيعات",
+    description: "Sales totals (value, invoice count, pieces) for today, yesterday, each of the last 7 days, and this month so far. " +
+      "Optional date (YYYY-MM-DD) for one day within the last 35 days. No profit here (see the profit tool).",
+    inputSchema: mcpObj({ date: { type: "string", description: "YYYY-MM-DD, optional" } }),
+    annotations: MCP_RO,
+  },
+  {
+    name: "recent_invoices", title: "آخر الفواتير",
+    description: "The latest invoices (up to 40) with number, date, time, total, payment method, customer, cashier and lines (name, qty, price). Optional date filter.",
+    inputSchema: mcpObj({ date: { type: "string", description: "YYYY-MM-DD, optional" }, limit: MCP_LIMIT }),
+    annotations: MCP_RO,
+  },
+  {
+    name: "stock_alerts", title: "التنبيهات: نفد أو قارب",
+    description: "Items that ran out (and are still wanted) or reached their minimum quantity, plus stale items that have not sold for a long time.",
+    inputSchema: mcpObj({ limit: MCP_LIMIT }),
+    annotations: MCP_RO,
+  },
+  {
+    name: "debts", title: "الديون",
+    description: "What customers owe the shop, what the shop owes suppliers, and unpaid credit invoices. Optional name to look up one customer or supplier.",
+    inputSchema: mcpObj({ name: { type: "string", description: "Customer or supplier name, optional" }, limit: MCP_LIMIT }),
+    annotations: MCP_RO,
+  },
+  {
+    name: "profit", title: "مجموع الربح",
+    description: "Total profit for today and for this month — only if the shop owner turned on profit sharing in Khwarizm; otherwise says it is off.",
+    inputSchema: mcpObj(),
+    annotations: MCP_RO,
+  },
+];
+
+/* تطبيع العربي للبحث: مرة وحدة بتعبير واحد (وقت الحساب 10 ميلي ثانية في الخطة المجانية) */
+const MCP_NMAP = { "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه", "ؤ": "و", "ئ": "ي" };
+function mcpNorm(s) {
+  return String(s || "").toLowerCase().replace(/[ً-ٰٟـأإآٱىةؤئ٠-٩]/g, ch => {
+    const c = ch.charCodeAt(0);
+    if (c >= 0x660 && c <= 0x669) return String(c - 0x660);
+    return MCP_NMAP[ch] || "";
+  }).replace(/\s+/g, " ").trim();
+}
+const mcpR3 = x => Math.round((+x || 0) * 1000) / 1000;
+const mcpInt = (v, lo, hi, d) => { const n = Math.floor(+v); return isFinite(n) && n >= lo ? Math.min(n, hi) : d; };
+const mcpDay = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || "")) ? String(s) : "";
+function mcpAddDays(k, n) { const t = new Date(k + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
+function mcpId(it) { return (it.t === "stat" ? "stat" : "book") + ":" + String(it.k || it.b || it.n || "").slice(0, 120); }
+
+/* اللقطة تُحفظ في ذاكرة الـ Worker 20 ثانية: أسئلة ChatGPT المتتالية ما تقرأش KV وتحللها كل مرة */
+let mcpCache = null;
+async function mcpSnap(env) {
+  const now = Date.now();
+  if (mcpCache && now - mcpCache.t < 20000) return mcpCache.snap;
+  let snap = null;
+  const raw = await env.SHOP.get("branch:" + String(env.MCP_BRANCH || "shop").toLowerCase());
+  if (raw) snap = JSON.parse(raw);
+  else {
+    /* مكتبة فرعها مش «shop» (ملف قديم من منظومة قرطاسية): أول لقطة مش هاتف */
+    const ids = (await kvIndex(env)).filter(id => id.indexOf("phone-") !== 0).slice(0, 4);
+    for (const id of ids) {
+      const v = await env.SHOP.get("branch:" + id);
+      if (!v) continue;
+      try { const s = JSON.parse(v); if (s && s.kind !== "phone" && s.branch) { snap = s; break; } } catch { }
+    }
+  }
+  mcpCache = { t: now, snap };
+  return snap;
+}
+
+function mcpHead(snap) {
+  const at = snap.serverAt ? Date.parse(snap.serverAt) : NaN;
+  return {
+    shop: (snap.branch && snap.branch.name) || "",
+    as_of: snap.at || snap.serverAt || "",
+    minutes_since_upload: isFinite(at) ? Math.max(0, Math.round((Date.now() - at) / 60000)) : null,
+    currency: (snap.dash && snap.dash.cur) || "",
+  };
+}
+function mcpItem(it) {
+  const q = +it.q || 0, st = Math.min(Math.max(+it.st || 0, 0), Math.max(q, 0)), book = it.t !== "stat";
+  const o = { id: mcpId(it), title: it.n || "", type: book ? "book" : "stationery", qty: q, price: mcpR3(it.p) };
+  if (st) { o.on_shelves = q - st; o.in_storeroom = st; }
+  if (it.a) o[book ? "author" : "brand"] = it.a;
+  if (it.b) o.barcode = it.b;
+  if (it.c) o.category = it.c;
+  const place = book ? [it.l ? "خزانة " + it.l : "", it.s ? "رف " + it.s : ""].filter(Boolean).join(" · ") : String(it.loc || "");
+  if (place) o.place = place;
+  if (it.un) o.not_counted_yet = true;
+  return o;
+}
+function mcpItems(snap) {
+  const items = Array.isArray(snap.items) ? snap.items : [];
+  if (!items.length) throw new Error("Item list is not available on the server for this shop (empty or very large list). Ask the shop to check the Khwarizm app.");
+  return items;
+}
+
+function mcpSearch(snap, a) {
+  const items = mcpItems(snap), raw = String(a.query || "").trim(), q = mcpNorm(raw);
+  const toks = q.split(" ").filter(Boolean), lim = mcpInt(a.limit, 1, 50, 15);
+  if (!toks.length) return Object.assign(mcpHead(snap), { total_matches: 0, results: [] });
+  const full = [], part = [];
+  for (const it of items) {
+    if (raw && (it.b === raw || (it.k && String(it.k).toUpperCase() === raw.toUpperCase()))) { full.push([1000, it]); continue; }
+    const name = mcpNorm(it.n);
+    const hay = name + " " + mcpNorm((it.a || "") + " " + (it.d || "") + " " + (it.c || "") + " " + (it.k || "") + " " + (it.cf || "")) + " " + (it.b || "");
+    let n = 0;
+    for (const t of toks) if (hay.indexOf(t) >= 0) n++;
+    if (!n) continue;
+    const sc = n * 10 + (name === q ? 40 : name.indexOf(q) === 0 ? 20 : name.indexOf(q) >= 0 ? 10 : 0) + ((+it.q || 0) > 0 ? 1 : 0);
+    (n === toks.length ? full : part).push([sc, it]);
+  }
+  const use = full.length ? full : part;
+  use.sort((x, y) => y[0] - x[0]);
+  const out = Object.assign(mcpHead(snap), { total_matches: use.length, results: use.slice(0, lim).map(h => mcpItem(h[1])) });
+  if (!full.length && part.length) out.note = "No item matches all the words; these match some of them.";
+  return out;
+}
+
+function mcpFetch(snap, a) {
+  const id = String(a.id || "").trim(), items = mcpItems(snap);
+  let it = items.find(x => mcpId(x) === id);
+  if (!it) { const raw = id.replace(/^(book|stat):/, ""); it = items.find(x => x.b === raw || (x.k && x.k === raw)); }
+  if (!it) throw new Error("No item with this id. Use search first.");
+  const o = mcpItem(it);
+  if (it.k) o.code = it.k;
+  if (it.d) o.publisher = it.d;
+  if (it.cf) o.category_full = it.cf;
+  if (it.nt) o.note = it.nt;
+  if (it.u) o.unit = it.u;
+  if (+it.pw) o.wholesale_price = mcpR3(it.pw);
+  if (+it.m) o.min_qty = +it.m;
+  if (it.ls) o.last_sold = String(it.ls).slice(0, 10);
+  if (+it.sl) o.idle_days = +it.sl;
+  return Object.assign(mcpHead(snap), { item: o });
+}
+
+function mcpAlertsOf(snap) {
+  const items = Array.isArray(snap.items) ? snap.items : [];
+  const m0 = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  const out = [], low = [], stale = [];
+  for (const it of items) {
+    if (it.un || it.na) continue;          // لم يُجرد بعد، أو تنبيه حذفه صاحب المكتبة (نفس تطبيق الهاتف)
+    const q = +it.q || 0, m = +it.m || 0;
+    if (q <= 0) { if (m > 0 || (it.ls && String(it.ls).slice(0, 10) >= m0)) out.push(it); }
+    else if (m > 0 && q <= m) low.push(it);
+    if (+it.sl > 0 && q > 0) stale.push(it);
+  }
+  return { out, low, stale };
+}
+function mcpOverview(snap) {
+  const items = Array.isArray(snap.items) ? snap.items : [];
+  let books = 0, stat = 0, pieces = 0, value = 0;
+  for (const it of items) {
+    if (it.t === "stat") stat++; else books++;
+    const q = Math.max(+it.q || 0, 0);
+    pieces += q; value += q * (+it.p || 0);
+  }
+  const al = mcpAlertsOf(snap);
+  const o = Object.assign(mcpHead(snap), {
+    city: (snap.branch && snap.branch.city) || "",
+    titles: { books, stationery: stat }, pieces_in_stock: pieces, stock_value_at_sale_price: mcpR3(value),
+    out_of_stock_alerts: al.out.length, low_stock_alerts: al.low.length,
+    customers: Array.isArray(snap.cust) ? snap.cust.length : 0,
+  });
+  if (!items.length) o.note = "Item list not available on the server for this shop.";
+  return o;
+}
+
+function mcpSales(snap, a) {
+  const d = snap.dash || {}, days = d.days || {};
+  const today = mcpDay(d.today) || new Date().toISOString().slice(0, 10);
+  const day = k => { const g = days[k] || {}; return { date: k, sales: mcpR3(g.v), invoices: g.n || 0, pieces: g.q || 0 }; };
+  const sum = list => list.reduce((s, x) => ({ sales: mcpR3(s.sales + x.sales), invoices: s.invoices + x.invoices, pieces: s.pieces + x.pieces }), { sales: 0, invoices: 0, pieces: 0 });
+  const last7 = [];
+  for (let i = 6; i >= 0; i--) last7.push(day(mcpAddDays(today, -i)));
+  const month = Object.keys(days).filter(k => k.slice(0, 7) === today.slice(0, 7) && k <= today).map(day);
+  const o = Object.assign(mcpHead(snap), {
+    data_day: today, today: day(today), yesterday: day(mcpAddDays(today, -1)),
+    last_7_days: Object.assign(sum(last7), { by_day: last7 }),
+    this_month: Object.assign(sum(month), { month: today.slice(0, 7) }),
+    note: "Sales value is net of returns. Data covers the last 35 days only.",
+  });
+  const want = mcpDay(a.date);
+  if (a.date && !want) o.date_error = "Use YYYY-MM-DD";
+  else if (want) o.requested_day = want >= mcpAddDays(today, -34) && want <= today ? day(want) : { date: want, error: "Outside the last 35 days kept on the server" };
+  return o;
+}
+
+function mcpInvoices(snap, a) {
+  const rec = (snap.dash && Array.isArray(snap.dash.recent)) ? snap.dash.recent : [];
+  const want = mcpDay(a.date), lim = mcpInt(a.limit, 1, 40, 10);
+  const rows = rec.filter(v => !want || v.d === want).slice(0, lim).map(v => {
+    const o = { no: v.no, date: v.d, time: v.at || "", total: mcpR3(v.t), method: v.m || "", kind: v.k || "sale" };
+    if (v.c) o.customer = v.c;
+    if (v.by) o.cashier = v.by;
+    if (v.ph) o.from_phone = true;
+    if (v.ds) o.discount = mcpR3(v.ds);
+    if (v.due) o.unpaid = mcpR3(v.due);
+    o.lines = Array.isArray(v.li) ? v.li.map(l => ({ name: l[0], qty: l[1], price: l[2] })) : [];
+    return o;
+  });
+  return Object.assign(mcpHead(snap), { count: rows.length, invoices: rows, note: "Only the latest 40 invoices are kept on the server." });
+}
+
+function mcpAlerts(snap, a) {
+  mcpItems(snap);
+  const lim = mcpInt(a.limit, 1, 50, 25), al = mcpAlertsOf(snap);
+  const row = it => { const o = mcpItem(it); if (+it.m) o.min_qty = +it.m; if (it.ls) o.last_sold = String(it.ls).slice(0, 10); if (+it.sl) o.idle_days = +it.sl; return o; };
+  al.low.sort((x, y) => (+x.q || 0) - (+y.q || 0));
+  al.stale.sort((x, y) => (+y.sl || 0) - (+x.sl || 0));
+  return Object.assign(mcpHead(snap), {
+    out_of_stock: { count: al.out.length, items: al.out.slice(0, lim).map(row) },
+    low_stock: { count: al.low.length, items: al.low.slice(0, lim).map(row) },
+    stale: { count: al.stale.length, items: al.stale.slice(0, lim).map(row) },
+  });
+}
+
+function mcpDebts(snap, a) {
+  const lim = mcpInt(a.limit, 1, 50, 20), nq = mcpNorm(a.name || "");
+  const pick = list => (Array.isArray(list) ? list : []).filter(x => !nq || mcpNorm(x.n).indexOf(nq) >= 0);
+  const cust = pick(snap.cust), sup = pick(snap.sup);
+  const owe = cust.filter(c => +c.b > 0).sort((x, y) => y.b - x.b);
+  const cred = cust.filter(c => +c.b < 0).sort((x, y) => x.b - y.b);
+  const ours = sup.filter(s => +s.b > 0).sort((x, y) => y.b - x.b);
+  const tot = l => mcpR3(l.reduce((s, x) => s + Math.abs(+x.b || 0), 0));
+  const credit = ((snap.dash && snap.dash.credit) || []).filter(v => +v.due > 0 && (!nq || mcpNorm(v.c).indexOf(nq) >= 0));
+  const o = Object.assign(mcpHead(snap), {
+    customers_owe_us: { total: tot(owe), count: owe.length, list: owe.slice(0, lim).map(c => ({ name: c.n, amount: mcpR3(c.b) })) },
+    we_owe_customers: { total: tot(cred), count: cred.length, list: cred.slice(0, lim).map(c => ({ name: c.n, amount: mcpR3(-c.b) })) },
+    we_owe_suppliers: snap.sup ? { total: tot(ours), count: ours.length, list: ours.slice(0, lim).map(s => ({ name: s.n, amount: mcpR3(s.b) })) } : "not available",
+    unpaid_credit_invoices: credit.slice(0, lim).map(v => ({ no: v.no, date: v.d, customer: v.c, total: mcpR3(v.t), paid: mcpR3(v.pd), remaining: mcpR3(v.due) })),
+  });
+  if (nq) o.filtered_by_name = a.name;
+  return o;
+}
+
+function mcpProfit(snap) {
+  const pf = snap.pf;
+  if (!pf || typeof pf !== "object") {
+    return Object.assign(mcpHead(snap), { enabled: false, message: "Profit sharing is off. The shop owner can turn it on in Khwarizm, on the page «الأجهزة وتطبيق الهاتف»: «مشاركة مجموع الربح»." });
+  }
+  return Object.assign(mcpHead(snap), {
+    enabled: true, day: pf.day || "", today_profit: mcpR3(pf.d), month: String(pf.day || "").slice(0, 7), month_profit: mcpR3(pf.m),
+    note: "Gross profit on sales (sale price minus purchase price), before expenses.",
+  });
+}
+
+const MCP_RUN = { search: mcpSearch, fetch: mcpFetch, overview: mcpOverview, sales_summary: mcpSales, recent_invoices: mcpInvoices, stock_alerts: mcpAlerts, debts: mcpDebts, profit: mcpProfit };
+
+function mcpLocked(snap) {
+  const l = snap.lic;
+  if (!l || l.forever || !l.lockDay) return false;
+  /* نفس قفل تطبيق الهاتف: من يوم القفل (بتوقيت ليبيا تقريباً) */
+  return new Date(Date.now() + 2 * 3600e3).toISOString().slice(0, 10) >= String(l.lockDay);
+}
+
+async function mcpCall(env, p) {
+  const name = p && p.name, args = (p && p.arguments && typeof p.arguments === "object") ? p.arguments : {};
+  const run = MCP_RUN[name];
+  if (!run) return { rpcError: { code: -32602, message: "Unknown tool: " + name } };
+  const text = obj => ({ content: [{ type: "text", text: JSON.stringify(obj) }] });
+  const fail = msg => ({ content: [{ type: "text", text: msg }], isError: true });
+  let snap;
+  try { snap = await mcpSnap(env); }
+  catch (e) { return fail("Could not read the shop data: " + String(e && e.message || e)); }
+  if (!snap) return fail("No data from the shop yet. The shop computer must be linked to this server and online at least once.");
+  if (mcpLocked(snap)) return fail("This shop's Khwarizm subscription has ended, so its data is not available. The owner should renew it.");
+  try { return text(run(snap, args)); }
+  catch (e) { return fail(String(e && e.message || e)); }
+}
+
+function mcpOut(body, status = 200) {
+  return new Response(body === null ? null : JSON.stringify(body), {
+    status, headers: body === null ? MCP_CORS : { "Content-Type": "application/json; charset=utf-8", ...MCP_CORS },
+  });
+}
+
+async function mcp(request, env, key) {
+  if (!env.MCP_KEY || String(env.MCP_KEY).length < 20 || !safeEqual(key, String(env.MCP_KEY))) {
+    return new Response("Not found", { status: 404, headers: MCP_CORS });
+  }
+  /* بلا جلسات ولا بث: كل طلب POST بردّه JSON (المواصفة تسمح؛ GET بلا بث = 405) */
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST", ...MCP_CORS } });
+  if (!env.SHOP) return mcpOut({ jsonrpc: "2.0", id: null, error: { code: -32603, message: "KV binding SHOP is missing" } }, 500);
+  let msg;
+  try { msg = JSON.parse(await request.text()); }
+  catch { return mcpOut({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400); }
+  const batch = Array.isArray(msg), list = batch ? msg : [msg], out = [];
+  for (const m of list.slice(0, 20)) {
+    const hasId = m && typeof m === "object" && "id" in m && m.id !== null;
+    const id = hasId ? m.id : null;
+    if (!m || typeof m !== "object" || m.jsonrpc !== "2.0") { out.push({ jsonrpc: "2.0", id, error: { code: -32600, message: "Invalid Request" } }); continue; }
+    if (typeof m.method !== "string") continue;                 // ردّ من العميل على شي ما طلبناه: نتجاهله
+    if (!hasId) continue;                                       // إشعار (notifications/initialized ...): بلا ردّ
+    const ok = result => out.push({ jsonrpc: "2.0", id, result });
+    if (m.method === "initialize") {
+      const want = m.params && m.params.protocolVersion;
+      ok({
+        protocolVersion: MCP_VERSIONS.indexOf(want) >= 0 ? want : MCP_VERSIONS[0],
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "khwarizm-library", title: "مكتبة — منظومة خوارزم", version: "1.0" },
+        instructions: MCP_INFO,
+      });
+    } else if (m.method === "ping") ok({});
+    else if (m.method === "tools/list") ok({ tools: MCP_TOOLS });
+    else if (m.method === "resources/list") ok({ resources: [] });
+    else if (m.method === "prompts/list") ok({ prompts: [] });
+    else if (m.method === "tools/call") {
+      const r = await mcpCall(env, m.params);
+      if (r.rpcError) out.push({ jsonrpc: "2.0", id, error: r.rpcError });
+      else ok(r);
+    } else out.push({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found: " + m.method } });
+  }
+  if (!out.length) return mcpOut(null, 202);
+  return mcpOut(batch ? out : out[0]);
+}
+
 export default {
   async fetch(request, env, ctx) {
-    if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
+    if (request.method === "OPTIONS") return new Response(null, { headers: request.url.indexOf("/mcp/") >= 0 ? MCP_CORS : CORS });
 
     if (!env.SHOP_SECRET) return json({ ok: false, error: "SHOP_SECRET غير مضبوط" }, 500);
 
     const url = new URL(request.url);
+    /* ربط ChatGPT (قراءة بس): مطفي إلا بسر MCP_KEY — شوف فوق */
+    const mcpAt = url.pathname.indexOf("/mcp/");
+    if (mcpAt >= 0) return mcp(request, env, url.pathname.slice(mcpAt + 5).replace(/\/+$/, ""));
+
     const v2At = url.pathname.indexOf("/v2/");
     if (v2At >= 0) {
       const key = request.headers.get("X-Shop-Key") || "";

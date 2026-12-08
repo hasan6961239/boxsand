@@ -37,7 +37,7 @@ namespace Qirtasiya
            وطرابلس تجريبية حتى يعتمدها المحل. ملف التثبيت: الرقم لويندوز، و«-test» في اسمه */
         const string AppVersionMisrata = "4.7";
         const string AppVersionTripoli = "4.7-test";
-        const string AppVersionKhwarizm = "1.2";
+        const string AppVersionKhwarizm = "1.3";
         static readonly string AppVersion = General ? AppVersionKhwarizm : Tripoli ? AppVersionTripoli : AppVersionMisrata;
 
         /* مجلد app المجاور للبرنامج كان يُقدَّم قبل الموارد المدمجة، والتثبيت

@@ -79,6 +79,8 @@ var Stock = (function () {
       /* لتطبيق التلفون: لوحة اليوم (مبيعات بلا أرباح ولا تكلفة)، والزبائن
          وديونهم، وتأكيد فواتير التلفون التي سُجّلت هنا. */
       dash: dashSummary(),
+      /* منظومة خوارزم: مجموع الربح (اليوم والشهر) لربط ChatGPT، بس لو صاحب المكتبة شغّله */
+      pf: profitShare(),
       cust: phoneCust(light),
       /* الموردون وما علينا لكل واحد: صفحة «الديون» في التلفون (بصلاحية الديون) */
       sup: phoneSup(),
@@ -132,6 +134,34 @@ var Stock = (function () {
   function phoneLog(by, device) {
     var e = S().log[0];
     if (e && typeof Staff !== "undefined" && Staff.stampAs) Staff.stampAs(e, by, device);
+  }
+
+  /* منظومة خوارزم (قرار 2026-12-08، ربط ChatGPT): مجموع الربح بس — ربح اليوم وربح الشهر — وبس لو صاحب
+     المكتبة شغّل «مشاركة مجموع الربح» في صفحة الأجهزة (مطفي من الأول). سعر الشراء لكل كتاب والربح لكل
+     فاتورة ما يطلعوش أبداً. منظومة قرطاسية (مصراتة وطرابلس): ولا شي، كما كانت */
+  function shareProfitOn() { return !!(App.feat && App.feat("chatgpt") && S().meta.shareProfit === true); }
+  function profitShare() {
+    if (!shareProfitOn()) return undefined;
+    var t = App.today(), mo = t.slice(0, 7) + "-01", d = 0, m = 0;
+    S().invoices.forEach(function (v) {
+      var dt = String(v.date || "");
+      if (dt < mo || dt > t) return;
+      m += App.num(v.profit);
+      if (dt === t) d += App.num(v.profit);
+    });
+    return { day: t, d: App.r3(d), m: App.r3(m) };
+  }
+  function setShareProfit(on) {
+    /* تشغيلها يحتاج فتح الأرباح (رمزها، أو صلاحية الموظف) — الإيقاف مسموح دايماً */
+    if (on && App.canProfit && !App.canProfit()) {
+      App.toast((typeof Staff !== "undefined" && Staff.on && Staff.on()) ? "مشاركة الربح تحتاج صلاحية الأرباح." : "افتح «الأرباح والتقارير» برمز الأرباح أول، وبعدين شغّل مشاركة الربح.", "warn");
+      App.rerender(); return;
+    }
+    S().meta.shareProfit = !!on;
+    App.save();
+    App.log(on ? "تشغيل مشاركة مجموع الربح" : "إيقاف مشاركة مجموع الربح", "ربط ChatGPT");
+    App.toast(on ? "مجموع الربح (اليوم والشهر) يطلع لخادم المكتبة مع التحديث الجاي — سعر الشراء لا." : "مجموع الربح ما عادش يطلع لخادم المكتبة.");
+    if (!syncing) sync(false);
   }
 
   /* مجاميع المبيعات: اليوم، آخر 35 يوماً، وآخر الفواتير — بلا ربح ولا تكلفة */
@@ -2045,7 +2075,7 @@ var Stock = (function () {
     manualExport: manualExport, manualImport: manualImport, exportStock: exportStock,
     phoneView: phoneView, copyBox: copyBox, appLink: appLink, appSite: appSite,
     workerSetup: workerSetup, copyWorker: copyWorker,
-    snapshot: snapshot, linkBlock: linkBlock, phones: phones, rSet: rSet,
+    snapshot: snapshot, setShareProfit: setShareProfit, shareProfitOn: shareProfitOn, linkBlock: linkBlock, phones: phones, rSet: rSet,
     kvFast: function () { return kvFast; }
   };
 })();

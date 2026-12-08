@@ -17,13 +17,14 @@ var App = (function () {
 
   /* ما تفعّله كل نسخة (قرار 0031). مصراتة: لا شيء منها، كما كانت. طرابلس: كل ما بُني لها، كما كانت.
      «منظومة خوارزم» (النسخة العامة، مكتبة واحدة مستقلة): شكل مصراتة، ومن طرابلس الموظفون والصلاحيات
-     والسجلات والجرد الأول والسعر عند البيع؛ ولها وحدها single: فرع واحد بلا فروع أخرى ولا جهاز ثانٍ */
+     والسجلات والجرد الأول والسعر عند البيع؛ ولها وحدها single: فرع واحد بلا فروع أخرى ولا جهاز ثانٍ،
+     وchatgpt: مفتاح «مشاركة مجموع الربح» لربط ChatGPT */
   var FEATS = {
     tripoli: {
       staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1,
       subjects: 1, exportPage: 1, oldImport: 1, authors: 1, devices: 1, fastSync: 1, hideMoney: 1, terms4: 1
     },
-    khwarizm: { staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1, single: 1, isbnMulti: 1, net: 1, devOpts: 1, panel: 1, ai: 1 }
+    khwarizm: { staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1, single: 1, isbnMulti: 1, net: 1, devOpts: 1, panel: 1, ai: 1, chatgpt: 1 }
   };
   /* منظومة خوارزم: ما يطفيه صاحب المنظومة من «خيارات المطور» (S.meta.dev.off، يصل كل أجهزة المكتبة).
      «page:<صفحة>» يخفيها من الشريط، و«feat:<ميزة>» يطفيها. مصراتة وطرابلس: لا شيء من هذا */

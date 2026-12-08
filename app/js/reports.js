@@ -1288,6 +1288,10 @@ var Rep = (function () {
       '<button class="btn primary" id="lnkNow" onclick="Rep.syncDevicesNow(this)">↻ تحديث الأجهزة والهواتف الآن</button>' +
       '<label class="btn ghost" style="gap:6px"><input type="checkbox" ' + (S().meta.phoneSales !== false ? "checked" : "") +
       ' onchange="Stock.setPhoneSales(this.checked)"> قبول البيع من التلفون</label>' +
+      /* منظومة خوارزم: ربط ChatGPT يشوف مجموع الربح (اليوم والشهر) بس لو هذا مشغّل — مطفي من الأول */
+      (App.feat("chatgpt") && Stock.setShareProfit ?
+        '<label class="btn ghost" style="gap:6px" title="ربح اليوم وربح الشهر بس، لربط ChatGPT. سعر الشراء لكل كتاب ما يطلعش."><input type="checkbox" ' +
+        (Stock.shareProfitOn() ? "checked" : "") + ' onchange="Stock.setShareProfit(this.checked)"> مشاركة مجموع الربح</label>' : "") +
       '<div class="spacer"></div><button class="btn" onclick="Rep.phoneStop()">أوقف الربط</button></div>';
     loadDevs();
   }
