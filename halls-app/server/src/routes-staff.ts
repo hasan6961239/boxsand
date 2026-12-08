@@ -136,7 +136,7 @@ const shiftOut = (r: ShiftJoined) => ({
 });
 
 /** The internal system, employees included, works only while the developers allow it for the hall. */
-function erpOn(hall: HallBundle) {
+export function erpOn(hall: HallBundle) {
   if (!allowedFeatures(hall.hall).erp) fail(403, 'ERP_OFF', 'المنظومة الداخلية غير مفعّلة لهذه الصالة. تواصل مع فريق التطبيق.');
 }
 

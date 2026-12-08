@@ -15,6 +15,7 @@ import { DecisionSheet, type Decision } from '@/features/ownerside/DecisionSheet
 import { ReceiptCard } from '@/features/ownerside/ReceiptCard';
 import { RefundSheet } from '@/features/ownerside/RefundSheet';
 import { isOver, momentText } from '@/features/ownerside/words';
+import { FoodCard } from '@/features/food/FoodCard';
 import { Crew } from '@/features/staff/Crew';
 import { makeStyles, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
@@ -198,6 +199,7 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
         </Card>
 
         <Crew booking={b} />
+        <FoodCard booking={b} />
 
         {answers && b.status === 'tentative' ? (
           <View style={{ gap: space.sm }}>

@@ -300,6 +300,35 @@ export const remoteApi: Api = {
     await request('DELETE', `/api/owner/halls/${hallId}/shifts/${shiftId}`);
   },
 
+  getMenu: (hallId) => get(`/api/owner/halls/${hallId}/food/menu`),
+  addMenuItem: (hallId, input) => post(`/api/owner/halls/${hallId}/food/menu`, input),
+  updateMenuItem: (hallId, itemId, patch) => request('PATCH', `/api/owner/halls/${hallId}/food/menu/${itemId}`, { json: patch }),
+  async removeMenuItem(hallId, itemId) {
+    await request('DELETE', `/api/owner/halls/${hallId}/food/menu/${itemId}`);
+  },
+  addCaterer: (hallId, input) => post(`/api/owner/halls/${hallId}/food/caterers`, input),
+  updateCaterer: (hallId, catererId, patch) => request('PATCH', `/api/owner/halls/${hallId}/food/caterers/${catererId}`, { json: patch }),
+  async removeCaterer(hallId, catererId) {
+    await request('DELETE', `/api/owner/halls/${hallId}/food/caterers/${catererId}`);
+  },
+  listFood: (hallId, from, to) => get(`/api/owner/halls/${hallId}/food${query({ from, to })}`),
+  bookingFood: (hallId, bookingId) => get(`/api/owner/halls/${hallId}/food${query({ bookingId })}`),
+  updateBookingFood: (hallId, bookingId, patch) => request('PATCH', `/api/owner/halls/${hallId}/food/bookings/${bookingId}`, { json: patch }),
+  addFood: (hallId, bookingId, input) => post(`/api/owner/halls/${hallId}/food/bookings/${bookingId}/lines`, input),
+  updateFood: (hallId, lineId, patch) => request('PATCH', `/api/owner/halls/${hallId}/food/lines/${lineId}`, { json: patch }),
+  async removeFood(hallId, lineId) {
+    await request('DELETE', `/api/owner/halls/${hallId}/food/lines/${lineId}`);
+  },
+  getStore: (hallId) => get(`/api/owner/halls/${hallId}/store`),
+  storeMoves: (hallId, q) => get(`/api/owner/halls/${hallId}/store/moves${query({ itemId: q.itemId, from: q.from, to: q.to })}`),
+  addStoreItem: (hallId, input) => post(`/api/owner/halls/${hallId}/store`, input),
+  updateStoreItem: (hallId, itemId, patch) => request('PATCH', `/api/owner/halls/${hallId}/store/${itemId}`, { json: patch }),
+  async removeStoreItem(hallId, itemId) {
+    await request('DELETE', `/api/owner/halls/${hallId}/store/${itemId}`);
+  },
+  addStoreMove: (hallId, input) => post(`/api/owner/halls/${hallId}/store/moves`, input),
+  undoStoreMove: (hallId, moveId) => request('DELETE', `/api/owner/halls/${hallId}/store/moves/${moveId}`),
+
   listNotices: () => get('/api/notices'),
   async markNoticesRead() {
     await post('/api/notices/read');

@@ -2,6 +2,7 @@ import { body, member, readReceipt, serveImage, storeImage, type App, type Ctx }
 import { matchesHall } from '../../src/data/search';
 import { codesEnabled, sendCode, useCode } from './phonecodes';
 import { readSettings } from './settings';
+import { publicMenu } from './routes-food';
 import { refusePhones } from './routes-owner';
 import {
   appleAudiences,
@@ -130,7 +131,11 @@ export function publicRoutes(app: App) {
     return c.json(out);
   });
 
-  app.get('/api/halls/:id', async (c) => c.json(publicHall(await visibleHall(c, c.req.param('id')))));
+  // The page itself, with the dishes the hall chose to show (not in the lists, which do not need them).
+  app.get('/api/halls/:id', async (c) => {
+    const b = await visibleHall(c, c.req.param('id'));
+    return c.json({ ...publicHall(b), menu: await publicMenu(c.env, b) });
+  });
 
   app.get('/api/halls/:id/availability', async (c) => {
     const from = c.req.query('from');

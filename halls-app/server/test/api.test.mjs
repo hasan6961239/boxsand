@@ -1837,6 +1837,175 @@ await check('the developers see an employee account for what it is, and do not m
   ok(log.some((r) => r.by === 'هدى الاستقبال (@huda.desk)'), 'the log names the employee and the username');
 });
 
+console.log('\nFood and hospitality: the menu, caterers, each event\'s food and the store');
+const foodUrl = `/api/owner/halls/${wHall.id}/food`;
+const storeUrl = `/api/owner/halls/${wHall.id}/store`;
+const food = {};
+let wCook;
+const F1 = plainAfter(W3);
+
+await check('the kitchen is reached with the food permission; others are refused', async () => {
+  const cook = await good('PATCH', `${staffUrl}/${wStaff.cook.id}`, { token: wOwner, json: { username: 'salem.cook', password: 'cook-pass-1', perms: ['food'] } });
+  eq(cook.perms.join(','), 'food', 'food only');
+  wCook = await staffLogin('salem.cook', 'cook-pass-1');
+  eq((await good('GET', `${foodUrl}/menu`, { token: wCook })).items.length, 0, 'an empty menu');
+  await refused('GET', `${foodUrl}/menu`, { token: wDesk }, 403, 'NO_PERMISSION');
+  await refused('GET', storeUrl, { token: wBoss }, 403, 'NO_PERMISSION');
+  await refused('GET', `${foodUrl}/menu`, { token: wCust }, 404, 'NOT_FOUND');
+  await refused('GET', `/api/owner/halls/${hall.id}/food/menu`, { token: wCook }, 404, 'NOT_FOUND');
+  // The kitchen does not see the bookings themselves.
+  await refused('GET', `/api/owner/halls/${wHall.id}/bookings`, { token: wCook }, 403, 'NO_PERMISSION');
+});
+
+await check('the menu: dishes from the kitchen or a caterer, prices for the customer and costs for the hall', async () => {
+  food.caterer = await good('POST', `${foodUrl}/caterers`, { token: wCook, json: { name: 'مطبخ الأفراح', phone: '0913334455' } });
+  eq(food.caterer.phone, '0913334455', 'phone');
+  await refused('POST', `${foodUrl}/caterers`, { token: wCook, json: { name: 'رقم خطأ', phone: '12' } }, 400, 'BAD_PHONE');
+  await refused('POST', `${foodUrl}/caterers`, { token: wCook, json: { name: '  مطبخ الأفراح ' } }, 409, 'NAME_TAKEN');
+  food.kuskus = await good('POST', `${foodUrl}/menu`, { token: wCook, json: { name: 'كسكسي باللحم', category: 'main', unit: 'person', price: 25, cost: 15, public: true } });
+  food.juice = await good('POST', `${foodUrl}/menu`, { token: wCook, json: { name: 'عصير طبيعي', category: 'drinks', unit: 'person', price: 3, cost: 1, catererId: food.caterer.id, public: true } });
+  food.cake = await good('POST', `${foodUrl}/menu`, { token: wOwner, json: { name: 'كيكة العرس', category: 'sweets', unit: 'event', price: 400, cost: 250, catererId: food.caterer.id } });
+  const odd = await good('POST', `${foodUrl}/menu`, { token: wCook, json: { name: 'صنف غريب', category: 'pizza', unit: 'box' } });
+  eq(odd.category + odd.unit, 'mainperson', 'unknown kinds become the usual ones');
+  eq(odd.catererId, null, 'the hall\'s own kitchen');
+  await refused('POST', `${foodUrl}/menu`, { token: wCook, json: { name: 'سالب', price: -5 } }, 400, 'BAD_INPUT');
+  // A second click on «إضافة», or a rename onto another dish, does not make two of one name.
+  await refused('POST', `${foodUrl}/menu`, { token: wCook, json: { name: 'كسكسي باللحم', price: 25 } }, 409, 'NAME_TAKEN');
+  await refused('PATCH', `${foodUrl}/menu/${food.juice.id}`, { token: wCook, json: { name: 'كيكة العرس' } }, 409, 'NAME_TAKEN');
+  await good('PATCH', `${foodUrl}/menu/${food.juice.id}`, { token: wCook, json: { name: 'عصير طبيعي', price: 3 } });
+  await refused('POST', `${foodUrl}/menu`, { token: wCook, json: { name: 'متعهد غريب', catererId: 'nope' } }, 400, 'BAD_INPUT');
+  await good('DELETE', `${foodUrl}/menu/${odd.id}`, { token: wCook });
+  const menu = await good('GET', `${foodUrl}/menu`, { token: wCook });
+  eq(menu.items.map((i) => i.name).join('|'), 'كسكسي باللحم|كيكة العرس|عصير طبيعي', 'listed by kind of dish');
+  eq(menu.caterers.length, 1, 'one caterer');
+  // What customers see: the dishes the hall chose to show, with prices and without costs.
+  const page = await good('GET', `/api/halls/${wHall.id}`);
+  eq(page.menu.map((i) => i.name).join('|'), 'كسكسي باللحم|عصير طبيعي', 'public dishes only');
+  eq(page.menu[0].cost, undefined, 'no cost');
+  await good('PATCH', `${foodUrl}/menu/${food.juice.id}`, { token: wCook, json: { active: false } });
+  eq((await good('GET', `/api/halls/${wHall.id}`)).menu.length, 1, 'a stopped dish is not shown');
+  await good('PATCH', `${foodUrl}/menu/${food.juice.id}`, { token: wCook, json: { active: true } });
+  eq((await good('GET', '/api/halls?city=misrata')).some((h) => 'menu' in h), false, 'lists stay light');
+});
+
+await check('an event\'s food: from the menu or written in, quantities from the guests, in the order it goes out', async () => {
+  food.booking = await good('POST', `/api/owner/halls/${wHall.id}/bookings`, { token: wOwner, json: { date: F1, periodId: wHall.periods[0].id, customerName: 'عرس آل سالم', customerPhone: '0925550002', guests: 200, eventType: 'عرس', status: 'confirmed' } });
+  let e = await good('POST', `${foodUrl}/bookings/${food.booking.id}/lines`, {
+    token: wCook,
+    json: {
+      arriveMin: 1200,
+      serveMin: 1290,
+      lines: [
+        { itemId: food.kuskus.id },
+        { itemId: food.juice.id, qty: 250, serveMin: 1230 },
+        { name: 'تمر وحليب', category: 'hospitality', unit: 'tray', qty: 20, price: 10 },
+        { itemId: food.cake.id, serveMin: 30 },
+      ],
+    },
+  });
+  eq(e.lines.map((l) => l.name).join('|'), 'عصير طبيعي|كسكسي باللحم|تمر وحليب|كيكة العرس', 'by serving time from the start, then kind; after midnight last');
+  const k = e.lines.find((l) => l.name === 'كسكسي باللحم');
+  eq(k.qty, 200, 'one plate a guest');
+  eq(k.arriveMin, 1200, 'shared arrival time');
+  eq(e.lines.find((l) => l.name === 'كيكة العرس').qty, 1, 'one for the whole event');
+  eq(e.lines.find((l) => l.name === 'عصير طبيعي').catererName, 'مطبخ الأفراح', 'the caterer');
+  eq(e.totals.price, 200 * 25 + 250 * 3 + 20 * 10 + 400, 'what the customer pays for food');
+  eq(e.totals.cost, 200 * 15 + 250 * 1 + 250, 'what it costs the hall');
+  eq(JSON.stringify(e).includes('0925550002'), false, 'no customer phone for the kitchen');
+  await refused('POST', `${foodUrl}/bookings/${food.booking.id}/lines`, { token: wCook, json: { lines: [] } }, 400, 'BAD_INPUT');
+  await refused('POST', `${foodUrl}/bookings/${food.booking.id}/lines`, { token: wCook, json: { lines: [{ itemId: 'gone' }] } }, 400, 'BAD_INPUT');
+  await refused('POST', `${foodUrl}/bookings/${food.booking.id}/lines`, { token: wDesk, json: { lines: [{ itemId: food.kuskus.id }] } }, 403, 'NO_PERMISSION');
+  // A later price on the menu does not change an event already set.
+  await good('PATCH', `${foodUrl}/menu/${food.kuskus.id}`, { token: wCook, json: { price: 30 } });
+  e = await good('GET', `${foodUrl}?bookingId=${food.booking.id}`, { token: wCook });
+  eq(e.lines.find((l) => l.name === 'كسكسي باللحم').price, 25, 'price kept');
+  food.kLine = k.id;
+});
+
+await check('the night itself: what has come, what has gone out, and how many really came', async () => {
+  let l = await good('PATCH', `${foodUrl}/lines/${food.kLine}`, { token: wCook, json: { status: 'arrived' } });
+  ok(l.arrivedAt > 0 && l.servedAt === null, 'arrived');
+  l = await good('PATCH', `${foodUrl}/lines/${food.kLine}`, { token: wCook, json: { status: 'served' } });
+  ok(l.servedAt >= l.arrivedAt, 'served after it came');
+  const juice = (await good('GET', `${foodUrl}?bookingId=${food.booking.id}`, { token: wCook })).lines.find((x) => x.name === 'عصير طبيعي');
+  const straight = await good('PATCH', `${foodUrl}/lines/${juice.id}`, { token: wCook, json: { status: 'served' } });
+  ok(straight.arrivedAt && straight.servedAt, 'served at once counts as come too');
+  l = await good('PATCH', `${foodUrl}/lines/${food.kLine}`, { token: wCook, json: { status: 'planned' } });
+  eq(l.arrivedAt, null, 'back to planned');
+  await refused('PATCH', `${foodUrl}/lines/${food.kLine}`, { token: wCook, json: { status: 'eaten' } }, 400, 'BAD_INPUT');
+  await refused('PATCH', `${foodUrl}/lines/${food.kLine}`, { token: wCook, json: { serveMin: 1500 } }, 400, 'BAD_INPUT');
+  const e = await good('PATCH', `${foodUrl}/bookings/${food.booking.id}`, { token: wCook, json: { guestsActual: 180, foodNotes: 'طاولة بدون ملح' } });
+  eq(e.booking.guestsActual, 180, 'guests who came');
+  eq(e.booking.foodNotes, 'طاولة بدون ملح', 'notes');
+  const day = await good('GET', `${foodUrl}?from=${F1}&to=${F1}`, { token: wCook });
+  eq(day.length, 1, 'one event that day');
+  eq(day[0].lines.length, 4, 'with its food');
+  await refused('GET', `${foodUrl}?from=${F1}&to=${addDaysIso(F1, 90)}`, { token: wCook }, 400, 'BAD_DATE');
+  await refused('DELETE', `${foodUrl}/caterers/${food.caterer.id}`, { token: wCook }, 409, 'IN_USE');
+});
+
+await check('a cancelled event keeps its food on the list, and takes no more', async () => {
+  await good('POST', `/api/owner/bookings/${food.booking.id}/decision`, { token: wOwner, json: { decision: 'cancel', note: 'تأجيل' } });
+  const day = await good('GET', `${foodUrl}?from=${F1}&to=${F1}`, { token: wCook });
+  eq(day[0].booking.status, 'cancelled', 'still listed, as cancelled');
+  await refused('POST', `${foodUrl}/bookings/${food.booking.id}/lines`, { token: wCook, json: { lines: [{ itemId: food.kuskus.id }] } }, 409, 'STATE');
+  const line = day[0].lines.find((l) => l.name === 'تمر وحليب');
+  await good('DELETE', `${foodUrl}/lines/${line.id}`, { token: wCook });
+  eq((await good('GET', `${foodUrl}?bookingId=${food.booking.id}`, { token: wCook })).lines.length, 3, 'one dish less');
+});
+
+await check('the store: what comes in and goes out, never below zero, a stock-take, and undoing a mistake', async () => {
+  let rice = await good('POST', storeUrl, { token: wCook, json: { name: 'رز', unit: 'كيلو', qty: 50, minQty: 10 } });
+  eq(rice.qty, 50, 'what is there');
+  eq(rice.low, false, 'enough');
+  let r = await good('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'out', qty: '12,5', bookingId: wStaff.booking.id, party: 'المطبخ' } });
+  eq(r.item.qty, 37.5, 'after taking some out');
+  eq(r.move.booking.customerName, 'زبون بالهاتف', 'for which event');
+  await refused('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'out', qty: 100 } }, 409, 'NOT_ENOUGH');
+  await refused('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'out', qty: 1.234 } }, 400, 'BAD_INPUT');
+  await refused('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'out', qty: 0 } }, 400, 'BAD_INPUT');
+  await refused('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'in', qty: 1, date: addDaysIso(today, 5) } }, 400, 'BAD_DATE');
+  const bought = await good('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'in', qty: 20, cost: 300, party: 'مورد الجملة' } });
+  eq(bought.item.qty, 57.5, 'after buying');
+  eq(bought.move.cost, 300, 'what it cost');
+  rice = await good('PATCH', `${storeUrl}/${rice.id}`, { token: wCook, json: { count: 55, minQty: 60 } });
+  eq(rice.qty, 55, 'the stock-take sets the count');
+  eq(rice.low, true, 'now below what the hall keeps');
+  let moves = await good('GET', `${storeUrl}/moves?itemId=${rice.id}`, { token: wCook });
+  eq(moves.length, 4, 'opening, out, in, stock-take');
+  ok(moves.some((m) => m.kind === 'out' && m.qty === 2.5 && m.note.startsWith('جرد')), 'the difference recorded');
+  r = await good('DELETE', `${storeUrl}/moves/${bought.move.id}`, { token: wCook });
+  eq(r.item.qty, 35, 'the purchase undone');
+  eq((await good('GET', `${storeUrl}/moves?itemId=${rice.id}`, { token: wCook })).some((m) => m.id === bought.move.id), false, 'and its movement gone');
+  await refused('DELETE', `${storeUrl}/${rice.id}`, { token: wCook }, 409, 'HAS_MOVES');
+  // Undoing what came in may not leave less than nothing; the movement then stays.
+  const oil = await good('POST', storeUrl, { token: wCook, json: { name: 'زيت', unit: 'لتر' } });
+  await refused('POST', storeUrl, { token: wCook, json: { name: 'رز', qty: 5 } }, 409, 'NAME_TAKEN');
+  await refused('PATCH', `${storeUrl}/${oil.id}`, { token: wCook, json: { name: 'رز' } }, 409, 'NAME_TAKEN');
+  eq((await good('PATCH', `${storeUrl}/${oil.id}`, { token: wCook, json: { name: 'زيت', unit: 'لتر' } })).name, 'زيت', 'its own name is not taken from itself');
+  const oilIn = await good('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: oil.id, kind: 'in', qty: 5 } });
+  await good('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: oil.id, kind: 'out', qty: 4 } });
+  await refused('DELETE', `${storeUrl}/moves/${oilIn.move.id}`, { token: wCook }, 409, 'NOT_ENOUGH');
+  moves = await good('GET', `${storeUrl}/moves?itemId=${oil.id}`, { token: wCook });
+  eq(moves.length, 2, 'both movements kept');
+  eq((await good('GET', storeUrl, { token: wCook })).items.find((i) => i.id === oil.id).qty, 1, 'the count untouched');
+  // An item added by mistake, even with an amount, goes; one never moved goes too.
+  const mistake = await good('POST', storeUrl, { token: wCook, json: { name: 'خطأ', qty: 3 } });
+  await good('DELETE', `${storeUrl}/${mistake.id}`, { token: wCook });
+  const all = await good('GET', storeUrl, { token: wCook });
+  eq(all.items.map((i) => i.name).sort().join(','), ['رز', 'زيت'].sort().join(','), 'the mistake is gone');
+  ok(all.moves.length >= 5, 'the latest movements');
+  await refused('GET', storeUrl, { token: wDesk }, 403, 'NO_PERMISSION');
+});
+
+await check('with the system withheld by the developers, the kitchen closes and the menu leaves the hall\'s page', async () => {
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { erp: false } } });
+  await refused('GET', `${foodUrl}/menu`, { token: wOwner }, 403, 'ERP_OFF');
+  eq((await good('GET', `/api/halls/${wHall.id}`)).menu.length, 0, 'no menu for customers');
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { erp: true } } });
+  eq((await good('GET', `/api/halls/${wHall.id}`)).menu.length, 2, 'back');
+});
+
 console.log('\nProduction configuration');
 const prod = runtime({});
 const prodDb = await prod.getD1Database('DB');

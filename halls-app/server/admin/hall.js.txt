@@ -20,6 +20,8 @@ const ROUTES = [
   ['bookings', 'الحجوزات', 'bookings', 'bookings'],
   ['calendar', 'التقويم', 'calendar', 'bookings'],
   ['staff', 'الموظفون والحضور', 'users', 'staff'],
+  ['food', 'الضيافة والأكل', 'food', 'food'],
+  ['store', 'المخزن', 'store', 'food'],
   ['mine', 'أيام عملي', 'shift', 'self'],
   ['hall', 'إعدادات الصالة', 'settings', 'settings'],
   ['pricing', 'المناسبات والعروض', 'tag', 'settings'],
@@ -33,9 +35,11 @@ const ROUTES = [
  */
 const employee = () => store.me.staff ?? null;
 const can = (perm) => !employee() || employee().perms.includes(perm);
+/** Parts of the hall's own system (ERP), shown only while the app team allows it for the hall. */
+const ERP_PARTS = ['staff', 'food'];
 /** The sections this account sees in this hall. */
 const shownRoutes = () => ROUTES.filter(([, , , need]) =>
-  need === 'self' ? !!employee() : need === 'staff' ? !!hall()?.erp && can('staff') : can(need));
+  need === 'self' ? !!employee() : ERP_PARTS.includes(need) ? !!hall()?.erp && can(need) : can(need));
 
 const state = {
   halls: [],
@@ -193,7 +197,7 @@ async function route() {
   if (!store.me) return;
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   const [, name = ''] = location.hash.split('/');
-  const views = { today, bookings, calendar, staff: staffPage, mine: myShifts, hall: settings, pricing, contacts };
+  const views = { today, bookings, calendar, staff: staffPage, food: foodPage, store: storePage, mine: myShifts, hall: settings, pricing, contacts };
   const allowed = shownRoutes().map(([id]) => id);
   const id = views[name] && allowed.includes(name) ? name : allowed[0] ?? 'mine';
   shell(id, loading());
@@ -289,6 +293,7 @@ async function bookingDialog(b, after) {
   const close = (fn) => () => { d.close(); fn(b, after); };
   const answer = can('decide');
   const crew = hall().erp && can('staff') && isLive(b) ? crewOf(b, () => d.close()) : null;
+  const food = hall().erp && can('food') ? foodOfBooking(b, () => d.close()) : null;
   const d = dialog(`${b.customerName} · ${b.code}`,
     h('div', { class: 'grid' },
       h('div', { class: 'row', style: 'gap:6px' }, statusTag(b), b.source === 'manual' ? h('span', { class: 'tag' }, 'حجز يدوي') : null,
@@ -315,6 +320,7 @@ async function bookingDialog(b, after) {
         h('span', { class: 'small num' }, d.listPrice > d.price ? [h('s', { class: 'muted' }, money(d.listPrice)), ' '] : null, money(d.price))))) : null,
       receiptView(b),
       crew,
+      food,
     ),
     [
       answer && (b.status === 'review' || b.status === 'tentative') ? h('button', { class: 'btn sm primary', onclick: close(accept) }, 'قبول') : null,
@@ -914,13 +920,14 @@ const JOBS = {
   kitchen: 'مطبخ', cleaning: 'نظافة', security: 'حراسة', other: 'أخرى',
 };
 /** What each job usually needs; the owner can change it for each person. */
-const JOB_PERMS = { manager: ['bookings', 'decide', 'manual', 'staff'], reception: ['bookings', 'manual'], accountant: ['bookings', 'accounts'] };
+const JOB_PERMS = { manager: ['bookings', 'decide', 'manual', 'staff'], reception: ['bookings', 'manual'], accountant: ['bookings', 'accounts'], kitchen: ['food'] };
 const PERM_TEXT = [
   ['bookings', 'يرى الحجوزات والتقويم', 'بيانات الزبائن وهواتفهم والإيصالات.'],
   ['decide', 'يقبل الطلبات ويرفضها', 'وتصله رنّة الطلبات وتنبيهاتها، ويسجّل إرجاع العربون.'],
   ['manual', 'يضيف حجوزات الهاتف ويغلق الأيام', ''],
   ['settings', 'يعدّل إعدادات الصالة', 'الصور والوصف والفترات والأسعار والعروض. طرق الدفع تبقى لك وحدك.'],
   ['staff', 'ينظّم الموظفين والحضور', 'يوزّعهم على المناسبات ويسجّل حضورهم، ويضيف موظفين بلا حساب دخول.'],
+  ['food', 'يدير الأكل والمخزن', 'قائمة الأصناف والمتعهدين، وأكل كل مناسبة ومواعيده، ودخول المخزن وخروجه.'],
   ['accounts', 'يسجّل دفع الأجور', ''],
 ];
 const SHIFT = { planned: ['لم يُسجَّل', ''], present: ['حاضر', 'green'], late: ['متأخر', 'amber'], absent: ['غائب', 'red'] };
@@ -966,8 +973,6 @@ async function attendance(x, staff) {
     api('GET', `/api/owner/halls/${x.id}/shifts?from=${day}&to=${day}`),
     can('bookings') ? loadBookings() : Promise.resolve([]),
   ]);
-  const go = (n) => { staffState.day = plusDays(day, n); route(); };
-  const picker = h('input', { type: 'date', value: day, 'aria-label': 'اليوم', style: 'width:auto;max-width:170px', onchange: (e) => { if (e.target.value) { staffState.day = e.target.value; route(); } } });
   const live = list.filter((b) => b.date === day && isLive(b)).sort((a, b) => a.from - b.from);
   // Bookings of the day, then any booking a shift points at that the list does not have (no permission to see bookings).
   const groups = live.map((b) => ({ key: b.id, booking: b, title: `${b.eventType || 'مناسبة'} · ${b.customerName}`, sub: slotText(b), status: b }));
@@ -1013,13 +1018,7 @@ async function attendance(x, staff) {
   };
 
   return h('div', { class: 'grid' },
-    h('div', { class: 'card row', style: 'justify-content:space-between' },
-      h('div', { class: 'row' },
-        h('button', { class: 'btn sm', type: 'button', onclick: () => go(-1) }, '→ اليوم السابق'),
-        picker,
-        h('button', { class: 'btn sm', type: 'button', onclick: () => go(1) }, 'اليوم التالي ←'),
-        day !== todayLocal() ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { staffState.day = todayLocal(); route(); } }, 'اليوم') : null),
-      h('b', {}, fmtDay(day))),
+    dayBar(day, (d) => { staffState.day = d; route(); }),
     shifts.length ? h('div', { class: 'grid tiles' },
       h('div', { class: 'card tile' }, h('span', { class: 'muted small' }, 'حضروا'), h('b', {}, num(counts.present + counts.late)), counts.late ? h('span', { class: 'small muted' }, `منهم ${num(counts.late)} متأخر`) : null),
       h('div', { class: 'card tile' }, h('span', { class: 'muted small' }, 'غائبون'), h('b', {}, num(counts.absent))),
@@ -1181,4 +1180,506 @@ async function myShifts() {
       coming.length ? h('div', { class: 'minilist', style: 'max-height:none' }, coming.map(row)) : h('p', { class: 'muted small', style: 'margin:0' }, 'لا أيام عمل قادمة بعد. يوزّعك صاحب الصالة على المناسبات.')),
     past.length ? h('section', { class: 'section' }, h('h2', {}, 'آخر شهر'), h('div', { class: 'minilist', style: 'max-height:none' }, past.map(row))) : null,
   ];
+}
+
+/* ───────────── food, hospitality and the store ───────────── */
+
+/** The same words as the app, so both read alike. */
+const CATEGORIES = {
+  main: 'الأطباق الرئيسية', starter: 'الشوربة والسلطات', sweets: 'الحلويات والكيك', drinks: 'المشروبات والعصائر',
+  hospitality: 'الضيافة (شاي، قهوة، تمر)', other: 'أخرى',
+};
+/** What one price is for. */
+const UNITS = { person: 'للشخص', tray: 'للصينية', piece: 'للقطعة', kg: 'للكيلو', event: 'للمناسبة كلها' };
+const QTY_LABEL = { person: 'عدد الأشخاص', tray: 'عدد الصواني', piece: 'عدد القطع', kg: 'كم كيلو', event: 'العدد' };
+const FOOD_STATUS = { planned: ['لم يصل', ''], arrived: ['وصل / جاهز', 'amber'], served: ['قُدِّم', 'green'] };
+/** Units a store usually counts in, offered as suggestions. */
+const STORE_UNITS = ['كيلو', 'لتر', 'كرتونة', 'كيس', 'حبة', 'صندوق', 'علبة', 'قارورة'];
+const foodState = { tab: 'day', day: null };
+const STORE_HISTORY_DAYS = 180;
+
+/** "200 شخص"، "20 صينية"، "للمناسبة". */
+const qtyText = (qty, unit) => (unit === 'event'
+  ? (qty === 1 ? 'للمناسبة' : `${num(qty)} × للمناسبة`)
+  : `${num(qty)} ${{ person: 'شخص', tray: 'صينية', piece: 'قطعة', kg: 'كيلو' }[unit] ?? ''}`);
+const priceText = (price, unit) => `${money(price)} ${UNITS[unit] ?? ''}`;
+const dishesWord = (n) => (n === 1 ? 'صنف واحد' : n === 2 ? 'صنفان' : n <= 10 ? `${num(n)} أصناف` : `${num(n)} صنفاً`);
+const timesText = (l) => [l.arriveMin !== null ? `يصل ${clock(l.arriveMin)}` : '', l.serveMin !== null ? `يُقدَّم ${clock(l.serveMin)}` : ''].filter(Boolean).join(' · ');
+/** A store quantity: whole numbers plainly, halves and the like with their decimals. */
+const amountText = (n, unit = '') => `${Number.isInteger(n) ? num(n) : n.toFixed(2).replace(/0$/, '')}${unit ? ` ${unit}` : ''}`;
+const latinDigits = (v) => String(v ?? '').trim().replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+/** A whole number from a box, or undefined when it is empty. */
+const wholeOf = (input) => { const v = latinDigits(input.value).replace(/[^\d]/g, ''); return v === '' ? undefined : Number(v); };
+/** A time box: minutes of the day, or null when left empty. */
+const minutesOf = (input) => (input.value ? fromTime(input.value) : null);
+/** Always inside a field(), whose words name it. */
+const timeBox = (min) => h('input', { type: 'time', value: min === null || min === undefined ? '' : toTime(min), step: 300 });
+const wholeBox = (value, extra = {}) => h('input', { type: 'number', min: 0, step: 1, inputmode: 'numeric', value: value ?? '', ...extra });
+const tileOf = (label, value, sub, tone) => h('div', { class: `card tile${tone === 'alert' ? ' alert' : ''}` }, h('span', { class: 'muted small' }, label), h('b', {}, value), sub ? h('span', { class: 'small muted' }, sub) : null);
+const foodLive = (b) => b.status === 'tentative' || b.status === 'review' || b.status === 'confirmed';
+const providerOf = (l, caterers) => (l.catererId ? l.catererName ?? caterers.find((k) => k.id === l.catererId)?.name ?? 'متعهد' : 'مطبخ الصالة');
+/** "مطبخ الصالة" or one of the hall's caterers; one no longer used stays listed while it is the current choice. */
+function providerSelect(caterers, current) {
+  return h('select', {},
+    h('option', { value: '', selected: !current }, 'مطبخ الصالة'),
+    caterers.filter((k) => k.active || k.id === current).map((k) => h('option', { value: k.id, selected: k.id === current }, k.active ? k.name : `${k.name} (موقوف)`)));
+}
+const optionsOf = (words, current) => Object.entries(words).map(([k, label]) => h('option', { value: k, selected: k === current }, label));
+
+/** The day shown, with the way to the days around it. */
+function dayBar(day, go) {
+  const picker = h('input', { type: 'date', value: day, 'aria-label': 'اليوم', style: 'width:auto;max-width:170px', onchange: (e) => { if (e.target.value) go(e.target.value); } });
+  return h('div', { class: 'card row', style: 'justify-content:space-between' },
+    h('div', { class: 'row' },
+      h('button', { class: 'btn sm', type: 'button', onclick: () => go(plusDays(day, -1)) }, '→ اليوم السابق'),
+      picker,
+      h('button', { class: 'btn sm', type: 'button', onclick: () => go(plusDays(day, 1)) }, 'اليوم التالي ←'),
+      day !== todayLocal() ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => go(todayLocal()) }, 'اليوم') : null),
+    h('b', {}, fmtDay(day)));
+}
+
+/** What a booking is served, inside its dialog, with the way to the day's food. */
+function foodOfBooking(b, closeDialog) {
+  const box = h('div', { class: 'grid', style: 'gap:6px' }, h('b', { class: 'small' }, 'الأكل والضيافة'), h('span', { class: 'small muted' }, '…'));
+  api('GET', `/api/owner/halls/${hall().id}/food?bookingId=${b.id}`).then((e) => {
+    if (!e.lines.length && !isLive(b)) return box.remove();
+    box.replaceChildren(
+      h('b', { class: 'small' }, e.lines.length ? `الأكل والضيافة (${dishesWord(e.lines.length)})` : 'الأكل والضيافة'),
+      e.lines.length
+        ? h('div', { class: 'row', style: 'gap:4px' }, e.lines.map((l) => h('span', { class: `tag ${FOOD_STATUS[l.status][1]}` }, `${l.name} · ${qtyText(l.qty, l.unit)}`)))
+        : h('span', { class: 'small muted' }, 'لم يُضَف أكل لهذه المناسبة بعد.'),
+      e.lines.length ? h('span', { class: 'small muted' }, `قيمة الأكل للزبون ${money(e.totals.price)} · التكلفة على الصالة ${money(e.totals.cost)}`) : null,
+      h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => { foodState.tab = 'day'; foodState.day = b.date; closeDialog(); location.hash = '#/food'; } }, e.lines.length ? 'أكل اليوم' : 'إضافة أكل')));
+  }).catch(() => box.remove());
+  return box;
+}
+
+async function foodPage() {
+  const x = hall();
+  foodState.day ??= todayLocal();
+  const tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'العرض' },
+    [['day', 'أكل المناسبات'], ['menu', 'قائمة الأصناف']].map(([k, label]) =>
+      h('button', { type: 'button', 'aria-pressed': String(foodState.tab === k), onclick: () => { foodState.tab = k; route(); } }, label)));
+  const menu = await api('GET', `/api/owner/halls/${x.id}/food/menu`);
+  const body = foodState.tab === 'menu' ? menuView(x, menu) : await foodDay(x, menu);
+  return [pageHead('الضيافة والأكل', foodState.tab === 'menu' ? 'أصناف الصالة وأسعارها، ومن يجهّز كل صنف' : 'ما يُقدَّم في كل مناسبة، ومتى يصل ومتى يُقدَّم', tabs), body];
+}
+
+/** One day: each event with its dishes, in the order they go out. */
+async function foodDay(x, menu) {
+  const day = foodState.day;
+  const list = await api('GET', `/api/owner/halls/${x.id}/food?from=${day}&to=${day}`);
+  const lines = list.flatMap((e) => e.lines);
+  const waiting = lines.filter((l) => l.status === 'planned').length;
+  const served = lines.filter((l) => l.status === 'served').length;
+  const caterers = menu.caterers;
+
+  const lineRow = (l) => {
+    const set = async (status) => { if (await run(() => api('PATCH', `/api/owner/halls/${x.id}/food/lines/${l.id}`, { status }), `${l.name}: ${FOOD_STATUS[status][0]}`)) route(); };
+    const times = timesText(l);
+    return h('div', { class: 'shift' },
+      h('div', { class: 'shift-who' }, h('b', {}, l.name),
+        h('div', { class: 'small muted' }, `${qtyText(l.qty, l.unit)} · ${providerOf(l, caterers)}`),
+        times ? h('div', { class: 'small' }, times) : null,
+        l.note ? h('div', { class: 'small amber-text' }, l.note) : null),
+      h('div', { class: 'seg', role: 'group', 'aria-label': `حالة ${l.name}` },
+        Object.entries(FOOD_STATUS).map(([k, [label]]) => h('button', { type: 'button', 'aria-pressed': String(l.status === k), onclick: () => { if (l.status !== k) set(k); } }, label))),
+      h('div', { class: 'small shift-when' }, l.servedAt ? `قُدِّم ${timeOf(l.servedAt)}` : l.arrivedAt ? `وصل ${timeOf(l.arrivedAt)}` : '—'),
+      h('div', { class: 'shift-pay' }, h('span', { class: 'num' }, money(l.qty * l.price)), h('span', { class: 'small muted' }, priceText(l.price, l.unit))),
+      h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `تعديل ${l.name}`, onclick: () => lineDialog(x, l, caterers) }, 'تعديل'));
+  };
+
+  const card = (e) => {
+    const b = e.booking;
+    const open = foodLive(b);
+    const guests = b.guestsActual !== null
+      ? (b.guests ? `حضر ${num(b.guestsActual)} من ${num(b.guests)} ضيف` : `حضر ${num(b.guestsActual)} ضيف`)
+      : b.guests ? `${num(b.guests)} ضيف متوقع` : 'عدد الضيوف غير مكتوب';
+    return h('section', { class: 'card grid' },
+      h('div', { class: 'row', style: 'justify-content:space-between' },
+        h('div', {}, h('b', {}, `${b.eventType || 'مناسبة'} · ${b.customerName}`),
+          h('div', { class: 'small muted' }, `${b.slotLabel ? `${b.slotLabel} · ` : ''}${clock(b.startMin)} – ${clock(b.endMin)} · ${guests}`)),
+        h('div', { class: 'row', style: 'gap:6px' }, statusTag(b),
+          h('button', { class: 'btn sm', type: 'button', onclick: () => guestsDialog(x, b) }, 'الضيوف والملاحظات'),
+          open ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => addFoodDialog(x, b, menu) }, 'إضافة أصناف') : null)),
+      b.foodNotes ? h('div', { class: 'foodnote' }, b.foodNotes) : null,
+      open ? null : h('p', { class: 'small muted', style: 'margin:0' }, 'هذا الحجز مغلق: يبقى أكله هنا للسجل، ولا تضاف له أصناف.'),
+      e.lines.length ? h('div', { class: 'shifts' }, e.lines.map(lineRow)) : h('p', { class: 'muted small', style: 'margin:0' }, 'لم يُضَف أكل لهذه المناسبة بعد.'),
+      e.lines.length ? h('div', { class: 'small muted' }, `${dishesWord(e.lines.length)} · للزبون ${money(e.totals.price)} · التكلفة على الصالة ${money(e.totals.cost)}`) : null);
+  };
+
+  return h('div', { class: 'grid' },
+    dayBar(day, (d) => { foodState.day = d; route(); }),
+    lines.length ? h('div', { class: 'grid tiles' },
+      tileOf('الأصناف', num(lines.length), served ? `قُدِّم منها ${num(served)}` : null),
+      tileOf('لم يصل بعد', num(waiting)),
+      tileOf('قيمة الأكل للزبائن', money(list.reduce((n, e) => n + e.totals.price, 0))),
+      tileOf('التكلفة على الصالة', money(list.reduce((n, e) => n + e.totals.cost, 0)))) : null,
+    !menu.items.some((i) => i.active) ? h('div', { class: 'alert amber' },
+      h('span', {}, 'قائمة الأصناف فارغة. أضف أصناف الصالة وأسعارها مرة واحدة، ثم اخترها لكل مناسبة.'),
+      h('button', { class: 'btn sm', type: 'button', onclick: () => { foodState.tab = 'menu'; route(); } }, 'قائمة الأصناف')) : null,
+    list.length ? list.map(card) : h('div', { class: 'card empty' }, 'لا مناسبات في هذا اليوم.'));
+}
+
+/** Dishes for an event: ticked from the menu, or one written in, with when they come and go out. */
+function addFoodDialog(x, b, menu) {
+  const items = menu.items.filter((i) => i.active);
+  const usual = (unit) => (unit === 'person' && b.guests > 0 ? b.guests : 1);
+  const picks = items.map((i) => {
+    const box = h('input', { type: 'checkbox', 'aria-label': i.name });
+    const qty = wholeBox(usual(i.unit), { min: 1, 'aria-label': `${QTY_LABEL[i.unit]}: ${i.name}` });
+    qty.addEventListener('input', () => { box.checked = true; });
+    return { i, box, qty };
+  });
+  const own = {
+    on: h('input', { type: 'checkbox' }),
+    name: h('input', { type: 'text', maxlength: 60, placeholder: 'مثال: سلطة فواكه' }),
+    category: h('select', {}, optionsOf(CATEGORIES, 'main')),
+    unit: h('select', {}, optionsOf(UNITS, 'person')),
+    qty: wholeBox(usual('person'), { min: 1 }),
+    price: wholeBox('', { placeholder: '0' }),
+    cost: wholeBox('', { placeholder: '0' }),
+    caterer: providerSelect(menu.caterers, null),
+  };
+  const ownBox = h('div', { class: 'grid', hidden: true },
+    field('اسم الصنف', own.name),
+    h('div', { class: 'cols' }, field('النوع', own.category), field('الحساب', own.unit), field('الكمية', own.qty)),
+    h('div', { class: 'cols' }, field('السعر للزبون (د.ل)', own.price), field('التكلفة على الصالة (د.ل)', own.cost), field('من يجهّزه', own.caterer)));
+  own.on.addEventListener('change', () => { ownBox.hidden = !own.on.checked; if (own.on.checked) own.name.focus(); });
+  own.unit.addEventListener('change', () => { own.qty.value = usual(own.unit.value); });
+  const arrive = timeBox(null);
+  const serve = timeBox(null);
+
+  const groups = Object.keys(CATEGORIES).map((c) => [c, picks.filter((p) => p.i.category === c)]).filter(([, l]) => l.length);
+  const d = dialog(`إضافة أصناف · ${b.eventType || 'مناسبة'} · ${b.customerName}`,
+    h('div', { class: 'grid' },
+      b.guests ? h('p', { class: 'small muted', style: 'margin:0' }, `عدد الضيوف في الحجز ${num(b.guests)}: هو كمية ما سعره للشخص، وتستطيع تغييره.`) : null,
+      groups.length
+        ? groups.map(([c, list]) => h('div', { class: 'picklist' }, h('b', { class: 'small muted' }, CATEGORIES[c]), list.map((p) =>
+          h('div', { class: 'pickrow' },
+            h('label', { class: 'check', style: 'align-items:flex-start' }, p.box, h('span', {}, p.i.name, h('div', { class: 'small muted', style: 'font-weight:400' }, `${priceText(p.i.price, p.i.unit)} · ${p.i.catererId ? menu.caterers.find((k) => k.id === p.i.catererId)?.name ?? 'متعهد' : 'مطبخ الصالة'}`))),
+            p.qty))))
+        : h('p', { class: 'muted small', style: 'margin:0' }, 'قائمة الأصناف فارغة. تستطيع كتابة صنف هنا، أو إضافة أصناف الصالة من «قائمة الأصناف».'),
+      h('section', { class: 'card grid', style: 'gap:10px' }, h('label', { class: 'check' }, own.on, 'صنف من خارج القائمة'), ownBox),
+      h('div', { class: 'cols' }, field('يصل أو يجهز الساعة (اختياري)', arrive), field('يُقدَّم للضيوف الساعة (اختياري)', serve)),
+      h('p', { class: 'small muted', style: 'margin:0' }, 'الوقتان لكل الأصناف المختارة الآن، ويمكن تغييرهما لكل صنف بعد الإضافة.')),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const out = picks.filter((p) => p.box.checked).map((p) => ({ itemId: p.i.id, qty: wholeOf(p.qty) ?? '' }));
+        if (own.on.checked) {
+          if (own.name.value.trim().length < 2) return toast('اكتب اسم الصنف الذي من خارج القائمة.');
+          out.push({ name: own.name.value.trim(), category: own.category.value, unit: own.unit.value, qty: wholeOf(own.qty) ?? '', price: wholeOf(own.price) ?? 0, cost: wholeOf(own.cost) ?? 0, catererId: own.caterer.value || null });
+        }
+        if (!out.length) return toast('اختر صنفاً واحداً على الأقل.');
+        if (out.some((l) => l.qty === 0)) return toast('الكمية لا تكون صفراً.');
+        const ok = await run(() => api('POST', `/api/owner/halls/${x.id}/food/bookings/${b.id}/lines`, { lines: out, arriveMin: minutesOf(arrive), serveMin: minutesOf(serve) }), `أُضيف ${dishesWord(out.length)}`);
+        if (ok) { d.close(); route(); }
+      } }, 'إضافة')]);
+}
+
+/** One dish of an event: its quantity, price, who makes it, and when. */
+function lineDialog(x, l, caterers) {
+  const f = {
+    name: h('input', { type: 'text', maxlength: 60, value: l.name }),
+    qty: wholeBox(l.qty, { min: 1 }),
+    price: wholeBox(l.price),
+    cost: wholeBox(l.cost),
+    caterer: providerSelect(caterers, l.catererId),
+    arrive: timeBox(l.arriveMin),
+    serve: timeBox(l.serveMin),
+    note: h('input', { type: 'text', maxlength: 200, value: l.note, placeholder: 'مثال: نصفها بدون ملح' }),
+  };
+  const remove = () => {
+    const c = dialog(`حذف «${l.name}» من أكل المناسبة؟`, h('p', { class: 'muted', style: 'margin:0' }, 'يبقى الصنف في قائمة الأصناف.'),
+      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', `/api/owner/halls/${x.id}/food/lines/${l.id}`), 'حُذف الصنف'); c.close(); if (ok) { d.close(); route(); } } }, 'حذف')]);
+  };
+  const d = dialog(l.name,
+    h('div', { class: 'grid' },
+      field('اسم الصنف', f.name),
+      h('div', { class: 'cols' }, field(`${QTY_LABEL[l.unit] ?? 'الكمية'} (${UNITS[l.unit] ?? ''})`, f.qty), field('السعر للزبون (د.ل)', f.price), field('التكلفة على الصالة (د.ل)', f.cost)),
+      field('من يجهّزه', f.caterer),
+      h('div', { class: 'cols' }, field('يصل أو يجهز الساعة', f.arrive), field('يُقدَّم للضيوف الساعة', f.serve)),
+      h('p', { class: 'small muted', style: 'margin:0' }, 'امسح الوقت ليبقى «بلا وقت محدد».'),
+      field('ملاحظة للمطبخ', f.note)),
+    [h('button', { class: 'btn sm danger', type: 'button', onclick: remove }, 'حذف'),
+      h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const qty = wholeOf(f.qty);
+        if (!qty) return toast('اكتب الكمية.');
+        const out = { name: f.name.value, qty, price: wholeOf(f.price) ?? 0, cost: wholeOf(f.cost) ?? 0, catererId: f.caterer.value || null, arriveMin: minutesOf(f.arrive), serveMin: minutesOf(f.serve), note: f.note.value };
+        if (await run(() => api('PATCH', `/api/owner/halls/${x.id}/food/lines/${l.id}`, out), 'حُفظت التعديلات')) { d.close(); route(); }
+      } }, 'حفظ')]);
+}
+
+/** How many guests really came, and notes for the kitchen. */
+function guestsDialog(x, b) {
+  const guests = wholeBox(b.guestsActual, { placeholder: b.guests ? String(b.guests) : '0' });
+  const notes = h('textarea', { maxlength: 500, placeholder: 'مثال: العشاء بعد الزفة مباشرة' }, b.foodNotes);
+  const d = dialog(`الضيوف والملاحظات · ${b.customerName}`,
+    h('div', { class: 'grid' },
+      field('عدد من حضر فعلاً', guests),
+      h('p', { class: 'small muted', style: 'margin:0' }, b.guests ? `المتوقع في الحجز ${num(b.guests)} ضيف.` : 'لم يُكتب عدد الضيوف في الحجز.'),
+      field('ملاحظات للمطبخ', notes)),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const out = { guestsActual: wholeOf(guests) ?? null, foodNotes: notes.value.trim() };
+        if (await run(() => api('PATCH', `/api/owner/halls/${x.id}/food/bookings/${b.id}`, out), 'حُفظ')) { d.close(); route(); }
+      } }, 'حفظ')]);
+}
+
+/** The hall's dishes with their prices, and the caterers it orders from. */
+function menuView(x, menu) {
+  const { items, caterers } = menu;
+  const catererName = (id) => caterers.find((k) => k.id === id)?.name ?? 'متعهد';
+  return h('div', { class: 'grid' },
+    h('div', { class: 'card row', style: 'justify-content:space-between' },
+      h('p', { class: 'small muted', style: 'margin:0;flex:1;min-width:220px' }, 'أضف أصناف الصالة مرة واحدة بأسعارها، ثم اخترها لكل مناسبة. ما تختار إظهاره يراه الزبائن في صفحة الصالة بسعره، والتكلفة لا تظهر لهم.'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => menuItemDialog(x, null, caterers) }, 'إضافة صنف')),
+    items.length === 0
+      ? h('div', { class: 'card empty' }, 'القائمة فارغة.')
+      : h('div', { class: 'tablewrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['الصنف', 'النوع', 'السعر للزبون', 'التكلفة', 'من يجهّزه', ''].map((t) => h('th', {}, t)))),
+          h('tbody', {}, items.map((i) => h('tr', { class: 'click', onclick: () => menuItemDialog(x, i, caterers) },
+            h('td', {}, h('b', {}, i.name)),
+            h('td', { class: 'small' }, CATEGORIES[i.category] ?? ''),
+            h('td', { class: 'num nowrap' }, priceText(i.price, i.unit)),
+            h('td', { class: 'num' }, i.cost ? money(i.cost) : '—'),
+            h('td', { class: 'small' }, i.catererId ? catererName(i.catererId) : 'مطبخ الصالة'),
+            h('td', {}, h('div', { class: 'row', style: 'gap:4px' }, i.public ? h('span', { class: 'tag primary' }, 'يظهر للزبائن') : null, i.active ? null : h('span', { class: 'tag red' }, 'غير متاح')))))))),
+    h('section', { class: 'section' },
+      h('div', { class: 'row', style: 'justify-content:space-between' }, h('h2', { style: 'margin:0' }, 'المتعهدون'),
+        h('button', { class: 'btn', type: 'button', onclick: () => catererDialog(x, null) }, 'إضافة متعهد')),
+      h('p', { class: 'small muted', style: 'margin:0' }, 'من تطلب منهم الأكل من خارج الصالة. اختر لكل صنف من يجهّزه: مطبخ الصالة أو متعهد.'),
+      caterers.length
+        ? h('div', { class: 'minilist', style: 'max-height:none' }, caterers.map((k) => h('button', { type: 'button', class: 'mini', onclick: () => catererDialog(x, k) },
+            h('b', { class: 'small' }, k.name),
+            h('span', { class: 'small muted num' }, [k.phone ?? '', k.notes].filter(Boolean).join(' · ') || '—'),
+            k.active ? h('span', { class: 'small muted' }, dishesWord(items.filter((i) => i.catererId === k.id).length)) : h('span', { class: 'tag red' }, 'موقوف'))))
+        : h('p', { class: 'muted small', style: 'margin:0' }, 'لا متعهدين. كل الأصناف من مطبخ الصالة.')));
+}
+
+function menuItemDialog(x, i, caterers) {
+  const f = {
+    name: h('input', { type: 'text', maxlength: 60, value: i?.name ?? '', placeholder: 'مثال: كسكسي باللحم' }),
+    category: h('select', {}, optionsOf(CATEGORIES, i?.category ?? 'main')),
+    unit: h('select', {}, optionsOf(UNITS, i?.unit ?? 'person')),
+    price: wholeBox(i?.price ?? '', { placeholder: '0' }),
+    cost: wholeBox(i?.cost ?? '', { placeholder: '0' }),
+    caterer: providerSelect(caterers, i?.catererId ?? null),
+    public: h('input', { type: 'checkbox', checked: i ? i.public : false }),
+    active: h('input', { type: 'checkbox', checked: i ? i.active : true }),
+  };
+  const remove = () => {
+    const c = dialog(`حذف «${i.name}» من القائمة؟`, h('p', { class: 'muted', style: 'margin:0' }, 'المناسبات التي أُضيف لها تبقى كما هي.'),
+      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', `/api/owner/halls/${x.id}/food/menu/${i.id}`), 'حُذف الصنف'); c.close(); if (ok) { d.close(); route(); } } }, 'حذف')]);
+  };
+  const d = dialog(i ? i.name : 'صنف جديد',
+    h('div', { class: 'grid' },
+      h('div', { class: 'cols' }, field('اسم الصنف', f.name), field('النوع', f.category)),
+      h('div', { class: 'cols' }, field('الحساب', f.unit), field('السعر للزبون (د.ل)', f.price), field('التكلفة على الصالة (د.ل)', f.cost)),
+      h('p', { class: 'small muted', style: 'margin:0' }, 'التكلفة: ما تدفعه للمتعهد أو ما يكلّفه المطبخ، لحساب الربح. لا يراها الزبون.'),
+      field('من يجهّزه', f.caterer),
+      h('label', { class: 'check' }, f.public, 'يظهر للزبائن في صفحة الصالة بالتطبيق، باسمه وسعره'),
+      h('label', { class: 'check' }, f.active, 'متاح (غير المتاح لا يظهر عند إضافة الأكل ولا للزبائن)')),
+    [i ? h('button', { class: 'btn sm danger', type: 'button', onclick: remove }, 'حذف') : null,
+      h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const out = { name: f.name.value, category: f.category.value, unit: f.unit.value, price: wholeOf(f.price) ?? 0, cost: wholeOf(f.cost) ?? 0, catererId: f.caterer.value || null, public: f.public.checked, active: f.active.checked };
+        const ok = await run(() => (i ? api('PATCH', `/api/owner/halls/${x.id}/food/menu/${i.id}`, out) : api('POST', `/api/owner/halls/${x.id}/food/menu`, out)), i ? 'حُفظت التعديلات' : `أُضيف «${out.name.trim()}» للقائمة`);
+        if (ok) { d.close(); route(); }
+      } }, i ? 'حفظ' : 'إضافة للقائمة')]);
+}
+
+function catererDialog(x, k) {
+  const f = {
+    name: h('input', { type: 'text', maxlength: 60, value: k?.name ?? '', placeholder: 'مثال: مطبخ الأفراح' }),
+    phone: h('input', { type: 'text', dir: 'ltr', value: k?.phone ?? '', placeholder: '0912345678' }),
+    notes: h('textarea', { maxlength: 300, placeholder: 'مثال: يحتاج الطلب قبل يومين، يدفع نصف المبلغ مقدماً' }, k?.notes ?? ''),
+    active: h('input', { type: 'checkbox', checked: k ? k.active : true }),
+  };
+  const remove = () => {
+    const c = dialog(`حذف ${k.name}؟`, h('p', { class: 'muted', style: 'margin:0' }, 'إن كان مربوطاً بأصناف أو بأكل مناسبات فأوقفه بدلاً من حذفه.'),
+      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', `/api/owner/halls/${x.id}/food/caterers/${k.id}`), 'حُذف المتعهد'); c.close(); if (ok) { d.close(); route(); } } }, 'حذف')]);
+  };
+  const d = dialog(k ? k.name : 'متعهد جديد',
+    h('div', { class: 'grid' },
+      h('div', { class: 'cols' }, field('اسم المتعهد أو المطبخ', f.name), field('الهاتف (اختياري)', f.phone)),
+      field('ملاحظات', f.notes),
+      k ? h('label', { class: 'check' }, f.active, 'نتعامل معه حالياً (الموقوف لا يظهر عند اختيار من يجهّز الصنف)') : null),
+    [k ? h('button', { class: 'btn sm danger', type: 'button', onclick: remove }, 'حذف') : null,
+      h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const out = { name: f.name.value, phone: f.phone.value.trim(), notes: f.notes.value, ...(k ? { active: f.active.checked } : {}) };
+        const ok = await run(() => (k ? api('PATCH', `/api/owner/halls/${x.id}/food/caterers/${k.id}`, out) : api('POST', `/api/owner/halls/${x.id}/food/caterers`, out)), k ? 'حُفظ' : 'أُضيف المتعهد');
+        if (ok) { d.close(); route(); }
+      } }, k ? 'حفظ' : 'إضافة المتعهد')]);
+}
+
+/* ── the store ── */
+
+async function storePage() {
+  const x = hall();
+  const { items, moves } = await api('GET', `/api/owner/halls/${x.id}/store`);
+  const active = items.filter((i) => i.active);
+  const low = active.filter((i) => i.low);
+  return [
+    pageHead('المخزن', 'ما يدخل المخزن وما يخرج منه، وكم بقي من كل صنف',
+      h('button', { class: 'btn primary', type: 'button', onclick: () => storeItemDialog(x, null) }, 'إضافة صنف للمخزن')),
+    h('div', { class: 'grid' },
+      items.length ? h('div', { class: 'grid tiles' },
+        tileOf('الأصناف', num(active.length)),
+        tileOf('ناقصة', num(low.length), low.length ? 'أقل من الكمية التي تحتفظ بها' : 'لا شيء ناقص', low.length ? 'alert' : null)) : null,
+      low.length ? h('div', { class: 'alert red' }, h('b', {}, num(low.length)), h('span', {}, `ناقص: ${low.map((i) => i.name).join('، ')}. اشترِ منه وسجّل ما يدخل.`)) : null,
+      items.length === 0
+        ? h('div', { class: 'card empty' }, 'المخزن فارغ. أضف ما تحتفظ به: رز، زيت، سكر، مياه، مشروبات، أكواب وصحون… ثم سجّل ما يدخل وما يخرج.')
+        : h('div', { class: 'tablewrap' }, h('table', {},
+            h('thead', {}, h('tr', {}, ['الصنف', 'الموجود الآن', 'أقل كمية نحتفظ بها', ''].map((t) => h('th', {}, t)))),
+            h('tbody', {}, items.map((i) => h('tr', {},
+              h('td', {}, h('button', { class: 'linkbtn', type: 'button', onclick: () => itemHistory(x, i) }, h('b', {}, i.name)), i.notes ? h('div', { class: 'small muted' }, i.notes) : null),
+              h('td', { class: 'num nowrap' }, h('b', { class: i.low ? 'red-text' : '' }, amountText(i.qty, i.unit)), i.low ? h('span', { class: 'tag red', style: 'margin-inline-start:6px' }, 'ناقص') : null),
+              h('td', { class: 'num small' }, i.minQty ? amountText(i.minQty, i.unit) : '—'),
+              h('td', { class: 'nowrap' }, i.active
+                ? h('div', { class: 'row', style: 'gap:4px;justify-content:flex-end' },
+                    h('button', { class: 'btn sm', type: 'button', onclick: () => moveDialog(x, i, 'in') }, 'دخول'),
+                    h('button', { class: 'btn sm', type: 'button', disabled: i.qty <= 0, onclick: () => moveDialog(x, i, 'out') }, 'خروج'),
+                    h('button', { class: 'btn sm ghost', type: 'button', onclick: () => countDialog(x, i) }, 'جرد'),
+                    h('button', { class: 'btn sm ghost', type: 'button', onclick: () => itemHistory(x, i) }, 'السجل'))
+                : h('div', { class: 'row', style: 'gap:4px;justify-content:flex-end' }, h('span', { class: 'tag red' }, 'موقوف'),
+                    h('button', { class: 'btn sm ghost', type: 'button', onclick: () => itemHistory(x, i) }, 'السجل')))))))),
+      moves.length ? h('section', { class: 'section' }, h('h2', { style: 'margin:0' }, 'آخر الحركات'), movesTable(x, moves, true)) : null),
+  ];
+}
+
+/** Movements in and out, newest first; × takes one back. */
+function movesTable(x, moves, withItem) {
+  return h('div', { class: 'tablewrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['التاريخ', ...(withItem ? ['الصنف'] : []), 'الحركة', 'التفاصيل', 'سجّلها', ''].map((t) => h('th', {}, t)))),
+    h('tbody', {}, moves.map((m) => h('tr', {},
+      h('td', { class: 'small nowrap' }, dayLabel(m.date)),
+      withItem ? h('td', {}, m.itemName) : null,
+      h('td', { class: 'num nowrap' }, h('span', { class: `tag ${m.kind === 'in' ? 'green' : ''}` }, m.kind === 'in' ? 'دخل' : 'خرج'), ' ', amountText(m.qty, m.unit)),
+      h('td', { class: 'small' }, [m.party, m.booking ? `مناسبة ${m.booking.customerName}` : '', m.cost !== null ? `دُفع ${money(m.cost)}` : '', m.note].filter(Boolean).join(' · ') || '—'),
+      h('td', { class: 'small muted' }, m.byName || '—', h('div', {}, fmtWhen(m.at))),
+      h('td', {}, h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `إلغاء: ${m.kind === 'in' ? 'دخل' : 'خرج'} ${amountText(m.qty, m.unit)} من ${m.itemName}`, onclick: () => undoMove(x, m) }, '×')))))));
+}
+
+function undoMove(x, m) {
+  const what = `${m.kind === 'in' ? 'دخل' : 'خرج'} ${amountText(m.qty, m.unit)} من ${m.itemName}`;
+  const c = dialog('إلغاء الحركة؟', h('p', { class: 'muted', style: 'margin:0' }, `${what}. عند الإلغاء يرجع الموجود كما كان قبلها. للحركات المسجّلة خطأً فقط.`),
+    [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+      h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', `/api/owner/halls/${x.id}/store/moves/${m.id}`), 'أُلغيت الحركة'); c.close(); if (ok) route(); } }, 'إلغاء الحركة')]);
+}
+
+/** One supply: what is left, and everything that came in and went out of it. */
+async function itemHistory(x, i) {
+  const list = h('div', {}, loading());
+  const d = dialog(i.name,
+    h('div', { class: 'grid' },
+      h('div', { class: 'kvs' },
+        h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'الموجود الآن'), h('b', { class: `num${i.low ? ' red-text' : ''}` }, amountText(i.qty, i.unit))),
+        h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'أقل كمية نحتفظ بها'), h('span', { class: 'num' }, i.minQty ? amountText(i.minQty, i.unit) : '—')),
+        i.notes ? h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'ملاحظات'), h('span', {}, i.notes)) : null),
+      h('b', { class: 'small' }, `الحركات (آخر ${num(STORE_HISTORY_DAYS)} يوماً)`),
+      list),
+    [h('button', { class: 'btn', type: 'button', onclick: () => { d.close(); storeItemDialog(x, i); } }, 'تعديل الصنف'),
+      // Here too, for a phone, where the table's buttons are off to the side.
+      ...(i.active ? [
+        h('button', { class: 'btn', type: 'button', onclick: () => { d.close(); countDialog(x, i); } }, 'جرد'),
+        h('button', { class: 'btn', type: 'button', disabled: i.qty <= 0, onclick: () => { d.close(); moveDialog(x, i, 'out'); } }, 'خروج'),
+        h('button', { class: 'btn', type: 'button', onclick: () => { d.close(); moveDialog(x, i, 'in'); } }, 'دخول'),
+      ] : []),
+      h('button', { class: 'btn primary', onclick: () => d.close() }, 'إغلاق')]);
+  d.style.width = 'min(820px, calc(100vw - 24px))';
+  const moves = await run(() => api('GET', `/api/owner/halls/${x.id}/store/moves?itemId=${i.id}&from=${plusDays(todayLocal(), -STORE_HISTORY_DAYS)}&to=${todayLocal()}`));
+  list.replaceChildren(!moves ? h('p', { class: 'muted small' }, 'تعذّر تحميل الحركات.') : moves.length ? movesTable(x, moves, false) : h('p', { class: 'muted small', style: 'margin:0' }, 'لا حركات بعد.'));
+}
+
+/** Something comes in (bought, delivered) or goes out (to the kitchen, an event, spoiled). */
+function moveDialog(x, i, kind) {
+  const today = todayLocal();
+  const f = {
+    qty: h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', placeholder: '0' }),
+    party: h('input', { type: 'text', maxlength: 60, placeholder: kind === 'in' ? 'مثال: محل الحاج سالم' : 'مثال: المطبخ، الضيافة، تالف' }),
+    cost: kind === 'in' ? wholeBox('', { placeholder: 'اختياري' }) : null,
+    date: h('input', { type: 'date', value: today, max: today }),
+    booking: kind === 'out' ? h('select', {}, h('option', { value: '' }, 'بلا مناسبة')) : null,
+    note: h('input', { type: 'text', maxlength: 200, placeholder: 'اختياري' }),
+  };
+  // The events of the next two weeks, to say what went out for.
+  if (f.booking) {
+    api('GET', `/api/owner/halls/${x.id}/food?from=${plusDays(today, -1)}&to=${plusDays(today, 14)}`).then((list) => {
+      for (const e of list.filter((e) => foodLive(e.booking))) f.booking.append(h('option', { value: e.booking.id }, `${e.booking.customerName} · ${fmtDay(e.booking.date)}`));
+    }).catch(() => {});
+  }
+  const d = dialog(`${kind === 'in' ? 'دخول' : 'خروج'}: ${i.name}`,
+    h('div', { class: 'grid' },
+      h('p', { class: 'small muted', style: 'margin:0' }, `الموجود الآن: ${amountText(i.qty, i.unit)}`),
+      h('div', { class: 'cols' }, field(`الكمية${i.unit ? ` (${i.unit})` : ''}`, f.qty), field('اليوم', f.date)),
+      field(kind === 'in' ? 'من أين (اختياري)' : 'لمن أو لماذا (اختياري)', f.party),
+      f.cost ? field('المبلغ المدفوع (د.ل، اختياري)', f.cost) : null,
+      f.booking ? field('لمناسبة (اختياري)', f.booking) : null,
+      field('ملاحظة', f.note)),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const qty = latinDigits(f.qty.value);
+        if (!qty) return toast('اكتب الكمية.');
+        const out = { itemId: i.id, kind, qty, party: f.party.value, date: f.date.value || today, note: f.note.value };
+        if (f.cost) out.cost = wholeOf(f.cost) ?? null;
+        if (f.booking?.value) out.bookingId = f.booking.value;
+        if (await run(() => api('POST', `/api/owner/halls/${x.id}/store/moves`, out), kind === 'in' ? 'سُجّل الدخول' : 'سُجّل الخروج')) { d.close(); route(); }
+      } }, kind === 'in' ? 'تسجيل الدخول' : 'تسجيل الخروج')]);
+  f.qty.focus();
+}
+
+/** A stock-take: what is really there; the difference is recorded as a movement. */
+function countDialog(x, i) {
+  const found = h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', value: amountText(i.qty).replace(/,/g, '') });
+  const d = dialog(`جرد: ${i.name}`,
+    h('div', { class: 'grid' },
+      h('p', { class: 'small muted', style: 'margin:0' }, `المسجّل الآن ${amountText(i.qty, i.unit)}. عُدّ الموجود فعلاً واكتبه؛ الفرق يُسجَّل حركة «جرد».`),
+      field(`الموجود فعلاً${i.unit ? ` (${i.unit})` : ''}`, found)),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const v = latinDigits(found.value);
+        if (!v) return toast('اكتب الكمية الموجودة.');
+        if (await run(() => api('PATCH', `/api/owner/halls/${x.id}/store/${i.id}`, { count: v }), 'حُفظ الجرد')) { d.close(); route(); }
+      } }, 'حفظ الجرد')]);
+  found.select();
+}
+
+function storeItemDialog(x, i) {
+  const units = h('datalist', { id: 'store-units' }, STORE_UNITS.map((u) => h('option', { value: u })));
+  const f = {
+    name: h('input', { type: 'text', maxlength: 60, value: i?.name ?? '', placeholder: 'مثال: رز' }),
+    unit: h('input', { type: 'text', maxlength: 20, value: i?.unit ?? '', list: 'store-units', placeholder: 'كيلو، لتر، كرتونة…' }),
+    qty: i ? null : h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', placeholder: '0' }),
+    min: h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', value: i?.minQty ? amountText(i.minQty).replace(/,/g, '') : '', placeholder: '0' }),
+    notes: h('textarea', { maxlength: 300, placeholder: 'مثال: المورد المعتاد، مكان التخزين' }, i?.notes ?? ''),
+    active: h('input', { type: 'checkbox', checked: i ? i.active : true }),
+  };
+  const remove = () => {
+    const c = dialog(`حذف «${i.name}» من المخزن؟`, h('p', { class: 'muted', style: 'margin:0' }, 'إن كانت له حركات دخول وخروج فأوقفه بدلاً من حذفه حتى يبقى السجل.'),
+      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', `/api/owner/halls/${x.id}/store/${i.id}`), 'حُذف الصنف'); c.close(); if (ok) { d.close(); route(); } } }, 'حذف')]);
+  };
+  const d = dialog(i ? i.name : 'صنف جديد في المخزن',
+    h('div', { class: 'grid' },
+      units,
+      h('div', { class: 'cols' }, field('اسم الصنف', f.name), field('وحدة العدّ', f.unit)),
+      h('div', { class: 'cols' }, f.qty ? field('الموجود الآن', f.qty) : null, field('أقل كمية نحتفظ بها', f.min)),
+      h('p', { class: 'small muted', style: 'margin:0' }, `${f.qty ? 'الموجود الآن يُسجَّل أول دخول للصنف. ' : ''}إذا نزل الموجود إليها يظهر الصنف «ناقص» لتشتري منه. اتركها 0 بلا تنبيه.`),
+      field('ملاحظات', f.notes),
+      i ? h('label', { class: 'check' }, f.active, 'مستعمل (الموقوف يبقى في السجل ولا يُسجَّل له دخول أو خروج)') : null),
+    [i ? h('button', { class: 'btn sm danger', type: 'button', onclick: remove }, 'حذف') : null,
+      h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const out = { name: f.name.value, unit: f.unit.value.trim(), minQty: latinDigits(f.min.value), notes: f.notes.value };
+        if (f.qty) out.qty = latinDigits(f.qty.value);
+        if (i) out.active = f.active.checked;
+        const ok = await run(() => (i ? api('PATCH', `/api/owner/halls/${x.id}/store/${i.id}`, out) : api('POST', `/api/owner/halls/${x.id}/store`, out)), i ? 'حُفظ الصنف' : 'أُضيف الصنف للمخزن');
+        if (ok) { d.close(); route(); }
+      } }, i ? 'حفظ' : 'إضافة للمخزن')]);
 }

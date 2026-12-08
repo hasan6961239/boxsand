@@ -316,6 +316,51 @@ export function useMyShifts() {
   return useQuery({ queryKey: ['myShifts'], queryFn: () => api.myShifts(), enabled: !!staff });
 }
 
+/* ───────────── food and hospitality, and the store ───────────── */
+
+/** The hall's dishes and caterers. */
+export function useMenu(hallId: string | undefined, erp = true) {
+  const { can } = useSession();
+  return useQuery({ queryKey: ['menu', hallId], queryFn: () => api.getMenu(hallId!), enabled: !!hallId && erp && can('food') });
+}
+
+/** The bookings of the days from `from` to `to`, with what each is served. */
+export function useFood(hallId: string | undefined, from: ISO, to: ISO = from, erp = true) {
+  const { can } = useSession();
+  return useQuery({
+    queryKey: ['food', hallId, from, to],
+    queryFn: () => api.listFood(hallId!, from, to),
+    enabled: !!hallId && erp && can('food'),
+    placeholderData: (prev) => prev,
+  });
+}
+
+/** What one booking is served. */
+export function useBookingFood(hallId: string | undefined, bookingId: string | undefined, erp = true) {
+  const { can } = useSession();
+  return useQuery({
+    queryKey: ['food', hallId, 'booking', bookingId],
+    queryFn: () => api.bookingFood(hallId!, bookingId!),
+    enabled: !!hallId && !!bookingId && erp && can('food'),
+  });
+}
+
+/** The store: every supply with what is left, and the latest movements. */
+export function useStore(hallId: string | undefined, erp = true) {
+  const { can } = useSession();
+  return useQuery({ queryKey: ['store', hallId], queryFn: () => api.getStore(hallId!), enabled: !!hallId && erp && can('food') });
+}
+
+/** Everything that came in and went out of one supply in the last months. */
+export function useStoreMoves(hallId: string | undefined, itemId: string | undefined, from: ISO, erp = true) {
+  const { can } = useSession();
+  return useQuery({
+    queryKey: ['store', hallId, 'moves', itemId, from],
+    queryFn: () => api.storeMoves(hallId!, { itemId, from }),
+    enabled: !!hallId && !!itemId && erp && can('food'),
+  });
+}
+
 // Which of its halls an account is looking at. Kept outside React so every
 // owner screen agrees, and remembered between launches.
 const ACTIVE_HALL_KEY = 'farahna.activeHall';

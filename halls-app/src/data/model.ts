@@ -134,6 +134,8 @@ export type Hall = {
   eventPrices?: EventPrice[];
   /** Offers running now or later. */
   offers?: Offer[];
+  /** Dishes the hall shows with their prices; only on the hall's own page. */
+  menu?: PublicDish[];
 };
 
 export type HallSummary = Hall & {
@@ -327,6 +329,110 @@ export type Shift = {
 };
 
 export type ShiftPatch = Partial<{ status: ShiftStatus; checkOut: boolean; task: string; note: string; wage: number; paid: boolean }>;
+
+/* ───────────── food and hospitality (the internal system) ───────────── */
+
+export type FoodCategory = 'main' | 'starter' | 'sweets' | 'drinks' | 'hospitality' | 'other';
+/** What one price is for: a guest, a tray, a piece, a kilo, or the whole event. */
+export type FoodUnit = 'person' | 'tray' | 'piece' | 'kg' | 'event';
+export type FoodStatus = 'planned' | 'arrived' | 'served';
+
+export type PublicDish = { id: string; name: string; category: FoodCategory; unit: FoodUnit; price: number };
+
+export type Caterer = { id: string; name: string; phone: string | null; notes: string; active: boolean };
+
+export type MenuItem = {
+  id: string;
+  name: string;
+  category: FoodCategory;
+  unit: FoodUnit;
+  /** Dinars for one unit, as the customer pays. */
+  price: number;
+  /** Dinars for one unit, as the hall pays. */
+  cost: number;
+  /** Null: made in the hall's own kitchen. */
+  catererId: string | null;
+  /** Shown with its price on the hall's page. */
+  public: boolean;
+  active: boolean;
+};
+
+export type MenuItemInput = Partial<Omit<MenuItem, 'id'>>;
+
+/** One dish of one event, copied from the menu when added. */
+export type FoodLine = {
+  id: string;
+  bookingId: string;
+  itemId: string | null;
+  name: string;
+  category: FoodCategory;
+  unit: FoodUnit;
+  qty: number;
+  price: number;
+  cost: number;
+  catererId: string | null;
+  catererName: string | null;
+  /** Minutes of the day. */
+  arriveMin: number | null;
+  serveMin: number | null;
+  status: FoodStatus;
+  arrivedAt: number | null;
+  servedAt: number | null;
+  note: string;
+};
+
+export type FoodLinePatch = Partial<{
+  name: string;
+  qty: number;
+  price: number;
+  cost: number;
+  catererId: string | null;
+  arriveMin: number | null;
+  serveMin: number | null;
+  status: FoodStatus;
+  note: string;
+}>;
+
+export type NewFoodLine = { itemId?: string; name?: string; category?: FoodCategory; unit?: FoodUnit; qty?: number; price?: number; cost?: number; catererId?: string | null };
+
+/** A booking as the kitchen sees it (no phone number), with what it is served. */
+export type BookingFood = {
+  booking: {
+    id: string;
+    code: string;
+    date: ISO;
+    slotLabel: string;
+    startMin: number;
+    endMin: number;
+    status: BookingStatus;
+    eventType: string;
+    guests: number;
+    guestsActual: number | null;
+    customerName: string;
+    foodNotes: string;
+  };
+  lines: FoodLine[];
+  totals: { price: number; cost: number };
+};
+
+export type StoreItem = { id: string; name: string; unit: string; qty: number; minQty: number; notes: string; active: boolean; low: boolean };
+
+export type StoreMove = {
+  id: string;
+  itemId: string;
+  itemName: string;
+  unit: string;
+  kind: 'in' | 'out';
+  qty: number;
+  cost: number | null;
+  party: string;
+  bookingId: string | null;
+  booking: { code: string; customerName: string } | null;
+  date: ISO;
+  note: string;
+  byName: string;
+  at: number;
+};
 
 export type City = { id: string; name: string; live: boolean };
 
@@ -533,6 +639,33 @@ export interface Api {
   addShifts(hallId: string, input: { staffIds: string[]; bookingId?: string; date?: ISO; task?: string; wage?: number }): Promise<Shift[]>;
   updateShift(hallId: string, shiftId: string, patch: ShiftPatch): Promise<Shift>;
   removeShift(hallId: string, shiftId: string): Promise<void>;
+
+  // food and hospitality, and the store
+  getMenu(hallId: string): Promise<{ items: MenuItem[]; caterers: Caterer[] }>;
+  addMenuItem(hallId: string, input: MenuItemInput & { name: string }): Promise<MenuItem>;
+  updateMenuItem(hallId: string, itemId: string, patch: MenuItemInput): Promise<MenuItem>;
+  removeMenuItem(hallId: string, itemId: string): Promise<void>;
+  addCaterer(hallId: string, input: { name: string; phone?: string; notes?: string }): Promise<Caterer>;
+  updateCaterer(hallId: string, catererId: string, patch: Partial<{ name: string; phone: string; notes: string; active: boolean }>): Promise<Caterer>;
+  removeCaterer(hallId: string, catererId: string): Promise<void>;
+  /** The bookings of a stretch of days with their food. */
+  listFood(hallId: string, from: ISO, to: ISO): Promise<BookingFood[]>;
+  bookingFood(hallId: string, bookingId: string): Promise<BookingFood>;
+  updateBookingFood(hallId: string, bookingId: string, patch: Partial<{ guestsActual: number | null; foodNotes: string }>): Promise<BookingFood>;
+  addFood(hallId: string, bookingId: string, input: { lines: NewFoodLine[]; arriveMin?: number | null; serveMin?: number | null }): Promise<BookingFood>;
+  updateFood(hallId: string, lineId: string, patch: FoodLinePatch): Promise<FoodLine>;
+  removeFood(hallId: string, lineId: string): Promise<void>;
+  getStore(hallId: string): Promise<{ items: StoreItem[]; moves: StoreMove[] }>;
+  storeMoves(hallId: string, q: { itemId?: string; from?: ISO; to?: ISO }): Promise<StoreMove[]>;
+  addStoreItem(hallId: string, input: { name: string; unit?: string; qty?: number; minQty?: number; notes?: string }): Promise<StoreItem>;
+  /** `count`: what a stock-take found; the difference is recorded as a movement. */
+  updateStoreItem(hallId: string, itemId: string, patch: Partial<{ name: string; unit: string; minQty: number; notes: string; active: boolean; count: number }>): Promise<StoreItem>;
+  removeStoreItem(hallId: string, itemId: string): Promise<void>;
+  addStoreMove(
+    hallId: string,
+    input: { itemId: string; kind: 'in' | 'out'; qty: number; cost?: number | null; party?: string; bookingId?: string | null; date?: ISO; note?: string },
+  ): Promise<{ item: StoreItem; move: StoreMove }>;
+  undoStoreMove(hallId: string, moveId: string): Promise<{ item: StoreItem }>;
 
   // notices
   listNotices(): Promise<Notice[]>;

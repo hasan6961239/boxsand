@@ -22,6 +22,7 @@ export const JOB_PERMS: Partial<Record<StaffJob, Perm[]>> = {
   manager: ['bookings', 'decide', 'manual', 'staff'],
   reception: ['bookings', 'manual'],
   accountant: ['bookings', 'accounts'],
+  kitchen: ['food'],
 };
 
 /** The permissions the owner can give, in the order they are shown, with what each opens. */
@@ -31,6 +32,7 @@ export const PERM_TEXT: { perm: Perm; label: string; hint: string }[] = [
   { perm: 'manual', label: 'يضيف حجوزات الهاتف ويغلق الأيام', hint: '' },
   { perm: 'settings', label: 'يعدّل إعدادات الصالة', hint: 'الصور والوصف والفترات والأسعار والعروض. طرق الدفع تبقى لك وحدك.' },
   { perm: 'staff', label: 'ينظّم الموظفين والحضور', hint: 'يوزّعهم على المناسبات ويسجّل حضورهم، ويضيف موظفين بلا حساب دخول.' },
+  { perm: 'food', label: 'يدير الأكل والمخزن', hint: 'قائمة الأصناف والمتعهدين، وأكل كل مناسبة ومواعيده، ودخول المخزن وخروجه.' },
   { perm: 'accounts', label: 'يسجّل دفع الأجور', hint: '' },
 ];
 

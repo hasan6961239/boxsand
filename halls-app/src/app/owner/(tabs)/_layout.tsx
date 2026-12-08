@@ -3,7 +3,7 @@ import { Tabs } from 'expo-router/js-tabs';
 import { useOwnerHall, useSession, useWaitingByHall } from '@/data/hooks';
 import { TabBar, type TabMeta } from '@/features/TabBar';
 import { useColors } from '@/theme';
-import { CalendarDots, ClockUser, Gear, House, ListChecks, UserCircle, UsersThree } from '@/ui/icons';
+import { CalendarDots, ClockUser, Gear, House, ListChecks, SquaresFour, UserCircle } from '@/ui/icons';
 
 export default function OwnerTabs() {
   const colors = useColors();
@@ -22,7 +22,8 @@ export default function OwnerTabs() {
           bookings: { label: 'حجوزاتي', icon: ListChecks, badge: can('decide') ? waiting : 0 },
         }
       : {}),
-    ...(hall?.erp && can('staff') ? { team: { label: 'الفريق', icon: UsersThree } } : {}),
+    // The internal system: the team, the kitchen and the store, for whoever may use one of them.
+    ...(hall?.erp && (can('staff') || can('food')) ? { erp: { label: 'المنظومة', icon: SquaresFour } } : {}),
     hall: staff && !can('settings') ? { label: 'حسابي', icon: UserCircle } : { label: 'الصالة', icon: Gear },
   };
 
@@ -31,7 +32,7 @@ export default function OwnerTabs() {
       <Tabs.Screen name="index" />
       <Tabs.Screen name="calendar" />
       <Tabs.Screen name="bookings" />
-      <Tabs.Screen name="team" />
+      <Tabs.Screen name="erp" />
       <Tabs.Screen name="hall" />
     </Tabs>
   );

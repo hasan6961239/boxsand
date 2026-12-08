@@ -1,24 +1,22 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { addDays, todayISO } from '@/data/dates';
-import { fmtDate, money, num, relDay } from '@/data/format';
+import { todayISO } from '@/data/dates';
+import { fmtDate, money, num } from '@/data/format';
 import { useHallBookings, useOwnerHall, useSession, useShifts, useStaff } from '@/data/hooks';
 import type { Booking, BookingStatus, ISO, Shift, StaffMember } from '@/data/model';
 import { bookingSlotShort } from '@/data/slots';
 import { StatusTag } from '@/features/booking';
-import { MonthCalendar } from '@/features/MonthCalendar';
+import { DayBar, ErpHeader, Tile } from '@/features/erp/parts';
 import { isLive } from '@/features/ownerside/words';
 import { AssignSheet, type AssignTarget } from '@/features/staff/AssignSheet';
 import { ShiftCard } from '@/features/staff/ShiftCard';
 import { came, JOBS, peopleText, permLabel } from '@/features/staff/words';
 import { makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
-import { CaretLeft, CaretRight, Lock, UserPlus, UsersThree } from '@/ui/icons';
-import { Chip, Empty, Loading, LoadError, Note, Segmented, Tag } from '@/ui/kit';
-import { Sheet } from '@/ui/Sheet';
+import { CaretLeft, Lock, UserPlus, UsersThree } from '@/ui/icons';
+import { Empty, Loading, LoadError, Note, Segmented, Tag } from '@/ui/kit';
 import { T } from '@/ui/T';
 
 type Tab = 'day' | 'list';
@@ -32,7 +30,6 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 export default function Team() {
   const colors = useColors();
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
   const { hall, hallId } = useOwnerHall();
   const { can } = useSession();
   // A booking's screen can send a day here.
@@ -65,14 +62,14 @@ export default function Team() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ErpHeader title="الفريق" />
       <ScrollView
-        contentContainerStyle={{ paddingTop: insets.top + space.md, paddingBottom: space.xxxl, gap: space.lg }}
+        contentContainerStyle={{ paddingTop: space.sm, paddingBottom: space.xxxl, gap: space.lg }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         refreshControl={allowed ? <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primaryText} colors={[colors.primary]} /> : undefined}
       >
         <View style={styles.pad}>
-          <T v="h1">الفريق</T>
           <T v="small" color="ink2">
             {tab === 'day' ? 'من يعمل في كل مناسبة، ومن حضر' : 'كل من يعمل في الصالة، ومن له حساب دخول وما يستطيع فعله'}
           </T>
@@ -134,14 +131,10 @@ function Attendance({
   bookings: Booking[];
   toList: () => void;
 }) {
-  const colors = useColors();
   const styles = useStyles();
   const { can } = useSession();
-  const [picking, setPicking] = useState(false);
-  const [month, setMonth] = useState<ISO>(day);
   const [target, setTarget] = useState<(AssignTarget & { taken: string[] }) | null>(null);
 
-  const today = todayISO();
   const list: Shift[] = shifts.data ?? [];
   const active = staff.filter((s) => s.active);
 
@@ -164,35 +157,7 @@ function Attendance({
 
   return (
     <View style={{ gap: space.lg }}>
-      <View style={[styles.pad, styles.dayBar]}>
-        <Pressable onPress={() => setDay(addDays(day, -1))} hitSlop={8} accessibilityRole="button" accessibilityLabel="اليوم السابق" style={styles.arrow}>
-          <CaretRight size={18} color={colors.ink} weight="bold" />
-        </Pressable>
-        <Pressable
-          onPress={() => {
-            setMonth(day);
-            setPicking(true);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={`${fmtDate(day)}، اضغط لاختيار يوم آخر`}
-          style={({ pressed }) => [styles.dayLabel, { opacity: pressed ? 0.7 : 1 }]}
-        >
-          <T v="h3" center numberOfLines={1}>
-            {fmtDate(day)}
-          </T>
-          <T v="caption" color="ink3" center>
-            {relDay(day)}
-          </T>
-        </Pressable>
-        <Pressable onPress={() => setDay(addDays(day, 1))} hitSlop={8} accessibilityRole="button" accessibilityLabel="اليوم التالي" style={styles.arrow}>
-          <CaretLeft size={18} color={colors.ink} weight="bold" />
-        </Pressable>
-      </View>
-      {day !== today ? (
-        <View style={[styles.pad, { flexDirection: 'row' }]}>
-          <Chip label="العودة إلى اليوم" onPress={() => setDay(today)} />
-        </View>
-      ) : null}
+      <DayBar day={day} setDay={setDay} />
 
       {list.length ? (
         <View style={[styles.pad, styles.tiles]}>
@@ -264,39 +229,6 @@ function Attendance({
 
       <AssignSheet target={target} onClose={() => setTarget(null)} hallId={hallId} staff={staff} taken={target?.taken ?? []} />
 
-      <Sheet visible={picking} onClose={() => setPicking(false)} title="اختر اليوم">
-        <View style={{ paddingBottom: space.md }}>
-          <MonthCalendar
-            month={month}
-            onMonth={setMonth}
-            days={undefined}
-            selected={day}
-            mode="owner"
-            allowPast
-            onSelect={(d) => {
-              setDay(d);
-              setPicking(false);
-            }}
-          />
-        </View>
-      </Sheet>
-    </View>
-  );
-}
-
-function Tile({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  const styles = useStyles();
-  return (
-    <View style={styles.tile}>
-      <T v="caption" color="ink2">
-        {label}
-      </T>
-      <T v="h2">{value}</T>
-      {sub ? (
-        <T v="caption" color="ink3">
-          {sub}
-        </T>
-      ) : null}
     </View>
   );
 }
@@ -362,11 +294,7 @@ function StaffList({ staff }: { staff: StaffMember[] }) {
 
 const useStyles = makeStyles((colors) => ({
   pad: { paddingHorizontal: space.xl },
-  dayBar: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  arrow: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.sand, alignItems: 'center', justifyContent: 'center' },
-  dayLabel: { flex: 1, minHeight: 52, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.sm },
   tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  tile: { flexGrow: 1, flexBasis: '45%', backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: space.md },
   groupHead: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, marginTop: space.sm },
   person: { flexDirection: 'row', alignItems: 'center', gap: space.md, backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: space.lg },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },

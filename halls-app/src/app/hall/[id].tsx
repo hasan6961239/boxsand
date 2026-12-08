@@ -13,6 +13,7 @@ import { choiceParams, endsFor, isPeriodChoice, isSpecialDay, priceOf } from '@/
 import { AMENITIES, HeartButton, Rating } from '@/features/hall';
 import { HallContact } from '@/features/HallContact';
 import { Gallery } from '@/features/hallpage/Gallery';
+import { Menu } from '@/features/hallpage/Menu';
 import { Prices } from '@/features/hallpage/Prices';
 import { Quote } from '@/features/hallpage/Quote';
 import { answerSpan, hasSpecialPrice, hoursSpan, worksAllDay } from '@/features/hallpage/words';
@@ -250,6 +251,15 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
       <Prices hall={hall} />
     </Section>,
   );
+
+  if (hall.menu?.length) {
+    add(
+      'menu',
+      <Section title="قائمة الضيافة">
+        <Menu dishes={hall.menu} />
+      </Section>,
+    );
+  }
 
   add(
     'calendar',
