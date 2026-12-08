@@ -568,6 +568,369 @@ namespace Qirtasiya
             }
         }
 
+        // ---------- لوحة المطور (قرار 0034): تقرير كل 10 دقائق للوحة صاحب المنظومة، وأوامرها مختومة بختم التراخيص ----------
+        static readonly object PanelGate = new object();
+        static string PanelFacts = "";                                    // من واجهة الكمبيوتر الرئيسي: الاسم والأعداد وحالة خيارات المطور
+        static readonly List<Dictionary<string, object>> PanelErrs = new List<Dictionary<string, object>>();
+        static readonly List<string> PanelUi = new List<string>();      // أوامر تنفّذها الواجهة (الصفحات، الرسالة، البيانات)
+        static readonly List<Dictionary<string, object>> PanelAcks = new List<Dictionary<string, object>>();
+        static readonly HashSet<long> PanelSeen = new HashSet<long>();
+        static readonly Stopwatch PanelClock = Stopwatch.StartNew();
+        static long PanelDueMs = 20000;
+        static int PanelBusy;
+        static string PanelLastOk = "", PanelLastErr = "";
+        static System.Threading.Timer PanelTimer;
+
+        static string PanelUrl()
+        {
+            string u = Environment.GetEnvironmentVariable("QIRTASIYA_PANEL_URL");
+            if (string.IsNullOrEmpty(u)) u = BuildInfo.Panel;
+            u = (u ?? "").Trim();
+            return u.Length == 0 ? "" : u.EndsWith("/") ? u : u + "/";
+        }
+
+        static bool PanelOn() { return General && LicKey != null && PanelUrl().Length > 0; }
+
+        static long UnixMs() { return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds; }
+
+        static void PanelStart()
+        {
+            if (!PanelOn() || PanelTimer != null) return;
+            PanelDueMs = EnvInt("QIRTASIYA_PANEL_FIRST_MS", 20000);
+            PanelTimer = new System.Threading.Timer(PanelTick, null, 1000, 3000);
+        }
+
+        /* خطأ يوصل اللوحة مع التقرير الجاي (نفس الخطأ مرة وحدة بعدده) */
+        static void PanelErr(string src, string msg)
+        {
+            if (!General) return;
+            msg = (msg ?? "").Trim();
+            if (msg.Length == 0) return;
+            if (msg.Length > 500) msg = msg.Substring(0, 500);
+            src = (src ?? "").Trim();
+            if (src.Length > 40) src = src.Substring(0, 40);
+            lock (PanelGate)
+            {
+                foreach (Dictionary<string, object> e in PanelErrs)
+                    if ((string)e["src"] == src && (string)e["msg"] == msg) { e["n"] = (long)e["n"] + 1; e["ms"] = UnixMs(); return; }
+                if (PanelErrs.Count >= 40) PanelErrs.RemoveAt(0);
+                Dictionary<string, object> d = new Dictionary<string, object>();
+                d["src"] = src; d["msg"] = msg; d["n"] = 1L; d["ms"] = UnixMs(); d["dev"] = Environment.MachineName;
+                PanelErrs.Add(d);
+            }
+        }
+
+        static string PanelMac(string prefix, string body)
+        {
+            using (HMACSHA256 h = new HMACSHA256(LicKey))
+            {
+                byte[] d = h.ComputeHash(Encoding.UTF8.GetBytes(prefix + body));
+                StringBuilder sb = new StringBuilder(64);
+                foreach (byte b in d) sb.Append(b.ToString("x2", CultureInfo.InvariantCulture));
+                return sb.ToString();
+            }
+        }
+
+        static bool SameText(string a, string b)
+        {
+            a = a ?? ""; b = b ?? "";
+            if (a.Length != b.Length || a.Length == 0) return false;
+            int d = 0;
+            for (int i = 0; i < a.Length; i++) d |= a[i] ^ b[i];
+            return d == 0;
+        }
+
+        static string PanelPost(string path, string body, string sig, string type, out string respSig)
+        {
+            HttpWebRequest rq = (HttpWebRequest)WebRequest.Create(PanelUrl() + path);
+            rq.Method = "POST";
+            rq.Timeout = 20000;
+            rq.ReadWriteTimeout = 30000;
+            rq.ContentType = type;
+            rq.UserAgent = "Khwarizm/" + AppVersion;
+            rq.KeepAlive = false;   // تقرير كل كم دقيقة: اتصال جديد كل مرة أضمن من اتصال قديم مقطوع
+            rq.Headers["X-Khw-Sig"] = sig;
+            rq.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            byte[] b = Encoding.UTF8.GetBytes(body);
+            rq.ContentLength = b.Length;
+            using (Stream o = rq.GetRequestStream()) o.Write(b, 0, b.Length);
+            try
+            {
+                using (HttpWebResponse r = (HttpWebResponse)rq.GetResponse())
+                using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
+                {
+                    respSig = r.Headers["X-Khw-Sig"] ?? "";
+                    return sr.ReadToEnd();
+                }
+            }
+            catch (WebException ex)
+            {
+                HttpWebResponse r = ex.Response as HttpWebResponse;
+                if (r == null) throw;
+                string t = "";
+                try { using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8)) t = sr.ReadToEnd(); } catch { }
+                finally { r.Close(); }
+                throw new Exception("اللوحة ردّت " + (int)r.StatusCode + (t.Length > 0 ? ": " + (t.Length > 200 ? t.Substring(0, 200) : t) : ""));
+            }
+        }
+
+        static void PanelTick(object state)
+        {
+            if (!PanelOn() || PanelClock.ElapsedMilliseconds < Interlocked.Read(ref PanelDueMs)) return;
+            if (Interlocked.Exchange(ref PanelBusy, 1) == 1) return;
+            long next = 300;
+            try { next = PanelPush(); }
+            catch (Exception ex)
+            {
+                /* انقطاع عابر: نعاود بعد دقيقة (مش خمس) حتى ما يتأخرش أمر من اللوحة */
+                lock (PanelGate) PanelLastErr = ex.Message;
+                int every = EnvInt("QIRTASIYA_PANEL_EVERY", 0);
+                next = every > 0 ? Math.Max(3, Math.Min(60, every)) : 60;
+            }
+            finally
+            {
+                Interlocked.Exchange(ref PanelDueMs, PanelClock.ElapsedMilliseconds + next * 1000L);
+                Interlocked.Exchange(ref PanelBusy, 0);
+            }
+        }
+
+        static string PanelLastBackup()
+        {
+            try
+            {
+                DateTime best = DateTime.MinValue;
+                if (!string.IsNullOrEmpty(BackupDir) && Directory.Exists(BackupDir))
+                {
+                    foreach (string f in Directory.GetFiles(BackupDir)) { DateTime t = File.GetLastWriteTime(f); if (t > best) best = t; }
+                    foreach (string f in Directory.GetDirectories(BackupDir)) { DateTime t = Directory.GetLastWriteTime(f); if (t > best) best = t; }
+                }
+                return best == DateTime.MinValue ? "" : best.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            }
+            catch { return ""; }
+        }
+
+        /* التقرير، والرد أوامر هذه المكتبة (للكمبيوتر الرئيسي وحده). يرجّع بعد كم ثانية التقرير الجاي */
+        static long PanelPush()
+        {
+            LicRefresh(false);
+            string no; int day; bool plock;
+            lock (ActLock) { no = LicNoNow; day = LicDay; plock = LicPlock; }
+            if (no == null || no.Length != 8) { lock (PanelGate) PanelLastErr = "ما فيش رقم ترخيص بعد"; return 120; }
+            bool main = !LicReplica();
+            ShopDb d = Db;
+            Dictionary<string, object> r = new Dictionary<string, object>();
+            r["no"] = no;
+            r["ts"] = UnixMs() / 1000;
+            r["role"] = main ? "main" : "second";
+            r["machine"] = Environment.MachineName;
+            r["name"] = d == null ? Environment.MachineName : (d.Local("sync.name") ?? Environment.MachineName);
+            r["ver"] = AppVersion;
+            r["edition"] = BuildInfo.Edition;
+            r["os"] = Environment.OSVersion.VersionString;
+            Dictionary<string, object> lic = new Dictionary<string, object>();
+            lic["forever"] = day == 0;
+            lic["active"] = LicActive();
+            lic["expired"] = day > 0 && LicToday() >= day;
+            lic["until"] = day > 0 ? LicDate(day - 1) : "";
+            r["lic"] = lic;
+            r["plock"] = plock;
+            r["backup"] = PanelLastBackup();
+            try
+            {
+                Dictionary<string, object> st = Sync == null ? null : Sync.Status();
+                if (st != null && Json.Str(st, "url").Length > 0)
+                {
+                    Dictionary<string, object> link = new Dictionary<string, object>();
+                    Uri u;
+                    link["host"] = Uri.TryCreate(Json.Str(st, "url"), UriKind.Absolute, out u) ? u.Host : "";
+                    link["lastOk"] = st.ContainsKey("lastOk") && st["lastOk"] != null ? Convert.ToString(st["lastOk"], CultureInfo.InvariantCulture) : "";
+                    link["error"] = Json.Str(st, "error");
+                    r["link"] = link;
+                }
+            }
+            catch { }
+            if (main)
+            {
+                string facts;
+                lock (PanelGate) facts = PanelFacts;
+                if (facts.Length > 0) { try { r["facts"] = Json.Parse(facts); } catch { } }
+                try { Dictionary<string, object> dv = Sync == null ? null : Sync.Devices(); if (dv != null) r["devices"] = dv; } catch { }
+            }
+            List<object> errs = new List<object>(), acks = new List<object>();
+            lock (PanelGate)
+            {
+                foreach (Dictionary<string, object> e in PanelErrs) errs.Add(new Dictionary<string, object>(e));
+                foreach (Dictionary<string, object> a in PanelAcks) acks.Add(a);
+            }
+            r["errs"] = errs;
+            r["acks"] = acks;
+            string body = Json.Write(r), rs;
+            string resp = PanelPost("r/report", body, PanelMac("khw-panel|", body), "application/json; charset=utf-8", out rs);
+            if (!SameText(rs, PanelMac("khw-panel-cmd|", resp))) throw new Exception("رد اللوحة مش مختوم بختم التراخيص");
+            lock (PanelGate)
+            {
+                foreach (object o in errs)
+                {
+                    Dictionary<string, object> sent = (Dictionary<string, object>)o;
+                    for (int i = 0; i < PanelErrs.Count; i++)
+                    {
+                        Dictionary<string, object> e = PanelErrs[i];
+                        if ((string)e["src"] != (string)sent["src"] || (string)e["msg"] != (string)sent["msg"]) continue;
+                        long left = (long)e["n"] - (long)sent["n"];
+                        if (left > 0) e["n"] = left; else PanelErrs.RemoveAt(i);
+                        break;
+                    }
+                }
+                foreach (object a in acks) PanelAcks.Remove((Dictionary<string, object>)a);
+                PanelLastOk = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+                PanelLastErr = "";
+            }
+            Dictionary<string, object> j = Json.Parse(resp) as Dictionary<string, object>;
+            long next = j == null ? 600 : Json.Long(j, "next", 600);
+            if (main && j != null) foreach (object o in Json.Arr(j, "cmds")) PanelRun(o as Dictionary<string, object>);
+            lock (PanelGate) if (PanelAcks.Count > 0) next = Math.Min(next, 5);
+            int every = EnvInt("QIRTASIYA_PANEL_EVERY", 0);
+            if (every > 0) next = Math.Min(next, every);
+            return Math.Max(3, Math.Min(next, 3600));
+        }
+
+        static void PanelAck(long id, bool ok, string msg)
+        {
+            Dictionary<string, object> a = new Dictionary<string, object>();
+            a["id"] = id; a["ok"] = ok; a["msg"] = msg ?? "";
+            lock (PanelGate) PanelAcks.Add(a);
+            Interlocked.Exchange(ref PanelDueMs, 0);
+        }
+
+        static void PanelRun(Dictionary<string, object> c)
+        {
+            if (c == null) return;
+            long id = Json.Long(c, "id", 0);
+            string type = Json.Str(c, "type");
+            if (id <= 0) return;
+            lock (PanelGate) { if (PanelSeen.Contains(id)) return; PanelSeen.Add(id); }
+            if (type == "dev" || type == "msg" || type == "data") { lock (PanelGate) PanelUi.Add(Json.Write(c)); return; }
+            bool ok = false;
+            string msg;
+            try
+            {
+                if (type == "code")
+                {
+                    Dictionary<string, object> res = Json.Parse(LicActivate("{\"code\":" + JsonStr(Json.Str(c, "code")) + "}")) as Dictionary<string, object>;
+                    ok = res != null && Json.Bool(res, "ok");
+                    msg = ok ? LicSummary() : (res == null ? "" : Json.Str(res, "error"));
+                }
+                else if (type == "lock" || type == "unlock") ok = PlockApply(Json.Obj(c, "lock"), out msg);
+                else msg = "أمر مش معروف — حدّث المنظومة";
+            }
+            catch (Exception ex) { msg = ex.Message; }
+            Log("لوحة المطور: " + type + (ok ? " نُفّذ" : " لم يُنفّذ: " + msg));
+            PanelAck(id, ok, msg);
+        }
+
+        /* بيانات المكتبة (لما تطلبها اللوحة): من الواجهة، بلا سعر الشراء والربح وكلمات السر، مضغوطة وقطعاً مختومة */
+        static string PanelData(string json)
+        {
+            if (!PanelOn()) return "{\"ok\":false,\"error\":\"اللوحة مش مفعّلة\"}";
+            string no;
+            lock (ActLock) no = LicNoNow;
+            if (no == null || no.Length != 8 || LicReplica()) return "{\"ok\":false,\"error\":\"من الكمبيوتر الرئيسي بس\"}";
+            string b64;
+            using (MemoryStream ms = new MemoryStream())
+            {
+                using (System.IO.Compression.GZipStream gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionMode.Compress, true))
+                {
+                    byte[] raw = Encoding.UTF8.GetBytes(json ?? "{}");
+                    gz.Write(raw, 0, raw.Length);
+                }
+                b64 = Convert.ToBase64String(ms.ToArray());
+            }
+            const int Part = 700000;
+            int of = Math.Max(1, (b64.Length + Part - 1) / Part);
+            if (of > 300) return "{\"ok\":false,\"error\":\"البيانات كبيرة بزاف\"}";
+            byte[] idb = new byte[8];
+            using (RandomNumberGenerator g = RandomNumberGenerator.Create()) g.GetBytes(idb);
+            StringBuilder ids = new StringBuilder();
+            foreach (byte x in idb) ids.Append(x.ToString("x2", CultureInfo.InvariantCulture));
+            string id = ids.ToString();
+            for (int i = 0; i < of; i++)
+            {
+                string chunk = b64.Substring(i * Part, Math.Min(Part, b64.Length - i * Part)), rs;
+                string q = "no=" + no + "&id=" + id + "&part=" + i.ToString(CultureInfo.InvariantCulture) + "&of=" + of.ToString(CultureInfo.InvariantCulture);
+                string sig = PanelMac("khw-panel-data|" + no + "|" + id + "|" + i.ToString(CultureInfo.InvariantCulture) + "|" + of.ToString(CultureInfo.InvariantCulture) + "|", chunk);
+                PanelPost("r/data?" + q, chunk, sig, "text/plain; charset=utf-8", out rs);
+            }
+            return "{\"ok\":true,\"parts\":" + of.ToString(CultureInfo.InvariantCulture) + ",\"size\":" + b64.Length.ToString(CultureInfo.InvariantCulture) + "}";
+        }
+
+        static string PanelFactsIn(string body)
+        {
+            if (body != null && body.Length < 300000) lock (PanelGate) PanelFacts = body;
+            List<object> cmds = new List<object>();
+            lock (PanelGate)
+            {
+                foreach (string c in PanelUi) { try { cmds.Add(Json.Parse(c)); } catch { } }
+                PanelUi.Clear();
+            }
+            return "{\"ok\":true,\"cmds\":" + Json.Write(cmds) + "}";
+        }
+
+        static string PanelStatusJson()
+        {
+            string ok, err;
+            lock (PanelGate) { ok = PanelLastOk; err = PanelLastErr; }
+            Uri u;
+            string host = Uri.TryCreate(PanelUrl(), UriKind.Absolute, out u) ? u.Host : "";
+            return "{\"ok\":true,\"on\":" + (PanelOn() ? "true" : "false") + ",\"host\":" + JsonStr(host) + ",\"lastOk\":" + JsonStr(ok) + ",\"error\":" + JsonStr(err) + "}";
+        }
+
+        /* القفل من اللوحة: {no, on, at, sig} مختوم بختم التراخيص. الأحدث يغلب، ويصل كل الأجهزة في بيانات المحل (meta.plock)،
+           وكل جهاز يحفظ أحدث ما رآه (plock.txt) فاسترجاع نسخة قديمة لا يفتح مكتبة مقفولة */
+        static bool PlockValid(Dictionary<string, object> t, string no)
+        {
+            if (t == null || LicKey == null || no == null || no.Length != 8) return false;
+            long at = Json.Long(t, "at", 0);
+            if (License.CleanNo(Json.Str(t, "no")) != no || at <= 0) return false;
+            string want = PanelMac("khw-plock|", no + "|" + (Json.Bool(t, "on") ? "1" : "0") + "|" + at.ToString(CultureInfo.InvariantCulture));
+            return SameText(Json.Str(t, "sig"), want);
+        }
+
+        static Dictionary<string, object> PlockLocal(string no)
+        {
+            Dictionary<string, object> best = null;
+            foreach (string line in ActReadText("plock.txt", "plock").Split('\n'))
+            {
+                string s = line.Trim();
+                if (s.Length == 0) continue;
+                Dictionary<string, object> t = null;
+                try { t = Json.Parse(s) as Dictionary<string, object>; } catch { }
+                if (PlockValid(t, no) && (best == null || Json.Long(t, "at", 0) > Json.Long(best, "at", 0))) best = t;
+            }
+            return best;
+        }
+
+        static Dictionary<string, object> PlockClean(Dictionary<string, object> t)
+        {
+            Dictionary<string, object> c = new Dictionary<string, object>();
+            c["no"] = License.CleanNo(Json.Str(t, "no")); c["on"] = Json.Bool(t, "on"); c["at"] = Json.Long(t, "at", 0); c["sig"] = Json.Str(t, "sig");
+            return c;
+        }
+
+        static bool PlockApply(Dictionary<string, object> t, out string msg)
+        {
+            string no;
+            lock (ActLock) no = LicNoNow;
+            if (!PlockValid(t, no)) { msg = "القفل مش مختوم لهذه المكتبة"; return false; }
+            Dictionary<string, object> cur = PlockLocal(no);
+            if (cur == null || Json.Long(t, "at", 0) > Json.Long(cur, "at", 0)) lock (ActLock) ActWriteText("plock.txt", "plock", Json.Write(PlockClean(t)));
+            LicRefresh(true);
+            bool on;
+            lock (ActLock) on = LicPlock;
+            msg = on ? "المكتبة مقفولة" : "المكتبة مفتوحة";
+            if (Sync != null) WakeSync(true);
+            return on == Json.Bool(t, "on");
+        }
+
         // ---------- التفعيل (قرار 0028، والرمز الثابت قرار 0030) ----------
         /* بصمة رمز التفعيل: «P1:<الدورات>:<الملح>:<البصمة>» — PBKDF2 للرمز بحروف صغيرة
            (src/Activation.cs). الرمز نفسه لا يدخل هنا ولا المستودع أبداً؛ صاحب المنظومة يعرفه.
@@ -1148,6 +1511,7 @@ namespace Qirtasiya
         static byte[] LicKey;                 // null: نسخة بلا ختم (الاختبارات) — الترخيص معطّل
         static int LicDay = -1;               // -1 بلا ترخيص، 0 مدى الحياة، وإلا يوم القفل (أيام منذ 2026-01-01)
         static string LicNoNow = "";
+        static bool LicPlock;                 // مقفولة من لوحة المطور (قرار 0034)
         static ShopDb LicDbSeen;
         static long LicGenSeen = -2, LicAtMs;
 
@@ -1208,6 +1572,7 @@ namespace Qirtasiya
                 try { ActNow(); }
                 catch (Exception e) { Log("الترخيص: " + e.Message); }
             }, null, 15000, 15000);
+            PanelStart();
         }
 
         /* اليوم بتقويم ليبيا (LicLocal)، من الساعة المعتمدة: إرجاع الساعة لا يمدّد الاشتراك */
@@ -1298,11 +1663,24 @@ namespace Qirtasiya
                     if (LicBetter(day, best)) { best = day; bestCode = License.Norm(p[1].Trim()); }
                 }
             }
+            /* قفل لوحة المطور: الأحدث بين بيانات المحل وما حفظه هذا الجهاز */
+            Dictionary<string, object> pMeta = null, pBest = null;
+            if (no.Length == 8 && LicKey != null)
+            {
+                Dictionary<string, object> mp = meta == null ? null : Json.Obj(meta, "plock");
+                if (PlockValid(mp, no)) pMeta = mp;
+                Dictionary<string, object> pl = PlockLocal(no);
+                pBest = pMeta;
+                if (pl != null && (pBest == null || Json.Long(pl, "at", 0) > Json.Long(pBest, "at", 0))) pBest = pl;
+                if (pMeta != null && (pl == null || Json.Long(pMeta, "at", 0) > Json.Long(pl, "at", 0)))
+                    lock (ActLock) ActWriteText("plock.txt", "plock", Json.Write(PlockClean(pMeta)));
+            }
+            bool plockOn = pBest != null && Json.Bool(pBest, "on");
             /* حسابان معاً (النبض وكود يُكتب): لا ينشر الأقدم فوق الأحدث */
             lock (ActLock)
             {
                 if (my < LicPublishedSeq) return;
-                LicPublishedSeq = my; LicDay = best; LicNoNow = no; LicBestCode = bestCode;
+                LicPublishedSeq = my; LicDay = best; LicNoNow = no; LicBestCode = bestCode; LicPlock = plockOn;
             }
             /* أحسن كود يبقى على الجهاز نفسه أيضاً: استرجاع نسخة قديمة، أو بيانات استُبدلت، لا يضيّعه */
             if (bestCode.Length == 12 && !lines.Contains(no + "|" + bestCode))
@@ -1326,6 +1704,7 @@ namespace Qirtasiya
                 Dictionary<string, object> set = new Dictionary<string, object>();
                 if (meta == null || Json.Str(meta, "licNo") != no) set["licNo"] = no;
                 if (bestCode.Length == 12 && LicBetter(best, metaDay)) set["license"] = LicObj(no, bestCode, best);
+                if (pBest != null && (pMeta == null || Json.Long(pBest, "at", 0) > Json.Long(pMeta, "at", 0))) set["plock"] = PlockClean(pBest);
                 if (set.Count > 0) LicWriteMeta(set);
             }
         }
@@ -1361,7 +1740,9 @@ namespace Qirtasiya
         {
             LicRefresh(false);
             int day;
-            lock (ActLock) day = LicDay;
+            bool pl;
+            lock (ActLock) { day = LicDay; pl = LicPlock; }
+            if (pl) return false;
             if (day == 0) return true;
             if (day < 0) return false;
             return LicToday() < day;
@@ -1400,6 +1781,9 @@ namespace Qirtasiya
             sb.Append(",\"contact\":").Append(JsonStr(BuildInfo.Contact));
             sb.Append(",\"device\":").Append(JsonStr(ActDevice()));
             sb.Append(",\"edition\":").Append(JsonStr(BuildInfo.Edition));
+            bool plk;
+            lock (ActLock) plk = LicPlock;
+            sb.Append(",\"plock\":").Append(plk ? "true" : "false");
             sb.Append('}');
             return sb.ToString();
         }
@@ -3796,6 +4180,8 @@ namespace Qirtasiya
             catch (Exception ex)
             {
                 Log("فشل الطلب [" + reqLine + "] : " + ex.GetType().Name + " : " + ex.Message);
+                if (!(ex is IOException || ex is SocketException || ex is ObjectDisposedException))
+                    PanelErr("المحرك", ex.GetType().Name + ": " + ex.Message + " [" + (reqLine ?? "").Split('?')[0] + "]");
                 try { CloseGracefully(client); }
                 catch { }
             }
@@ -4295,6 +4681,34 @@ namespace Qirtasiya
             {
                 SendJson(s, "{\"ok\":true,\"online\":" + (NetOnline() ? "true" : "false") + "}");
                 return;
+            }
+
+            if (path.StartsWith("/api/panel/") && General)
+            {
+                string pb = body == null ? "" : Encoding.UTF8.GetString(body);
+                Dictionary<string, object> pj = null;
+                if (method == "POST" && path != "/api/panel/facts" && path != "/api/panel/data") { try { pj = Json.Parse(pb) as Dictionary<string, object>; } catch { } }
+                if (path == "/api/panel/facts" && method == "POST") { SendJson(s, PanelFactsIn(pb)); return; }
+                if (path == "/api/panel/ack" && method == "POST")
+                {
+                    if (pj != null && Json.Long(pj, "id", 0) > 0) PanelAck(Json.Long(pj, "id", 0), Json.Bool(pj, "ok"), Json.Str(pj, "msg"));
+                    SendJson(s, "{\"ok\":true}");
+                    return;
+                }
+                if (path == "/api/panel/err" && method == "POST")
+                {
+                    if (pj != null) PanelErr(Json.Str(pj, "src"), Json.Str(pj, "msg"));
+                    SendJson(s, "{\"ok\":true}");
+                    return;
+                }
+                if (path == "/api/panel/data" && method == "POST")
+                {
+                    try { SendJson(s, PanelData(pb)); }
+                    catch (Exception ex) { SendJson(s, "{\"ok\":false,\"error\":" + JsonStr(ex.Message) + "}"); }
+                    return;
+                }
+                if (path == "/api/panel/now" && method == "POST") { Interlocked.Exchange(ref PanelDueMs, 0); SendJson(s, "{\"ok\":true}"); return; }
+                if (path == "/api/panel/status") { SendJson(s, PanelStatusJson()); return; }
             }
 
             if (path == "/api/dev-unlock" && method == "POST" && General)

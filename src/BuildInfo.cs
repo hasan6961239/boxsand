@@ -21,5 +21,7 @@ namespace Qirtasiya
         public const string Contact = "";
         /* منظومة خوارزم: بصمة رمز خيارات المطور (P1:…، tools/dev-key.py). فارغة = خيارات المطور مقفولة */
         public const string DevKey = "";
+        /* منظومة خوارزم: عنوان لوحة المطور (cloud/dev-panel.js، قرار 0034) — KHW_PANEL وقت البناء. فارغ = بلا تقارير */
+        public const string Panel = "";
     }
 }

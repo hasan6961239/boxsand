@@ -2083,3 +2083,12 @@ body.act-body{background:var(--bg,#f1f2f1);min-height:100vh;margin:0}
 .dev-info{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:14px}
 .dev-info b{font-family:var(--font-num)}
 .dev-log{max-height:260px;overflow:auto;background:#16181b;color:#d6dde3;border-radius:12px;padding:12px;font:12px/1.6 "DejaVu Sans Mono",Consolas,monospace;direction:ltr;text-align:left;white-space:pre-wrap}
+
+/* لوحة المطور (قرار 0034): رسالة صاحب المنظومة */
+.panel-msg { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 9000; display: flex; gap: 12px; align-items: flex-start;
+  max-width: min(620px, calc(100vw - 32px)); background: #fff; border: 2px solid var(--pri, #0f6e66); border-radius: 14px; padding: 12px 16px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.18); }
+.panel-msg .pm-ic { font-size: 22px; line-height: 1; }
+.panel-msg .pm-t { flex: 1; }
+.panel-msg .pm-t p { margin: 4px 0 0; white-space: pre-wrap; line-height: 1.7; }
+.panel-msg .btn { align-self: center; }

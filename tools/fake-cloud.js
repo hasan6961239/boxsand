@@ -122,8 +122,8 @@ function kv() {
 
 /* ---------- الخادم ---------- */
 
-async function loadWorker() {
-  const src = fs.readFileSync(path.join(ROOT, 'cloud', 'worker.js'), 'utf8');
+async function loadWorker(file) {
+  const src = fs.readFileSync(path.join(ROOT, 'cloud', file || 'worker.js'), 'utf8');
   /* worker.js وحدة ES (export default). من نص الملف نفسه، بلا نسخة.
      كل خادم بنسخة وحدة خاصة به (كـisolate جديد): العنوان نفسه يعيد الوحدة
      المحفوظة، فيبقى v2Ready صحيحاً من الخادم الأول وقاعدة الثاني بلا جداول */
@@ -136,11 +136,12 @@ if (!globalThis.caches) {
   globalThis.caches = { default: { async match() { return undefined; }, async put() { } } };
 }
 
-/* opts: { port, secret, noD1, dbFile, fail(req) → رمز حالة لإفشال طلب عمداً، أو ‎-1 لقطع الاتصال } */
+/* opts: { port, secret, noD1, dbFile, fail(req) → رمز حالة لإفشال طلب عمداً، أو ‎-1 لقطع الاتصال,
+   file: ملف آخر من cloud/ (dev-panel.js: لوحة المطور)، env: متغيرات وأسرار زيادة } */
 async function start(opts) {
   opts = opts || {};
-  const worker = await loadWorker();
-  const env = { SHOP_SECRET: opts.secret || 'test-secret', SHOP: kv() };
+  const worker = await loadWorker(opts.file);
+  const env = Object.assign({ SHOP_SECRET: opts.secret || 'test-secret', SHOP: kv() }, opts.env || {});
   if (!opts.noD1) env.DB = d1(opts.dbFile);
   const log = [];
   const timing = [];

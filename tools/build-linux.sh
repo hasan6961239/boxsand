@@ -33,7 +33,7 @@ esac
 mkdir -p build
 # منظومة خوارزم (قرار 0032): ختم التراخيص ورقم واتساب صاحب المنظومة من خارج المستودع —
 #   KHW_SEAL (الختم السري نفسه) أو KHW_LICKEY (ناتج tools/lic-key.py)، وKHW_CONTACT (218xxxxxxxxx)
-LICKEY=""; CONTACT=""; DEVKEY=""
+LICKEY=""; CONTACT=""; DEVKEY=""; PANEL=""
 if [ "$EDITION" = khwarizm ]; then
   if [ -n "${KHW_SEAL:-}" ]; then LICKEY=$(python3 tools/lic-key.py "$KHW_SEAL"); else LICKEY=${KHW_LICKEY:-}; fi
   CONTACT=${KHW_CONTACT:-}
@@ -42,8 +42,11 @@ if [ "$EDITION" = khwarizm ]; then
   # رمز خيارات المطور: KHW_DEVCODE (الرمز، يُحوَّل لبصمته هنا) أو KHW_DEVKEY (ناتج tools/dev-key.py). بدونهما خيارات المطور مقفولة
   if [ -n "${KHW_DEVCODE:-}" ]; then DEVKEY=$(python3 tools/dev-key.py) || exit 1; else DEVKEY=${KHW_DEVKEY:-}; fi
   [ -n "$DEVKEY" ] || echo "تنبيه: بلا KHW_DEVCODE — خيارات المطور مقفولة في هذه النسخة" >&2
+  # عنوان لوحة المطور (cloud/dev-panel.js، قرار 0034): KHW_PANEL=https://khwarizm-panel.xxxx.workers.dev/ — بدونه بلا تقارير
+  PANEL=${KHW_PANEL:-}
+  if [ -n "$PANEL" ]; then [[ "$PANEL" =~ ^https://[a-zA-Z0-9.-]+(/[a-zA-Z0-9._/-]*)?$ ]] || { echo "KHW_PANEL: عنوان https كامل" >&2; exit 1; }; else echo "تنبيه: بلا KHW_PANEL — المنظومة ما تبعتش تقارير للوحة المطور" >&2; fi
 fi
-echo "namespace Qirtasiya { static class BuildInfo { public const string Stamp = \"$STAMP\"; public const string Edition = \"$EDITION\"; public const string LicKey = \"$LICKEY\"; public const string Contact = \"$CONTACT\"; public const string DevKey = \"$DEVKEY\"; } }" > build/BuildInfo.cs
+echo "namespace Qirtasiya { static class BuildInfo { public const string Stamp = \"$STAMP\"; public const string Edition = \"$EDITION\"; public const string LicKey = \"$LICKEY\"; public const string Contact = \"$CONTACT\"; public const string DevKey = \"$DEVKEY\"; public const string Panel = \"$PANEL\"; } }" > build/BuildInfo.cs
 
 RES=(-resource:app/index.html,index.html -resource:app/styles.css,styles.css
      -resource:$PNG,icon.png -resource:cloud/worker.js,worker.js)

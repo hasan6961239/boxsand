@@ -73,6 +73,7 @@ REM الملف المولَّد في build\ لا في src\ (src\BuildInfo.cs ف�
 set LK=
 set CT=
 set DK=
+set PN=
 if /i "!EDITION!"=="khwarizm" (
   if "!KHW_LICKEY!"=="" (
     echo   [خطأ] منظومة خوارزم تحتاج KHW_LICKEY ^(ختم التراخيص^) — بدونه تخرج مفتوحة بلا ترخيص.
@@ -96,8 +97,10 @@ if /i "!EDITION!"=="khwarizm" (
   set CT=!KHW_CONTACT!
   REM رمز خيارات المطور: KHW_DEVKEY = ناتج tools\dev-key.py وهو بصمة الرمز لا الرمز. بدونه خيارات المطور مقفولة
   set DK=!KHW_DEVKEY!
+  REM عنوان لوحة المطور قرار 0034: KHW_PANEL مثل https://khwarizm-panel.xxxx.workers.dev/ وبدونه بلا تقارير
+  set PN=!KHW_PANEL!
 )
-> build\BuildInfo.cs echo namespace Qirtasiya { static class BuildInfo { public const string Stamp = "!STAMP!"; public const string Edition = "!EDITION!"; public const string LicKey = "!LK!"; public const string Contact = "!CT!"; public const string DevKey = "!DK!"; } }
+> build\BuildInfo.cs echo namespace Qirtasiya { static class BuildInfo { public const string Stamp = "!STAMP!"; public const string Edition = "!EDITION!"; public const string LicKey = "!LK!"; public const string Contact = "!CT!"; public const string DevKey = "!DK!"; public const string Panel = "!PN!"; } }
 
 echo   يبني... (بناء !STAMP!)
 "!CSC!" /nologo /target:winexe /optimize+ /out:%OUT% ^

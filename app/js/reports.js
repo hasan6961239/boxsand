@@ -970,6 +970,7 @@ var Rep = (function () {
       '<button class="btn" onclick="Rep.backupNow()">نسخة احتياطية الآن</button>' +
       '<button class="btn" onclick="Rep.devNet()">فحص الإنترنت الآن</button>' +
       '<button class="btn" onclick="Rep.devLog()">اعرض سجل البرنامج</button>' +
+      (App.feat("panel") ? '<button class="btn" onclick="Rep.panelNow()">ابعت تقرير للوحة المطور توّا</button>' : "") +
       '<button class="btn ghost" onclick="Rep.devLock()">🔒 اقفل خيارات المطور</button></div>' +
       '<div id="devLogBox" style="margin-top:12px"></div></div></div></div>';
   }
@@ -978,9 +979,10 @@ var Rep = (function () {
     if (!box) return;
     Promise.all([
       App.apiJson("/api/info").catch(function () { return null; }),
-      fetch("/api/act/status", { headers: { "X-Qirtasiya": "1" } }).then(function (r) { return r.json(); }).catch(function () { return null; })
+      fetch("/api/act/status", { headers: { "X-Qirtasiya": "1" } }).then(function (r) { return r.json(); }).catch(function () { return null; }),
+      App.apiJson("/api/panel/status").catch(function () { return null; })
     ]).then(function (rs) {
-      var info = rs[0] || {}, st = rs[1] || {};
+      var info = rs[0] || {}, st = rs[1] || {}, pn = rs[2] || {};
       var host = document.getElementById("devInfo");
       if (!host) return;
       var lic = !st.required ? "بلا ترخيص (نسخة تجربة)" : !st.active ? "مقفولة — تستنى كود" : st.forever ? "مدى الحياة (بيع)" : "اشتراك لين " + (st.until || "?");
@@ -989,7 +991,8 @@ var Rep = (function () {
         ["رقم الترخيص", st.licNo || "—"],
         ["الترخيص", lic],
         ["هذا الجهاز", App.isSecond && App.isSecond() ? "كمبيوتر ثاني" : "الكمبيوتر الرئيسي"],
-        ["مجلد البيانات", info.dataDir || "—"]
+        ["مجلد البيانات", info.dataDir || "—"],
+        ["لوحة المطور", !pn.on ? "مش مربوطة في هذه النسخة" : pn.error ? "ما وصلتش: " + pn.error : pn.lastOk ? "متصلة — آخر تقرير " + pn.lastOk : "يستنى أول تقرير…"]
       ];
       host.innerHTML = rows.map(function (r) { return "<span class=\"muted\">" + App.esc(r[0]) + "</span><b>" + App.esc(r[1]) + "</b>"; }).join("");
     });
@@ -1035,6 +1038,100 @@ var Rep = (function () {
     }).catch(function () { box.textContent = "ما قدرناش نقرو السجل."; });
   }
   function devLock() { devOpen = 0; App.rerender(); }
+
+  /* ---------- لوحة المطور (قرار 0034) ----------
+     كل دقيقة: الأعداد وحالة خيارات المطور للمحرك (يبعتها للوحة مع تقريره كل 10 دقائق)، والرد أوامر الواجهة:
+     الصفحات والمميزات، رسالة صاحب المنظومة، وبيانات المكتبة. سعر الشراء والربح وكلمات السر ما يطلعوش أبداً */
+  var panelT = null, panelBusy = false;
+  function panelDrop(k) { return /cost|profit/i.test(k) || /^(pass(word)?|pin|pw|hash|salt|secret|token|key)$/i.test(k); }
+  function panelClean(v, depth) {
+    if (Array.isArray(v)) return v.map(function (x) { return panelClean(x, depth + 1); });
+    if (v && typeof v === "object") {
+      if (depth > 5) return undefined;
+      var o = {};
+      for (var k in v) {
+        if (!Object.prototype.hasOwnProperty.call(v, k) || panelDrop(k)) continue;
+        var c = panelClean(v[k], depth + 1);
+        if (c !== undefined) o[k] = c;
+      }
+      return o;
+    }
+    return v;
+  }
+  function panelFacts() {
+    var s = S(), t = App.today(), inv = 0, sales = 0, debts = 0;
+    (s.invoices || []).forEach(function (i) { if (i.date === t && i.kind !== "return") { inv++; sales += App.num(i.total); } });
+    (s.customers || []).forEach(function (c) { var b = App.num(c.balance); if (b > 0) debts += b; });
+    return {
+      name: s.meta.shopName || "", books: (s.books || []).length, stationery: (s.stationery || []).length,
+      customers: (s.customers || []).length, debts: App.r3(debts), invToday: inv, salesToday: App.r3(sales), staff: (s.staff || []).length,
+      dev: {
+        off: (s.meta.dev && s.meta.dev.off) || {}, pages: App.devPages(),
+        feats: DEV_FEATS_UI.map(function (f) { return [f[0].slice(5), f[1]]; }), isbn: Inv.isbnSrcList()
+      }
+    };
+  }
+  function panelSnap() {
+    var s = S(), since = App.addDays ? App.addDays(App.today(), -90) : new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
+    var recent = function (arr) { return (arr || []).filter(function (x) { return String(x.date || x.at || "") >= since; }); };
+    return {
+      at: Date.now(), name: s.meta.shopName || "",
+      books: panelClean(s.books || [], 0), stationery: panelClean(s.stationery || [], 0),
+      customers: panelClean(s.customers || [], 0), suppliers: panelClean(s.suppliers || [], 0),
+      invoices: panelClean(recent(s.invoices), 0), payments: panelClean(recent(s.payments), 0), expenses: panelClean(recent(s.expenses), 0)
+    };
+  }
+  function panelPost(path, body) {
+    return App.apiJson(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: body });
+  }
+  function panelAck(id, ok, msg) { panelPost("/api/panel/ack", JSON.stringify({ id: id, ok: !!ok, msg: msg || "" })).catch(function () { }); }
+  function panelCmd(c) {
+    if (!c || !c.id) return;
+    var m = S().meta;
+    if (c.type === "dev") {
+      m.dev = m.dev || {};
+      m.dev.off = {};
+      Object.keys(c.off || {}).forEach(function (k) { if (/^(page|feat|isbn):/.test(k)) m.dev.off[k] = 1; });
+      App.log("لوحة المطور", "الصفحات والمميزات تغيّرت من لوحة صاحب المنظومة");
+      App.save();
+      App.rebuildNav();
+      App.netStart();
+      if (typeof Staff !== "undefined" && Staff.boot) Staff.boot();
+      App.rerender();
+      panelAck(c.id, true, "تغيّرت");
+    } else if (c.type === "msg") {
+      m.panelMsg = { mid: String(c.mid || c.id), text: String(c.text || "").slice(0, 1000), at: Date.now() };
+      App.save();
+      App.paintPanelMsg();
+      panelAck(c.id, true, "وصلت");
+    } else if (c.type === "data") {
+      var snap;
+      try { snap = JSON.stringify(panelSnap()); } catch (e) { panelAck(c.id, false, String(e && e.message)); return; }
+      panelPost("/api/panel/data", snap).then(function (r) {
+        panelAck(c.id, !!(r && r.ok), r && r.ok ? "انبعتت (" + Math.max(1, Math.round(r.size / 1024)) + " ك.ب)" : (r && r.error) || "ما انبعتتش");
+      }).catch(function () { panelAck(c.id, false, "ما انبعتتش"); });
+    }
+  }
+  function panelTick() {
+    if (panelBusy || !S() || !S().meta) return;
+    var body;
+    try { body = JSON.stringify(panelFacts()); } catch (e) { return; }
+    panelBusy = true;
+    panelPost("/api/panel/facts", body).then(function (r) { (r && r.cmds || []).forEach(panelCmd); })
+      .catch(function () { }).then(function () { panelBusy = false; });
+  }
+  function panelStart() {
+    if (panelT || !App.feat("panel")) return;
+    panelT = setInterval(panelTick, 60000);
+    setTimeout(panelTick, 4000);
+  }
+  function panelNow() {
+    panelTick();
+    App.apiJson("/api/panel/now", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then(function () {
+      App.toast("انبعت للوحة المطور — شوف حالتها بعد شوية", "ok");
+      setTimeout(devLoad, 8000);
+    }).catch(function () { });
+  }
 
   function setGeneral() {
     var m = S().meta;
@@ -2141,7 +2238,7 @@ var Rep = (function () {
     copyDir: copyDir, linkMain: linkMain, linkSecond: linkSecond, linkNow: linkNow, linkStop: linkStop,
     phoneLink: phoneLink, phoneSecond: phoneSecond, phoneStop: phoneStop, phoneSite: phoneSite,
     dashboard: dashboard, reports: reports, settings: settings, firstRun: firstRun,
-    setTab: goSetTab, devUnlock: devUnlock, devSet: devSet, devNet: devNet, devLog: devLog, devLock: devLock, pickLogo: pickLogo, dropLogo: dropLogo, loadDevs: loadDevs,
+    setTab: goSetTab, devUnlock: devUnlock, devSet: devSet, devNet: devNet, devLog: devLog, devLock: devLock, panelStart: panelStart, panelTick: panelTick, panelNow: panelNow, panelFacts: panelFacts, panelSnap: panelSnap, pickLogo: pickLogo, dropLogo: dropLogo, loadDevs: loadDevs,
     syncDevicesNow: syncDevicesNow, syncBranchesNow: syncBranchesNow, setBranchEvery: setBranchEvery, unlinkDev: unlinkDev,
     setRange: setRange, quick: quick, printReport: printReport,
     setMeta: setMeta, setList: setList, letters: letters, allLetters: allLetters,

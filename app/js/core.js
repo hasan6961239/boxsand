@@ -23,7 +23,7 @@ var App = (function () {
       staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1,
       subjects: 1, exportPage: 1, oldImport: 1, authors: 1, devices: 1, fastSync: 1, hideMoney: 1, terms4: 1
     },
-    khwarizm: { staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1, single: 1, isbnMulti: 1, net: 1, devOpts: 1 }
+    khwarizm: { staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1, single: 1, isbnMulti: 1, net: 1, devOpts: 1, panel: 1 }
   };
   /* منظومة خوارزم: ما يطفيه صاحب المنظومة من «خيارات المطور» (S.meta.dev.off، يصل كل أجهزة المكتبة).
      «page:<صفحة>» يخفيها من الشريط، و«feat:<ميزة>» يطفيها. مصراتة وطرابلس: لا شيء من هذا */
@@ -230,12 +230,14 @@ var App = (function () {
 
   function licScreen() {
     actOn = true;
-    var exp = !!act.expired;
+    var exp = !!act.expired, plock = !!act.plock;
     document.body.innerHTML =
       '<div class="act-screen"><div class="card act-card">' +
       '<img class="lic-logo" src="icon.png" alt="">' +
-      "<h2>" + (exp ? "يرجى التواصل لتجديد الاشتراك" : "تفعيل منظومة خوارزم للمكاتب") + "</h2>" +
-      '<p class="muted act-lead">' + (exp
+      "<h2>" + (plock ? "المنظومة موقوفة — يرجى التواصل مع صاحب المنظومة" : exp ? "يرجى التواصل لتجديد الاشتراك" : "تفعيل منظومة خوارزم للمكاتب") + "</h2>" +
+      '<p class="muted act-lead">' + (plock
+        ? "صاحب المنظومة وقّف المنظومة في هذه المكتبة، على كل أجهزتها. بياناتك محفوظة زي ما هي.<br>تواصل معاه، وتفتح وحدها لما يفتحها."
+        : exp
         ? "انتهى الاشتراك يوم <b dir=\"ltr\">" + esc(act.until || "") + "</b>، والمنظومة مقفولة على كل أجهزة المكتبة.<br>بعد التجديد اكتب الكود هنا."
         : act.second && !act.licNo ? "هذا كمبيوتر ثانٍ لم تصله بيانات الكمبيوتر الرئيسي، أو قاعدته منسوخة من جهاز آخر: اربطه من جديد تحت."
         : act.second ? "هذا كمبيوتر ثانٍ: يتفعّل وحده لما يتفعّل الكمبيوتر الرئيسي، أو اكتب كود المكتبة هنا."
@@ -271,7 +273,7 @@ var App = (function () {
        وتُرسم من جديد لو تغيّر ما فيها (رقم الترخيص بعد الربط، كمبيوتر ثانٍ، انتهى الاشتراك) */
     setInterval(function () {
       actStatus().then(function (d) {
-        if (d && d.ok && (d.active || (d.licNo || "") !== (act.licNo || "") || !!d.second !== !!act.second || !!d.expired !== !!act.expired)) location.reload();
+        if (d && d.ok && (d.active || (d.licNo || "") !== (act.licNo || "") || !!d.second !== !!act.second || !!d.expired !== !!act.expired || !!d.plock !== !!act.plock)) location.reload();
       });
     }, 20000);
   }
@@ -3358,12 +3360,43 @@ var App = (function () {
 
   /* ---------- الساعة ---------- */
 
+  /* ---------- لوحة المطور (قرار 0034): رسالة صاحب المنظومة فوق، وأخطاء الواجهة توصل اللوحة ---------- */
+  var panelErrN = 0;
+  function panelBoot() {
+    if (!feat("panel")) return;
+    window.addEventListener("error", function (e) { panelErr("الواجهة", (e && e.message || "خطأ") + (e && e.filename ? " — " + String(e.filename).split("/").pop() + ":" + (e.lineno || 0) : "")); });
+    window.addEventListener("unhandledrejection", function (e) { var r = e && e.reason; panelErr("الواجهة", "وعد مرفوض: " + (r && r.message || String(r || ""))); });
+    paintPanelMsg();
+    if (typeof Rep !== "undefined" && Rep.panelStart) Rep.panelStart();
+  }
+  function panelErr(src, msg) {
+    if (panelErrN++ > 30) return;
+    try { fetch("/api/panel/err", { method: "POST", headers: { "X-Qirtasiya": "1", "Content-Type": "application/json" }, body: JSON.stringify({ src: src, msg: String(msg).slice(0, 400) }) }).catch(function () { }); } catch (e) { }
+  }
+  function paintPanelMsg() {
+    var m = S && S.meta && S.meta.panelMsg, el = document.getElementById("panelMsg");
+    var seen = "";
+    try { seen = localStorage.getItem("khw.msg") || ""; } catch (e) { }
+    if (!feat("panel") || !m || !m.text || seen === String(m.mid)) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "panelMsg"; el.className = "panel-msg";
+      document.body.appendChild(el);
+    }
+    var key = String(m.mid);
+    if (el.getAttribute("data-mid") === key) return;
+    el.setAttribute("data-mid", key);
+    el.innerHTML = '<span class="pm-ic">✉</span><div class="pm-t"><b>رسالة من صاحب المنظومة</b><p>' + esc(m.text) + '</p></div><button type="button" class="btn sm">تمام</button>';
+    el.querySelector("button").onclick = function () { try { localStorage.setItem("khw.msg", key); } catch (e) { } el.remove(); };
+  }
+
   function tickClock() {
     var d = new Date();
     var p = function (x) { return (x < 10 ? "0" : "") + x; };
     var el = document.getElementById("clock");
     if (el) el.textContent = dateAr(today()) + " — " + p(d.getHours()) + ":" + p(d.getMinutes());
     paintNet();
+    if (feat("panel")) paintPanelMsg();
   }
 
   /* ---------- منظومة خوارزم: مؤشر الإنترنت (جنب التاريخ) ----------
@@ -3581,6 +3614,7 @@ var App = (function () {
       window.addEventListener("hashchange", route);
       tickClock(); setInterval(tickClock, 20000);
       netStart();
+      panelBoot();
 
       document.addEventListener("keydown", function (e) {
         if (e.key === "F2") { e.preventDefault(); location.hash = "#/pos"; }
@@ -3663,7 +3697,7 @@ var App = (function () {
     devPages: function () {
       return PAGES.filter(function (p) { return p.k && !p.inSet && !DEV_FIXED[p.k] && (!p.x4 || (FEATS[edName()] || {})[p.x4]); })
         .map(function (p) { return [p.k, pageName(p)]; });
-    }, netStart: netStart, netCheck: netCheck, edition: function () { return EDITION; }, can: can, allow: allow, closeTop: closeTop, rebuildNav: function () { buildNav(); refreshBadges(); }, fitRail: fitRail,
+    }, netStart: netStart, netCheck: netCheck, paintPanelMsg: paintPanelMsg, panelErr: panelErr, edition: function () { return EDITION; }, can: can, allow: allow, closeTop: closeTop, rebuildNav: function () { buildNav(); refreshBadges(); }, fitRail: fitRail,
     /* للاختبار: الحفظ بالفرق */
     __snap: {
       of: snapOf, text: snapText, patch: snapPatch, apply: x3Apply,

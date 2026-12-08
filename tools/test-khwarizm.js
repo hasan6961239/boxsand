@@ -429,7 +429,7 @@ async function saved(p) {
 
     console.log('\n== 8. مصراتة وطرابلس كما كانتا ==');
     const eds = await p.evaluate(() => {
-      const fl = ['staff', 'logs', 'firstCount', 'zeroPrice', 'phoneShop', 'single', 'subjects', 'authors', 'devices', 'fastSync', 'hideMoney', 'terms4', 'oldImport', 'exportPage', 'isbnMulti', 'net', 'devOpts'];
+      const fl = ['staff', 'logs', 'firstCount', 'zeroPrice', 'phoneShop', 'single', 'subjects', 'authors', 'devices', 'fastSync', 'hideMoney', 'terms4', 'oldImport', 'exportPage', 'isbnMulti', 'net', 'devOpts', 'panel'];
       const out = {};
       for (const ed of ['misrata', 'tripoli']) {
         document.body.setAttribute('data-edition', ed);
@@ -438,7 +438,7 @@ async function saved(p) {
       document.body.setAttribute('data-edition', 'khwarizm');
       return out;
     });
-    ok(eds.misrata.on.length === 0 && !eds.misrata.x4, 'مصراتة: لا شيء من هذا (كما كانت) — ولا البحث في مصادر كثيرة ولا مؤشر الإنترنت ولا خيارات المطور', eds.misrata);
+    ok(eds.misrata.on.length === 0 && !eds.misrata.x4, 'مصراتة: لا شيء من هذا (كما كانت) — ولا البحث في مصادر كثيرة ولا مؤشر الإنترنت ولا خيارات المطور ولا لوحة المطور', eds.misrata);
     ok(eds.tripoli.x4 && eds.tripoli.on.length === 13 && !eds.tripoli.on.includes('single'), 'طرابلس: كل ما بُني لها، وبلا «مكتبة واحدة»', eds.tripoli);
     await p.close();
     const bad = ['log.txt'].map(f => fs.readFileSync(path.join(data, f), 'utf8') + fs.readFileSync(path.join(dataB, f), 'utf8')).join('').split('\n').filter(l => /Exception|   at |X3CHECK/.test(l));
