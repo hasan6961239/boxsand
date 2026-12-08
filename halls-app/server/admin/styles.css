@@ -241,6 +241,8 @@ dialog .in { padding: 20px; display: grid; gap: 14px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--sand); color: var(--ink); font-size: 13px; }
 .chip button { border: 0; background: none; color: var(--ink3); font-size: 16px; line-height: 1; cursor: pointer; padding: 0 4px; }
 .red-text { color: var(--red); font-weight: 600; }
+.green-text { color: var(--green); font-weight: 600; }
+[hidden] { display: none !important; }
 
 /* ── dashboard 2 ── */
 .btn.ghost { background: transparent; border-color: transparent; }
@@ -374,3 +376,10 @@ button.alert { font: inherit; cursor: pointer; }
 table.prices td { padding: 6px 8px; }
 table.prices th { text-align: start; }
 table.prices input { width: 100%; }
+
+/* ── employees: one card per person on a day ── */
+.shifts { display: grid; gap: 6px; }
+.shift { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.shift-who { flex: 1 1 170px; min-width: 0; }
+.shift-when { min-width: 104px; }
+.shift-pay { display: grid; gap: 2px; min-width: 76px; }

@@ -14,14 +14,28 @@ const ACTIVE_KEY = 'farahna.hall.active';
 const SOUND_KEY = 'farahna.hall.sound';
 const LIVE_MS = 20_000;
 
+/** [route, title, icon, what it needs]. 'self': an employee's own days of work. */
 const ROUTES = [
-  ['today', 'اليوم', 'today'],
-  ['bookings', 'حجوزاتي', 'bookings'],
-  ['calendar', 'التقويم', 'calendar'],
-  ['hall', 'إعدادات الصالة', 'settings'],
-  ['pricing', 'المناسبات والعروض', 'tag'],
-  ['contacts', 'من طلب الرقم', 'contacts'],
+  ['today', 'اليوم', 'today', 'bookings'],
+  ['bookings', 'الحجوزات', 'bookings', 'bookings'],
+  ['calendar', 'التقويم', 'calendar', 'bookings'],
+  ['staff', 'الموظفون والحضور', 'users', 'staff'],
+  ['mine', 'أيام عملي', 'shift', 'self'],
+  ['hall', 'إعدادات الصالة', 'settings', 'settings'],
+  ['pricing', 'المناسبات والعروض', 'tag', 'settings'],
+  ['contacts', 'من طلب الرقم', 'contacts', 'bookings'],
 ];
+
+/**
+ * What the signed-in account may do here. The owner may do everything; an
+ * employee what the owner allowed. Only what the page shows: the server checks
+ * every request again.
+ */
+const employee = () => store.me.staff ?? null;
+const can = (perm) => !employee() || employee().perms.includes(perm);
+/** The sections this account sees in this hall. */
+const shownRoutes = () => ROUTES.filter(([, , , need]) =>
+  need === 'self' ? !!employee() : need === 'staff' ? !!hall()?.erp && can('staff') : can(need));
 
 const state = {
   halls: [],
@@ -97,6 +111,7 @@ document.addEventListener('pointerdown', () => { if (audio?.state === 'suspended
 /** Looks again at every hall's requests; a new one rings, and the page's title counts them. */
 async function poll() {
   if (!store.me) return clearInterval(state.timer);
+  if (!can('bookings')) return;
   const lists = await Promise.all(state.halls.map((x) => api('GET', `/api/owner/halls/${x.id}/bookings`).catch(() => null)));
   const fresh = new Set();
   lists.forEach((list, i) => {
@@ -111,7 +126,8 @@ async function poll() {
   if (state.seen) {
     const added = [...fresh].filter((id) => !state.seen.has(id));
     if (added.length) {
-      chime();
+      // The sound is for whoever answers them.
+      if (can('decide')) chime();
       toast(added.length === 1 ? 'وصل طلب حجز جديد بانتظار ردّك' : `وصلت ${requestsText(added.length)} بانتظار ردّك`);
       // The page on screen shows the new request without a reload, unless a dialog is open on it.
       if (!document.querySelector('dialog[open]')) route();
@@ -146,7 +162,7 @@ function selectHall(id) {
 function shell(active, content) {
   const x = hall();
   const several = state.halls.length > 1;
-  const sound = h('label', { class: 'check small', style: 'padding:0 12px' },
+  const sound = !can('decide') ? null : h('label', { class: 'check small', style: 'padding:0 12px' },
     h('input', { type: 'checkbox', checked: localStorage.getItem(SOUND_KEY) !== 'off', onchange: (e) => { localStorage.setItem(SOUND_KEY, e.target.checked ? 'on' : 'off'); if (e.target.checked) chime(); } }),
     'تنبيه صوتي للطلبات');
   app.replaceChildren(
@@ -158,12 +174,13 @@ function shell(active, content) {
               h('select', { onchange: (e) => selectHall(e.target.value) }, state.halls.map((v) => h('option', { value: v.id, selected: v.id === x.id }, v.name))))
           : h('div', { class: 'hallpick' }, h('span', { class: 'small muted' }, 'الصالة'), h('b', {}, x.name)),
         h('nav', { class: 'nav', 'aria-label': 'الأقسام' },
-          h('div', { class: 'navgroup' }, ROUTES.map(([id, label, ic]) =>
+          h('div', { class: 'navgroup' }, shownRoutes().map(([id, label, ic]) =>
             h('a', { href: `#/${id}`, 'data-id': id, 'aria-current': id === active ? 'page' : null }, icon(ic), h('span', {}, label))))),
         sound,
         h('div', { class: 'who' },
           h('div', { class: 'avatar', 'aria-hidden': 'true' }, (store.me.name || store.me.email || '؟').trim().charAt(0)),
-          h('div', { style: 'min-width:0' }, h('div', { class: 'small ellipsis' }, store.me.name || '—'), h('div', { class: 'small muted ellipsis num' }, store.me.email ?? '')),
+          h('div', { style: 'min-width:0' }, h('div', { class: 'small ellipsis' }, store.me.name || '—'),
+            h('div', { class: 'small muted ellipsis num' }, employee() ? JOBS[employee().job] ?? 'موظف' : store.me.email ?? '')),
           h('button', { class: 'btn sm ghost', onclick: () => { clearInterval(state.timer); signOut(); } }, 'خروج')),
       ),
       h('main', { class: 'main' }, h('div', { id: 'elsewhere', class: 'alerts' }), content),
@@ -175,9 +192,10 @@ function shell(active, content) {
 async function route() {
   if (!store.me) return;
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
-  const [, name = 'today'] = location.hash.split('/');
-  const views = { today, bookings, calendar, hall: settings, pricing, contacts };
-  const id = views[name] ? name : 'today';
+  const [, name = ''] = location.hash.split('/');
+  const views = { today, bookings, calendar, staff: staffPage, mine: myShifts, hall: settings, pricing, contacts };
+  const allowed = shownRoutes().map(([id]) => id);
+  const id = views[name] && allowed.includes(name) ? name : allowed[0] ?? 'mine';
   shell(id, loading());
   const content = await run(() => views[id]());
   if (content) shell(id, content);
@@ -219,7 +237,7 @@ function statusBanner(x) {
     const renew = support.whatsapp ? h('a', { class: 'btn sm primary', href: waLink(support.whatsapp, `السلام عليكم، أريد تجديد اشتراك «${x.name}» في تطبيق صالتي.`), target: '_blank', rel: 'noopener' }, 'جدّد الاشتراك عبر واتساب') : null;
     return h('div', { class: 'banner red' }, h('b', {}, 'انتهى اشتراك الصالة'), h('p', {}, `انتهى في ${fmtDay(x.planUntil)}، فلا تظهر للزبائن ولا تستقبل حجوزات جديدة. بعد التجديد تعود للظهور تلقائياً، وتستطيع الردّ على الطلبات التي حُوِّل عربونها.`), renew);
   }
-  if (!x.published) return h('div', { class: 'banner amber' }, h('b', {}, 'الصالة غير ظاهرة للزبائن'), h('p', {}, 'لا يراها أحد في التطبيق ولا تُحجز منه إلى أن تُظهرها.'), h('a', { class: 'btn sm', href: '#/hall' }, 'إعدادات الصالة'));
+  if (!x.published) return h('div', { class: 'banner amber' }, h('b', {}, 'الصالة غير ظاهرة للزبائن'), h('p', {}, 'لا يراها أحد في التطبيق ولا تُحجز منه إلى أن تُظهرها.'), can('settings') ? h('a', { class: 'btn sm', href: '#/hall' }, 'إعدادات الصالة') : null);
   return null;
 }
 
@@ -269,6 +287,8 @@ async function bookingDialog(b, after) {
     }).catch(() => {});
   }
   const close = (fn) => () => { d.close(); fn(b, after); };
+  const answer = can('decide');
+  const crew = hall().erp && can('staff') && isLive(b) ? crewOf(b, () => d.close()) : null;
   const d = dialog(`${b.customerName} · ${b.code}`,
     h('div', { class: 'grid' },
       h('div', { class: 'row', style: 'gap:6px' }, statusTag(b), b.source === 'manual' ? h('span', { class: 'tag' }, 'حجز يدوي') : null,
@@ -294,12 +314,13 @@ async function bookingDialog(b, after) {
         h('span', { class: 'small' }, `${d.eventType || '—'} · ${slotText(d)}`),
         h('span', { class: 'small num' }, d.listPrice > d.price ? [h('s', { class: 'muted' }, money(d.listPrice)), ' '] : null, money(d.price))))) : null,
       receiptView(b),
+      crew,
     ),
     [
-      b.status === 'review' || b.status === 'tentative' ? h('button', { class: 'btn sm primary', onclick: close(accept) }, 'قبول') : null,
-      b.status === 'review' || b.status === 'tentative' ? h('button', { class: 'btn sm danger', onclick: close(reject) }, 'رفض') : null,
-      b.status === 'confirmed' ? h('button', { class: 'btn sm danger', onclick: close(cancelBooking) }, 'إلغاء الحجز') : null,
-      b.refundDue ? h('button', { class: 'btn sm primary', onclick: close(markRefunded) }, 'تم إرجاع العربون') : null,
+      answer && (b.status === 'review' || b.status === 'tentative') ? h('button', { class: 'btn sm primary', onclick: close(accept) }, 'قبول') : null,
+      answer && (b.status === 'review' || b.status === 'tentative') ? h('button', { class: 'btn sm danger', onclick: close(reject) }, 'رفض') : null,
+      answer && b.status === 'confirmed' ? h('button', { class: 'btn sm danger', onclick: close(cancelBooking) }, 'إلغاء الحجز') : null,
+      answer && b.refundDue ? h('button', { class: 'btn sm primary', onclick: close(markRefunded) }, 'تم إرجاع العربون') : null,
       h('button', { class: 'btn sm', onclick: () => d.close() }, 'إغلاق'),
     ],
   );
@@ -334,8 +355,8 @@ async function today() {
         h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'الإيصال'), h('span', {}, b.receipt?.hasImage ? (b.receipt.file === 'pdf' ? 'ملف PDF' : 'صورة') : 'بدون مرفق'))),
       h('div', { class: 'row' },
         h('button', { class: 'btn sm', onclick: () => bookingDialog(b, refresh) }, 'الإيصال والتفاصيل'),
-        h('button', { class: 'btn sm primary', onclick: () => accept(b, refresh) }, 'قبول'),
-        h('button', { class: 'btn sm danger', onclick: () => reject(b, refresh) }, 'رفض')));
+        can('decide') ? h('button', { class: 'btn sm primary', onclick: () => accept(b, refresh) }, 'قبول') : null,
+        can('decide') ? h('button', { class: 'btn sm danger', onclick: () => reject(b, refresh) }, 'رفض') : null));
   };
   const row = (b) => h('button', { type: 'button', class: 'mini', onclick: () => bookingDialog(b, refresh) },
     h('span', { class: 'small num' }, dayLabel(b.date)), h('span', { class: 'small' }, `${b.customerName} · ${slotOf(b)}`), h('span', { class: 'row', style: 'gap:4px' }, statusTag(b)));
@@ -343,14 +364,14 @@ async function today() {
   const tile = (label, value, sub) => h('div', { class: 'card tile' }, h('span', { class: 'muted small' }, label), h('b', {}, value), sub ? h('span', { class: 'small muted' }, sub) : null);
 
   return [
-    pageHead(x.name, `اليوم ${fmtDay(day)}`, h('a', { class: 'btn', href: '#/calendar' }, 'إضافة حجز أخذته بالهاتف')),
+    pageHead(x.name, `اليوم ${fmtDay(day)}`, can('manual') ? h('a', { class: 'btn', href: '#/calendar' }, 'إضافة حجز أخذته بالهاتف') : null),
     statusBanner(x),
-    section(waiting.length ? `بانتظار ردّك: ${requestsText(waiting.length)}` : 'طلبات الحجز',
-      waiting.length ? 'حوّل الزبائن العربون وأرسلوا الإيصال. راجع حسابك ثم اقبل أو ارفض قبل انتهاء المهلة، وإلا يُلغى الطلب تلقائياً.' : null,
+    section(waiting.length ? `${can('decide') ? 'بانتظار ردّك' : 'بانتظار ردّ الصالة'}: ${requestsText(waiting.length)}` : 'طلبات الحجز',
+      waiting.length ? (can('decide') ? 'حوّل الزبائن العربون وأرسلوا الإيصال. راجع حسابك ثم اقبل أو ارفض قبل انتهاء المهلة، وإلا يُلغى الطلب تلقائياً.' : 'القبول والرفض لصاحب الصالة أو لمن أعطاه الصلاحية.') : null,
       waiting.length ? h('div', { class: 'reqs' }, waiting.map(request)) : h('div', { class: 'alert green' }, h('b', {}, '✓'), h('span', {}, 'لا طلبات بانتظار ردّك الآن. الصفحة تتحدث وحدها كل 20 ثانية.'))),
     owed.length ? section('عربون عليك إرجاعه', 'زبائن حوّلوا العربون ولم يتم حجزهم. يبقى المبلغ ديناً على الصالة حتى تُرجعه وتسجّل ذلك.',
       h('div', { class: 'minilist' }, owed.map((b) => h('div', { class: 'mini' }, h('span', { class: 'small num' }, dayLabel(b.date)), h('span', { class: 'small' }, `${b.customerName} · ${money(depositOf(b))}`),
-        h('button', { class: 'btn sm primary', onclick: () => markRefunded(b, refresh) }, 'تم الإرجاع'))))) : null,
+        can('decide') ? h('button', { class: 'btn sm primary', onclick: () => markRefunded(b, refresh) }, 'تم الإرجاع') : null)))) : null,
     todays.length ? section('مناسبات اليوم', null, h('div', { class: 'minilist' }, todays.map(row))) : null,
     section('المناسبات القادمة', upcoming.length > 8 ? `أول 8 من ${num(upcoming.length)}` : null,
       upcoming.length ? h('div', { class: 'minilist' }, upcoming.slice(0, 8).map(row)) : h('p', { class: 'muted small', style: 'margin:0' }, 'لا مناسبات مؤكدة قادمة بعد.')),
@@ -453,7 +474,7 @@ async function calendar() {
       h('b', {}, String(d)), h('span', { class: 'pmarks' }, marks)));
   }
   return [
-    pageHead('التقويم', 'اضغط على يوم لتغلقه، أو تفتحه، أو تضيف حجزاً أخذته بالهاتف'),
+    pageHead('التقويم', can('manual') ? 'اضغط على يوم لتغلقه، أو تفتحه، أو تضيف حجزاً أخذته بالهاتف' : 'اضغط على يوم لترى حجوزاته'),
     statusBanner(x),
     h('div', { class: 'card calwrap' },
       h('div', { class: 'row', style: 'justify-content:space-between' },
@@ -471,7 +492,8 @@ async function calendar() {
 
 function dayDialog(x, date, list, blocks) {
   const plan = dayPlan(x, date, list, blocks);
-  const past = date < todayLocal();
+  // Seen like a day gone by by whoever may not add bookings or close days.
+  const past = date < todayLocal() || !can('manual');
   const refresh = () => route();
   const setBlock = async (periodId, blocked, msg) => { if (await run(() => api('POST', `/api/owner/halls/${x.id}/blocks`, { date, periodId, blocked }), msg)) { d.close(); refresh(); } };
   const rows = plan.periods
@@ -492,7 +514,7 @@ function dayDialog(x, date, list, blocks) {
       ];
   const d = dialog(fmtDay(date),
     h('div', { class: 'grid' }, h('div', { class: 'minilist' }, rows),
-      past ? h('p', { class: 'muted small', style: 'margin:0' }, 'يوم مضى: للعرض فقط.') : null),
+      past ? h('p', { class: 'muted small', style: 'margin:0' }, can('manual') ? 'يوم مضى: للعرض فقط.' : 'للعرض فقط: إضافة الحجوزات وإغلاق الأيام لمن أعطاه صاحب الصالة الصلاحية.') : null),
     [
       !past && plan.periods === null && !plan.dayBlocked ? h('button', { class: 'btn sm primary', onclick: () => { d.close(); manualBooking(x, date, {}); } }, 'حجز يدوي') : null,
       !past ? (plan.dayBlocked
@@ -656,7 +678,8 @@ async function settings() {
       specialDays: dayBoxes.map((l) => l.firstChild).filter((i) => i.checked).map((i) => Number(i.value)),
       deposit: Number(f.deposit.value), holdHours: Number(f.holdHours.value), workFrom: fromTime(f.workFrom.value), workTo: fromTime(f.workTo.value),
       phone: f.phone.value, whatsapp: f.whatsapp.value,
-      payments: collect(payRows),
+      // Where customers send money is the owner's alone; the server refuses it from anyone else.
+      ...(employee() ? {} : { payments: collect(payRows) }),
       published: f.published.checked,
     }), 'حُفظت إعدادات الصالة');
     if (saved) {
@@ -704,7 +727,9 @@ async function settings() {
       h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'الأيام ذات السعر الخاص'), h('div', { class: 'days' }, dayBoxes))),
     section('العربون والردّ على الطلبات', 'مهلة تحويل العربون: مدة يبقى فيها الموعد محفوظاً للزبون حتى يرسل الإيصال. بعد وصول الإيصال أمامك ساعة من وقت الدوام لتقبل أو ترفض، وإلا يُلغى الطلب ويُعلَّم العربون للإرجاع.',
       h('div', { class: 'cols' }, field('العربون (د.ل)', f.deposit), field('مهلة تحويل العربون (ساعات)', f.holdHours), field('الدوام يبدأ', f.workFrom), field('الدوام ينتهي', f.workTo))),
-    section('طرق استلام العربون', 'الحسابات التي يحوّل إليها الزبائن العربون.', payRows, h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => addPay({}) }, 'إضافة حساب أو محفظة'))),
+    employee()
+      ? section('طرق استلام العربون', 'يغيّرها صاحب الصالة فقط.', h('div', { class: 'minilist' }, x.payments.map((p) => h('div', { class: 'mini' }, h('span', { class: 'small' }, p.provider), h('span', { class: 'small num' }, p.number), h('span', { class: 'small muted' }, p.holder)))))
+      : section('طرق استلام العربون', 'الحسابات التي يحوّل إليها الزبائن العربون.', payRows, h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => addPay({}) }, 'إضافة حساب أو محفظة'))),
     section('التواصل', 'يظهر الرقم للزبون فقط حين يضغط «إظهار رقم الصالة»، ويُسجَّل ذلك في «من طلب الرقم».', h('div', { class: 'cols' }, field('هاتف الصالة', f.phone), field('واتساب', f.whatsapp))),
     section('الاشتراك', null, h('div', { class: 'card row', style: 'justify-content:space-between' }, h('span', {}, planText),
       support.whatsapp ? h('a', { class: 'btn sm', href: waLink(support.whatsapp, `السلام عليكم، بخصوص اشتراك «${x.name}» في تطبيق صالتي.`), target: '_blank', rel: 'noopener' }, 'تواصل مع إدارة التطبيق') : null)),
@@ -879,5 +904,281 @@ async function contacts() {
             h('td', {}, e.name),
             h('td', { class: 'num' }, e.phone ? h('a', { href: telLink(e.phone) }, e.phone) : '—'),
             h('td', {}, h('span', { class: 'tag' }, KIND[e.kind] ?? e.kind))))))),
+  ];
+}
+
+/* ───────────── employees, shifts and attendance ───────────── */
+
+const JOBS = {
+  manager: 'مدير', reception: 'استقبال وحجوزات', accountant: 'محاسب', waiter: 'ضيافة (نادل أو مضيفة)',
+  kitchen: 'مطبخ', cleaning: 'نظافة', security: 'حراسة', other: 'أخرى',
+};
+/** What each job usually needs; the owner can change it for each person. */
+const JOB_PERMS = { manager: ['bookings', 'decide', 'manual', 'staff'], reception: ['bookings', 'manual'], accountant: ['bookings', 'accounts'] };
+const PERM_TEXT = [
+  ['bookings', 'يرى الحجوزات والتقويم', 'بيانات الزبائن وهواتفهم والإيصالات.'],
+  ['decide', 'يقبل الطلبات ويرفضها', 'وتصله رنّة الطلبات وتنبيهاتها، ويسجّل إرجاع العربون.'],
+  ['manual', 'يضيف حجوزات الهاتف ويغلق الأيام', ''],
+  ['settings', 'يعدّل إعدادات الصالة', 'الصور والوصف والفترات والأسعار والعروض. طرق الدفع تبقى لك وحدك.'],
+  ['staff', 'ينظّم الموظفين والحضور', 'يوزّعهم على المناسبات ويسجّل حضورهم، ويضيف موظفين بلا حساب دخول.'],
+  ['accounts', 'يسجّل دفع الأجور', ''],
+];
+const SHIFT = { planned: ['لم يُسجَّل', ''], present: ['حاضر', 'green'], late: ['متأخر', 'amber'], absent: ['غائب', 'red'] };
+const staffState = { tab: 'day', day: null };
+const timeOf = (ms) => (ms ? new Date(ms).toLocaleTimeString('ar-LY-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : '—');
+const peopleWord = (n) => (n === 1 ? 'موظف واحد' : n === 2 ? 'موظفان' : n <= 10 ? `${n} موظفين` : `${n} موظفاً`);
+
+/** A password to hand to an employee: easy to read out, nothing that looks like something else. */
+function suggestPassword() {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+  return Array.from(crypto.getRandomValues(new Uint8Array(10)), (n) => abc[n % abc.length]).join('');
+}
+
+/** Who works on a booking, inside its dialog, with the way to the day's attendance. */
+function crewOf(b, closeDialog) {
+  const box = h('div', { class: 'grid', style: 'gap:6px' }, h('b', { class: 'small' }, 'الموظفون في هذه المناسبة'), h('span', { class: 'small muted' }, '…'));
+  api('GET', `/api/owner/halls/${hall().id}/shifts?bookingId=${b.id}`).then((list) => {
+    box.replaceChildren(
+      h('b', { class: 'small' }, list.length ? `الموظفون في هذه المناسبة (${num(list.length)})` : 'الموظفون في هذه المناسبة'),
+      list.length
+        ? h('div', { class: 'row', style: 'gap:4px' }, list.map((t) => h('span', { class: `tag ${SHIFT[t.status][1]}` }, `${t.staffName}${t.status === 'planned' ? '' : ` · ${SHIFT[t.status][0]}`}`)))
+        : h('span', { class: 'small muted' }, 'لم يُوزَّع أحد بعد.'),
+      h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => { staffState.tab = 'day'; staffState.day = b.date; closeDialog(); location.hash = '#/staff'; } }, list.length ? 'التوزيع والحضور' : 'توزيع موظفين')));
+  }).catch(() => box.remove());
+  return box;
+}
+
+async function staffPage() {
+  const x = hall();
+  staffState.day ??= todayLocal();
+  const tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'العرض' },
+    [['day', 'الحضور والتوزيع'], ['list', 'الموظفون']].map(([k, label]) =>
+      h('button', { type: 'button', 'aria-pressed': String(staffState.tab === k), onclick: () => { staffState.tab = k; route(); } }, label)));
+  const staff = await api('GET', `/api/owner/halls/${x.id}/staff`);
+  const body = staffState.tab === 'list' ? staffList(x, staff) : await attendance(x, staff);
+  return [pageHead('الموظفون والحضور', staffState.tab === 'list' ? 'كل من يعمل في الصالة، ومن له حساب دخول وما يستطيع فعله' : 'من يعمل في كل مناسبة، ومن حضر', tabs), body];
+}
+
+/** One day: its bookings with the people on each, and work with no booking. */
+async function attendance(x, staff) {
+  const day = staffState.day;
+  const [shifts, list] = await Promise.all([
+    api('GET', `/api/owner/halls/${x.id}/shifts?from=${day}&to=${day}`),
+    can('bookings') ? loadBookings() : Promise.resolve([]),
+  ]);
+  const go = (n) => { staffState.day = plusDays(day, n); route(); };
+  const picker = h('input', { type: 'date', value: day, 'aria-label': 'اليوم', style: 'width:auto;max-width:170px', onchange: (e) => { if (e.target.value) { staffState.day = e.target.value; route(); } } });
+  const live = list.filter((b) => b.date === day && isLive(b)).sort((a, b) => a.from - b.from);
+  // Bookings of the day, then any booking a shift points at that the list does not have (no permission to see bookings).
+  const groups = live.map((b) => ({ key: b.id, booking: b, title: `${b.eventType || 'مناسبة'} · ${b.customerName}`, sub: slotText(b), status: b }));
+  for (const t of shifts) {
+    if (t.bookingId && !groups.some((g) => g.key === t.bookingId)) {
+      groups.push({ key: t.bookingId, booking: { id: t.bookingId }, title: `${t.booking.eventType || 'مناسبة'} · ${t.booking.customerName}`, sub: t.booking.slotLabel, status: null });
+    }
+  }
+  groups.push({ key: null, booking: null, title: 'عمل بلا حجز', sub: 'تنظيف، تجهيز، صيانة…' });
+
+  const counts = Object.fromEntries(Object.keys(SHIFT).map((k) => [k, shifts.filter((t) => t.status === k).length]));
+  const wages = shifts.filter((t) => t.status === 'present' || t.status === 'late').reduce((n, t) => n + t.wage, 0);
+  const active = staff.filter((s) => s.active);
+
+  const shiftRow = (t) => {
+    const set = async (patch, msg) => { if (await run(() => api('PATCH', `/api/owner/halls/${x.id}/shifts/${t.id}`, patch), msg)) route(); };
+    const came = t.status === 'present' || t.status === 'late';
+    return h('div', { class: 'shift' },
+      h('div', { class: 'shift-who' }, h('b', {}, t.staffName), h('div', { class: 'small muted' }, JOBS[t.job] ?? ''), t.task ? h('div', { class: 'small' }, t.task) : null),
+      h('div', { class: 'seg', role: 'group', 'aria-label': `حضور ${t.staffName}` },
+        ['present', 'late', 'absent'].map((k) => h('button', { type: 'button', 'aria-pressed': String(t.status === k), onclick: () => set({ status: t.status === k ? 'planned' : k }, t.status === k ? 'أُلغي التسجيل' : `${t.staffName}: ${SHIFT[k][0]}`) }, SHIFT[k][0]))),
+      h('div', { class: 'small shift-when' }, came ? `حضر ${timeOf(t.checkIn)}` : 'لم يُسجَّل', came ? h('div', {}, t.checkOut
+        ? `انصرف ${timeOf(t.checkOut)}`
+        : h('button', { class: 'btn sm ghost', type: 'button', style: 'padding-inline:0', onclick: () => set({ checkOut: true }, `سُجّل انصراف ${t.staffName}`) }, 'سجّل الانصراف')) : null),
+      h('div', { class: 'shift-pay' }, h('span', { class: 'num' }, money(t.wage)), can('accounts')
+        ? h('label', { class: 'check small', style: 'display:flex' }, h('input', { type: 'checkbox', checked: t.paid, onchange: (e) => set({ paid: e.target.checked }, e.target.checked ? 'سُجّلت الأجرة مدفوعة' : 'أُلغي «مدفوع»') }), 'مدفوعة')
+        : t.paid ? h('div', { class: 'small green-text' }, 'مدفوعة') : null),
+      t.paid ? null : h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `إزالة ${t.staffName} من هذا اليوم`, onclick: async () => { if (await run(() => api('DELETE', `/api/owner/halls/${x.id}/shifts/${t.id}`), 'أُزيل من هذا اليوم')) route(); } }, '×'));
+  };
+
+  const groupCard = (g) => {
+    const mine = shifts.filter((t) => (t.bookingId ?? null) === g.key);
+    if (!g.key && !mine.length && !active.length) return null;
+    const closed = g.status && !isLive(g.status);
+    return h('section', { class: 'card grid' },
+      h('div', { class: 'row', style: 'justify-content:space-between' },
+        h('div', {}, h('b', {}, g.title), h('div', { class: 'small muted' }, g.sub)),
+        h('div', { class: 'row', style: 'gap:6px' }, g.status ? statusTag(g.status) : null, closed ? null
+          : h('button', { class: 'btn sm primary', type: 'button', disabled: !active.length, onclick: () => assign(x, active, mine, g) }, mine.length ? 'إضافة موظفين' : 'توزيع موظفين'))),
+      mine.length
+        ? h('div', { class: 'shifts' }, mine.map(shiftRow))
+        : h('p', { class: 'muted small', style: 'margin:0' }, g.key ? 'لم يُوزَّع أحد على هذه المناسبة بعد.' : 'لا أحد.'));
+  };
+
+  return h('div', { class: 'grid' },
+    h('div', { class: 'card row', style: 'justify-content:space-between' },
+      h('div', { class: 'row' },
+        h('button', { class: 'btn sm', type: 'button', onclick: () => go(-1) }, '→ اليوم السابق'),
+        picker,
+        h('button', { class: 'btn sm', type: 'button', onclick: () => go(1) }, 'اليوم التالي ←'),
+        day !== todayLocal() ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { staffState.day = todayLocal(); route(); } }, 'اليوم') : null),
+      h('b', {}, fmtDay(day))),
+    shifts.length ? h('div', { class: 'grid tiles' },
+      h('div', { class: 'card tile' }, h('span', { class: 'muted small' }, 'حضروا'), h('b', {}, num(counts.present + counts.late)), counts.late ? h('span', { class: 'small muted' }, `منهم ${num(counts.late)} متأخر`) : null),
+      h('div', { class: 'card tile' }, h('span', { class: 'muted small' }, 'غائبون'), h('b', {}, num(counts.absent))),
+      h('div', { class: 'card tile' }, h('span', { class: 'muted small' }, 'لم يُسجَّل حضورهم'), h('b', {}, num(counts.planned))),
+      h('div', { class: 'card tile' }, h('span', { class: 'muted small' }, 'أجور من حضر'), h('b', {}, money(wages)))) : null,
+    !active.length ? h('div', { class: 'alert amber' }, h('span', {}, 'لا موظفين بعد. أضفهم من «الموظفون» ثم وزّعهم على المناسبات.'), h('button', { class: 'btn sm', type: 'button', onclick: () => { staffState.tab = 'list'; route(); } }, 'الموظفون')) : null,
+    !can('bookings') && !groups.some((g) => g.key) ? h('p', { class: 'muted small', style: 'margin:0' }, 'تظهر هنا المناسبات التي فيها موظفون. رؤية كل حجوزات اليوم لمن أعطاه صاحب الصالة الصلاحية.') : null,
+    groups.map(groupCard));
+}
+
+/** Puts employees on a booking or a day of work. */
+function assign(x, active, already, g) {
+  const taken = new Set(already.map((t) => t.staffId));
+  const free = active.filter((s) => !taken.has(s.id));
+  const boxes = free.map((s) => h('label', {}, h('input', { type: 'checkbox', value: s.id }), h('span', {}, `${s.name} · ${JOBS[s.job] ?? ''}`)));
+  const task = h('input', { type: 'text', maxlength: 80, placeholder: g.key ? 'مثال: خدمة العشاء، الاستقبال' : 'مثال: تنظيف القاعة' });
+  const wage = h('input', { type: 'number', min: 0, placeholder: 'أجرة كل موظف المعتادة' });
+  const d = dialog(g.key ? `توزيع موظفين · ${g.title}` : `عمل بلا حجز · ${fmtDay(staffState.day)}`,
+    h('div', { class: 'grid' },
+      free.length ? h('div', { class: 'days' }, boxes) : h('p', { class: 'muted', style: 'margin:0' }, 'كل الموظفين موزَّعون هنا.'),
+      free.length > 3 ? h('div', { class: 'row' },
+        h('button', { class: 'btn sm ghost', type: 'button', onclick: () => boxes.forEach((l) => { l.firstChild.checked = true; }) }, 'اختر الكل'),
+        ...Object.entries(JOBS).filter(([k]) => free.some((s) => s.job === k)).map(([k, label]) =>
+          h('button', { class: 'btn sm ghost', type: 'button', onclick: () => boxes.forEach((l, i) => { if (free[i].job === k) l.firstChild.checked = true; }) }, label))) : null,
+      h('div', { class: 'cols' }, field('المهمة (اختياري)', task), field('الأجرة لهذه المرة (اختياري)', wage))),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      free.length ? h('button', { class: 'btn primary', onclick: async () => {
+        const staffIds = boxes.filter((l) => l.firstChild.checked).map((l) => l.firstChild.value);
+        if (!staffIds.length) return toast('اختر موظفاً واحداً على الأقل');
+        const out = { staffIds, task: task.value, ...(g.key ? { bookingId: g.key } : { date: staffState.day }), ...(wage.value !== '' ? { wage: Number(wage.value) } : {}) };
+        if (await run(() => api('POST', `/api/owner/halls/${x.id}/shifts`, out), `وُزِّع ${peopleWord(staffIds.length)}`)) { d.close(); route(); }
+      } }, 'توزيع') : null]);
+}
+
+function staffList(x, staff) {
+  const owner = !employee();
+  const perms = (s) => s.username
+    ? (s.perms.length ? h('div', { class: 'row', style: 'gap:4px' }, s.perms.map((p) => h('span', { class: 'tag' }, PERM_TEXT.find(([k]) => k === p)?.[1] ?? p))) : h('span', { class: 'small muted' }, 'أيام عمله فقط'))
+    : h('span', { class: 'small muted' }, '—');
+  return h('div', { class: 'grid' },
+    h('div', { class: 'card row', style: 'justify-content:space-between' },
+      h('p', { class: 'small muted', style: 'margin:0;flex:1;min-width:220px' }, owner
+        ? 'الموظف الذي له حساب يدخل من تطبيق صالتي أو من هذه الصفحة باختيار «دخول الموظفين»، باسم المستخدم وكلمة السر اللذين تحددهما له، ويرى ما سمحت له به فقط.'
+        : 'حسابات الدخول وصلاحياتها يحدّدها صاحب الصالة. تستطيع إضافة الموظفين الذين بلا حساب وتعديلهم.'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => staffDialog(x, null) }, 'إضافة موظف')),
+    staff.length === 0
+      ? h('div', { class: 'card empty' }, 'لا موظفين بعد.')
+      : h('div', { class: 'tablewrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['الموظف', 'الهاتف', 'حساب الدخول', 'يستطيع', 'أجرة المناسبة', 'أيام العمل', ''].map((t) => h('th', {}, t)))),
+          h('tbody', {}, staff.map((s) => h('tr', { class: 'click', onclick: () => staffDialog(x, s) },
+            h('td', {}, h('b', {}, s.name), h('div', { class: 'small muted' }, JOBS[s.job] ?? '')),
+            h('td', { class: 'num small' }, s.phone ?? '—'),
+            h('td', { class: 'num small' }, s.username ?? h('span', { class: 'muted' }, 'بلا حساب'), s.username && s.lastSeenAt ? h('div', { class: 'muted' }, `آخر دخول ${fmtWhen(s.lastSeenAt)}`) : null),
+            h('td', {}, perms(s)),
+            h('td', { class: 'num' }, s.wage ? money(s.wage) : '—'),
+            h('td', { class: 'small' }, num(s.shifts), s.due ? h('div', { class: 'red-text' }, `مستحق ${money(s.due)}`) : null),
+            h('td', {}, s.active ? null : h('span', { class: 'tag red' }, 'موقوف'))))))));
+}
+
+/** Adds or edits one employee. Accounts and permissions only for the owner (the server refuses them from anyone else). */
+function staffDialog(x, s) {
+  const owner = !employee();
+  const editable = owner || !s?.username;
+  const input = (type, extra) => h('input', { type, ...extra, disabled: !editable });
+  const f = {
+    name: input('text', { value: s?.name ?? '', maxlength: 60, placeholder: 'الاسم الكامل' }),
+    phone: input('text', { value: s?.phone ?? '', dir: 'ltr', placeholder: '0912345678' }),
+    job: h('select', { disabled: !editable }, Object.entries(JOBS).map(([k, label]) => h('option', { value: k, selected: (s?.job ?? 'waiter') === k }, label))),
+    wage: input('number', { value: s?.wage ?? '', min: 0, placeholder: '0' }),
+    notes: h('textarea', { maxlength: 300, disabled: !editable, placeholder: 'ملاحظات لك عن الموظف' }, s?.notes ?? ''),
+    active: h('input', { type: 'checkbox', checked: s ? s.active : true, disabled: !editable }),
+    login: h('input', { type: 'checkbox', checked: !!s?.username }),
+    username: h('input', { type: 'text', value: s?.username ?? '', dir: 'ltr', autocapitalize: 'none', spellcheck: false, autocomplete: 'off', placeholder: 'مثال: ahmed.n' }),
+    password: h('input', { type: 'text', dir: 'ltr', autocomplete: 'new-password', placeholder: s?.username ? 'اتركها فارغة لتبقى كما هي' : '8 أحرف أو أرقام على الأقل' }),
+  };
+  const permBoxes = PERM_TEXT.map(([k, label, hint]) => h('label', { class: 'check', style: 'align-items:flex-start' },
+    h('input', { type: 'checkbox', value: k, checked: s ? s.perms.includes(k) : (JOB_PERMS[f.job.value] ?? []).includes(k) }),
+    h('span', {}, label, hint ? h('div', { class: 'small muted', style: 'font-weight:400' }, hint) : null)));
+  let permsTouched = !!s;
+  permBoxes.forEach((l) => l.firstChild.addEventListener('change', () => { permsTouched = true; }));
+  // A new employee's permissions follow the job until the owner picks them by hand.
+  f.job.addEventListener('change', () => { if (!permsTouched) permBoxes.forEach((l) => { l.firstChild.checked = (JOB_PERMS[f.job.value] ?? []).includes(l.firstChild.value); }); });
+  const loginBox = h('div', { class: 'grid', hidden: !f.login.checked },
+    h('div', { class: 'cols' }, field('اسم المستخدم', f.username),
+      field(s?.username ? 'كلمة سر جديدة' : 'كلمة السر', h('div', { class: 'row', style: 'gap:6px;flex-wrap:nowrap' }, f.password,
+        h('button', { class: 'btn sm', type: 'button', onclick: () => { f.password.value = suggestPassword(); } }, 'اقتراح')))),
+    h('div', { class: 'grid', style: 'gap:8px' }, h('b', { class: 'small' }, 'ما يستطيع فعله'), permBoxes,
+      h('p', { class: 'small muted', style: 'margin:0' }, 'بلا أي صلاحية يرى أيام عمله فقط. إدارة الموظفين وحساباتهم وطرق الدفع تبقى لك.')));
+  f.login.addEventListener('change', () => { loginBox.hidden = !f.login.checked; if (f.login.checked && !f.username.value) f.username.focus(); });
+
+  const save = async () => {
+    const out = { name: f.name.value, phone: f.phone.value, job: f.job.value, wage: f.wage.value === '' ? 0 : Number(f.wage.value), notes: f.notes.value };
+    if (s) out.active = f.active.checked;
+    if (owner) {
+      if (f.login.checked) {
+        out.perms = permBoxes.filter((l) => l.firstChild.checked).map((l) => l.firstChild.value);
+        if (!s?.username || f.username.value.trim().toLowerCase() !== s.username) out.username = f.username.value.trim();
+        if (f.password.value) out.password = f.password.value;
+        if (!s?.username && !f.password.value) return toast('اكتب كلمة سر للموظف، أو اضغط «اقتراح».');
+      } else if (s?.username) {
+        out.removeLogin = true;
+      }
+    }
+    const saved = await run(() => (s ? api('PATCH', `/api/owner/halls/${x.id}/staff/${s.id}`, out) : api('POST', `/api/owner/halls/${x.id}/staff`, out)), s ? 'حُفظت بيانات الموظف' : 'أُضيف الموظف');
+    if (!saved) return;
+    d.close();
+    await route();
+    // What to hand the employee, once, while the password is still on screen (after the page is drawn again, which closes dialogs).
+    if (out.password) handOver(saved.username, out.password);
+  };
+  const remove = async () => {
+    const c = dialog(`حذف ${s.name}؟`, h('p', { class: 'muted', style: 'margin:0' }, s.username ? 'يُحذف معه حساب دخوله.' : 'يُحذف من قائمة الموظفين.'),
+      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', `/api/owner/halls/${x.id}/staff/${s.id}`), 'حُذف الموظف'); c.close(); if (ok) { d.close(); route(); } } }, 'حذف')]);
+  };
+  const d = dialog(s ? s.name : 'إضافة موظف',
+    h('div', { class: 'grid' },
+      !editable ? h('p', { class: 'tag amber', style: 'margin:0;justify-self:start' }, 'لهذا الموظف حساب دخول، فلا يعدّل بياناته إلا صاحب الصالة.') : null,
+      h('div', { class: 'cols' }, field('الاسم', f.name), field('الوظيفة', f.job)),
+      h('div', { class: 'cols' }, field('الهاتف (اختياري)', f.phone), field('أجرة المناسبة (د.ل)', f.wage)),
+      field('ملاحظات', f.notes),
+      s ? h('label', { class: 'check' }, f.active, 'يعمل حالياً (الموقوف لا يُوزَّع ولا يدخل للتطبيق)') : null,
+      owner ? h('section', { class: 'card grid', style: 'gap:10px' },
+        h('label', { class: 'check' }, f.login, 'له حساب دخول لتطبيق صالتي'),
+        loginBox) : null),
+    [
+      s && editable ? h('button', { class: 'btn sm danger', type: 'button', onclick: remove }, 'حذف') : null,
+      h('button', { class: 'btn', onclick: () => d.close() }, editable ? 'تراجع' : 'إغلاق'),
+      editable ? h('button', { class: 'btn primary', onclick: save }, 'حفظ') : null,
+    ]);
+}
+
+/** The username and password to give the employee, with a button to copy them. */
+function handOver(username, password) {
+  const text = `صالتي — دخول الموظفين\nاسم المستخدم: ${username}\nكلمة السر: ${password}`;
+  const d = dialog('بيانات دخول الموظف',
+    h('div', { class: 'grid' },
+      h('p', { class: 'muted', style: 'margin:0' }, 'أعطها للموظف. يختار «دخول الموظفين» في التطبيق أو في هذه الصفحة. لن تظهر كلمة السر مرة أخرى، ويستطيع تغييرها من حسابه.'),
+      h('div', { class: 'kvs' },
+        h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'اسم المستخدم'), h('b', { class: 'num', dir: 'ltr' }, username)),
+        h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'كلمة السر'), h('b', { class: 'num', dir: 'ltr' }, password)))),
+    [h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(text); toast('نُسخت بيانات الدخول'); } catch { toast('تعذّر النسخ، انسخها يدوياً'); } } }, 'نسخ'),
+      h('button', { class: 'btn primary', onclick: () => d.close() }, 'تم')]);
+}
+
+/** An employee's own days of work: what is coming, then the last month. */
+async function myShifts() {
+  const list = await api('GET', '/api/staff/shifts');
+  const day = todayLocal();
+  const coming = list.filter((t) => t.date >= day);
+  const past = list.filter((t) => t.date < day).reverse();
+  const row = (t) => h('div', { class: 'mini', style: 'cursor:default' },
+    h('span', { class: 'small num' }, dayLabel(t.date)),
+    h('span', { class: 'small' }, t.booking ? `${t.booking.eventType || 'مناسبة'} · ${t.booking.customerName} · ${t.booking.slotLabel}` : 'عمل بلا حجز', t.task ? h('div', { class: 'muted' }, t.task) : null),
+    h('span', { class: `tag ${SHIFT[t.status][1]}` }, t.status === 'planned' ? (t.date >= day ? 'قادم' : 'لم يُسجَّل') : SHIFT[t.status][0]));
+  return [
+    pageHead('أيام عملي', employee() ? `${JOBS[employee().job] ?? ''} في ${employee().hallName}` : null),
+    h('section', { class: 'section' }, h('h2', {}, 'القادمة'),
+      coming.length ? h('div', { class: 'minilist', style: 'max-height:none' }, coming.map(row)) : h('p', { class: 'muted small', style: 'margin:0' }, 'لا أيام عمل قادمة بعد. يوزّعك صاحب الصالة على المناسبات.')),
+    past.length ? h('section', { class: 'section' }, h('h2', {}, 'آخر شهر'), h('div', { class: 'minilist', style: 'max-height:none' }, past.map(row))) : null,
   ];
 }
