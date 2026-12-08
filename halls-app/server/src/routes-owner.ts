@@ -1,5 +1,5 @@
 import { body, member, readImage, storeImage, type App, type Ctx } from './app';
-import { hallIdsOf, requireHallAccess, type User } from './auth';
+import { hallIdsOf, requireHallAccess, type HallAccess, type Need, type User } from './auth';
 import { audit, bookingFull, bookingsOut, createManualBooking, decide, getBooking, markRefunded } from './bookings';
 import { FEATURES, LIVE, allowedFeatures, loadHall, loadHalls, ownerHall, photoUrl, type HallBundle } from './halls';
 import { fail, hasPhone, isISO, localClock, num, phoneOf, str, uid, workSpan, type Env } from './util';
@@ -53,12 +53,12 @@ export function refusePhones(input: Record<string, unknown>) {
   }
 }
 
-/** The hall in the URL, after checking the caller may manage it. */
-async function hallOf(c: Ctx): Promise<{ user: User; hall: HallBundle }> {
+/** The hall in the URL, after checking the caller works there and may do what this needs. */
+export async function hallOf(c: Ctx, need: Need): Promise<{ user: User; hall: HallBundle; access: HallAccess }> {
   const user = member(c);
   const id = c.req.param('id')!;
-  await requireHallAccess(c.env, user, id);
-  return { user, hall: await loadHall(c.env, id, true) };
+  const access = await requireHallAccess(c.env, user, id, need);
+  return { user, hall: await loadHall(c.env, id, true), access };
 }
 
 /**
@@ -333,30 +333,33 @@ export function ownerRoutes(app: App) {
     return c.json(halls.map(ownerHall));
   });
 
-  app.get('/api/owner/halls/:id', async (c) => c.json(ownerHall((await hallOf(c)).hall)));
+  app.get('/api/owner/halls/:id', async (c) => c.json(ownerHall((await hallOf(c, 'any')).hall)));
 
   app.patch('/api/owner/halls/:id', async (c) => {
-    const { user, hall } = await hallOf(c);
-    await applyHallSettings(c.env, user, hall, await body(c));
+    const { user, hall, access } = await hallOf(c, 'settings');
+    const input = await body(c);
+    // Where customers send their money stays with the owner, whoever else may change the hall.
+    if (!access.owner && input.payments !== undefined) fail(403, 'NO_PERMISSION', 'طرق الدفع يغيّرها صاحب الصالة فقط.');
+    await applyHallSettings(c.env, user, hall, input);
     return c.json(ownerHall(await loadHall(c.env, hall.hall.id, true)));
   });
 
   app.get('/api/owner/halls/:id/bookings', async (c) => {
-    const { hall } = await hallOf(c);
+    const { hall } = await hallOf(c, 'bookings');
     // Every day of a booking of several days, each on its own date, with the whole booking attached.
     const rows = await c.env.DB.prepare('SELECT * FROM bookings WHERE hall_id = ? ORDER BY date, start_min').bind(hall.hall.id).all();
     return c.json(await bookingsOut(c.env, rows.results as never));
   });
 
   app.post('/api/owner/halls/:id/bookings', async (c) => {
-    const { user, hall } = await hallOf(c);
+    const { user, hall } = await hallOf(c, 'manual');
     return c.json(await bookingFull(c.env, await createManualBooking(c.env, user, hall.hall.id, await body(c))));
   });
 
   app.post('/api/owner/bookings/:id/decision', async (c) => {
     const u = member(c);
     const b = await getBooking(c.env, c.req.param('id'));
-    await requireHallAccess(c.env, u, b.hall_id);
+    await requireHallAccess(c.env, u, b.hall_id, 'decide');
     const input = await body(c);
     return c.json(await bookingFull(c.env, await decide(c.env, u, b.id, input.decision, input.note)));
   });
@@ -364,20 +367,20 @@ export function ownerRoutes(app: App) {
   app.post('/api/owner/bookings/:id/refunded', async (c) => {
     const u = member(c);
     const b = await getBooking(c.env, c.req.param('id'));
-    await requireHallAccess(c.env, u, b.hall_id);
+    await requireHallAccess(c.env, u, b.hall_id, 'decide');
     return c.json(await bookingFull(c.env, await markRefunded(c.env, u, b.id)));
   });
 
   /* ───────────── closing days ───────────── */
 
   app.get('/api/owner/halls/:id/blocks', async (c) => {
-    const { hall } = await hallOf(c);
+    const { hall } = await hallOf(c, 'bookings');
     const rows = await c.env.DB.prepare('SELECT id, date, period_id, reason FROM blocks WHERE hall_id = ? ORDER BY date').bind(hall.hall.id).all<{ id: string; date: string; period_id: string | null; reason: string | null }>();
     return c.json(rows.results.map((r) => ({ id: r.id, date: r.date, periodId: r.period_id, reason: r.reason })));
   });
 
   app.post('/api/owner/halls/:id/blocks', async (c) => {
-    const { user, hall } = await hallOf(c);
+    const { user, hall } = await hallOf(c, 'manual');
     const input = await body(c);
     if (!isISO(input.date)) fail(400, 'BAD_DATE', 'تاريخ غير صالح.');
     const date = input.date as string;
@@ -408,7 +411,7 @@ export function ownerRoutes(app: App) {
   /* ───────────── photos ───────────── */
 
   app.post('/api/owner/halls/:id/photos', async (c) => {
-    const { user, hall } = await hallOf(c);
+    const { user, hall } = await hallOf(c, 'settings');
     if (hall.photos.length >= MAX_PHOTOS) fail(409, 'TOO_MANY', `أقصى عدد للصور ${MAX_PHOTOS}. احذف صورة أولاً.`);
     const image = await readImage(c);
     // Counted before it is stored, per hall and per day in the halls' time zone:
@@ -433,7 +436,7 @@ export function ownerRoutes(app: App) {
   });
 
   app.delete('/api/owner/halls/:id/photos/:photo', async (c) => {
-    const { user, hall } = await hallOf(c);
+    const { user, hall } = await hallOf(c, 'settings');
     const photo = hall.photos.find((p) => p.id === c.req.param('photo'));
     if (!photo) fail(404, 'NOT_FOUND', 'الصورة غير موجودة.');
     await c.env.DB.batch([
@@ -446,7 +449,7 @@ export function ownerRoutes(app: App) {
 
   /** New order of the gallery; the first photo is the hall's cover. */
   app.put('/api/owner/halls/:id/photos/order', async (c) => {
-    const { hall } = await hallOf(c);
+    const { hall } = await hallOf(c, 'settings');
     const order = (await body(c)).order;
     if (!Array.isArray(order)) fail(400, 'BAD_INPUT', 'ترتيب غير صالح.');
     const known = new Set(hall.photos.map((p) => p.id));
@@ -457,7 +460,7 @@ export function ownerRoutes(app: App) {
 
   /** Who opened the hall's number, newest first. */
   app.get('/api/owner/halls/:id/contacts', async (c) => {
-    const { hall } = await hallOf(c);
+    const { hall } = await hallOf(c, 'bookings');
     const rows = await c.env.DB
       .prepare(
         `SELECT e.id, e.kind, e.created_at, u.name, u.phone FROM contact_events e LEFT JOIN users u ON u.id = e.user_id

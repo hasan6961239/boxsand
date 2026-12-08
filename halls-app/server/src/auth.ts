@@ -7,6 +7,8 @@ export type User = {
   phone: string | null;
   photo_url: string | null;
   provider: string;
+  /** The provider's id for the account: for an employee, the username. */
+  provider_sub?: string;
   role: 'customer' | 'admin';
   /** 1 when the admin role came from ADMIN_EMAILS, not from the dashboard. */
   admin_by_env: number;
@@ -287,24 +289,114 @@ export async function signOut(req: Request, env: Env): Promise<void> {
   ]);
 }
 
+/* ───────────── who may do what in a hall ───────────── */
+
+/**
+ * What a hall's owner can let an employee do. The owner (a member of the hall)
+ * and the developers can do everything; managing employees' accounts and the
+ * hall's payment accounts stays with them alone.
+ */
+export const PERMS = ['bookings', 'decide', 'manual', 'settings', 'staff', 'food', 'accounts'] as const;
+export type Perm = (typeof PERMS)[number];
+/** 'owner': the owner only. 'any': anyone who works at the hall, even with no permissions. */
+export type Need = Perm | 'owner' | 'any';
+export type HallAccess = { owner: boolean; staffId: string | null; perms: Perm[] };
+
+const FULL: HallAccess = { owner: true, staffId: null, perms: [...PERMS] };
+
+/**
+ * A list of permissions as stored: known names only, and what the others need
+ * comes with them (whoever accepts bookings or adds them must see them).
+ */
+export function permsOf(raw: unknown): Perm[] {
+  let list: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw || '[]');
+    } catch {
+      list = [];
+    }
+  }
+  const set = new Set((Array.isArray(list) ? list : []).filter((p): p is Perm => PERMS.includes(p as Perm)));
+  if (set.has('decide') || set.has('manual')) set.add('bookings');
+  return PERMS.filter((p) => set.has(p));
+}
+
+/**
+ * The internal system, and with it every employee account, works only while
+ * the developers allow it for the hall (allowed unless set to false).
+ */
+export const ERP_ALLOWED = (h = 'h') => `COALESCE(json_extract(CASE WHEN json_valid(${h}.features) THEN ${h}.features END, '$.erp'), 1) != 0`;
+
+/** What this account may do in this hall, or null when it has nothing to do with it. */
+export async function hallAccess(env: Env, user: User | null, hallId: string): Promise<HallAccess | null> {
+  if (!user) return null;
+  if (user.role === 'admin') return FULL;
+  const row = await env.DB
+    .prepare(
+      `SELECT 1 AS owner, NULL AS id, NULL AS perms FROM hall_members WHERE hall_id = ?1 AND user_id = ?2
+       UNION ALL
+       SELECT 0, s.id, s.perms FROM hall_staff s JOIN halls h ON h.id = s.hall_id
+       WHERE s.hall_id = ?1 AND s.user_id = ?2 AND s.active = 1 AND ${ERP_ALLOWED()}
+       ORDER BY 1 DESC LIMIT 1`,
+    )
+    .bind(hallId, user.id)
+    .first<{ owner: number; id: string | null; perms: string | null }>();
+  if (!row) return null;
+  return row.owner ? FULL : { owner: false, staffId: row.id, perms: permsOf(row.perms) };
+}
+
+export const allows = (a: HallAccess | null, need: Need): boolean =>
+  !!a && (a.owner || need === 'any' || (need !== 'owner' && a.perms.includes(need)));
+
+/** Halls this account works at: as an owner, or as one of its employees. */
 export async function hallIdsOf(env: Env, userId: string): Promise<string[]> {
-  const rows = await env.DB.prepare('SELECT hall_id FROM hall_members WHERE user_id = ? ORDER BY created_at').bind(userId).all<{ hall_id: string }>();
-  return rows.results.map((r) => r.hall_id);
+  const rows = await env.DB
+    .prepare(
+      `SELECT hall_id FROM (
+         SELECT hall_id, created_at FROM hall_members WHERE user_id = ?1
+         UNION ALL
+         SELECT s.hall_id, s.created_at FROM hall_staff s JOIN halls h ON h.id = s.hall_id WHERE s.user_id = ?1 AND s.active = 1 AND ${ERP_ALLOWED()}
+       ) ORDER BY created_at`,
+    )
+    .bind(userId)
+    .all<{ hall_id: string }>();
+  return [...new Set(rows.results.map((r) => r.hall_id))];
 }
 
-/** Does this caller manage the hall: one of its members, or an admin? */
-export async function managesHall(env: Env, user: User | null, hallId: string): Promise<boolean> {
-  if (!user) return false;
-  if (user.role === 'admin') return true;
-  return !!(await env.DB.prepare('SELECT 1 AS ok FROM hall_members WHERE hall_id = ? AND user_id = ?').bind(hallId, user.id).first());
+/** May this account do this in the hall? By default only its owner (or a developer) may. */
+export async function managesHall(env: Env, user: User | null, hallId: string, need: Need = 'owner'): Promise<boolean> {
+  return allows(await hallAccess(env, user, hallId), need);
 }
 
-/** A member of the hall, or an admin. Anything else is told the hall does not exist. */
-export async function requireHallAccess(env: Env, user: User, hallId: string): Promise<void> {
-  if (!(await managesHall(env, user, hallId))) fail(404, 'NOT_FOUND', 'هذه الصالة غير موجودة أو لا تملك صلاحية إدارتها.');
+/**
+ * Someone who works at the hall and holds what this needs. Anyone else is told
+ * the hall does not exist; an employee without the permission is told so.
+ */
+export async function requireHallAccess(env: Env, user: User, hallId: string, need: Need = 'owner'): Promise<HallAccess> {
+  const a = await hallAccess(env, user, hallId);
+  if (!a) fail(404, 'NOT_FOUND', 'هذه الصالة غير موجودة أو لا تملك صلاحية إدارتها.');
+  if (!allows(a, need)) {
+    fail(403, 'NO_PERMISSION', need === 'owner' ? 'هذا لصاحب الصالة فقط.' : 'ليست لديك صلاحية لهذا. اطلبها من صاحب الصالة.');
+  }
+  return a!;
 }
 
-export const publicUser = (u: User, hallIds: string[]) => ({
+export type StaffLink = { id: string; hallId: string; hallName: string; name: string; job: string; perms: Perm[] };
+
+/** The hall an employee account belongs to, while it may still sign in to it. */
+export async function staffLinkOf(env: Env, userId: string): Promise<StaffLink | null> {
+  const row = await env.DB
+    .prepare(
+      `SELECT s.id, s.hall_id, s.name, s.job, s.perms, h.name AS hall_name FROM hall_staff s JOIN halls h ON h.id = s.hall_id
+       WHERE s.user_id = ? AND s.active = 1 AND ${ERP_ALLOWED()}`,
+    )
+    .bind(userId)
+    .first<{ id: string; hall_id: string; name: string; job: string; perms: string; hall_name: string }>();
+  return row ? { id: row.id, hallId: row.hall_id, hallName: row.hall_name, name: row.name, job: row.job, perms: permsOf(row.perms) } : null;
+}
+
+export const publicUser = (u: User, hallIds: string[], staff: StaffLink | null = null) => ({
   id: u.id,
   name: u.name,
   email: u.email,
@@ -313,7 +405,16 @@ export const publicUser = (u: User, hallIds: string[]) => ({
   provider: u.provider,
   role: u.role,
   hallIds,
+  /** For an employee's account: the hall, the job and what the owner allows. Null for everyone else. */
+  staff,
 });
+
+/** The signed-in account as the app sees it. */
+export async function meOut(env: Env, u: User) {
+  if (u.provider !== 'staff') return publicUser(u, await hallIdsOf(env, u.id));
+  const link = await staffLinkOf(env, u.id);
+  return publicUser(u, link ? [link.hallId] : [], link);
+}
 
 /* ───────────── Google sign-in through the browser ───────────── */
 

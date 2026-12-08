@@ -1,4 +1,4 @@
-import { purgeAuthFlows, type User } from './auth';
+import { ERP_ALLOWED, purgeAuthFlows, type User } from './auth';
 import { sendPush } from './push';
 import { quote } from '../../src/data/pricing';
 import { LIVE, hallFeatures, loadHall, openToCustomers, openWindow, periodSpan, pricingHall, sellable, type HallBundle, type HallRow } from './halls';
@@ -186,10 +186,19 @@ export function notice(env: Env, userId: string, title: string, body: string, bo
     .bind(uid(), userId, kind, title, body, bookingId, Date.now());
 }
 
-/** The accounts that answer for a hall: its members, without the blocked ones. */
+/**
+ * Who answers a hall's requests, as (hall_id, user_id) rows: its owners, and
+ * the employees their owner lets accept and reject bookings. They hear the
+ * hall's notices and its ring.
+ */
+export const ANSWERERS = `(SELECT hall_id, user_id FROM hall_members
+  UNION SELECT s.hall_id, s.user_id FROM hall_staff s JOIN halls h ON h.id = s.hall_id
+  WHERE s.active = 1 AND s.user_id IS NOT NULL AND ${ERP_ALLOWED()} AND EXISTS (SELECT 1 FROM json_each(s.perms) WHERE json_each.value = 'decide'))`;
+
+/** The accounts that answer for a hall, without the blocked ones. */
 export async function staffOf(env: Env, hallId: string): Promise<string[]> {
   const rows = await env.DB
-    .prepare('SELECT m.user_id FROM hall_members m JOIN users u ON u.id = m.user_id WHERE m.hall_id = ? AND u.blocked = 0')
+    .prepare(`SELECT DISTINCT m.user_id FROM ${ANSWERERS} m JOIN users u ON u.id = m.user_id WHERE m.hall_id = ? AND u.blocked = 0`)
     .bind(hallId)
     .all<{ user_id: string }>();
   return rows.results.map((r) => r.user_id);
@@ -213,13 +222,17 @@ export async function takesDeposits(env: Env, hall: HallRow): Promise<boolean> {
 }
 
 /** Who did something: null is the system itself (the every-minute sweep). */
-type Actor = Pick<User, 'id' | 'email'> | null;
+type Actor = (Pick<User, 'id' | 'email'> & Partial<Pick<User, 'provider' | 'provider_sub'>>) | null;
 
-/** The e-mail is written down with the row: a later rename or a deleted account cannot blur who it was. */
+/**
+ * The e-mail (for a hall's employee, @username) is written down with the row:
+ * a later rename or a deleted account cannot blur who it was.
+ */
 export function audit(env: Env, actor: Actor, action: string, target: string, detail = '') {
+  const who = actor?.email ?? (actor?.provider === 'staff' && actor.provider_sub ? `@${actor.provider_sub}` : null);
   return env.DB
     .prepare('INSERT INTO audit_log (id, actor_id, actor_email, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(uid(), actor?.id ?? null, actor?.email ?? null, action, target, detail.slice(0, 500), Date.now());
+    .bind(uid(), actor?.id ?? null, who, action, target, detail.slice(0, 500), Date.now());
 }
 
 /**
@@ -439,7 +452,8 @@ async function rowsFor(
 
 export async function createBooking(env: Env, user: User, body: NewBooking): Promise<BookingRow> {
   const now = Date.now();
-  // An account that manages a hall works the hall's side of the app only.
+  // An account that manages a hall works the hall's side of the app only; so does an employee's.
+  if (user.provider === 'staff') fail(403, 'OWNER_ACCOUNT', 'حسابات موظفي الصالات لا تحجز كزبائن. للحجز سجّل الخروج وادخل بحسابك الشخصي.');
   const manages = await env.DB.prepare('SELECT 1 AS m FROM hall_members WHERE user_id = ? LIMIT 1').bind(user.id).first();
   if (manages) fail(403, 'OWNER_ACCOUNT', 'حسابات أصحاب الصالات لا تحجز كزبائن. للحجز سجّل الخروج وادخل بحساب آخر.');
   const hall = await loadHall(env, str(body.hallId, 60));
@@ -667,7 +681,7 @@ export async function deleteAccount(env: Env, user: User): Promise<void> {
       .prepare(
         `INSERT INTO notices (id, user_id, kind, title, body, booking_id, created_at)
          SELECT lower(hex(randomblob(16))), m.user_id, 'info', ?, replace(replace(?, '{date}', ${arDateSql('b.date')}), '{name}', b.customer_name), b.id, ?
-         FROM bookings b JOIN hall_members m ON m.hall_id = b.hall_id JOIN users s ON s.id = m.user_id AND s.blocked = 0
+         FROM bookings b JOIN ${ANSWERERS} m ON m.hall_id = b.hall_id JOIN users s ON s.id = m.user_id AND s.blocked = 0
          WHERE b.user_id = ? AND (b.group_id IS NULL OR b.group_id = b.id) AND ${which}`,
       )
       .bind(title, text, now, user.id, ...binds);
@@ -867,7 +881,7 @@ export async function ringPending(env: Env, now = Date.now()): Promise<number> {
   const rows = await env.DB
     .prepare(
       `SELECT b.id, b.customer_name, b.date, h.work_from, h.work_to, m.user_id
-       FROM bookings b JOIN halls h ON h.id = b.hall_id JOIN hall_members m ON m.hall_id = b.hall_id
+       FROM bookings b JOIN halls h ON h.id = b.hall_id JOIN ${ANSWERERS} m ON m.hall_id = b.hall_id
        WHERE b.status = 'review' AND b.respond_by > ? AND (b.group_id IS NULL OR b.group_id = b.id) ORDER BY b.respond_by LIMIT 40`,
     )
     .bind(now)

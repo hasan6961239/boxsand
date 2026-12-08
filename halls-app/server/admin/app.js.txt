@@ -545,8 +545,9 @@ async function overview() {
 
 /* ───────────── accounts ───────────── */
 
-const ROLE_FILTERS = [['', 'الكل'], ['customers', 'زبائن'], ['owners', 'أصحاب صالات'], ['admins', 'مشرفون'], ['blocked', 'موقوفون']];
-const roleTag = (u) => (u.role === 'admin' ? h('span', { class: 'tag primary' }, 'مشرف') : u.halls ? h('span', { class: 'tag brass' }, `صاحب: ${u.halls}`) : h('span', { class: 'tag' }, 'زبون'));
+const ROLE_FILTERS = [['', 'الكل'], ['customers', 'زبائن'], ['owners', 'أصحاب صالات'], ['staff', 'موظفو صالات'], ['admins', 'مشرفون'], ['blocked', 'موقوفون']];
+const roleTag = (u) => (u.role === 'admin' ? h('span', { class: 'tag primary' }, 'مشرف') : u.halls ? h('span', { class: 'tag brass' }, `صاحب: ${u.halls}`)
+  : u.worksAt ? h('span', { class: 'tag' }, `موظف: ${u.worksAt}`) : h('span', { class: 'tag' }, 'زبون'));
 
 async function users() {
   const state = { q: '', offset: 0, filter: '' };
@@ -633,11 +634,13 @@ async function userDialog(id, after) {
   };
   const d = dialog(u.name || u.email || 'حساب',
     h('div', { class: 'grid' },
-      h('div', { class: 'row', style: 'gap:6px' }, roleTag({ role: u.role, halls: r.halls.map((x) => x.name).join('، ') }), u.blocked ? h('span', { class: 'tag red' }, 'موقوف') : null),
+      h('div', { class: 'row', style: 'gap:6px' }, roleTag({ role: u.role, halls: r.halls.map((x) => x.name).join('، '), worksAt: r.worksAt?.name }), u.blocked ? h('span', { class: 'tag red' }, 'موقوف') : null),
       h('div', { class: 'kvs' },
         line('البريد', h('span', { class: 'num' }, u.email ?? '—')),
         line('الهاتف', h('span', { class: 'num' }, u.phone ?? '—')),
-        line('طريقة الدخول', { google: 'Google', apple: 'Apple', phone: 'رقم الهاتف وكلمة سر' }[u.provider] ?? u.provider),
+        line('طريقة الدخول', { google: 'Google', apple: 'Apple', phone: 'رقم الهاتف وكلمة سر', staff: 'اسم مستخدم وكلمة سر (موظف صالة)' }[u.provider] ?? u.provider),
+        u.username ? line('اسم المستخدم', h('span', { class: 'num' }, u.username)) : null,
+        r.worksAt ? line('يعمل في', h('span', {}, h('a', { href: `#/halls/${r.worksAt.id}`, onclick: () => d.close() }, r.worksAt.name), r.worksAt.active ? '' : ' (موقوف من الصالة)')) : null,
         line('سجّل في', fmtWhen(u.createdAt)),
         line('آخر ظهور', fmtWhen(u.lastSeenAt)),
         line('أظهر أرقام صالات', `${num(r.contacts)} مرة`),
@@ -652,8 +655,9 @@ async function userDialog(id, after) {
       self ? null : h('button', { class: 'btn sm danger', onclick: confirmDelete }, 'حذف الحساب'),
       u.provider === 'phone' ? h('button', { class: 'btn sm', onclick: () => newPassword(u) }, 'كلمة سر جديدة') : null,
       self ? null : h('button', { class: 'btn sm', onclick: () => act(() => api('PATCH', `/api/admin/users/${u.id}`, { blocked: !u.blocked }), u.blocked ? 'أُعيد تفعيل الحساب' : 'أُوقف الحساب') }, u.blocked ? 'تفعيل الحساب' : 'إيقاف الحساب'),
-      self ? null : h('button', { class: 'btn sm', onclick: () => act(() => api('PATCH', `/api/admin/users/${u.id}`, { role: u.role === 'admin' ? 'customer' : 'admin' }), 'تم تغيير الصلاحية') }, u.role === 'admin' ? 'إلغاء صلاحية المشرف' : 'جعله مشرفاً'),
-      h('button', { class: 'btn sm', onclick: () => { d.close(); makeOwner(u, after); } }, 'ربطه بصالة'),
+      // An employee's account belongs to one hall and is run by its owner: it is not made an admin or an owner.
+      self || u.provider === 'staff' ? null : h('button', { class: 'btn sm', onclick: () => act(() => api('PATCH', `/api/admin/users/${u.id}`, { role: u.role === 'admin' ? 'customer' : 'admin' }), 'تم تغيير الصلاحية') }, u.role === 'admin' ? 'إلغاء صلاحية المشرف' : 'جعله مشرفاً'),
+      u.provider === 'staff' ? null : h('button', { class: 'btn sm', onclick: () => { d.close(); makeOwner(u, after); } }, 'ربطه بصالة'),
       h('button', { class: 'btn sm primary', onclick: () => d.close() }, 'إغلاق'),
     ],
   );

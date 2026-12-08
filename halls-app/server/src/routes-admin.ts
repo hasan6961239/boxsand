@@ -60,14 +60,16 @@ export function adminRoutes(app: App) {
     const filter = {
       admins: "u.role = 'admin'",
       owners: owner,
-      customers: `u.role != 'admin' AND NOT ${owner}`,
+      customers: `u.role != 'admin' AND u.provider != 'staff' AND NOT ${owner}`,
+      staff: "u.provider = 'staff'",
       blocked: 'u.blocked = 1',
     }[str(c.req.query('filter'), 20)] ?? '1 = 1';
     const rows = await c.env.DB
       .prepare(
         `SELECT u.id, u.name, u.email, u.phone, u.provider, u.role, u.blocked, u.created_at, u.last_seen_at,
                 (SELECT COUNT(*) FROM bookings b WHERE b.user_id = u.id) AS bookings,
-                (SELECT GROUP_CONCAT(h.name, '، ') FROM hall_members m JOIN halls h ON h.id = m.hall_id WHERE m.user_id = u.id) AS halls
+                (SELECT GROUP_CONCAT(h.name, '، ') FROM hall_members m JOIN halls h ON h.id = m.hall_id WHERE m.user_id = u.id) AS halls,
+                (SELECT h.name FROM hall_staff s JOIN halls h ON h.id = s.hall_id WHERE s.user_id = u.id) AS works_at
          FROM users u
          WHERE (? = '' OR u.name LIKE ? OR u.email LIKE ? OR u.phone LIKE ? OR u.phone LIKE ?) AND ${filter}
          ORDER BY u.created_at DESC LIMIT ? OFFSET ?`,
@@ -88,6 +90,8 @@ export function adminRoutes(app: App) {
       lastSeenAt: u.last_seen_at,
       bookings: u.bookings,
       halls: u.halls ?? '',
+      /** For a hall employee's account: the hall it belongs to. */
+      worksAt: u.works_at ?? null,
     }));
     return c.json({ users: list, more: rows.results.length > PAGE });
   });
@@ -96,11 +100,12 @@ export function adminRoutes(app: App) {
     const me = admin(c);
     const id = c.req.param('id');
     const input = await body(c);
-    const target = await c.env.DB.prepare('SELECT id, role, email FROM users WHERE id = ?').bind(id).first<{ id: string; role: string; email: string | null }>();
+    const target = await c.env.DB.prepare('SELECT id, role, email, provider FROM users WHERE id = ?').bind(id).first<{ id: string; role: string; email: string | null; provider: string }>();
     if (!target) fail(404, 'NOT_FOUND', 'الحساب غير موجود.');
     const stmts: D1PreparedStatement[] = [];
     if (input.role !== undefined) {
       if (input.role !== 'customer' && input.role !== 'admin') fail(400, 'BAD_INPUT', 'دور غير معروف.');
+      if (input.role === 'admin' && target!.provider === 'staff') fail(409, 'STAFF_ACCOUNT', 'حساب موظف الصالة لا يُجعل مشرفاً.');
       if (id === me.id && input.role !== 'admin') fail(409, 'SELF', 'لا يمكنك إزالة صلاحية المشرف عن حسابك أنت.');
       // The list would only hand the role back at this account's next sign-in.
       if (input.role !== 'admin' && listedAdmin(c.env, target!.email)) {
@@ -275,8 +280,10 @@ export function adminRoutes(app: App) {
     const me = admin(c);
     const hall = await loadHall(c.env, c.req.param('id'));
     const userId = str((await body(c)).userId, 60);
-    const user = await c.env.DB.prepare('SELECT id, name FROM users WHERE id = ?').bind(userId).first<{ id: string; name: string }>();
+    const user = await c.env.DB.prepare('SELECT id, name, provider FROM users WHERE id = ?').bind(userId).first<{ id: string; name: string; provider: string }>();
     if (!user) fail(404, 'NOT_FOUND', 'الحساب غير موجود.');
+    // An employee's account is made and run by one hall's owner; an owner needs an account of their own.
+    if (user!.provider === 'staff') fail(409, 'STAFF_ACCOUNT', 'هذا حساب موظف في صالة، لا يُجعل صاحب صالة. اربط حساب صاحب الصالة الشخصي.');
     await c.env.DB.batch([
       c.env.DB.prepare('INSERT OR IGNORE INTO hall_members (hall_id, user_id, created_at) VALUES (?, ?, ?)').bind(hall.hall.id, userId, Date.now()),
       c.env.DB
@@ -370,7 +377,15 @@ export function adminRoutes(app: App) {
           actor,
           email,
           name: r.name,
-          by: actor === 'system' ? 'النظام' : actor === 'deleted' ? `حساب محذوف${email ? ` (${email})` : ''}` : (email ?? r.name ?? ''),
+          // A hall's employee has no e-mail: their name, and the username they signed in with.
+          by:
+            actor === 'system'
+              ? 'النظام'
+              : actor === 'deleted'
+                ? `حساب محذوف${email ? ` (${email})` : ''}`
+                : email?.startsWith('@')
+                  ? `${r.name ?? 'موظف'} (${email})`
+                  : (email ?? r.name ?? ''),
         };
       }),
     );

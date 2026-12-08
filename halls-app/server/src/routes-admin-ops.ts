@@ -243,18 +243,23 @@ export function adminOpsRoutes(app: App) {
     admin(c);
     const id = c.req.param('id');
     const user = await c.env.DB
-      .prepare('SELECT id, name, email, phone, provider, role, blocked, created_at, last_seen_at FROM users WHERE id = ?')
+      .prepare('SELECT id, name, email, phone, provider, provider_sub, role, blocked, created_at, last_seen_at FROM users WHERE id = ?')
       .bind(id)
       .first<Record<string, unknown>>();
     if (!user) fail(404, 'NOT_FOUND', 'الحساب غير موجود.');
-    const [bookings, halls, devices, contacts] = await c.env.DB.batch([
+    const [bookings, halls, devices, contacts, works] = await c.env.DB.batch([
       c.env.DB.prepare('SELECT b.*, h.name AS hall_name FROM bookings b JOIN halls h ON h.id = b.hall_id WHERE b.user_id = ? ORDER BY b.created_at DESC LIMIT 50').bind(id),
       c.env.DB.prepare('SELECT h.id, h.name FROM hall_members m JOIN halls h ON h.id = m.hall_id WHERE m.user_id = ?').bind(id),
       c.env.DB.prepare('SELECT platform, app_version, first_seen, last_seen, push_token IS NOT NULL AS push FROM devices WHERE user_id = ? ORDER BY last_seen DESC').bind(id),
       c.env.DB.prepare('SELECT COUNT(*) AS n FROM contact_events WHERE user_id = ?').bind(id),
+      c.env.DB.prepare('SELECT h.id, h.name, s.job, s.active FROM hall_staff s JOIN halls h ON h.id = s.hall_id WHERE s.user_id = ?').bind(id),
     ]);
+    const { provider_sub: sub, ...shown } = user!;
     return c.json({
-      user: { ...user, blocked: !!user!.blocked, createdAt: user!.created_at, lastSeenAt: user!.last_seen_at },
+      // A phone account's id is its number, which is shown already; an employee's is the username.
+      user: { ...shown, username: user!.provider === 'staff' ? sub : null, blocked: !!user!.blocked, createdAt: user!.created_at, lastSeenAt: user!.last_seen_at },
+      /** The hall an employee's account belongs to. */
+      worksAt: (works.results[0] as { id: string; name: string; job: string; active: number } | undefined) ?? null,
       bookings: (bookings.results as Record<string, unknown>[]).map((r) => ({ ...bookingOut(r as never), hallName: r.hall_name })),
       halls: halls.results,
       devices: (devices.results as Record<string, unknown>[]).map((d) => ({ platform: d.platform, version: d.app_version, firstSeen: d.first_seen, lastSeen: d.last_seen, push: !!d.push })),

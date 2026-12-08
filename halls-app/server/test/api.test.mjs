@@ -1601,6 +1601,242 @@ await check('the developers can stop a hall taking several days at once', async 
   eq((await ownerOf(eHall)).options.multiDay, true, 'the owner\'s own switch is kept');
 });
 
+console.log('\nEmployees: accounts, permissions, shifts and attendance');
+const wOwner = await login('w.owner@example.com', 'صاحب صالة الموظفين');
+const wHall = await openHall('صالة الموظفين', wOwner);
+const wCust = await login('w.c1@example.com', 'زبون صالة الموظفين');
+const W1 = plain(70);
+const W2 = plainAfter(W1);
+const W3 = plainAfter(W2);
+const staffUrl = `/api/owner/halls/${wHall.id}/staff`;
+const shiftsUrl = `/api/owner/halls/${wHall.id}/shifts`;
+const staffLogin = async (username, password, ip) => (await good('POST', '/api/auth/staff', { json: { username, password }, ip })).token;
+const wStaff = {};
+let wDesk, wBoss, wWaiter, wDecider;
+
+await check('the owner keeps employees: some only on record, some with a username and password; permissions are tidied', async () => {
+  wStaff.cook = await good('POST', staffUrl, { token: wOwner, json: { name: 'سالم الطباخ', job: 'kitchen', wage: 80, phone: '0921112233' } });
+  eq(wStaff.cook.username, null, 'a record only');
+  eq(wStaff.cook.phone, '0921112233', 'phone');
+  wStaff.desk = await good('POST', staffUrl, { token: wOwner, json: { name: 'هدى الاستقبال', job: 'reception', perms: ['manual', 'nonsense'], username: 'Huda.Desk', password: 'desk-pass-1' } });
+  eq(wStaff.desk.username, 'huda.desk', 'username kept in small letters');
+  eq(wStaff.desk.perms.join(','), 'bookings,manual', 'adding bookings brings seeing them; unknown names dropped');
+  wStaff.boss = await good('POST', staffUrl, { token: wOwner, json: { name: 'علي المدير', job: 'manager', perms: ['bookings', 'staff', 'settings'], username: 'ali.boss', password: 'boss-pass-1' } });
+  wStaff.waiter = await good('POST', staffUrl, { token: wOwner, json: { name: 'مراد النادل', job: 'waiter', wage: 50, username: 'murad', password: 'waiter-pass' } });
+  wStaff.decider = await good('POST', staffUrl, { token: wOwner, json: { name: 'نوري الحجوزات', job: 'reception', perms: ['decide'], username: 'nouri', password: 'nouri-pass' } });
+  await refused('POST', staffUrl, { token: wOwner, json: { name: 'مكرر', username: 'HUDA.desk', password: 'other-pass-1' } }, 409, 'USERNAME_TAKEN');
+  await refused('POST', staffUrl, { token: wOwner, json: { name: 'ضعيف', username: 'weak.one', password: '12345678' } }, 400, 'WEAK_PASSWORD');
+  await refused('POST', staffUrl, { token: wOwner, json: { name: 'عربي', username: 'أحمد', password: 'good-pass-1' } }, 400, 'BAD_USERNAME');
+  await refused('POST', staffUrl, { token: wOwner, json: { name: 'x' } }, 400, 'BAD_NAME');
+  const list = await good('GET', staffUrl, { token: wOwner });
+  eq(list.length, 5, 'five employees');
+  await refused('GET', staffUrl, { token: owner }, 404, 'NOT_FOUND');
+  await refused('GET', staffUrl, { token: wCust }, 404, 'NOT_FOUND');
+});
+
+await check('an employee signs in with the username and password; the account knows its hall, job and permissions', async () => {
+  await refused('POST', '/api/auth/staff', { json: { username: 'huda.desk', password: 'wrong-pass' }, ip: '10.9.0.1' }, 401, 'BAD_LOGIN');
+  await refused('POST', '/api/auth/staff', { json: { username: 'nobody.here', password: 'desk-pass-1' }, ip: '10.9.0.1' }, 401, 'BAD_LOGIN');
+  wDesk = await staffLogin('HUDA.DESK', 'desk-pass-1', '10.9.0.1');
+  const me = await good('GET', '/api/me', { token: wDesk });
+  eq(me.provider, 'staff', 'provider');
+  eq(me.hallIds.join(), wHall.id, 'the one hall');
+  eq(me.staff.hallId, wHall.id, 'staff hall');
+  eq(me.staff.hallName, 'صالة الموظفين', 'hall name');
+  eq(me.staff.job, 'reception', 'job');
+  eq(me.staff.perms.join(','), 'bookings,manual', 'perms');
+  eq((await good('GET', '/api/me', { token: wOwner })).staff, null, 'an owner is not an employee');
+  eq((await good('GET', '/api/owner/halls', { token: wDesk })).map((h) => h.id).join(), wHall.id, 'listed as their hall');
+  wBoss = await staffLogin('ali.boss', 'boss-pass-1');
+  wWaiter = await staffLogin('murad', 'waiter-pass');
+  wDecider = await staffLogin('nouri', 'nouri-pass');
+});
+
+await check('five wrong passwords lock a username for a while', async () => {
+  await good('POST', staffUrl, { token: wOwner, json: { name: 'للقفل', username: 'lock.me', password: 'lock-pass-1' } });
+  for (let i = 0; i < 5; i++) await refused('POST', '/api/auth/staff', { json: { username: 'lock.me', password: `bad-${i}-pass` }, ip: `10.9.1.${i}` }, 401, 'BAD_LOGIN');
+  await refused('POST', '/api/auth/staff', { json: { username: 'lock.me', password: 'lock-pass-1' }, ip: '10.9.1.9' }, 429, 'TOO_MANY');
+});
+
+await check('each employee reaches only what the owner allowed', async () => {
+  // Reception: sees and adds bookings, closes days; does not answer requests, change the hall or see the staff.
+  eq(Array.isArray(await good('GET', `/api/owner/halls/${wHall.id}/bookings`, { token: wDesk })), true, 'bookings');
+  const manual = await good('POST', `/api/owner/halls/${wHall.id}/bookings`, { token: wDesk, json: { date: W1, periodId: wHall.periods[0].id, customerName: 'زبون بالهاتف', customerPhone: '0925550001', status: 'confirmed' } });
+  wStaff.booking = manual;
+  await good('POST', `/api/owner/halls/${wHall.id}/blocks`, { token: wDesk, json: { date: W3, blocked: true } });
+  await good('POST', `/api/owner/halls/${wHall.id}/blocks`, { token: wDesk, json: { date: W3, blocked: false } });
+  await refused('POST', `/api/owner/bookings/${manual.id}/decision`, { token: wDesk, json: { decision: 'cancel' } }, 403, 'NO_PERMISSION');
+  await refused('PATCH', `/api/owner/halls/${wHall.id}`, { token: wDesk, json: { about: 'تجربة' } }, 403, 'NO_PERMISSION');
+  await refused('GET', staffUrl, { token: wDesk }, 403, 'NO_PERMISSION');
+  eq((await good('GET', `/api/bookings/${manual.id}`, { token: wDesk })).customerPhone, '0925550001', 'opens a booking of the hall');
+  // A waiter with no permissions: the hall and their own days, nothing else.
+  eq((await good('GET', `/api/owner/halls/${wHall.id}`, { token: wWaiter })).id, wHall.id, 'the hall');
+  await refused('GET', `/api/owner/halls/${wHall.id}/bookings`, { token: wWaiter }, 403, 'NO_PERMISSION');
+  await refused('GET', `/api/bookings/${manual.id}`, { token: wWaiter }, 404, 'NOT_FOUND');
+  await refused('GET', `/api/owner/halls/${wHall.id}/contacts`, { token: wWaiter }, 403, 'NO_PERMISSION');
+  // Nobody reaches another hall.
+  await refused('GET', `/api/owner/halls/${hall.id}`, { token: wBoss }, 404, 'NOT_FOUND');
+  await refused('GET', `/api/owner/halls/${hall.id}/bookings`, { token: wDesk }, 404, 'NOT_FOUND');
+});
+
+await check('an employee allowed to change the hall cannot change where customers send money', async () => {
+  const h = await good('PATCH', `/api/owner/halls/${wHall.id}`, { token: wBoss, json: { about: 'صالة واسعة' } });
+  eq(h.about, 'صالة واسعة', 'saved');
+  await refused('PATCH', `/api/owner/halls/${wHall.id}`, { token: wBoss, json: { payments: [{ kind: 'bank', provider: 'مصرف', holder: 'علي', number: '999' }] } }, 403, 'NO_PERMISSION');
+  eq((await good('GET', `/api/owner/halls/${wHall.id}`, { token: wOwner })).payments[0].number, '1', 'payment account unchanged');
+});
+
+await check('a manager may keep the record-only staff; accounts and permissions stay with the owner', async () => {
+  const helper = await good('POST', staffUrl, { token: wBoss, json: { name: 'عامل نظافة', job: 'cleaning' } });
+  eq(helper.perms.length, 0, 'no permissions');
+  await good('PATCH', `${staffUrl}/${helper.id}`, { token: wBoss, json: { wage: 40 } });
+  await refused('POST', staffUrl, { token: wBoss, json: { name: 'بحساب', username: 'by.boss', password: 'boss-made-1' } }, 403, 'NO_PERMISSION');
+  await refused('PATCH', `${staffUrl}/${helper.id}`, { token: wBoss, json: { perms: ['bookings'] } }, 403, 'NO_PERMISSION');
+  await refused('PATCH', `${staffUrl}/${wStaff.desk.id}`, { token: wBoss, json: { wage: 10 } }, 403, 'NO_PERMISSION');
+  await refused('PATCH', `${staffUrl}/${wStaff.boss.id}`, { token: wBoss, json: { wage: 10 } }, 403, 'NO_PERMISSION');
+  await good('DELETE', `${staffUrl}/${helper.id}`, { token: wBoss });
+});
+
+await check('an employee allowed to answer requests hears the ring and can accept', async () => {
+  let b = await good('POST', '/api/bookings', { token: wCust, json: { hallId: wHall.id, date: W2, periodId: wHall.periods[0].id, ...person } });
+  b = await good('POST', `/api/bookings/${b.id}/receipt`, { token: wCust, json: { reference: '5521' } });
+  ok((await good('GET', '/api/notices', { token: wDecider })).some((n) => n.kind === 'ring' && n.bookingId === b.id), 'the employee was rung');
+  ok((await good('GET', '/api/notices', { token: wOwner })).some((n) => n.kind === 'ring' && n.bookingId === b.id), 'the owner too');
+  eq((await good('GET', '/api/notices', { token: wDesk })).some((n) => n.bookingId === b.id), false, 'not reception, who cannot answer');
+  const done = await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: wDecider, json: { decision: 'confirm' } });
+  eq(done.status, 'confirmed', 'accepted');
+  wStaff.paid = done;
+});
+
+await check('employee accounts do not book as customers, and their details stay with the owner', async () => {
+  await refused('POST', '/api/bookings', { token: wWaiter, json: { hallId: hall.id, date: W2, periodId: hall.periods[0].id, ...person } }, 403, 'OWNER_ACCOUNT');
+  await refused('PATCH', '/api/me', { token: wWaiter, json: { name: 'اسم آخر' } }, 400, 'STAFF_ACCOUNT');
+});
+
+await check('an employee changes their own password; the owner can set a new one, which signs every phone out', async () => {
+  const second = await staffLogin('murad', 'waiter-pass');
+  await good('POST', '/api/me/password', { token: wWaiter, json: { current: 'waiter-pass', next: 'waiter-pass-2' } });
+  eq(await good('GET', '/api/me', { token: second }), null, 'the other phone is out');
+  eq((await good('GET', '/api/me', { token: wWaiter })).staff.job, 'waiter', 'this phone stays in');
+  await good('PATCH', `${staffUrl}/${wStaff.waiter.id}`, { token: wOwner, json: { password: 'set-by-owner' } });
+  eq(await good('GET', '/api/me', { token: wWaiter }), null, 'signed out');
+  wWaiter = await staffLogin('murad', 'set-by-owner');
+});
+
+await check('a stopped employee is out at once and cannot sign in until started again', async () => {
+  await good('PATCH', `${staffUrl}/${wStaff.desk.id}`, { token: wOwner, json: { active: false } });
+  eq(await good('GET', '/api/me', { token: wDesk }), null, 'signed out');
+  await refused('POST', '/api/auth/staff', { json: { username: 'huda.desk', password: 'desk-pass-1' } }, 403, 'STAFF_OFF');
+  await good('PATCH', `${staffUrl}/${wStaff.desk.id}`, { token: wOwner, json: { active: true } });
+  wDesk = await staffLogin('huda.desk', 'desk-pass-1');
+});
+
+await check('the owner changes what an employee may do; it applies on the next request', async () => {
+  await good('PATCH', `${staffUrl}/${wStaff.desk.id}`, { token: wOwner, json: { perms: ['bookings'] } });
+  await refused('POST', `/api/owner/halls/${wHall.id}/blocks`, { token: wDesk, json: { date: W3, blocked: true } }, 403, 'NO_PERMISSION');
+  eq((await good('GET', '/api/me', { token: wDesk })).staff.perms.join(), 'bookings', 'the account says so');
+  await good('PATCH', `${staffUrl}/${wStaff.desk.id}`, { token: wOwner, json: { perms: ['manual'] } });
+});
+
+let wShifts;
+await check('employees are put on a booking, once each; a closed booking takes nobody', async () => {
+  wShifts = await good('POST', shiftsUrl, { token: wBoss, json: { bookingId: wStaff.booking.id, staffIds: [wStaff.cook.id, wStaff.waiter.id], task: 'خدمة العشاء' } });
+  eq(wShifts.length, 2, 'two on it');
+  eq(wShifts.every((s) => s.date === W1 && s.status === 'planned'), true, 'on the booking date, planned');
+  eq(wShifts.find((s) => s.staffId === wStaff.cook.id).wage, 80, 'the employee\'s usual wage');
+  eq(wShifts[0].booking.customerName, 'زبون بالهاتف', 'with the booking');
+  const again = await good('POST', shiftsUrl, { token: wBoss, json: { bookingId: wStaff.booking.id, staffIds: [wStaff.cook.id, wStaff.boss.id] } });
+  eq(again.length, 3, 'one more, the cook not twice');
+  const cancelled = await good('POST', `/api/owner/halls/${wHall.id}/bookings`, { token: wOwner, json: { date: W3, periodId: wHall.periods[0].id, customerName: 'سيُلغى', customerPhone: '0925550002', status: 'confirmed' } });
+  await good('POST', `/api/owner/bookings/${cancelled.id}/decision`, { token: wOwner, json: { decision: 'cancel' } });
+  await refused('POST', shiftsUrl, { token: wBoss, json: { bookingId: cancelled.id, staffIds: [wStaff.cook.id] } }, 409, 'STATE');
+  await refused('POST', shiftsUrl, { token: wBoss, json: { bookingId: wStaff.paid.id, staffIds: ['someone-else'] } }, 400, 'BAD_INPUT');
+  const day = await good('POST', shiftsUrl, { token: wBoss, json: { date: W3, staffIds: [wStaff.cook.id], task: 'تنظيف بعد المناسبة', wage: 30 } });
+  eq(day.length, 1, 'a day with no booking');
+  eq(day[0].booking, null, 'no booking');
+  eq(day[0].wage, 30, 'wage given');
+  await refused('POST', shiftsUrl, { token: wDesk, json: { date: W3, staffIds: [wStaff.cook.id] } }, 403, 'NO_PERMISSION');
+  eq((await good('GET', `${shiftsUrl}?bookingId=${wStaff.booking.id}`, { token: wOwner })).length, 3, 'listed by booking');
+  eq((await good('GET', `${shiftsUrl}?from=${W1}&to=${W3}`, { token: wOwner })).length, 4, 'listed by dates');
+});
+
+await check('attendance: present stamps the time, leaving needs coming first, absent clears both', async () => {
+  const cook = wShifts.find((s) => s.staffId === wStaff.cook.id);
+  const waiter = wShifts.find((s) => s.staffId === wStaff.waiter.id);
+  await refused('PATCH', `${shiftsUrl}/${cook.id}`, { token: wBoss, json: { checkOut: true } }, 400, 'STATE');
+  let s = await good('PATCH', `${shiftsUrl}/${cook.id}`, { token: wBoss, json: { status: 'present' } });
+  ok(s.checkIn > Date.now() - 60_000, 'checked in now');
+  s = await good('PATCH', `${shiftsUrl}/${cook.id}`, { token: wBoss, json: { checkOut: true } });
+  ok(s.checkOut >= s.checkIn, 'checked out');
+  s = await good('PATCH', `${shiftsUrl}/${waiter.id}`, { token: wBoss, json: { status: 'late', note: 'تأخر نصف ساعة' } });
+  eq(s.status, 'late', 'late');
+  s = await good('PATCH', `${shiftsUrl}/${waiter.id}`, { token: wBoss, json: { status: 'absent' } });
+  eq(s.checkIn, null, 'cleared');
+  await good('PATCH', `${shiftsUrl}/${waiter.id}`, { token: wBoss, json: { status: 'present' } });
+  await refused('PATCH', `${shiftsUrl}/${waiter.id}`, { token: wBoss, json: { status: 'sleeping' } }, 400, 'BAD_INPUT');
+});
+
+await check('wages owed add up per employee; only the owner or the accountant marks them paid', async () => {
+  let cook = (await good('GET', staffUrl, { token: wOwner })).find((s) => s.id === wStaff.cook.id);
+  eq(cook.shifts, 1, 'one day worked');
+  eq(cook.due, 80, 'owed for it (the planned day is not owed yet)');
+  const shift = wShifts.find((s) => s.staffId === wStaff.cook.id);
+  await refused('PATCH', `${shiftsUrl}/${shift.id}`, { token: wBoss, json: { paid: true } }, 403, 'NO_PERMISSION');
+  await good('PATCH', `${shiftsUrl}/${shift.id}`, { token: wOwner, json: { paid: true } });
+  cook = (await good('GET', staffUrl, { token: wOwner })).find((s) => s.id === wStaff.cook.id);
+  eq(cook.due, 0, 'nothing owed');
+  await refused('DELETE', `${shiftsUrl}/${shift.id}`, { token: wOwner }, 409, 'PAID');
+  await refused('DELETE', `${staffUrl}/${wStaff.cook.id}`, { token: wOwner }, 409, 'HAS_SHIFTS');
+});
+
+await check('an employee sees their own days of work, without the customer\'s number', async () => {
+  const mine = await good('GET', '/api/staff/shifts', { token: wWaiter });
+  eq(mine.length, 1, 'one day');
+  eq(mine[0].task, 'خدمة العشاء', 'task');
+  eq(mine[0].booking.customerName, 'زبون بالهاتف', 'whose event');
+  eq(JSON.stringify(mine).includes('0925550001'), false, 'no phone number');
+  eq((await good('GET', '/api/staff/shifts', { token: wOwner })).length, 0, 'an owner has none');
+});
+
+await check('taking away a login deletes the account; the record and its days stay, and the name is free again', async () => {
+  const s = await good('PATCH', `${staffUrl}/${wStaff.waiter.id}`, { token: wOwner, json: { removeLogin: true } });
+  eq(s.username, null, 'no login');
+  eq(await good('GET', '/api/me', { token: wWaiter }), null, 'signed out');
+  await refused('POST', '/api/auth/staff', { json: { username: 'murad', password: 'set-by-owner' } }, 401, 'BAD_LOGIN');
+  eq((await good('GET', `${shiftsUrl}?bookingId=${wStaff.booking.id}`, { token: wOwner })).some((t) => t.staffId === wStaff.waiter.id), true, 'days kept');
+  const back = await good('PATCH', `${staffUrl}/${wStaff.waiter.id}`, { token: wOwner, json: { username: 'murad', password: 'new-login-1' } });
+  eq(back.username, 'murad', 'a login again');
+  wWaiter = await staffLogin('murad', 'new-login-1');
+});
+
+await check('with the system withheld by the developers, employees are out and the staff pages close', async () => {
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { erp: false } } });
+  const me = await good('GET', '/api/me', { token: wDesk });
+  eq(me.staff, null, 'no hall');
+  eq(me.hallIds.length, 0, 'no hall ids');
+  await refused('GET', `/api/owner/halls/${wHall.id}/bookings`, { token: wDesk }, 404, 'NOT_FOUND');
+  await refused('POST', '/api/auth/staff', { json: { username: 'ali.boss', password: 'boss-pass-1' } }, 403, 'STAFF_OFF');
+  await refused('GET', staffUrl, { token: wOwner }, 403, 'ERP_OFF');
+  eq((await good('GET', '/api/notices', { token: wDecider })).length >= 0, true, 'still answers');
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { erp: true } } });
+  eq((await good('GET', '/api/me', { token: wDesk })).staff.hallId, wHall.id, 'back');
+});
+
+
+await check('the developers see an employee account for what it is, and do not make it an owner or an admin', async () => {
+  const id = await idOf(wDesk);
+  const list = await good('GET', '/api/admin/users?filter=staff', { token: admin });
+  ok(list.users.some((u) => u.id === id && u.worksAt === 'صالة الموظفين'), 'listed as an employee of the hall');
+  ok(!(await good('GET', '/api/admin/users?filter=customers', { token: admin })).users.some((u) => u.id === id), 'not as a customer');
+  const one = await good('GET', `/api/admin/users/${id}`, { token: admin });
+  eq(one.user.username, 'huda.desk', 'username');
+  eq(one.worksAt.name, 'صالة الموظفين', 'hall');
+  await refused('POST', `/api/admin/halls/${hall.id}/members`, { token: admin, json: { userId: id } }, 409, 'STAFF_ACCOUNT');
+  await refused('PATCH', `/api/admin/users/${id}`, { token: admin, json: { role: 'admin' } }, 409, 'STAFF_ACCOUNT');
+  const log = await good('GET', '/api/admin/audit', { token: admin });
+  ok(log.some((r) => r.by === 'هدى الاستقبال (@huda.desk)'), 'the log names the employee and the username');
+});
+
 console.log('\nProduction configuration');
 const prod = runtime({});
 const prodDb = await prod.getD1Database('DB');

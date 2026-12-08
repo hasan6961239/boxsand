@@ -11,9 +11,9 @@ import {
   countAttempt,
   exchangeGrant,
   finishGoogleFlow,
-  hallIdsOf,
   hashPassword,
   managesHall,
+  meOut,
   openSession,
   publicUser,
   signIn,
@@ -63,7 +63,7 @@ const MAX_HALLS_REVEALED_PER_DAY = 15;
 /** A hall for someone allowed to look at it: customers when it is open to them, its staff and admins always. */
 async function visibleHall(c: Ctx, id: string): Promise<HallBundle> {
   const b = await loadHall(c.env, id);
-  if (!openToCustomers(b.hall, localClock(Date.now(), c.env.TIMEZONE).date) && !(await managesHall(c.env, c.get('user'), b.hall.id))) fail(404, 'NOT_FOUND', 'هذه الصالة غير موجودة.');
+  if (!openToCustomers(b.hall, localClock(Date.now(), c.env.TIMEZONE).date) && !(await managesHall(c.env, c.get('user'), b.hall.id, 'any'))) fail(404, 'NOT_FOUND', 'هذه الصالة غير موجودة.');
   return b;
 }
 
@@ -202,7 +202,7 @@ export function publicRoutes(app: App) {
     const b = await body(c);
     const who = await verifyGoogleIdToken(str(b.idToken, 4000), c.env);
     const { token, user } = await signIn(c.env, 'google', who);
-    return c.json({ token, user: publicUser(user, await hallIdsOf(c.env, user.id)) });
+    return c.json({ token, user: await meOut(c.env, user) });
   });
 
   /*
@@ -232,7 +232,7 @@ export function publicRoutes(app: App) {
   app.post('/api/auth/exchange', async (c) => {
     const b = await body(c);
     const { token, user } = await exchangeGrant(c.env, str(b.code, 80), str(b.verifier, 200));
-    return c.json({ token, user: publicUser(user, await hallIdsOf(c.env, user.id)) });
+    return c.json({ token, user: await meOut(c.env, user) });
   });
 
   /**
@@ -244,7 +244,7 @@ export function publicRoutes(app: App) {
     const who = await verifyAppleIdToken(str(b.idToken, 4000), c.env, str(b.nonce, 200));
     const name = str(b.name, 80).replace(/\s+/g, ' ');
     const { token, user } = await signIn(c.env, 'apple', { ...who, name: name || 'مستخدم Apple' });
-    return c.json({ token, user: publicUser(user, await hallIdsOf(c.env, user.id)) });
+    return c.json({ token, user: await meOut(c.env, user) });
   });
 
   /*
@@ -283,7 +283,7 @@ export function publicRoutes(app: App) {
       clearAttempts(c.env, `login:${phone}`),
     ]);
     const { token, user } = await openSession(c.env, found!);
-    return c.json({ token, user: publicUser(user, await hallIdsOf(c.env, user.id)) });
+    return c.json({ token, user: await meOut(c.env, user) });
   });
 
   app.post('/api/auth/phone/register', async (c) => {
@@ -340,7 +340,7 @@ export function publicRoutes(app: App) {
     if (check.stale) after.push(c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(c.env, password), found!.id));
     await c.env.DB.batch(after);
     const { token, user } = await openSession(c.env, found!);
-    return c.json({ token, user: publicUser(user, await hallIdsOf(c.env, user.id)) });
+    return c.json({ token, user: await meOut(c.env, user) });
   });
 
   /** Development and automated tests only; the binding is absent in production. */
@@ -350,7 +350,7 @@ export function publicRoutes(app: App) {
     const email = str(b.email, 120).toLowerCase();
     if (!email.includes('@')) fail(400, 'BAD_INPUT', 'بريد غير صالح.');
     const { token, user } = await signIn(c.env, 'dev', { sub: email, email, name: str(b.name, 80) || email.split('@')[0], picture: null });
-    return c.json({ token, user: publicUser(user, await hallIdsOf(c.env, user.id)) });
+    return c.json({ token, user: await meOut(c.env, user) });
   });
 
   app.post('/api/auth/logout', async (c) => {
@@ -360,13 +360,13 @@ export function publicRoutes(app: App) {
 
   app.get('/api/me', async (c) => {
     const u = c.get('user');
-    return c.json(u ? publicUser(u, await hallIdsOf(c.env, u.id)) : null);
+    return c.json(u ? await meOut(c.env, u) : null);
   });
 
   /** A phone account changes its password; its other sessions (other phones) are signed out. */
   app.post('/api/me/password', async (c) => {
     const u = member(c);
-    if (u.provider !== 'phone') fail(400, 'NOT_PHONE', 'هذا الحساب يدخل عبر Google أو Apple، فلا كلمة سر له في التطبيق.');
+    if (u.provider !== 'phone' && u.provider !== 'staff') fail(400, 'NOT_PHONE', 'هذا الحساب يدخل عبر Google أو Apple، فلا كلمة سر له في التطبيق.');
     const b = await body(c);
     const current = typeof b.current === 'string' ? b.current.slice(0, 100) : '';
     const next = typeof b.next === 'string' ? b.next : '';
@@ -389,6 +389,8 @@ export function publicRoutes(app: App) {
   app.patch('/api/me', async (c) => {
     const u = member(c);
     const b = await body(c);
+    // An employee's name and number are kept by the hall's owner, with the rest of the employee's record.
+    if (u.provider === 'staff') fail(400, 'STAFF_ACCOUNT', 'بيانات حساب الموظف يعدّلها صاحب الصالة.');
     const name = b.name === undefined ? u.name : str(b.name, 80);
     if (name.length < 2) fail(400, 'BAD_NAME', 'الاسم قصير جداً.');
     let phone = u.phone;
@@ -401,7 +403,7 @@ export function publicRoutes(app: App) {
       if (b.phone && !phone) fail(400, 'BAD_PHONE', 'اكتب رقم هاتف ليبي صحيح، مثل 0912345678.');
     }
     await c.env.DB.prepare('UPDATE users SET name = ?, phone = ? WHERE id = ?').bind(name, phone, u.id).run();
-    return c.json(publicUser({ ...u, name, phone }, await hallIdsOf(c.env, u.id)));
+    return c.json(await meOut(c.env, { ...u, name, phone }));
   });
 
   app.delete('/api/me', async (c) => {
@@ -460,7 +462,7 @@ export function publicRoutes(app: App) {
     const hall = (await loadHall(c.env, c.req.param('id'))).hall;
     const db = c.env.DB;
     // A hall customers cannot see gives its number only to those already dealing with it.
-    if (!openToCustomers(hall, localClock(Date.now(), c.env.TIMEZONE).date) && !(await managesHall(c.env, u, hall.id))) {
+    if (!openToCustomers(hall, localClock(Date.now(), c.env.TIMEZONE).date) && !(await managesHall(c.env, u, hall.id, 'any'))) {
       const mine = await db.prepare('SELECT 1 AS ok FROM bookings WHERE hall_id = ? AND user_id = ? LIMIT 1').bind(hall.id, u.id).first();
       if (!mine) fail(404, 'NOT_FOUND', 'هذه الصالة غير موجودة.');
     }
@@ -510,7 +512,7 @@ export function publicRoutes(app: App) {
   app.get('/api/bookings/:id', async (c) => {
     const u = member(c);
     const b = await getBooking(c.env, c.req.param('id'));
-    const staff = await managesHall(c.env, u, b.hall_id);
+    const staff = await managesHall(c.env, u, b.hall_id, 'bookings');
     if (b.user_id !== u.id && !staff) fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
     const hall = await loadHall(c.env, b.hall_id, true);
     // A customer still holding an unpaid date is shown no account to pay into
@@ -545,7 +547,7 @@ export function publicRoutes(app: App) {
   app.get('/api/bookings/:id/receipt-image', async (c) => {
     const u = member(c);
     const b = await getBooking(c.env, c.req.param('id'));
-    if ((b.user_id !== u.id && !(await managesHall(c.env, u, b.hall_id))) || !b.receipt_key) fail(404, 'NOT_FOUND', 'لا يوجد ملف إيصال.');
+    if ((b.user_id !== u.id && !(await managesHall(c.env, u, b.hall_id, 'bookings'))) || !b.receipt_key) fail(404, 'NOT_FOUND', 'لا يوجد ملف إيصال.');
     // For the person who asked only: never to be kept by a cache that others share.
     return serveImage(c.env, b.receipt_key!, 'private, max-age=600');
   });

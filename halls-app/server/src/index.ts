@@ -6,11 +6,13 @@ import { adminRoutes } from './routes-admin';
 import { adminOpsRoutes } from './routes-admin-ops';
 import { ownerRoutes } from './routes-owner';
 import { publicRoutes } from './routes-public';
+import { staffRoutes } from './routes-staff';
 import type { Env } from './util';
 
 const app = createApp();
 publicRoutes(app);
 ownerRoutes(app);
+staffRoutes(app);
 adminRoutes(app);
 adminOpsRoutes(app);
 publicPages(app);
