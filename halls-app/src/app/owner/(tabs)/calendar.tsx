@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '@/data/api';
 import { addMonths, monthEnd, monthStart, todayISO } from '@/data/dates';
 import { fmtDate, relDay } from '@/data/format';
-import { useAct, useBlocks, useHallBookings, useMonthAvailability, useOwnerHall } from '@/data/hooks';
+import { useAct, useBlocks, useHallBookings, useMonthAvailability, useOwnerHall, useSession } from '@/data/hooks';
 import { messageOf, type ISO, type Period } from '@/data/model';
 import { isSpecialDay } from '@/data/slots';
 import { CalendarLegend, MonthCalendar } from '@/features/MonthCalendar';
@@ -15,6 +15,7 @@ import { DayPeriods } from '@/features/ownerside/DayPeriods';
 import { daysFromBookings } from '@/features/ownerside/days';
 import { ManualBookingSheet, type ManualTarget } from '@/features/ownerside/ManualBookingSheet';
 import { isLive } from '@/features/ownerside/words';
+import { NoAccess } from '@/features/ownerside/NoAccess';
 import { useOverlays } from '@/state/overlays';
 import { makeStyles, space, useColors } from '@/theme';
 import { Divider, Loading, LoadError, Tag } from '@/ui/kit';
@@ -29,6 +30,7 @@ export default function OwnerCalendar() {
   const bookings = useHallBookings(hallId);
   const blocks = useBlocks(hallId);
   const block = useAct(api.setBlock);
+  const { can } = useSession();
 
   const [month, setMonth] = useState<ISO>(() => monthStart(todayISO()));
   const [date, setDate] = useState<ISO>(() => todayISO());
@@ -52,6 +54,7 @@ export default function OwnerCalendar() {
   const flagged = useMemo(() => new Set((bookings.data ?? []).filter((b) => b.status === 'review').map((b) => b.date)), [bookings.data]);
 
   if (!hall) return null;
+  if (!can('bookings')) return <NoAccess title="التقويم" />;
 
   const today = todayISO();
   const day = days?.[date];
@@ -112,7 +115,7 @@ export default function OwnerCalendar() {
               <View style={styles.legendItem}>
                 <View style={styles.flag} />
                 <T v="caption" color="ink2">
-                  طلب بانتظار ردّك
+                  {can('decide') ? 'طلب بانتظار ردّك' : 'طلب بانتظار الردّ'}
                 </T>
               </View>
             </View>
@@ -137,6 +140,7 @@ export default function OwnerCalendar() {
                 bookings={dayBookings}
                 blocks={dayBlocks}
                 past={past}
+                readOnly={!can('manual')}
                 reopening={reopening !== null}
                 onAdd={() => setManual({ date, choice: null })}
                 onClose={() => setClosing({ date, period: null })}
@@ -150,6 +154,7 @@ export default function OwnerCalendar() {
                 bookings={dayBookings}
                 blocks={dayBlocks}
                 past={past}
+                readOnly={!can('manual')}
                 reopening={reopening}
                 onAdd={(p) => setManual({ date, choice: { periodId: p.id } })}
                 onClose={(p) => setClosing({ date, period: p })}

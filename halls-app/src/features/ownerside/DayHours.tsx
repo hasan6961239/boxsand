@@ -19,6 +19,8 @@ type Props = {
   /** Closures of this date (in this mode always the whole day). */
   blocks: Block[];
   past: boolean;
+  /** Looking only: an employee who may not add bookings or close days. */
+  readOnly?: boolean;
   reopening: boolean;
   onAdd: () => void;
   onClose: () => void;
@@ -44,7 +46,7 @@ function stretches(hall: OwnedHall, day: DayAvailability | undefined, bookings: 
 }
 
 /** One day of a hall that rents by the hour: its bookings in order of time, with the free stretches between them. */
-export function DayHours({ hall, date, day, bookings, blocks, past, reopening, onAdd, onClose, onReopen }: Props) {
+export function DayHours({ hall, date, day, bookings, blocks, past, readOnly, reopening, onAdd, onClose, onReopen }: Props) {
   const styles = useStyles();
   const colors = useColors();
   const closed = blocks[0];
@@ -77,7 +79,7 @@ export function DayHours({ hall, date, day, bookings, blocks, past, reopening, o
               </T>
             ) : null}
           </View>
-          {past ? null : <Button label="فتح اليوم" variant="outline" size="md" full={false} loading={reopening} onPress={onReopen} />}
+          {past || readOnly ? null : <Button label="فتح اليوم" variant="outline" size="md" full={false} loading={reopening} onPress={onReopen} />}
         </View>
       ) : null}
 
@@ -121,7 +123,7 @@ export function DayHours({ hall, date, day, bookings, blocks, past, reopening, o
         </T>
       ) : null}
 
-      {past || closed ? null : (
+      {past || closed || readOnly ? null : (
         <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.xs }}>
           <Button label="إضافة حجز" variant="soft" size="md" icon={Plus} style={{ flex: 1 }} disabled={!canAdd} onPress={onAdd} />
           <Button label="إغلاق اليوم" variant="outline" size="md" icon={Prohibit} full={false} onPress={onClose} />

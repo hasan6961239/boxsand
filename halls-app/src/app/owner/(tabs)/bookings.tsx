@@ -4,7 +4,8 @@ import { FlatList, Platform, Pressable, RefreshControl, ScrollView, TextInput, V
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { todayISO } from '@/data/dates';
-import { useHallBookings, useOwnerHall } from '@/data/hooks';
+import { useHallBookings, useOwnerHall, useSession } from '@/data/hooks';
+import { NoAccess } from '@/features/ownerside/NoAccess';
 import type { Booking } from '@/data/model';
 import { OwnerBookingRow } from '@/features/owner';
 import { WaitingElsewhere } from '@/features/ownerside/WaitingElsewhere';
@@ -66,6 +67,7 @@ export default function OwnerBookings() {
   }
   const [text, setText] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const { can } = useSession();
 
   const all = bookings.data;
   const today = todayISO();
@@ -87,6 +89,8 @@ export default function OwnerBookings() {
     await bookings.refetch().catch(() => {});
     setRefreshing(false);
   };
+
+  if (!can('bookings')) return <NoAccess title="حجوزاتي" />;
 
   const chip = (f: Filter, label: string, always?: boolean) => (
     <Chip label={counts[f] > 0 || always ? `${label} (${counts[f]})` : label} selected={filter === f} onPress={() => setPicked(f)} />

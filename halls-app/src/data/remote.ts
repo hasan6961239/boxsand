@@ -285,6 +285,21 @@ export const remoteApi: Api = {
   },
   listContacts: (hallId) => get(`/api/owner/halls/${hallId}/contacts`),
 
+  staffSignIn: async (username, password) => openSession(await post('/api/auth/staff', { username, password })),
+  myShifts: () => get('/api/staff/shifts'),
+  listStaff: (hallId) => get(`/api/owner/halls/${hallId}/staff`),
+  addStaff: (hallId, input) => post(`/api/owner/halls/${hallId}/staff`, input),
+  updateStaff: (hallId, staffId, patch) => request('PATCH', `/api/owner/halls/${hallId}/staff/${staffId}`, { json: patch }),
+  async removeStaff(hallId, staffId) {
+    await request('DELETE', `/api/owner/halls/${hallId}/staff/${staffId}`);
+  },
+  listShifts: (hallId, q) => get(`/api/owner/halls/${hallId}/shifts${query('bookingId' in q ? { bookingId: q.bookingId } : { from: q.from, to: q.to, staffId: q.staffId })}`),
+  addShifts: (hallId, input) => post(`/api/owner/halls/${hallId}/shifts`, input),
+  updateShift: (hallId, shiftId, patch) => request('PATCH', `/api/owner/halls/${hallId}/shifts/${shiftId}`, { json: patch }),
+  async removeShift(hallId, shiftId) {
+    await request('DELETE', `/api/owner/halls/${hallId}/shifts/${shiftId}`);
+  },
+
   listNotices: () => get('/api/notices'),
   async markNoticesRead() {
     await post('/api/notices/read');

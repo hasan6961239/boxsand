@@ -31,6 +31,28 @@ export default function EditProfile() {
   const nameErr = name.trim().length < 2 ? 'الاسم قصير جداً.' : undefined;
   const phoneErr = !phoneAccount && phone && !isLibyanMobile(phone) ? 'اكتب رقم هاتف ليبي صحيح، مثل 0912345678.' : undefined;
 
+  // An employee's account is the hall's: the owner keeps its details; the password is theirs to change.
+  if (user?.staff) {
+    return (
+      <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding">
+        <Header title="حسابي" />
+        <ScrollView contentContainerStyle={{ padding: space.xl, gap: space.lg }} keyboardShouldPersistTaps="handled">
+          <View style={{ gap: 2 }}>
+            <T v="smallM" color="ink2">
+              الاسم
+            </T>
+            <T v="h2">{user.staff.name}</T>
+            <T v="small" color="ink2">
+              {user.staff.hallName}
+            </T>
+          </View>
+          <Note icon={Info} text="اسمك ووظيفتك واسم المستخدم يحدّدها صاحب الصالة. كلمة السر تستطيع تغييرها من هنا." />
+          <ChangePassword />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    );
+  }
+
   const submit = async () => {
     setTouched(true);
     setError(null);

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { monthEnd, monthStart, todayISO } from '@/data/dates';
 import { monthName, num } from '@/data/format';
-import { useHallBookings, useNotices, useOwnerHall, useSupport } from '@/data/hooks';
+import { useHallBookings, useMyShifts, useNotices, useOwnerHall, useSession, useSupport } from '@/data/hooks';
 import type { Booking } from '@/data/model';
 import { OwnerBookingRow } from '@/features/owner';
 import { Banner } from '@/features/ownerside/Banner';
@@ -15,6 +15,7 @@ import { RefundDueRow, RequestCard, TodayEvent } from '@/features/ownerside/card
 import { HallSwitcher } from '@/features/ownerside/HallSwitcher';
 import { WaitingElsewhere } from '@/features/ownerside/WaitingElsewhere';
 import { RefundSheet } from '@/features/ownerside/RefundSheet';
+import { MyShifts } from '@/features/staff/MyShifts';
 import { requestsText } from '@/features/ownerside/words';
 import { fonts, makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
@@ -36,12 +37,17 @@ export default function OwnerHome() {
   const bookings = useHallBookings(owner.hallId);
   const notices = useNotices();
   const support = useSupport();
+  const { can, staff } = useSession();
   const [switching, setSwitching] = useState(false);
   const [refund, setRefund] = useState<Booking | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const h = owner.hall;
   if (!h) return null;
+  // An employee who does not see bookings starts on their own days of work.
+  if (!can('bookings')) return <StaffHome />;
+  // The hall's state is news for whoever can act on it.
+  const manages = !staff || can('settings');
 
   const unread = notices.data?.filter((n) => !n.read).length ?? 0;
   const several = owner.halls.length > 1;
@@ -93,7 +99,7 @@ export default function OwnerHome() {
           </View>
         )}
 
-        {planEnded(h) ? (
+        {!manages ? null : planEnded(h) ? (
           <View style={styles.block}>
             <PlanEnded hall={h} />
           </View>
@@ -148,6 +154,8 @@ export default function OwnerHome() {
 function Sections({ all, onRefund, toBookings }: { all: Booking[]; onRefund: (b: Booking) => void; toBookings: () => void }) {
   const styles = useStyles();
   const colors = useColors();
+  const { can, staff } = useSession();
+  const answers = can('decide');
   const today = todayISO();
   const from = monthStart(today);
   const to = monthEnd(today);
@@ -170,7 +178,7 @@ function Sections({ all, onRefund, toBookings }: { all: Booking[]; onRefund: (b:
         {waiting.length > 0 ? (
           <>
             <SectionTitle
-              title={`بانتظار ردّك: ${requestsText(waiting.length)}`}
+              title={answers ? `بانتظار ردّك: ${requestsText(waiting.length)}` : `بانتظار ردّ الصالة: ${requestsText(waiting.length)}`}
               action={waiting.length > REQUESTS_SHOWN ? 'عرض الكل' : undefined}
               onAction={toBookings}
             />
@@ -185,14 +193,14 @@ function Sections({ all, onRefund, toBookings }: { all: Booking[]; onRefund: (b:
             <View style={styles.calm}>
               <CheckCircle size={22} color={colors.green} weight="fill" />
               <T v="bodyM" color="green" style={{ flex: 1 }}>
-                لا طلبات بانتظار ردّك الآن
+                {answers ? 'لا طلبات بانتظار ردّك الآن' : 'لا طلبات بانتظار الردّ الآن'}
               </T>
             </View>
           </View>
         )}
       </View>
 
-      {owed.length > 0 ? (
+      {answers && owed.length > 0 ? (
         <View style={styles.section}>
           <SectionTitle title="عربون عليك إرجاعه" action={owed.length > SHOWN ? 'عرض الكل' : undefined} onAction={toBookings} />
           <View style={styles.list}>
@@ -246,14 +254,57 @@ function Sections({ all, onRefund, toBookings }: { all: Booking[]; onRefund: (b:
         <View style={styles.stats}>
           <Stat value={num(thisMonth.length)} label="مناسبات مؤكدة هذا الشهر" />
           <Stat value={num(upcoming.length + todays.length)} label="مؤكدة من اليوم فصاعداً" />
-          <Stat value={num(rent)} unit="د.ل" label="إيجار المناسبات المؤكدة هذا الشهر" wide />
+          {!staff || can('accounts') ? <Stat value={num(rent)} unit="د.ل" label="إيجار المناسبات المؤكدة هذا الشهر" wide /> : null}
         </View>
       </View>
 
-      <View style={[styles.block, { marginTop: space.xxl }]}>
-        <Button label="إضافة حجز أخذته بالهاتف" variant="outline" icon={CalendarDots} onPress={() => router.push('/owner/calendar')} />
-      </View>
+      {can('manual') ? (
+        <View style={[styles.block, { marginTop: space.xxl }]}>
+          <Button label="إضافة حجز أخذته بالهاتف" variant="outline" icon={CalendarDots} onPress={() => router.push('/owner/calendar')} />
+        </View>
+      ) : null}
     </>
+  );
+}
+
+/** An employee who does not see bookings: their own days of work, and the hall's notices. */
+function StaffHome() {
+  const colors = useColors();
+  const styles = useStyles();
+  const insets = useSafeAreaInsets();
+  const { staff } = useSession();
+  const shifts = useMyShifts();
+  const notices = useNotices();
+  const [refreshing, setRefreshing] = useState(false);
+  const unread = notices.data?.filter((n) => !n.read).length ?? 0;
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await Promise.all([shifts.refetch(), notices.refetch()]).catch(() => {});
+    setRefreshing(false);
+  };
+
+  return (
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.bg }}
+      contentContainerStyle={{ paddingTop: insets.top + space.md, paddingBottom: space.xxxl, gap: space.lg }}
+      showsVerticalScrollIndicator={false}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primaryText} colors={[colors.primary]} />}
+    >
+      <View style={styles.top}>
+        <T v="small" color="ink2" style={{ flex: 1 }} numberOfLines={1}>
+          {staff ? `أهلاً ${staff.name}` : ''}
+        </T>
+        <View>
+          <IconButton icon={Bell} label={unread ? `الإشعارات، ${unread} غير مقروءة` : 'الإشعارات'} onPress={() => router.push('/notices')} />
+          {unread ? <View style={styles.unread} /> : null}
+        </View>
+      </View>
+      <View style={styles.name}>
+        <T v="h1">أيام عملي</T>
+      </View>
+      <MyShifts />
+    </ScrollView>
   );
 }
 

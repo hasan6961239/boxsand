@@ -20,6 +20,8 @@ type Props = {
   /** Closures of this date. */
   blocks: Block[];
   past: boolean;
+  /** Looking only: an employee who may not add bookings or close days. */
+  readOnly?: boolean;
   /** Which reopening is in flight: a period's id, 'day', or null. */
   reopening: string | null;
   onAdd: (period: Period) => void;
@@ -28,7 +30,7 @@ type Props = {
 };
 
 /** One day of a hall that sells ready-made periods: each period with its price that day, and what holds it. */
-export function DayPeriods({ hall, date, day, bookings, blocks, past, reopening, onAdd, onClose, onReopen }: Props) {
+export function DayPeriods({ hall, date, day, bookings, blocks, past, readOnly, reopening, onAdd, onClose, onReopen }: Props) {
   const styles = useStyles();
   const colors = useColors();
   const special = isSpecialDay(hall, date);
@@ -62,7 +64,7 @@ export function DayPeriods({ hall, date, day, bookings, blocks, past, reopening,
               </T>
             ) : null}
           </View>
-          {past ? null : <Button label="فتح اليوم" variant="outline" size="md" full={false} loading={reopening === 'day'} onPress={() => onReopen(null)} />}
+          {past || readOnly ? null : <Button label="فتح اليوم" variant="outline" size="md" full={false} loading={reopening === 'day'} onPress={() => onReopen(null)} />}
         </View>
       ) : null}
 
@@ -105,7 +107,7 @@ export function DayPeriods({ hall, date, day, bookings, blocks, past, reopening,
                     </T>
                   ) : null}
                 </View>
-                {past ? null : <Button label="فتح" variant="outline" size="md" full={false} loading={reopening === p.id} onPress={() => onReopen(p)} />}
+                {past || readOnly ? null : <Button label="فتح" variant="outline" size="md" full={false} loading={reopening === p.id} onPress={() => onReopen(p)} />}
               </View>
             ) : state !== 'free' ? (
               <T v="small" color="ink2">
@@ -114,6 +116,10 @@ export function DayPeriods({ hall, date, day, bookings, blocks, past, reopening,
             ) : past ? (
               <T v="small" color="ink3">
                 لم تُحجز.
+              </T>
+            ) : readOnly ? (
+              <T v="small" color="green">
+                متاحة للحجز.
               </T>
             ) : (
               <View style={{ flexDirection: 'row', gap: space.sm }}>
@@ -136,7 +142,7 @@ export function DayPeriods({ hall, date, day, bookings, blocks, past, reopening,
         </View>
       ) : null}
 
-      {!past && !wholeDay && hall.periods.length > 1 ? <Button label="إغلاق اليوم كله" variant="ghost" size="md" icon={Prohibit} onPress={() => onClose(null)} /> : null}
+      {!past && !readOnly && !wholeDay && hall.periods.length > 1 ? <Button label="إغلاق اليوم كله" variant="ghost" size="md" icon={Prohibit} onPress={() => onClose(null)} /> : null}
     </View>
   );
 }

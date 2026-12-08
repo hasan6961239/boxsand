@@ -155,6 +155,8 @@ export type OwnedHall = Hall & {
   planPrice: number;
   /** What the app team allows this hall, and what its owner turned on. */
   allowed?: HallFeatures & { erp: boolean };
+  /** The internal system (employees, attendance) is open for this hall. */
+  erp?: boolean;
   options?: HallFeatures;
   /** Every occasion with its own prices, for editing them. */
   eventTypesAll?: (EventType & { prices: { periodId: string | null; price: number; specialPrice: number }[] })[];
@@ -250,7 +252,81 @@ export type User = {
   role: 'customer' | 'admin';
   /** Halls this account manages. Non-empty means the owner side is available. */
   hallIds: string[];
+  /** For an employee's account: the hall, the job and what the owner allows. Null for everyone else. */
+  staff?: StaffLink | null;
 };
+
+/** What an employee may do at the hall. The owner decides; 'decide' and 'manual' include 'bookings'. */
+export type Perm = 'bookings' | 'decide' | 'manual' | 'settings' | 'staff' | 'food' | 'accounts';
+
+export type StaffJob = 'manager' | 'reception' | 'accountant' | 'waiter' | 'kitchen' | 'cleaning' | 'security' | 'other';
+
+/** The hall an employee account belongs to. */
+export type StaffLink = { id: string; hallId: string; hallName: string; name: string; job: StaffJob; perms: Perm[] };
+
+/** One of a hall's employees, as the owner manages them. */
+export type StaffMember = {
+  id: string;
+  name: string;
+  phone: string | null;
+  job: StaffJob;
+  perms: Perm[];
+  /** The usual pay for one occasion, in dinars. */
+  wage: number;
+  active: boolean;
+  notes: string;
+  /** Null: a record only, with no way into the app. */
+  username: string | null;
+  lastSeenAt: number | null;
+  /** Days worked (present or late), and the wages for those not marked paid yet. */
+  shifts: number;
+  due: number;
+};
+
+/** Leaving a field out leaves it as it is. Login fields and permissions are for the owner only. */
+export type StaffInput = Partial<{
+  name: string;
+  phone: string;
+  job: StaffJob;
+  wage: number;
+  notes: string;
+  active: boolean;
+  perms: Perm[];
+  username: string;
+  password: string;
+  removeLogin: boolean;
+}>;
+
+export type ShiftStatus = 'planned' | 'present' | 'late' | 'absent';
+
+/** One employee on one day of work, for a booking or not. */
+export type Shift = {
+  id: string;
+  staffId: string;
+  staffName: string;
+  job: StaffJob;
+  date: ISO;
+  task: string;
+  status: ShiftStatus;
+  checkIn: number | null;
+  checkOut: number | null;
+  wage: number;
+  paid: boolean;
+  note: string;
+  bookingId: string | null;
+  booking: {
+    code: string | null;
+    customerName: string | null;
+    eventType: string | null;
+    slotLabel: string | null;
+    startMin: number | null;
+    endMin: number | null;
+    status: string | null;
+    guests: number | null;
+  } | null;
+};
+
+export type ShiftPatch = Partial<{ status: ShiftStatus; checkOut: boolean; task: string; note: string; wage: number; paid: boolean }>;
 
 export type City = { id: string; name: string; live: boolean };
 
@@ -441,6 +517,22 @@ export interface Api {
   /** The gallery in its new order; the first photo is the hall's cover. */
   orderHallPhotos(hallId: string, photoIds: string[]): Promise<void>;
   listContacts(hallId: string): Promise<ContactEvent[]>;
+
+  // the hall's employees (the internal system)
+  /** An employee signs in with the username and password the owner gave them. */
+  staffSignIn(username: string, password: string): Promise<User>;
+  /** The signed-in employee's own days of work: the last month and what is coming. */
+  myShifts(): Promise<Shift[]>;
+  listStaff(hallId: string): Promise<StaffMember[]>;
+  addStaff(hallId: string, input: StaffInput & { name: string }): Promise<StaffMember>;
+  updateStaff(hallId: string, staffId: string, patch: StaffInput): Promise<StaffMember>;
+  removeStaff(hallId: string, staffId: string): Promise<void>;
+  /** The people on one booking, or every shift in a stretch of days. */
+  listShifts(hallId: string, q: { bookingId: string } | { from: ISO; to: ISO; staffId?: string }): Promise<Shift[]>;
+  /** Puts employees on a booking (its date) or on a day of work with no booking. Returns that booking's or day's shifts. */
+  addShifts(hallId: string, input: { staffIds: string[]; bookingId?: string; date?: ISO; task?: string; wage?: number }): Promise<Shift[]>;
+  updateShift(hallId: string, shiftId: string, patch: ShiftPatch): Promise<Shift>;
+  removeShift(hallId: string, shiftId: string): Promise<void>;
 
   // notices
   listNotices(): Promise<Notice[]>;

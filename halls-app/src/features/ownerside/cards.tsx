@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { Pressable, View } from 'react-native';
 
 import { fmtDate, guestsText, money, relDay } from '@/data/format';
+import { useSession } from '@/data/hooks';
 import type { Booking } from '@/data/model';
 import { bookingSlot } from '@/data/slots';
 import { closedByText, useRemaining } from '@/features/booking';
@@ -23,6 +24,7 @@ export function RequestCard({ booking: b }: { booking: Booking }) {
   const colors = useColors();
   const styles = useStyles();
   const left = useRemaining(b.respondBy);
+  const answers = useSession().can('decide');
   return (
     <View style={styles.request}>
       <Pressable
@@ -56,7 +58,7 @@ export function RequestCard({ booking: b }: { booking: Booking }) {
             {isOver(left) ? 'انتهت مهلة الردّ' : left ? `باقي للردّ ${left}` : 'بانتظار ردّك'}
           </T>
         </View>
-        <Button label="راجع الطلب وردّ" size="md" full={false} onPress={() => open(b.id)} />
+        <Button label={answers ? 'راجع الطلب وردّ' : 'عرض الطلب'} size="md" full={false} onPress={() => open(b.id)} />
       </View>
     </View>
   );

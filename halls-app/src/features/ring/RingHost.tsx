@@ -23,7 +23,7 @@ configureNotifications();
  * a hall, keeps watch for requests waiting on an answer and rings until one is given.
  */
 export function RingHost() {
-  const { user, isOwner } = useSession();
+  const { user, isOwner, can } = useSession();
   const userId = user?.id;
 
   useEffect(() => {
@@ -38,7 +38,8 @@ export function RingHost() {
     return onNotificationTap((data) => void openFromNotification(data, userId));
   }, [userId]);
 
-  return isOwner ? <RingWatch /> : null;
+  // Rings only for whoever may answer: the owner, or an employee allowed to accept and reject.
+  return isOwner && can('decide') ? <RingWatch /> : null;
 }
 
 /** A tapped notification opens its booking, from whichever side it concerns. */

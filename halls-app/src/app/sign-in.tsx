@@ -3,6 +3,7 @@ import { KeyboardAvoidingView, ScrollView, View } from 'react-native';
 
 import { Mark } from '@/features/Brand';
 import { SignInOptions } from '@/features/SignInOptions';
+import type { User } from '@/data/model';
 import { space, useColors } from '@/theme';
 import { Header } from '@/ui/kit';
 import { T } from '@/ui/T';
@@ -12,7 +13,8 @@ export default function SignIn() {
   const colors = useColors();
 
   // Back to whatever asked for the account (a hall page, the favourites tab…).
-  const done = () => (router.canGoBack() ? router.back() : router.replace('/'));
+  // An employee's account is for the hall only, so it goes straight there.
+  const done = (user: User) => (user.staff ? router.replace('/owner') : router.canGoBack() ? router.back() : router.replace('/'));
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding">

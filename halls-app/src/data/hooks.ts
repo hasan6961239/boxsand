@@ -8,7 +8,7 @@ import { api } from './api';
 import { startAppleSignIn } from './appleAuth';
 import { finishGoogleSignIn, startGoogleSignIn } from './auth';
 import { addMonths, monthEnd, monthStart } from './dates';
-import type { Booking, HallQuery, ISO, User } from './model';
+import type { Booking, HallQuery, ISO, Perm, User } from './model';
 import { isFirstDay } from './slots';
 
 const SESSION = ['session'] as const;
@@ -27,6 +27,7 @@ export function useSession() {
   // the last known session is kept and the error is simply not thrown.
   const q = useQuery({ queryKey: SESSION, queryFn: () => api.getSession(), staleTime: Infinity, retry: 1 });
   const user = q.data ?? null;
+  const staff = user?.staff ?? null;
   return {
     /** False only until the first answer (or failure) arrives. */
     ready: !q.isPending,
@@ -35,6 +36,10 @@ export function useSession() {
     /** Manages at least one hall: the hall side of the app is available. */
     isOwner: !!user && user.hallIds.length > 0,
     isAdmin: user?.role === 'admin',
+    /** An employee's account: which hall, which job, and what the owner allows. Null for owners and customers. */
+    staff,
+    /** Owners may do everything at their halls; an employee only what the owner allowed. */
+    can: (perm: Perm) => !!user && (!staff || staff.perms.includes(perm)),
     /** The session could not be checked (usually: no connection). */
     offline: q.isError,
     refresh: () => q.refetch(),
@@ -105,6 +110,8 @@ export function useAuth() {
     phoneRegister: (name: string, phone: string, password: string, code?: string) => enter(api.phoneRegister(name, phone, password, code)),
     phoneReset: (phone: string, code: string, password: string) => enter(api.phoneReset(phone, code, password)),
     phoneSignIn: (phone: string, password: string) => enter(api.phoneSignIn(phone, password)),
+    /** A hall employee, with the username and password their owner made for them. */
+    staffSignIn: (username: string, password: string) => enter(api.staffSignIn(username, password)),
     apple: () =>
       enter(
         startAppleSignIn().then((grant) => (grant ? api.signInApple(grant.idToken, grant.nonce, grant.name) : null)),
@@ -257,16 +264,57 @@ export function useOwnedHalls() {
   return useQuery({ queryKey: ['ownedHalls'], queryFn: () => api.listOwnedHalls(), enabled: isOwner });
 }
 
-/** Requests arrive from customers at any moment, so the list keeps itself fresh. */
-export const useHallBookings = (hallId: string | undefined) =>
-  useQuery({ queryKey: ['hallBookings', hallId], queryFn: () => api.listHallBookings(hallId!), enabled: !!hallId, refetchInterval: LIVE_MS });
+/** Requests arrive from customers at any moment, so the list keeps itself fresh. Idle for employees not allowed to see bookings. */
+export function useHallBookings(hallId: string | undefined) {
+  const { can } = useSession();
+  return useQuery({ queryKey: ['hallBookings', hallId], queryFn: () => api.listHallBookings(hallId!), enabled: !!hallId && can('bookings'), refetchInterval: LIVE_MS });
+}
 
-export const useBlocks = (hallId: string | undefined) =>
-  useQuery({ queryKey: ['blocks', hallId], queryFn: () => api.listBlocks(hallId!), enabled: !!hallId });
+export function useBlocks(hallId: string | undefined) {
+  const { can } = useSession();
+  return useQuery({ queryKey: ['blocks', hallId], queryFn: () => api.listBlocks(hallId!), enabled: !!hallId && can('bookings') });
+}
 
 /** Who opened the hall's number, newest first. */
-export const useContacts = (hallId: string | undefined) =>
-  useQuery({ queryKey: ['contacts', hallId], queryFn: () => api.listContacts(hallId!), enabled: !!hallId });
+export function useContacts(hallId: string | undefined) {
+  const { can } = useSession();
+  return useQuery({ queryKey: ['contacts', hallId], queryFn: () => api.listContacts(hallId!), enabled: !!hallId && can('bookings') });
+}
+
+/* ───────────── the hall's employees ───────────── */
+
+/** The hall's employees, for its owner and those allowed to organise them. Idle while the hall's system is closed. */
+export function useStaff(hallId: string | undefined, erp = true) {
+  const { can } = useSession();
+  return useQuery({ queryKey: ['staff', hallId], queryFn: () => api.listStaff(hallId!), enabled: !!hallId && erp && can('staff') });
+}
+
+/** Who works on the days from `from` to `to`, and whether they came. */
+export function useShifts(hallId: string | undefined, from: ISO, to: ISO = from, erp = true) {
+  const { can } = useSession();
+  return useQuery({
+    queryKey: ['shifts', hallId, from, to],
+    queryFn: () => api.listShifts(hallId!, { from, to }),
+    enabled: !!hallId && erp && can('staff'),
+    placeholderData: (prev) => prev,
+  });
+}
+
+/** The employees put on one booking. */
+export function useBookingShifts(hallId: string | undefined, bookingId: string | undefined, erp = true) {
+  const { can } = useSession();
+  return useQuery({
+    queryKey: ['shifts', hallId, 'booking', bookingId],
+    queryFn: () => api.listShifts(hallId!, { bookingId: bookingId! }),
+    enabled: !!hallId && !!bookingId && erp && can('staff'),
+  });
+}
+
+/** The signed-in employee's own days of work. */
+export function useMyShifts() {
+  const { staff } = useSession();
+  return useQuery({ queryKey: ['myShifts'], queryFn: () => api.myShifts(), enabled: !!staff });
+}
 
 // Which of its halls an account is looking at. Kept outside React so every
 // owner screen agrees, and remembered between launches.
@@ -319,9 +367,10 @@ export function useOwnerHall() {
  * included. Uses the same lists as the owner screens, so nothing is fetched twice.
  */
 export function useWaitingByHall() {
+  const { can } = useSession();
   const halls = useOwnedHalls().data ?? [];
   const lists = useQueries({
-    queries: halls.map((h) => ({ queryKey: ['hallBookings', h.id], queryFn: () => api.listHallBookings(h.id), refetchInterval: LIVE_MS })),
+    queries: halls.map((h) => ({ queryKey: ['hallBookings', h.id], queryFn: () => api.listHallBookings(h.id), refetchInterval: LIVE_MS, enabled: can('bookings') })),
   });
   return halls.map((hall, i) => ({ hall, waiting: (lists[i]?.data ?? []).filter((b) => b.status === 'review' && isFirstDay(b)) }));
 }

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { todayISO } from '@/data/dates';
 import { fmtDateLong, fmtPhone, guestsText, money, relDay } from '@/data/format';
-import { useBooking } from '@/data/hooks';
+import { useBooking, useSession } from '@/data/hooks';
 import { ApiError, type BookingDetail } from '@/data/model';
 import { bookingSlot } from '@/data/slots';
 import { closedByText, GroupDays, RefundTag, Ticket, useRemaining } from '@/features/booking';
@@ -15,6 +15,7 @@ import { DecisionSheet, type Decision } from '@/features/ownerside/DecisionSheet
 import { ReceiptCard } from '@/features/ownerside/ReceiptCard';
 import { RefundSheet } from '@/features/ownerside/RefundSheet';
 import { isOver, momentText } from '@/features/ownerside/words';
+import { Crew } from '@/features/staff/Crew';
 import { makeStyles, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { BellRinging, CheckCircle, ClockCountdown, HandCoins, ListChecks, XCircle } from '@/ui/icons';
@@ -59,6 +60,8 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
   const [decision, setDecision] = useState<Decision | null>(null);
   const [refunding, setRefunding] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  // Accepting, rejecting, cancelling and refunds are the owner's, or an employee's the owner allowed.
+  const answers = useSession().can('decide');
 
   const late = isOver(answerLeft);
   const manual = b.source === 'manual';
@@ -77,7 +80,7 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
   return (
     <>
       <ScrollView
-        contentContainerStyle={{ padding: space.xl, paddingTop: space.sm, gap: space.xl, paddingBottom: b.status === 'review' ? space.xl : space.xxxl + insets.bottom }}
+        contentContainerStyle={{ padding: space.xl, paddingTop: space.sm, gap: space.xl, paddingBottom: b.status === 'review' && answers ? space.xl : space.xxxl + insets.bottom }}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primaryText} colors={[colors.primary]} />}
       >
@@ -89,9 +92,11 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
           <Banner
             tone="red"
             icon={BellRinging}
-            title={late ? 'بانتظار ردّك · انتهت مهلة الردّ' : answerLeft ? `بانتظار ردّك · باقي ${answerLeft}` : 'بانتظار ردّك'}
+            title={(answers ? 'بانتظار ردّك' : 'بانتظار ردّ الصالة') + (late ? ' · انتهت مهلة الردّ' : answerLeft ? ` · باقي ${answerLeft}` : '')}
             text={
-              late
+              !answers
+                ? 'أرسل الزبون إيصال العربون وينتظر قبول الصالة أو رفضها. الردّ لصاحب الصالة أو لمن أعطاه الصلاحية.'
+                : late
                 ? 'أرسل الزبون إيصال العربون وانتهت مهلة الردّ عليه. يُلغى الطلب تلقائياً في أي لحظة، ويبقى العربون ديناً على الصالة حتى تُرجعه. ردّ الآن إن أردت قبوله.'
                 : `أرسل الزبون إيصال العربون وينتظر جوابك${b.respondBy ? ` قبل ${momentText(b.respondBy)}` : ''}. إن انتهت المهلة دون ردّ يُلغى الطلب تلقائياً، ويبقى العربون ديناً على الصالة حتى تُرجعه.`
             }
@@ -139,7 +144,7 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
             title={`على الصالة إرجاع العربون: ${money(b.deposit)}`}
             text="حوّل الزبون العربون ولم يتم الحجز، فالمبلغ دَين له على الصالة. أرجعه إليه ثم سجّل ذلك هنا ليصله إشعار."
           >
-            <Button label="سجّلت إرجاع العربون" variant="dark" size="md" onPress={() => setRefunding(true)} />
+            {answers ? <Button label="سجّلت إرجاع العربون" variant="dark" size="md" onPress={() => setRefunding(true)} /> : null}
           </Banner>
         ) : b.refundedAt ? (
           <Card style={{ gap: 6 }}>
@@ -192,7 +197,9 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
           <Row label="أُنشئ الحجز" value={momentText(b.createdAt)} />
         </Card>
 
-        {b.status === 'tentative' ? (
+        <Crew booking={b} />
+
+        {answers && b.status === 'tentative' ? (
           <View style={{ gap: space.sm }}>
             <Button label="تأكيد الحجز" icon={CheckCircle} onPress={() => setDecision('confirm')} />
             <T v="caption" color="ink3" center>
@@ -202,11 +209,11 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
           </View>
         ) : null}
 
-        {b.status === 'confirmed' && upcoming ? <Button label="إلغاء الحجز" variant="danger" onPress={() => setDecision('cancel')} /> : null}
+        {answers && b.status === 'confirmed' && upcoming ? <Button label="إلغاء الحجز" variant="danger" onPress={() => setDecision('cancel')} /> : null}
       </ScrollView>
 
       {/* A request that is ringing is answered without scrolling for the buttons. */}
-      {b.status === 'review' ? (
+      {answers && b.status === 'review' ? (
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
           <Button label="رفض الطلب" variant="danger" style={{ flex: 1 }} onPress={() => setDecision('reject')} />
           <Button label="قبول وتأكيد الحجز" icon={CheckCircle} style={{ flex: 2 }} onPress={() => setDecision('confirm')} />

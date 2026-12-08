@@ -7,10 +7,11 @@ import { useAuth, useConfig } from '@/data/hooks';
 import { messageOf, type User } from '@/data/model';
 import { radius, space, useColors, useScheme } from '@/theme';
 import { Button } from '@/ui/Button';
-import { Envelope, GoogleLogo, Info, Phone } from '@/ui/icons';
+import { Envelope, GoogleLogo, IdentificationCard, Info, Phone } from '@/ui/icons';
 import { Field, Note } from '@/ui/kit';
 import { T } from '@/ui/T';
 import { PhoneSignIn } from './PhoneSignIn';
+import { StaffSignIn } from './StaffSignIn';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -37,6 +38,7 @@ export function SignInOptions({ onDone }: { onDone: (user: User) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [phoneOpen, setPhoneOpen] = useState(false);
+  const [staffOpen, setStaffOpen] = useState(false);
 
   const run = async (key: 'google' | 'dev' | 'apple', start: () => Promise<User | null>) => {
     setError(null);
@@ -106,11 +108,38 @@ export function SignInOptions({ onDone }: { onDone: (user: User) => void }) {
             disabled={busy !== null}
             onPress={() => {
               setError(null);
+              setStaffOpen(false);
               setPhoneOpen(true);
             }}
           />
         )
       ) : null}
+
+      {staffOpen ? (
+        <View style={{ gap: space.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+            <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
+            <T v="caption" color="ink3">
+              دخول موظفي الصالات
+            </T>
+            <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
+          </View>
+          <StaffSignIn onDone={onDone} />
+        </View>
+      ) : (
+        // Last and quiet: most people are customers, a few work at a hall.
+        <Button
+          label="دخول موظفي الصالات"
+          variant="ghost"
+          icon={IdentificationCard}
+          disabled={busy !== null}
+          onPress={() => {
+            setError(null);
+            setPhoneOpen(false);
+            setStaffOpen(true);
+          }}
+        />
+      )}
 
       {devLogin ? (
         <View style={{ gap: space.sm }}>

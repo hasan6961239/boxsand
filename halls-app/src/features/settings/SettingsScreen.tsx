@@ -64,14 +64,23 @@ export function SettingsScreen({
   save,
   onSave,
   children,
+  fallback = '/owner/hall',
+  saveLabel = 'حفظ التعديلات',
+  readOnly = false,
 }: {
   title: string;
   /** Something on the form differs from what the server has. */
   dirty: boolean;
-  save: Save;
+  /** Only what the frame shows of a save; forms that are not hall settings bring their own. */
+  save: Pick<Save, 'saving' | 'error' | 'saved'>;
   /** Checks the form and calls `save.submit` (or `save.refuse`). */
   onSave: () => void;
   children: ReactNode;
+  /** Where to go once saved when there is nothing to go back to. */
+  fallback?: string;
+  saveLabel?: string;
+  /** Looking only: no save button. */
+  readOnly?: boolean;
 }) {
   const colors = useColors();
   const styles = useStyles();
@@ -88,9 +97,9 @@ export function SettingsScreen({
   useEffect(() => {
     if (save.saved) {
       if (router.canGoBack()) router.back();
-      else router.replace('/owner/hall');
+      else router.replace(fallback as never);
     }
-  }, [save.saved]);
+  }, [save.saved, fallback]);
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding">
@@ -98,10 +107,14 @@ export function SettingsScreen({
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         {children}
       </ScrollView>
-      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
-        {save.error ? <Note text={save.error} tone="red" icon={Warning} /> : null}
-        <Button label={dirty ? 'حفظ التعديلات' : 'لا تعديلات للحفظ'} onPress={onSave} loading={save.saving} disabled={!dirty} />
-      </View>
+      {readOnly ? (
+        <View style={{ height: insets.bottom }} />
+      ) : (
+        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
+          {save.error ? <Note text={save.error} tone="red" icon={Warning} /> : null}
+          <Button label={dirty ? saveLabel : 'لا تعديلات للحفظ'} onPress={onSave} loading={save.saving} disabled={!dirty} />
+        </View>
+      )}
 
       <Sheet visible={blocked !== null} onClose={() => setBlocked(null)} title="تعديلات لم تُحفظ">
         <View style={{ gap: space.lg, paddingBottom: space.sm }}>
@@ -110,7 +123,7 @@ export function SettingsScreen({
           </T>
           <View style={{ gap: space.sm }}>
             <Button
-              label="حفظ التعديلات"
+              label={saveLabel}
               onPress={() => {
                 setBlocked(null);
                 onSave();

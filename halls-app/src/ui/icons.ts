@@ -134,3 +134,6 @@ export { CalendarPlusIcon as CalendarPlus } from 'phosphor-react-native/src/icon
 export { SealPercentIcon as SealPercent } from 'phosphor-react-native/src/icons/SealPercent';
 export { TagIcon as PriceTag } from 'phosphor-react-native/src/icons/Tag';
 export type { Icon, IconProps } from 'phosphor-react-native';
+export { UserPlusIcon as UserPlus } from 'phosphor-react-native/src/icons/UserPlus';
+export { IdentificationCardIcon as IdentificationCard } from 'phosphor-react-native/src/icons/IdentificationCard';
+export { ClockUserIcon as ClockUser } from 'phosphor-react-native/src/icons/ClockUser';
