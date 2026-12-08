@@ -429,7 +429,7 @@ async function saved(p) {
 
     console.log('\n== 8. مصراتة وطرابلس كما كانتا ==');
     const eds = await p.evaluate(() => {
-      const fl = ['staff', 'logs', 'firstCount', 'zeroPrice', 'phoneShop', 'single', 'subjects', 'authors', 'devices', 'fastSync', 'hideMoney', 'terms4', 'oldImport', 'exportPage', 'isbnMulti', 'net', 'devOpts', 'panel'];
+      const fl = ['staff', 'logs', 'firstCount', 'zeroPrice', 'phoneShop', 'single', 'subjects', 'authors', 'devices', 'fastSync', 'hideMoney', 'terms4', 'oldImport', 'exportPage', 'isbnMulti', 'net', 'devOpts', 'panel', 'ai'];
       const out = {};
       for (const ed of ['misrata', 'tripoli']) {
         document.body.setAttribute('data-edition', ed);

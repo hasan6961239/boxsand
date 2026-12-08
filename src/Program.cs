@@ -552,6 +552,13 @@ namespace Qirtasiya
            بصمته وحدها في البرنامج (BuildInfo.DevKey، يكتبها ملف البناء من خارج المستودع). خمس محاولات غلط = انتظار دقيقة */
         static int DevFails;
         static long DevWaitUntil;
+        static string DevTok = "";      // رمز مؤقت للواجهة بعد فتح خيارات المطور (20 دقيقة) — يلزم لتشغيل/إطفاء المساعد من البرنامج
+        static long DevTokUntil;
+
+        static bool DevTokOk(string t)
+        {
+            lock (NetLock) return DevTok.Length > 0 && DateTime.UtcNow.Ticks < DevTokUntil && SameText(t, DevTok);
+        }
 
         static string DevUnlock(string code)
         {
@@ -562,7 +569,18 @@ namespace Qirtasiya
                 long now = DateTime.UtcNow.Ticks;
                 if (now < DevWaitUntil) return "{\"ok\":false,\"error\":\"محاولات كثيرة — استنى دقيقة وجرّب\"}";
                 string n = Activation.Normalize(code);
-                if (n.Length >= 8 && Activation.Matches(sec, n)) { DevFails = 0; Log("فُتحت خيارات المطور"); return "{\"ok\":true}"; }
+                if (n.Length >= 8 && Activation.Matches(sec, n))
+                {
+                    DevFails = 0;
+                    byte[] tb = new byte[16];
+                    using (RandomNumberGenerator g = RandomNumberGenerator.Create()) g.GetBytes(tb);
+                    StringBuilder ts = new StringBuilder(32);
+                    foreach (byte x in tb) ts.Append(x.ToString("x2", CultureInfo.InvariantCulture));
+                    DevTok = ts.ToString();
+                    DevTokUntil = now + 20 * TimeSpan.TicksPerMinute;
+                    Log("فُتحت خيارات المطور");
+                    return "{\"ok\":true,\"tok\":" + JsonStr(DevTok) + "}";
+                }
                 if (++DevFails >= 5) { DevFails = 0; DevWaitUntil = now + TimeSpan.TicksPerMinute; }
                 return "{\"ok\":false,\"error\":\"الرمز غلط\"}";
             }
@@ -642,10 +660,15 @@ namespace Qirtasiya
 
         static string PanelPost(string path, string body, string sig, string type, out string respSig)
         {
+            return PanelPost(path, body, sig, type, 20000, out respSig);
+        }
+
+        static string PanelPost(string path, string body, string sig, string type, int timeoutMs, out string respSig)
+        {
             HttpWebRequest rq = (HttpWebRequest)WebRequest.Create(PanelUrl() + path);
             rq.Method = "POST";
-            rq.Timeout = 20000;
-            rq.ReadWriteTimeout = 30000;
+            rq.Timeout = timeoutMs;
+            rq.ReadWriteTimeout = timeoutMs + 10000;
             rq.ContentType = type;
             rq.UserAgent = "Khwarizm/" + AppVersion;
             rq.KeepAlive = false;   // تقرير كل كم دقيقة: اتصال جديد كل مرة أضمن من اتصال قديم مقطوع
@@ -787,6 +810,7 @@ namespace Qirtasiya
             }
             Dictionary<string, object> j = Json.Parse(resp) as Dictionary<string, object>;
             long next = j == null ? 600 : Json.Long(j, "next", 600);
+            if (j != null) AiTake(Json.Obj(j, "ai"));
             if (main && j != null) foreach (object o in Json.Arr(j, "cmds")) PanelRun(o as Dictionary<string, object>);
             lock (PanelGate) if (PanelAcks.Count > 0) next = Math.Min(next, 5);
             int every = EnvInt("QIRTASIYA_PANEL_EVERY", 0);
@@ -882,6 +906,96 @@ namespace Qirtasiya
             Uri u;
             string host = Uri.TryCreate(PanelUrl(), UriKind.Absolute, out u) ? u.Host : "";
             return "{\"ok\":true,\"on\":" + (PanelOn() ? "true" : "false") + ",\"host\":" + JsonStr(host) + ",\"lastOk\":" + JsonStr(ok) + ",\"error\":" + JsonStr(err) + "}";
+        }
+
+        // ---------- مساعد الذكاء الاصطناعي (قرار 0035): السؤال يمر من المحرك للوحة المطور، واللوحة تكلّم العقل ----------
+        // المفتاح في لوحة المطور وحدها (أسرار Cloudflare)، والأرقام من أدوات الواجهة (قراءة فقط). خوارزم وحدها.
+        static bool AiOn, AiKnown;
+        static long AiCap = 50, AiUsed;
+
+        static void AiTake(Dictionary<string, object> a)
+        {
+            if (a == null) return;
+            lock (PanelGate)
+            {
+                AiOn = Json.Bool(a, "on");
+                AiCap = Json.Long(a, "cap", 50);
+                AiUsed = Json.Long(a, "used", 0);
+                AiKnown = true;
+            }
+        }
+
+        static string AiStateJson(bool ok)
+        {
+            lock (PanelGate)
+                return "{\"ok\":" + (ok ? "true" : "false") + ",\"avail\":" + (PanelOn() ? "true" : "false") + ",\"known\":" + (AiKnown ? "true" : "false") +
+                    ",\"on\":" + (AiOn && PanelOn() ? "true" : "false") + ",\"cap\":" + AiCap.ToString(CultureInfo.InvariantCulture) +
+                    ",\"used\":" + AiUsed.ToString(CultureInfo.InvariantCulture) + "}";
+        }
+
+        static string AiNo()
+        {
+            string no;
+            lock (ActLock) no = LicNoNow;
+            return no != null && no.Length == 8 ? no : null;
+        }
+
+        /* السؤال (والمحادثة كلها وتعريف الأدوات) للوحة، والرد مختوم khw-ai-r| */
+        static string AiAsk(string uiBody)
+        {
+            if (!PanelOn()) return "{\"ok\":false,\"error\":\"المساعد مش مفعّل في هذه النسخة\"}";
+            string no = AiNo();
+            if (no == null) return "{\"ok\":false,\"error\":\"ما فيش رقم ترخيص بعد\"}";
+            if (uiBody == null || uiBody.Length > 600000) return "{\"ok\":false,\"error\":\"المحادثة طويلة بزاف — ابدأ محادثة جديدة\"}";
+            Dictionary<string, object> q = null;
+            try { q = Json.Parse(uiBody) as Dictionary<string, object>; } catch { }
+            if (q == null) return "{\"ok\":false,\"error\":\"طلب مش مفهوم\"}";
+            Dictionary<string, object> r = new Dictionary<string, object>();
+            r["no"] = no;
+            r["machine"] = Environment.MachineName;
+            r["ver"] = AppVersion;
+            r["ts"] = UnixMs() / 1000;
+            r["msgs"] = q.ContainsKey("msgs") ? q["msgs"] : new List<object>();
+            r["tools"] = q.ContainsKey("tools") ? q["tools"] : new List<object>();
+            r["ctx"] = q.ContainsKey("ctx") ? q["ctx"] : new Dictionary<string, object>();
+            string body = Json.Write(r), rs, resp;
+            try
+            {
+                resp = PanelPost("r/ai", body, PanelMac("khw-ai|", body), "application/json; charset=utf-8", 120000, out rs);
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is WebException)) PanelErr("المساعد", ex.Message);
+                return "{\"ok\":false,\"error\":" + JsonStr(ex is WebException ? "ما قدرناش نوصلو للمساعد — تأكد من الإنترنت وجرّب" : ex.Message) + "}";
+            }
+            if (!SameText(rs, PanelMac("khw-ai-r|", resp))) return "{\"ok\":false,\"error\":\"رد المساعد مش مختوم بختم التراخيص\"}";
+            Dictionary<string, object> j = null;
+            try { j = Json.Parse(resp) as Dictionary<string, object>; } catch { }
+            if (j == null) return "{\"ok\":false,\"error\":\"رد المساعد مش مفهوم\"}";
+            if (j.ContainsKey("on")) AiTake(j);
+            return resp;
+        }
+
+        /* تشغيل/إطفاء المساعد لهذه المكتبة من خيارات المطور (يلزم الرمز المؤقت بعد فتحها) */
+        static string AiSet(Dictionary<string, object> pj)
+        {
+            if (!PanelOn()) return "{\"ok\":false,\"error\":\"لوحة المطور مش مربوطة في هذه النسخة\"}";
+            if (pj == null || !DevTokOk(Json.Str(pj, "tok"))) return "{\"ok\":false,\"error\":\"افتح خيارات المطور بالرمز من جديد\"}";
+            string no = AiNo();
+            if (no == null) return "{\"ok\":false,\"error\":\"ما فيش رقم ترخيص بعد\"}";
+            bool on = Json.Bool(pj, "on");
+            Dictionary<string, object> r = new Dictionary<string, object>();
+            r["no"] = no; r["on"] = on; r["at"] = UnixMs() / 1000; r["machine"] = Environment.MachineName;
+            string body = Json.Write(r), rs, resp;
+            try { resp = PanelPost("r/ai-set", body, PanelMac("khw-ai-set|", body), "application/json; charset=utf-8", out rs); }
+            catch (Exception ex) { return "{\"ok\":false,\"error\":" + JsonStr(ex is WebException ? "ما وصلش للوحة المطور — تأكد من الإنترنت" : ex.Message) + "}"; }
+            if (!SameText(rs, PanelMac("khw-ai-r|", resp))) return "{\"ok\":false,\"error\":\"رد اللوحة مش مختوم بختم التراخيص\"}";
+            Dictionary<string, object> j = null;
+            try { j = Json.Parse(resp) as Dictionary<string, object>; } catch { }
+            if (j == null || !Json.Bool(j, "ok")) return j == null ? "{\"ok\":false,\"error\":\"رد اللوحة مش مفهوم\"}" : resp;
+            AiTake(j);
+            Log("خيارات المطور: المساعد " + (on ? "شُغّل" : "أُطفئ") + " لهذه المكتبة");
+            return AiStateJson(true);
         }
 
         /* القفل من اللوحة: {no, on, at, sig} مختوم بختم التراخيص. الأحدث يغلب، ويصل كل الأجهزة في بيانات المحل (meta.plock)،
@@ -4709,6 +4823,20 @@ namespace Qirtasiya
                 }
                 if (path == "/api/panel/now" && method == "POST") { Interlocked.Exchange(ref PanelDueMs, 0); SendJson(s, "{\"ok\":true}"); return; }
                 if (path == "/api/panel/status") { SendJson(s, PanelStatusJson()); return; }
+            }
+
+            if (path.StartsWith("/api/ai") && General)
+            {
+                string ab = body == null ? "" : Encoding.UTF8.GetString(body);
+                if (path == "/api/ai/status") { SendJson(s, AiStateJson(true)); return; }
+                if (path == "/api/ai" && method == "POST") { SendJson(s, AiAsk(ab)); return; }
+                if (path == "/api/ai/set" && method == "POST")
+                {
+                    Dictionary<string, object> aj = null;
+                    try { aj = Json.Parse(ab) as Dictionary<string, object>; } catch { }
+                    SendJson(s, AiSet(aj));
+                    return;
+                }
             }
 
             if (path == "/api/dev-unlock" && method == "POST" && General)

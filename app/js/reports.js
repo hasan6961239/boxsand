@@ -930,7 +930,7 @@ var Rep = (function () {
   /* ---------- منظومة خوارزم: خيارات المطور ----------
      تنفتح برمز صاحب المنظومة (المحرك يفحصه ببصمته)، وتنقفل بعد 20 دقيقة أو لما يتسكّر البرنامج.
      ما ينطفي يتحفظ في بيانات المكتبة (meta.dev.off) فيوصل كل أجهزتها */
-  var devOpen = 0;
+  var devOpen = 0, devTokV = "";
   var DEV_FEATS_UI = [
     ["feat:staff", "الموظفين وتسجيل الدخول بكلمة السر"],
     ["feat:firstCount", "«الجرد الأول» في صفحة الجرد"],
@@ -940,6 +940,8 @@ var Rep = (function () {
     ["feat:phone", "تبويب «الأجهزة وتطبيق الهاتف» في الإعدادات"]
   ];
   function devIsOpen() { return devOpen > 0 && Date.now() - devOpen < 20 * 60000; }
+  /* رمز مؤقت من المحرك بعد فتح خيارات المطور (20 دقيقة) — يلزم لتشغيل/إطفاء المساعد من هنا */
+  function devTok() { return devIsOpen() ? devTokV : ""; }
   function setDev() {
     if (!devIsOpen()) {
       devOpen = 0;
@@ -965,6 +967,7 @@ var Rep = (function () {
       DEV_FEATS_UI.map(function (f) { return tg(f[0], f[1]); }).join("") + "</div></div></div>" +
       '<div class="card"><div class="card-head"><h3>مصادر البحث عن الكتاب</h3></div><div class="card-body"><div class="dev-grid" style="grid-template-columns:1fr">' +
       Inv.isbnSrcList().map(function (x) { return tg("isbn:" + x[0], x[1]); }).join("") + "</div></div></div>" +
+      (typeof AI !== "undefined" ? AI.devRow() : "") +
       '<div class="card"><div class="card-head"><h3>معلومات</h3></div><div class="card-body"><div class="dev-info" id="devInfo"><span class="muted">يجيب المعلومات…</span></div></div></div>' +
       '<div class="card"><div class="card-head"><h3>أدوات</h3></div><div class="card-body"><div class="row" style="gap:8px;flex-wrap:wrap">' +
       '<button class="btn" onclick="Rep.backupNow()">نسخة احتياطية الآن</button>' +
@@ -1005,7 +1008,7 @@ var Rep = (function () {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: el.value })
     }).then(function (r) {
       if (go) go.disabled = false;
-      if (r && r.ok) { devOpen = Date.now(); App.rerender(); return; }
+      if (r && r.ok) { devOpen = Date.now(); devTokV = r.tok || ""; App.rerender(); return; }
       if (msg) msg.textContent = (r && r.error) || "الرمز غلط";
       el.select();
     }).catch(function () { if (go) go.disabled = false; if (msg) msg.textContent = "ما قدرناش نفحصو الرمز الحين."; });
@@ -1037,7 +1040,7 @@ var Rep = (function () {
       box.innerHTML = '<div class="dev-log">' + App.esc((r && r.log) || "السجل فاضي") + "</div>";
     }).catch(function () { box.textContent = "ما قدرناش نقرو السجل."; });
   }
-  function devLock() { devOpen = 0; App.rerender(); }
+  function devLock() { devOpen = 0; devTokV = ""; App.rerender(); }
 
   /* ---------- لوحة المطور (قرار 0034) ----------
      كل دقيقة: الأعداد وحالة خيارات المطور للمحرك (يبعتها للوحة مع تقريره كل 10 دقائق)، والرد أوامر الواجهة:
@@ -1150,6 +1153,7 @@ var Rep = (function () {
       "</div></div></div>";
     h += '<div class="card"><div class="card-head"><h3>المظهر</h3></div><div class="card-body"><div class="form-grid">' +
       lookFields(m) + "</div></div></div>";
+    if (typeof AI !== "undefined") h += AI.settingsCard();
     h += '<div style="grid-column:1/-1">' + libsCard("الخزائن والرفوف والتصنيفات") + "</div>";
     return h + "</div>";
   }
@@ -2238,7 +2242,7 @@ var Rep = (function () {
     copyDir: copyDir, linkMain: linkMain, linkSecond: linkSecond, linkNow: linkNow, linkStop: linkStop,
     phoneLink: phoneLink, phoneSecond: phoneSecond, phoneStop: phoneStop, phoneSite: phoneSite,
     dashboard: dashboard, reports: reports, settings: settings, firstRun: firstRun,
-    setTab: goSetTab, devUnlock: devUnlock, devSet: devSet, devNet: devNet, devLog: devLog, devLock: devLock, panelStart: panelStart, panelTick: panelTick, panelNow: panelNow, panelFacts: panelFacts, panelSnap: panelSnap, pickLogo: pickLogo, dropLogo: dropLogo, loadDevs: loadDevs,
+    setTab: goSetTab, devUnlock: devUnlock, devTok: devTok, devSet: devSet, devNet: devNet, devLog: devLog, devLock: devLock, panelStart: panelStart, panelTick: panelTick, panelNow: panelNow, panelFacts: panelFacts, panelSnap: panelSnap, pickLogo: pickLogo, dropLogo: dropLogo, loadDevs: loadDevs,
     syncDevicesNow: syncDevicesNow, syncBranchesNow: syncBranchesNow, setBranchEvery: setBranchEvery, unlinkDev: unlinkDev,
     setRange: setRange, quick: quick, printReport: printReport,
     setMeta: setMeta, setList: setList, letters: letters, allLetters: allLetters,

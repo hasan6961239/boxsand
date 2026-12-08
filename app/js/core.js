@@ -23,7 +23,7 @@ var App = (function () {
       staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1,
       subjects: 1, exportPage: 1, oldImport: 1, authors: 1, devices: 1, fastSync: 1, hideMoney: 1, terms4: 1
     },
-    khwarizm: { staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1, single: 1, isbnMulti: 1, net: 1, devOpts: 1, panel: 1 }
+    khwarizm: { staff: 1, logs: 1, bigLog: 1, firstCount: 1, zeroPrice: 1, phoneShop: 1, single: 1, isbnMulti: 1, net: 1, devOpts: 1, panel: 1, ai: 1 }
   };
   /* منظومة خوارزم: ما يطفيه صاحب المنظومة من «خيارات المطور» (S.meta.dev.off، يصل كل أجهزة المكتبة).
      «page:<صفحة>» يخفيها من الشريط، و«feat:<ميزة>» يطفيها. مصراتة وطرابلس: لا شيء من هذا */
@@ -3615,6 +3615,8 @@ var App = (function () {
       tickClock(); setInterval(tickClock, 20000);
       netStart();
       panelBoot();
+      /* مساعد الذكاء الاصطناعي (خوارزم وحدها، قرار 0035) */
+      if (feat("ai") && typeof AI !== "undefined") AI.start();
 
       document.addEventListener("keydown", function (e) {
         if (e.key === "F2") { e.preventDefault(); location.hash = "#/pos"; }

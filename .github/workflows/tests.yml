@@ -129,6 +129,9 @@ jobs:
       - name: «لوحة المطور» — كل المكتبات من رابط واحد، والأوامر المختومة (قرار 0034)
         run: node tools/test-panel.js
 
+      - name: «المساعد» — دائرة الذكاء الاصطناعي بعقل مزيّف (Claude وChatGPT وGemini)، الأدوات والحدود (قرار 0035)
+        run: node tools/test-ai.js
+
       - name: محاكاة يوم كامل — فرعان، أربعة أجهزة، ثلاثة هواتف، 61 ألف كتاب، بأعطاله
         run: node tools/simulate.js
 
