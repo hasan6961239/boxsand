@@ -571,3 +571,13 @@ body.selecting #mini { transform: translateY(200%); }
 #mini .mlike .ic { width: 23px; height: 23px; }
 #mini .mlike.on, .np-tools .ibtn.heart.on { color: var(--rose); opacity: 1; }
 .np-tools .ibtn.heart { opacity: .9; }
+
+/* ---- Claude */
+.sheet.tall { height: 82vh; height: 82dvh; }
+.fixlist { display: flex; flex-direction: column; gap: 2px; }
+.fixrow { display: flex; align-items: flex-start; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.fixrow input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--accent); flex: none; }
+.fixrow .was { color: var(--muted); font-size: 13px; text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); overflow-wrap: anywhere; }
+.fixrow .now { font-weight: 650; font-size: 15px; margin-top: 2px; overflow-wrap: anywhere; }
+.claude-out { white-space: pre-wrap; line-height: 1.85; font-size: 16px; padding: 4px 2px 8px; overflow-wrap: anywhere; }
+.claude-by { font-size: 11.5px; text-align: center; margin-top: 10px; opacity: .7; }

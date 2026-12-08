@@ -89,6 +89,18 @@ function recFrom(tr, reason) {
   };
 }
 
+/** Cover and 30-second preview from Deezer for a song named elsewhere (null when not found). */
+export async function dzFind(artist, title) {
+  try {
+    let r = await dz(`/search?q=${encodeURIComponent(`artist:"${artist}" track:"${title}"`)}&limit=1`);
+    if (!(r.data || []).length) r = await dz(`/search?q=${encodeURIComponent(`${artist} ${title}`)}&limit=1`);
+    const tr = (r.data || [])[0];
+    if (!tr) return null;
+    const a = norm((tr.artist && tr.artist.name) || ''), b = norm(artist);
+    return a && b && (a.includes(b) || b.includes(a)) ? recFrom(tr) : null;
+  } catch { return null; }
+}
+
 let lastRecs = null;
 export const cachedRecs = () => lastRecs;
 

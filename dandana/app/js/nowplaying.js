@@ -5,6 +5,8 @@ import { player } from './player.js';
 import { coverEl, dominantColor } from './art.js';
 import { getLyrics } from './lyrics.js';
 import * as ai from './ailyrics.js';
+import * as claude from './claude.js';
+import { lyricsMenu } from './claudeui.js';
 import * as api from './api.js';
 import { importOne } from './importer.js';
 import { cleanYouTubeTitle } from './tags.js';
@@ -321,7 +323,9 @@ async function renderLyrics(force) {
     return;
   }
   nPanel.innerHTML = '';
+  const text = data.synced && data.synced.length ? data.synced.map((l) => l.text).join('\n') : (data.plain || '');
   const foot = h('div.src', 'الكلمات: ' + data.source,
+    claude.hasClaude() && text.trim() ? h('button.ai-again', { onclick: () => lyricsMenu({ title: c.title, artist: c.artist }, text) }, '✨ ترجمة وشرح (Claude)') : null,
     c.trackId && ai.hasAI() ? h('button.ai-again', { onclick: () => writeWithAI(c) }, '✨ اكتبها بالذكاء الاصطناعي') : null);
   if (data.synced && data.synced.length) {
     const box = h('div.lyrics');

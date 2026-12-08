@@ -29,6 +29,7 @@ export const DEFAULTS = {
   aiProvider: 'gemini',
   geminiKey: '',
   groqKey: '',
+  claudeKey: '',
   aiAuto: true,
   ashellOn: false,
   carButtons: 'tracks',

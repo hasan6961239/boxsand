@@ -9,6 +9,8 @@ import * as ytapi from './ytapi.js';
 import * as themes from './themes.js';
 import * as ai from './ailyrics.js';
 import * as native from './native.js';
+import * as claude from './claude.js';
+import { fixNamesFlow, textPlaylistFlow, needKey } from './claudeui.js';
 import { VERSION } from './version.js';
 import { player } from './player.js';
 import { coverEl } from './art.js';
@@ -222,8 +224,10 @@ export function library(root, tab = 'songs') {
       pool = lib.sorted(lib.search(libQuery, pool), lib.settings.librarySort);
       shown = pool;
       const sortChip = h('button.chip', { onclick: sortMenu }, ic('sliders'), lib.SORTS[lib.settings.librarySort]?.label || 'ترتيب');
-      body.append(h('div.row', { style: { justifyContent: 'space-between', marginBottom: '8px' } },
-        h('span.muted', { style: { fontSize: '13px' } }, songsCount(pool.length)), sortChip));
+      const namesChip = claude.hasClaude() && pool.length && !selecting
+        ? h('button.chip', { onclick: () => fixNamesFlow(pool.map((t) => t.id)) }, ic('sparkle'), 'رتّب الأسماء') : null;
+      body.append(h('div.row', { style: { justifyContent: 'space-between', marginBottom: '8px', gap: '8px' } },
+        h('span.muted', { style: { fontSize: '13px' } }, songsCount(pool.length)), h('div.row.gap', namesChip, sortChip)));
       if (!selecting && pool.length) body.append(playAllButtons(() => pool.map((t) => t.id), tab === 'videos' ? 'الفيديوهات' : 'مكتبتي'));
       if (!pool.length) { body.append(emptyState('search', 'لا نتائج', libQuery ? `لا شيء يطابق «${libQuery}»` : 'لا توجد فيديوهات بعد')); return; }
       const list = h('div.list');
@@ -252,6 +256,8 @@ export function library(root, tab = 'songs') {
     } else if (tab === 'playlists') {
       const list = h('div.list');
       list.append(h('div.trow', { onclick: newPlaylist }, h('div.cover', { style: { width: '48px', height: '48px', background: 'var(--card-2)', color: 'var(--accent)' } }, ic('plus')), h('div.meta', h('div.t', 'قائمة جديدة'))));
+      list.append(h('div.trow', { onclick: textPlaylistFlow }, h('div.cover', { style: { width: '48px', height: '48px', background: 'var(--card-2)', color: 'var(--accent)' } }, ic('sparkle')),
+        h('div.meta', h('div.t', 'قائمة بالكلام'), h('div.s', claude.hasClaude() ? 'اكتب شن تبي تسمع وClaude يختار من أغانيك' : 'تحتاج مفتاح Claude من الإعدادات'))));
       for (const [k, s] of Object.entries(lib.SMART)) {
         const n = s.get().length;
         list.append(h('div.trow', { onclick: () => go('#/smart/' + k) },
@@ -715,6 +721,7 @@ export function foryou(root) {
   const artBox = h('div');
   const refresh = btn('refresh', 'تحديث', () => load(true), 'sm ghost');
   p.append(section('أغانٍ قد تعجبك', refresh, recBox));
+  p.append(claudeRecs(prof));
   p.append(artBox);
 
   const draw = (r) => {
@@ -739,6 +746,46 @@ export function foryou(root) {
     }
   }
   load();
+}
+
+/** «اقتراحات Claude»: new songs for your taste, with Deezer covers and previews where found. */
+function claudeRecs(prof) {
+  const box = h('div');
+  const ask = btn('sparkle', 'اسأل Claude', () => load(), 'sm ghost');
+  const draw = (items) => {
+    box.innerHTML = '';
+    if (!items || !items.length) { box.append(h('p.muted', 'ما فيش اقتراحات بعد.')); return; }
+    box.append(h('div.list', items.map(recItem)));
+  };
+  async function load() {
+    if (!claude.hasClaude()) return needKey();
+    box.innerHTML = '';
+    box.append(h('div.spinner'));
+    try {
+      const songs = await claude.suggestSongs(prof);
+      const items = [];
+      for (let i = 0; i < songs.length; i += 5) {
+        const found = await Promise.all(songs.slice(i, i + 5).map((s) => taste.dzFind(s.artist, s.title)));
+        found.forEach((dz, k) => {
+          const s = songs[i + k];
+          items.push({ ...(dz || {}), title: s.title, artist: s.artist, reason: s.reason });
+        });
+      }
+      await db.kvSet('claudeRecs', { at: Date.now(), items });
+      draw(items);
+    } catch (e) {
+      box.innerHTML = '';
+      box.append(h('p.muted', 'تعذّر: ' + e.message));
+    }
+  }
+  if (!claude.hasClaude()) {
+    box.append(h('p.muted', { style: { fontSize: '13px' } }, 'Claude يقدر يقترحلك أغاني جديدة على ذوقك. أضف مفتاح Claude من الإعدادات.'));
+  } else {
+    db.kvGet('claudeRecs', null).then((c) => {
+      if (c && c.items && c.items.length) { draw(c.items); ask.querySelector('span').textContent = 'اقتراحات جديدة'; } else box.append(h('p.muted', { style: { fontSize: '13px' } }, 'اضغط «اسأل Claude» وراح يقترح أغاني ما عندكش، على حسب اللي تسمعه.'));
+    });
+  }
+  return section('اقتراحات Claude', claude.hasClaude() ? ask : null, box);
 }
 
 function artistSheet(name) {
@@ -877,6 +924,27 @@ export function settings(root) {
   ));
   if (ai.hasAI()) testAI();
 
+  // ---- Claude (Anthropic)
+  const cKey = h('input.input.ltr', { value: S.claudeKey, placeholder: 'sk-ant-…', autocapitalize: 'off', autocorrect: 'off', spellcheck: false, type: 'password', autocomplete: 'off' });
+  const cDot = h('span.status-dot');
+  const cStatus = h('small', claude.hasClaude() ? '…' : 'غير مضاف');
+  const testClaude = async () => {
+    await lib.setSetting('claudeKey', claude.cleanKey(cKey.value));
+    cKey.value = S.claudeKey;
+    if (!claude.hasClaude()) { cDot.className = 'status-dot'; cStatus.textContent = 'غير مضاف'; return; }
+    cDot.className = 'status-dot'; cStatus.textContent = 'يختبر…';
+    try { const m = await claude.testKey(); cDot.className = 'status-dot ok'; cStatus.textContent = `يشتغل ✓ — ${m}`; } catch (e) { cDot.className = 'status-dot bad'; cStatus.textContent = e.message; }
+  };
+  p.append(...group('Claude (ذكاء اصطناعي من Anthropic)',
+    h('div.set-pad',
+      h('p.muted', { style: { fontSize: '12.5px', marginBottom: '10px' } }, 'Claude يرتب أسماء أغانيك، يسوّي قوائم تشغيل من وصف تكتبه («مكتبتي» ← «القوائم» ← «قائمة بالكلام»)، يترجم ويشرح الكلمات (زر ✨ تحت الكلمات)، ويقترح أغاني جديدة في «على ذوقي». ما يسمعش الصوت: كتابة الكلمات من الأغنية تبقى على Gemini أو Groq.'),
+      h('label.field', h('span', 'مفتاح Claude API — من platform.claude.com ← API Keys'), cKey),
+      h('div.row.gap', cDot, h('div.grow', cStatus), btn(null, 'حفظ واختبار', testClaude, 'sm primary')),
+      h('p.muted', { style: { fontSize: '12px', marginTop: '10px' } }, 'الاستعمال مدفوع من رصيدك في Anthropic (منفصل عن اشتراك تطبيق Claude). المفتاح يتخزن في جهازك بس، ويروح لـ Anthropic مباشرة، وما يدخلش في النسخة الاحتياطية.')),
+    h('div.set-row', ic('sparkle'), h('div.lbl', h('b', 'رتّب أسماء المكتبة'), h('small', 'يقترح تصحيحات للأسماء المخربطة، وانت تختار شن يتحفظ')), btn(null, 'ابدأ', () => fixNamesFlow(), 'sm')),
+  ));
+  if (claude.hasClaude()) testClaude();
+
   // ---- iPhone downloads via a-Shell (an iPhone app: not on Android)
   if (!native.isAndroid) p.append(...group('التحميل على الآيفون نفسه (a-Shell)',
     h('div.set-pad', h('p.muted', { style: { fontSize: '12.5px' } }, 'يحمّل يوتيوب وتيك توك وإنستغرام بإنترنت الآيفون نفسه عن طريق تطبيق a-Shell المجاني — أثبت من الخوادم المجانية لأغاني يوتيوب.'),
@@ -1012,7 +1080,7 @@ async function exportBackup() {
       name: pl.name, createdAt: pl.createdAt,
       items: pl.trackIds.map((id) => lib.tracks.get(id)).filter(Boolean).map((t) => ({ fileName: t.fileName, size: t.size, ytId: t.ytId })),
     })),
-    settings: { ...lib.settings, serverKey: '' },
+    settings: { ...lib.settings, serverKey: '', claudeKey: '' },
   };
   const name = `dandana-backup-${new Date().toISOString().slice(0, 10)}.json`;
   const file = new File([JSON.stringify(data)], name, { type: 'application/json' });
@@ -1190,6 +1258,15 @@ export function guide(root) {
       h('li', 'Gemini: افتح ', h('code', 'aistudio.google.com/apikey'), ' ← Create API key ← انسخه.'),
       h('li', 'أو Groq: افتح ', h('code', 'console.groq.com/keys'), ' ← Create API Key ← انسخه (يبدأ بـ gsk_).')),
     h('p', 'حطه في الإعدادات ← «الذكاء الاصطناعي» ← حفظ واختبار. بعدها افتح الكلمات لأي أغنية، أو اضغط «اكتب كلمات كل الأغاني».'),
+
+    h('h2', '٣د) Claude — يرتب ويختار ويشرح'),
+    h('p', 'Claude (من Anthropic) يشتغل بمفتاحك انت، ويقدر:'),
+    h('ul',
+      h('li', 'يرتب أسماء الأغاني المخربطة: «مكتبتي» ← زر «رتّب الأسماء». يوريك التصحيحات وانت تختار شن يتحفظ.'),
+      h('li', 'يسوّي قائمة من كلامك: «مكتبتي» ← «القوائم» ← «قائمة بالكلام» (مثلاً: أغاني هادية للسواقة بالليل).'),
+      h('li', 'يترجم ويشرح الكلمات: افتح الكلمات في المشغّل ← «✨ ترجمة وشرح».'),
+      h('li', 'يقترح أغاني جديدة على ذوقك: «على ذوقي» ← «اسأل Claude».')),
+    h('p', 'المفتاح: افتح ', h('code', 'platform.claude.com'), ' ← سجّل ← Billing (اشحن رصيد) ← API Keys ← Create Key ← انسخه (يبدأ بـ sk-ant-). حطه في الإعدادات ← «Claude» ← حفظ واختبار. الاستعمال مدفوع من الرصيد هذا، منفصل عن اشتراك تطبيق Claude. Claude ما يسمعش الصوت، فكتابة الكلمات من الأغنية تبقى على Gemini أو Groq.'),
 
     h('h2', '٤) البحث والتصفح داخل التطبيق — مفتاح يوتيوب المجاني'),
     h('p', 'للبحث في يوتيوب من داخل دندنة، وريلز يوتيوب، والأغاني الجديدة في «على ذوقي»، تحتاج «مفتاح» مجاني من جوجل (واجهة يوتيوب الرسمية). مرة وحدة، من الآيفون:'),

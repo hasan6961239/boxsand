@@ -2,13 +2,13 @@
 // the cached copy is used only when offline (or the network is very slow).
 // Media lives in IndexedDB, never here. API/relay/radio requests always go
 // straight to the network.
-const VERSION = 'dandana-v1.4.0';
+const VERSION = 'dandana-v1.5.0';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/version.js', 'js/util.js', 'js/icons.js', 'js/db.js', 'js/library.js', 'js/tags.js', 'js/zip.js',
   'js/art.js', 'js/importer.js', 'js/api.js', 'js/player.js', 'js/radio.js', 'js/lyrics.js',
   'js/taste.js', 'js/ui.js', 'js/nowplaying.js', 'js/views.js', 'js/reels.js',
-  'js/cobalt.js', 'js/ytapi.js', 'js/themes.js', 'js/ailyrics.js', 'js/sponsor.js', 'js/native.js', 'js/media.js',
+  'js/cobalt.js', 'js/ytapi.js', 'js/themes.js', 'js/ailyrics.js', 'js/sponsor.js', 'js/native.js', 'js/media.js', 'js/claude.js', 'js/claudeui.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 
@@ -41,15 +41,17 @@ self.addEventListener('fetch', (e) => {
 async function networkFirst(req) {
   const cache = await caches.open(VERSION);
   const key = req.mode === 'navigate' ? 'index.html' : req;
-  try {
-    const res = await Promise.race([
-      fetch(req, { cache: 'no-cache' }),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 4500)),
-    ]);
+  const net = fetch(req, { cache: 'no-cache' }).then((res) => {
     if (res.ok && res.type === 'basic') cache.put(key, res.clone());
     return res;
+  });
+  net.catch(() => {});
+  try {
+    return await Promise.race([net, new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 4500))]);
   } catch {
     const hit = await cache.match(key, { ignoreSearch: true });
-    return hit || Response.error();
+    if (hit) return hit;
+    // nothing cached yet (e.g. a big file loaded on first use): keep waiting for the network
+    try { return await net; } catch { return Response.error(); }
   }
 }
