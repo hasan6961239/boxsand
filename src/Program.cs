@@ -562,7 +562,7 @@ namespace Qirtasiya
                 long now = DateTime.UtcNow.Ticks;
                 if (now < DevWaitUntil) return "{\"ok\":false,\"error\":\"محاولات كثيرة — استنى دقيقة وجرّب\"}";
                 string n = Activation.Normalize(code);
-                if (n.Length >= 10 && Activation.Matches(sec, n)) { DevFails = 0; Log("فُتحت خيارات المطور"); return "{\"ok\":true}"; }
+                if (n.Length >= 8 && Activation.Matches(sec, n)) { DevFails = 0; Log("فُتحت خيارات المطور"); return "{\"ok\":true}"; }
                 if (++DevFails >= 5) { DevFails = 0; DevWaitUntil = now + TimeSpan.TicksPerMinute; }
                 return "{\"ok\":false,\"error\":\"الرمز غلط\"}";
             }

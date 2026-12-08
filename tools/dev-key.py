@@ -19,8 +19,8 @@ def normalize(s):
     return ''.join(out)
 
 code = normalize(os.environ.get('KHW_DEVCODE', ''))
-if len(code) < 10:
-    sys.exit('KHW_DEVCODE: رمز خيارات المطور 10 حروف وأرقام على الأقل')
+if len(code) < 8:
+    sys.exit('KHW_DEVCODE: رمز خيارات المطور 8 حروف وأرقام على الأقل')
 salt = os.urandom(16)
 it = 200000
 h = hashlib.pbkdf2_hmac('sha1', code.encode(), salt, it, 32)

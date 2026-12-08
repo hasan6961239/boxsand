@@ -684,13 +684,15 @@ screens.py، build.py، pdf.js، render.sh؛ لقطات dev-server بنسخة ت
   للاختبار: `QIRTASIYA_ISBN_FAKE` (عنوان خادم مزيّف، المسار `/<src>`) و`QIRTASIYA_NET_URL`. أول طلب يرفع
   `ThreadPool.SetMinThreads(16)` و`DefaultConnectionLimit = 8` (mono كان يمشّيها واحداً واحداً). من الحاوية Google يردّ 429.
 - **خيارات المطور:** تبويب `dev` في reports.js (`setDev`)، `devOff()`/`feat()` في core.js، `/api/dev-unlock` و`/api/log-tail`.
-  الرمز من صاحب المشروع (لم يصل بعد): `KHW_DEVCODE=… EDITION=khwarizm tools/build-linux.sh` — لا يُكتب في أي ملف أو سجل.
+  الرمز (8 حروف وأرقام على الأقل) وصل من صاحب المشروع؛ بصمته وحدها في `scratchpad/keys-khw/devkey.txt` خارج المستودع (قد
+  تُمسح — يُطلب الرمز منه من جديد): `KHW_DEVKEY="$(cat …/devkey.txt)" EDITION=khwarizm tools/build-linux.sh`. الرمز نفسه لا
+  يُكتب في أي ملف أو سجل أو commit. `opts.devKey` في tools/engine.js لتجربة بصمة جاهزة.
   بلا رمز يُبنى البرنامج وتقول الصفحة «خيارات المطور مش مفعّلة في هذه النسخة».
 - **مؤشر الإنترنت:** `#netDot` قبل الساعة، `/api/net` كل 30 ثانية.
 - tools/test-khwarizm.js الأقسام 4ب/4ج/4د (110 فحصاً)، والقسم 8 يتأكد أن `isbnMulti`/`net`/`devOpts` غائبة في مصراتة وطرابلس.
 - **APK خوارزم جديد** (ly.maktaba.stock.khwarizm، versionCode 11، 3.2) بمفتاح توقيع جديد خارج المستودع (`scratchpad/keys-khw`،
   أُرسل له مع كلمة السر ليحفظهما)؛ الهواتف بالنسخة التجريبية القديمة: إلغاء التثبيت وإعادته مرة واحدة.
-- **ينتظر:** رمز المطور منه؛ ثم بناء ملف التثبيت النهائي بإذنه للختم (`KHW_SEAL`) ورقمه (`KHW_CONTACT`).
+- **ينتظر:** إذنه لبناء ملف التثبيت النهائي بالختم الحقيقي (`KHW_SEAL`) ورقمه (`KHW_CONTACT`) وبصمة رمز المطور.
 
 ## 4. المتبقي (بالترتيب)
 1. ✅ **CI أخضر كله على d5b85b6** (التشغيل 41214554682): لينكس، وويندوز، وwindows-install (التثبيت

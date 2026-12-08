@@ -90,7 +90,7 @@ function copyEngine(src, dir) {
 /* edition: misrata (الافتراضي) أو tripoli — تطبيقان منفصلان (قرار 0022)، أو khwarizm (النسخة العامة، قرار 0031)
    opts.actCode: رمز تفعيل للتجربة (يُبنى ببصمته)، أو opts.actSecret بصمة جاهزة؛ بدونهما التفعيل معطّل في نسخة الاختبار
    opts.licSeal: ختم تراخيص للتجربة (منظومة خوارزم، قرار 0032) — يعمل الترخيص كملف التثبيت، وopts.contact رقم واتساب
-   opts.devCode: رمز خيارات المطور للتجربة (يُبنى ببصمته) */
+   opts.devCode: رمز خيارات المطور للتجربة (يُبنى ببصمته)، أو opts.devKey: البصمة جاهزة (ناتج tools/dev-key.py) */
 function buildEngine(dir, edition, opts) {
   edition = edition || 'misrata';
   opts = opts || {};
@@ -108,7 +108,7 @@ function buildEngine(dir, edition, opts) {
   fs.writeFileSync(path.join(dir, 'Program.cs'), prog);
   fs.writeFileSync(path.join(dir, 'BuildInfo.cs'),
     'namespace Qirtasiya { static class BuildInfo { public const string Stamp = "test"; public const string Edition = "' + edition + '"; public const string LicKey = "' +
-    (opts.licSeal ? licKey(opts.licSeal) : '') + '"; public const string Contact = "' + (opts.contact || '') + '"; public const string DevKey = "' + (opts.devCode ? actSecret(opts.devCode, 2000) : '') + '"; } }');
+    (opts.licSeal ? licKey(opts.licSeal) : '') + '"; public const string Contact = "' + (opts.contact || '') + '"; public const string DevKey = "' + (opts.devKey || (opts.devCode ? actSecret(opts.devCode, 2000) : '')) + '"; } }');
   const res = [];
   const png = edition === 'tripoli' ? 'app/icon-tripoli.png' : edition === 'khwarizm' ? 'app/icon-khwarizm.png' : 'app/icon.png';
   for (const [f, n] of [['app/index.html', 'index.html'], ['app/styles.css', 'styles.css'], [png, 'icon.png'], ['cloud/worker.js', 'worker.js']]) {
