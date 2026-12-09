@@ -129,7 +129,7 @@ async function saved(p) {
     console.log('\n== 1. جهاز جديد بلا بيانات ==');
     let port = await E.waitPort(A);
     let info = (await E.call(port, '/api/info')).body;
-    ok(info.edition === 'khwarizm' && info.app === 'منظومة خوارزم للمكاتب' && /^1\.3/.test(info.version), 'الاسم «منظومة خوارزم» وإصدارها ' + info.version, info);
+    ok(info.edition === 'khwarizm' && info.app === 'منظومة خوارزم للمكاتب' && /^1\.4/.test(info.version), 'الاسم «منظومة خوارزم» وإصدارها ' + info.version, info);
     ok(info.db === true && info.x3 === true && !info.hasData, 'القاعدة من أول تشغيل، بشاشات 3.x، بلا خادم ربط ولا «هذا جهاز المحل»', info);
     ok(/[\\/]Khwarizm[\\/]data$/.test(info.dataDir) || info.dataDir === data, 'مجلد بياناتها ' + info.dataDir);
     ok(info.profitSet === false, 'ولا رمز أرباح بعد', info);
@@ -259,7 +259,7 @@ async function saved(p) {
     const dvo = await p.evaluate(() => ({ n: document.querySelectorAll('.dev-tg').length, txt: document.getElementById('view').innerText }));
     ok(dvo.n > 15 && /الصفحات في الشريط الجانبي/.test(dvo.txt) && /المميزات/.test(dvo.txt) && /مصادر البحث عن الكتاب/.test(dvo.txt) && /مكتبة الكونغرس/.test(dvo.txt),
       'الرمز الصح (حروف كبيرة أو صغيرة وشرطة ما تفرق) يفتحها: الصفحات والمميزات والمصادر (' + dvo.n + ' مفتاح)', dvo.n);
-    ok(/رقم الترخيص/.test(dvo.txt) && /الكمبيوتر الرئيسي/.test(dvo.txt) && /v1\.3/.test(dvo.txt), 'ومعلومات: الإصدار ورقم الترخيص والجهاز', dvo.txt.slice(-300));
+    ok(/رقم الترخيص/.test(dvo.txt) && /الكمبيوتر الرئيسي/.test(dvo.txt) && /v1\.4/.test(dvo.txt), 'ومعلومات: الإصدار ورقم الترخيص والجهاز', dvo.txt.slice(-300));
     await p.click('.dev-tg:has-text("المصروفات") input'); await sleep(500);
     await p.click('.dev-tg:has-text("مؤشر الإنترنت") input'); await sleep(500);
     await p.click('.dev-tg:has-text("Google Books") input'); await sleep(800);
@@ -296,7 +296,9 @@ async function saved(p) {
       'التبويب: عنوان خادم الربط وكلمة سره واسم الجهاز، و«هذا الكمبيوتر الرئيسي» و«كمبيوتر ثانٍ»');
     await p.click('button:has-text("كيف أجهّز خادم الربط؟")'); await sleep(500);
     m = await lastModal(p);
-    ok(/D1/.test(m) && /maktaba_sync/.test(m) && /SHOP_SECRET/.test(m) && !/الفرع الآخر يستورده/.test(m), '«كيف أجهّز خادم الربط؟»: الخطوات فيها قاعدة D1، بلا لقطات الفروع', m.slice(0, 120));
+    ok(/D1/.test(m) && /SHOP_SECRET/.test(m) && !/الفرع الآخر يستورده/.test(m), '«كيف أجهّز خادم الربط؟»: الخطوات فيها قاعدة D1، بلا لقطات الفروع', m.slice(0, 120));
+    ok(/khw_<رقم الترخيص>/.test(m) && /KHW_<رقم الترخيص>/.test(m) && /khw-<رقم الترخيص>/.test(m) && /أبداً ما تختار maktaba_sync ولا SHOP_DATA/.test(m) &&
+      !/سمّه بالضبط|سمّها: maktaba_sync|maktaba-sync/.test(m), 'خوارزم: أسماء من رقم الترخيص، وتحذير من قاعدة مصراتة (مش «سمّه SHOP_DATA»)', m.slice(0, 400));
     await p.click('#modalHost .modal:last-child button:has-text("عندي العنوان وكلمة السر")'); await sleep(800);
     ok(await p.evaluate(() => !!document.getElementById('phUrl') && !/إعداد ربط الفروع/.test(([...document.querySelectorAll('#modalHost .modal')].pop() || {}).innerText || '')),
       '«عندي العنوان وكلمة السر» يرجع لتبويب «الأجهزة وتطبيق الهاتف» (لا «إعداد ربط الفروع»)');

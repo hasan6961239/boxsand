@@ -1883,7 +1883,51 @@ var Stock = (function () {
       "لا تريد إنترنت أصلاً؟ «تصدير لقطة مخزون» يعطيك ملفاً ترسله بواتساب، " +
       "والفرع الآخر يستورده. يعمل بلا حساب ولا اشتراك، لكن بيدك في كل مرة.</p>");
 
+    if (one) steps = khwSetupSteps(have);
     App.modal({ title: "خطوات الربط — مرة واحدة", size: "wide", body: steps });
+  }
+
+  /* منظومة خوارزم (2026-12-09): كل المكتبات في حساب Cloudflare واحد (حساب صاحب المنظومة، فيه خوادم ثانية)، ولكل مكتبة
+     قاعدة وKV وخادم بأسماء من رقم الترخيص (docs/khwarizm-link-server.md). كان الشرح يقول SHOP_DATA وmaktaba_sync —
+     أسماء خادم موجود في نفس الحساب: اختيارهم يخلّي المكتبة تكتب في قاعدته. مصراتة وطرابلس: الشرح القديم كما هو */
+  function khwSetupSteps(have) {
+    var no = String(((App.lic && App.lic()) || {}).no || "").replace(/\D/g, "");
+    var n = no.length === 8 ? no : "&lt;رقم الترخيص&gt;";
+    var c = function (t) { return '<code dir="ltr">' + t + "</code>"; };
+    return '<p class="muted small" style="line-height:1.9;margin:0 0 10px">' +
+      "هذي الخطوات <b>لصاحب المنظومة</b>، مرة وحدة لكل مكتبة، في حساب Cloudflare متاع الشركة. " +
+      "الخادم يخلّي تطبيق الهاتف يشوف المكتبة ويبيع منها.</p>" +
+      '<p class="muted small" style="line-height:1.9;margin:0 0 12px;padding:10px 12px;background:var(--accent-wash);' +
+      'border-radius:8px;border-inline-start:3px solid var(--stamp)">' +
+      "⚠️ <b>أبداً</b> ما تختار " + c("maktaba_sync") + " ولا " + c("SHOP_DATA") + " ولا أي قاعدة أو KV موجودين قبل: " +
+      "هذوا متاع خادم ثاني في نفس الحساب، والمكتبة تكتب في بياناته. كل مكتبة لها <b>قاعدة وKV وخادم جداد</b> بأسماء من رقم ترخيصها" +
+      (no.length === 8 ? " (رقم هذي المكتبة: <b dir=\"ltr\">" + no.slice(0, 4) + "-" + no.slice(4) + "</b>)" : "") + ".</p>" +
+      '<ol style="line-height:2;padding-inline-start:20px;margin:0 0 16px">' +
+      "<li>ادخل <b>dash.cloudflare.com</b> بحساب الشركة.</li>" +
+      "<li><b>Storage &amp; Databases ← D1 ← Create</b><br>" +
+      '<span class="muted small">الاسم: ' + c("khw_" + n) + " (الجداول يصنعها الخادم وحده)</span></li>" +
+      "<li><b>Storage &amp; Databases ← KV ← Create a namespace</b><br>" +
+      '<span class="muted small">الاسم: ' + c("KHW_" + n) + "</span></li>" +
+      "<li><b>Compute (Workers) ← Create ← Start from Hello World</b><br>" +
+      '<span class="muted small">الاسم: ' + c("khw-" + n) + " ← Deploy</span></li>" +
+      "<li>افتح الخادم ← <b>Edit code</b> ← امسح كل الموجود ← الصق الكود من الزر تحت ← <b>Deploy</b></li>" +
+      "<li><b>Settings ← Bindings ← Add</b><br>" +
+      '<span class="muted small">KV Namespace: Variable name ' + c("SHOP") + " · KV namespace " + c("KHW_" + n) + "</span><br>" +
+      '<span class="muted small">D1 database: Variable name ' + c("DB") + " · D1 database " + c("khw_" + n) + "</span></li>" +
+      "<li><b>Settings ← Variables and Secrets ← Add</b><br>" +
+      '<span class="muted small">Type ' + c("Secret") + " · Variable name " + c("SHOP_SECRET") +
+      " · Value: كلمة سر جديدة لهذي المكتبة، 20 حرف أو أكثر، <b>حروف إنجليزية وأرقام بس</b></span><br>ثم <b>Deploy</b>.</li>" +
+      "<li>العنوان يبان فوق في صفحة الخادم، شكله " + c("https://khw-" + n + ".&lt;اسم الحساب&gt;.workers.dev") +
+      ". حطه هنا مع كلمة السر من زر <b>«عندي العنوان وكلمة السر»</b>.</li>" +
+      "</ol>" +
+      '<div style="margin-bottom:12px">' +
+      '<button class="btn primary" onclick="Stock.copyWorker()">نسخ كود الـWorker</button> ' +
+      '<button class="btn" onclick="' + have + '">عندي العنوان وكلمة السر</button>' +
+      '<div class="muted small" id="wkNote" style="margin-top:8px"></div>' +
+      "</div>" +
+      '<p class="muted small" style="line-height:1.9;margin:0">' +
+      "<b>حدود Cloudflare المجانية للحساب كله</b> (كل المكتبات مع بعض): راقب الاستخدام في لوحة المطور. " +
+      "<b>workers.dev محجوب</b> عند مزوّد الإنترنت: اربط نطاق خاص على نفس الخادم من Settings ← Domains.</p>";
   }
 
   function copyWorker() {
