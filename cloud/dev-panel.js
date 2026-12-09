@@ -43,6 +43,9 @@
       بالترتيب Claude ← Gemini ← ChatGPT ← Groq، من اللي عندهم مفتاح بس، والخطأ يتسجّل في أخطاء المكتبة.
       المساعد مطفي لكل مكتبة لين تشغّله لها (من اللوحة أو من خيارات المطور في المنظومة).
 
+   8. نسخة التجربة الأونلاين (قرار 0036): ما تحتاج شي زيادة هنا. في الصفحة الرئيسية «🧪 حسابات التجربة»
+      تصنع يوزر وباسوورد بمدة لكل زبون، ورابط موقع التجربة (Netlify) يتحفظ وحده من أول دخول أو تكتبه هناك.
+
    أكواد الترخيص: من الصفحة الرئيسية «🔑 كود ترخيص جديد» (رقم الترخيص + المدة + كلمة السر)، أو «كود تجديد» في صفحة المكتبة.
 
    المسارات:
@@ -50,6 +53,7 @@
      POST /r/data?...      قطعة من بيانات المكتبة (لما تطلبها من اللوحة)
      POST /r/ai            سؤال للمساعد من المنظومة (مختوم)، والرد مختوم
      POST /r/ai-set        تشغيل/إطفاء المساعد من خيارات المطور في المنظومة
+     POST /d/login|check|out  حسابات «نسخة التجربة الأونلاين» (موقع التجربة يسأل هنا، قرار 0036)
      /a/...                اللوحة نفسها (كلمة السر، كوكي)
    ============================================================ */
 
@@ -132,7 +136,9 @@ async function init(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS fails (ip TEXT PRIMARY KEY, n INTEGER, until INTEGER)"),
     db.prepare("CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, ip TEXT, what TEXT)"),
     db.prepare("CREATE TABLE IF NOT EXISTS aiuse (no TEXT, day INTEGER, n INTEGER DEFAULT 0, calls INTEGER DEFAULT 0, tin INTEGER DEFAULT 0, tout INTEGER DEFAULT 0, PRIMARY KEY (no, day))"),
-    db.prepare("CREATE TABLE IF NOT EXISTS conf (k TEXT PRIMARY KEY, v TEXT)")
+    db.prepare("CREATE TABLE IF NOT EXISTS conf (k TEXT PRIMARY KEY, v TEXT)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS demo (u TEXT PRIMARY KEY, ph TEXT, salt TEXT, name TEXT, at INTEGER, until INTEGER, off INTEGER DEFAULT 0, last_at INTEGER DEFAULT 0, logins INTEGER DEFAULT 0)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS dsess (tok TEXT PRIMARY KEY, u TEXT, exp INTEGER)")
   ]);
   /* أعمدة المساعد في جدول المكتبات (لوحة قديمة: تنضاف مرة وحدة) */
   const cols = ((await db.prepare("PRAGMA table_info(libs)").all()).results || []).map(c => c.name);
@@ -326,7 +332,116 @@ async function panelApi(request, env, path, url) {
   }
   if (path === "/a/usage") return usage(env);
   if (path === "/a/newcode" && request.method === "POST") return newCode(request, env, body);
+  if (path === "/a/demo") return demoPanel(request, env, body);
   if (path === "/a/ai" || path === "/a/ailib" || path === "/a/aitest") return aiPanel(request, env, path, body);
+  return json({ ok: false, error: "not found" }, 404);
+}
+
+/* ---------- حسابات «نسخة التجربة الأونلاين» (قرار 0036) ----------
+   تصنعها من اللوحة (يوزر وباسوورد ومدة)، وموقع التجربة يسأل هنا: /d/login و/d/check و/d/out.
+   الباسوورد ما يتخزّنش: بصمته بس (SHA-256 بملح). الحساب يقف وحده بتاريخه، أو لما توقّفه. */
+const DEMO_DAYS_MAX = 365, DEMO_PW = "abcdefghjkmnpqrstuvwxyz23456789";
+function demoCors(request) {
+  return { "access-control-allow-origin": request.headers.get("origin") || "*", "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "content-type", "access-control-max-age": "86400", "vary": "origin" };
+}
+function demoPick(n) { const b = new Uint8Array(n); crypto.getRandomValues(b); return [...b].map(x => DEMO_PW[x % DEMO_PW.length]).join(""); }
+async function demoHash(salt, pw) { return sha("khw-demo|" + salt + "|" + String(pw || "")); }
+function demoRow(r, now) {
+  return { u: r.u, name: r.name || "", at: Number(r.at), until: Number(r.until), off: !!Number(r.off), last_at: Number(r.last_at) || 0, logins: Number(r.logins) || 0,
+    state: Number(r.off) ? "off" : Number(r.until) <= now ? "ended" : "on" };
+}
+async function demoPublic(request, env, path) {
+  const db = env.DB, now = Date.now(), H = demoCors(request);
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: H });
+  if (request.method !== "POST") return json({ ok: false, error: "not found" }, 404, H);
+  const body = parse(await request.text(), {}) || {};
+  if (path === "/d/login") {
+    const ip = "d:" + ipOf(request);
+    const f = await db.prepare("SELECT n, until FROM fails WHERE ip = ?").bind(ip).first();
+    if (f && Number(f.until) > now) return json({ ok: false, error: "محاولات كثيرة — استنى ربع ساعة وجرّب" }, 429, H);
+    const u = str(body.u, 40).trim().toLowerCase(), r = u ? await db.prepare("SELECT * FROM demo WHERE u = ?").bind(u).first() : null;
+    if (!r || !same(await demoHash(r.salt, str(body.p, 100).trim()), r.ph)) {
+      const n = (f && Number(f.until) <= now && Number(f.until) > 0 ? 0 : (f ? Number(f.n) : 0)) + 1;
+      await db.prepare("INSERT INTO fails (ip, n, until) VALUES (?, ?, ?) ON CONFLICT (ip) DO UPDATE SET n = excluded.n, until = excluded.until")
+        .bind(ip, n >= 8 ? 0 : n, n >= 8 ? now + FAIL_WAIT : 0).run();
+      return json({ ok: false, error: "اليوزر أو الباسوورد غلط" }, 401, H);
+    }
+    if (f) await db.prepare("DELETE FROM fails WHERE ip = ?").bind(ip).run();
+    if (Number(r.off)) return json({ ok: false, error: "حساب التجربة هذا موقوف — كلّمنا" }, 403, H);
+    if (Number(r.until) <= now) return json({ ok: false, error: "خلصت مدة التجربة — كلّمنا باش تكمّل" }, 403, H);
+    const tok = rand(32), origin = str(request.headers.get("origin"), 200);
+    const stmts = [
+      db.prepare("DELETE FROM dsess WHERE exp < ?").bind(now),
+      db.prepare("INSERT INTO dsess (tok, u, exp) VALUES (?, ?, ?)").bind(tok, r.u, Number(r.until)),
+      db.prepare("UPDATE demo SET last_at = ?, logins = logins + 1 WHERE u = ?").bind(now, r.u)
+    ];
+    if (/^https:\/\//.test(origin)) stmts.push(db.prepare("INSERT INTO conf (k, v) VALUES ('demo_url', ?) ON CONFLICT (k) DO NOTHING").bind(origin + "/"));
+    await db.batch(stmts);
+    return json({ ok: true, tok, until: Number(r.until), name: r.name || "" }, 200, H);
+  }
+  const tok = /^[0-9a-f]{64}$/.test(String(body.tok || "")) ? body.tok : "";
+  if (path === "/d/check") {
+    const r = tok ? await db.prepare("SELECT d.u, d.name, d.until, d.off FROM dsess s JOIN demo d ON d.u = s.u WHERE s.tok = ?").bind(tok).first() : null;
+    if (!r) return json({ ok: false, error: "ادخل من جديد" }, 200, H);
+    if (Number(r.off)) return json({ ok: false, error: "حساب التجربة هذا موقوف — كلّمنا" }, 200, H);
+    if (Number(r.until) <= now) return json({ ok: false, error: "خلصت مدة التجربة — كلّمنا باش تكمّل" }, 200, H);
+    return json({ ok: true, u: r.u, name: r.name || "", until: Number(r.until) }, 200, H);
+  }
+  if (path === "/d/out") {
+    if (tok) await db.prepare("DELETE FROM dsess WHERE tok = ?").bind(tok).run();
+    return json({ ok: true }, 200, H);
+  }
+  return json({ ok: false, error: "not found" }, 404, H);
+}
+async function demoPanel(request, env, body) {
+  const db = env.DB, now = Date.now();
+  const urlRow = await db.prepare("SELECT v FROM conf WHERE k = 'demo_url'").first();
+  if (request.method !== "POST") {
+    const rows = (await db.prepare("SELECT u, name, at, until, off, last_at, logins FROM demo ORDER BY at DESC LIMIT 300").all()).results || [];
+    return json({ ok: true, now, url: urlRow ? urlRow.v : "", rows: rows.map(r => demoRow(r, now)) });
+  }
+  const act = str(body.act, 10), days = Math.floor(Number(body.days));
+  if (act === "url") {
+    const v = str(body.url, 200).trim();
+    if (v && !/^https:\/\/[^\s/]+(\/[^\s]*)?$/.test(v)) return json({ ok: false, error: "الرابط لازم يبدا بـ https://" }, 400);
+    await db.prepare("INSERT INTO conf (k, v) VALUES ('demo_url', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(v).run();
+    return json({ ok: true });
+  }
+  if (act === "new") {
+    if (!(days >= 1 && days <= DEMO_DAYS_MAX)) return json({ ok: false, error: "المدة من يوم لين " + DEMO_DAYS_MAX + " يوم" }, 400);
+    let u = "";
+    for (let i = 0; i < 5 && !u; i++) { const c = "k" + String(1e4 + (parseInt(rand(3), 16) % 9e4)); if (!(await db.prepare("SELECT 1 FROM demo WHERE u = ?").bind(c).first())) u = c; }
+    if (!u) return json({ ok: false, error: "جرّب مرة ثانية" }, 500);
+    const pw = demoPick(8), salt = rand(8), name = aiOneLine(body.name, 60), until = now + days * DAY;
+    await db.prepare("INSERT INTO demo (u, ph, salt, name, at, until, off, last_at, logins) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0)").bind(u, await demoHash(salt, pw), salt, name, now, until).run();
+    await audit(db, request, "حساب تجربة جديد " + u + (name ? " (" + name + ")" : "") + " — " + days + " يوم");
+    return json({ ok: true, u, pw, name, until, url: urlRow ? urlRow.v : "" });
+  }
+  const u = str(body.u, 40).toLowerCase(), r = await db.prepare("SELECT * FROM demo WHERE u = ?").bind(u).first();
+  if (!r) return json({ ok: false, error: "ما لقيناش الحساب" }, 404);
+  if (act === "days") {
+    if (!(days >= 1 && days <= DEMO_DAYS_MAX)) return json({ ok: false, error: "المدة غلط" }, 400);
+    const until = Math.max(now, Number(r.until)) + days * DAY;
+    await db.prepare("UPDATE demo SET until = ? WHERE u = ?").bind(until, u).run();
+    await audit(db, request, "حساب تجربة " + u + ": زيادة " + days + " يوم");
+    return json({ ok: true, until });
+  }
+  if (act === "off" || act === "on") {
+    await db.prepare("UPDATE demo SET off = ? WHERE u = ?").bind(act === "off" ? 1 : 0, u).run();
+    await audit(db, request, "حساب تجربة " + u + (act === "off" ? ": إيقاف" : ": تشغيل"));
+    return json({ ok: true });
+  }
+  if (act === "pw") {
+    const pw = demoPick(8), salt = rand(8);
+    await db.batch([db.prepare("UPDATE demo SET ph = ?, salt = ? WHERE u = ?").bind(await demoHash(salt, pw), salt, u), db.prepare("DELETE FROM dsess WHERE u = ?").bind(u)]);
+    await audit(db, request, "حساب تجربة " + u + ": باسوورد جديد");
+    return json({ ok: true, u, pw, name: r.name || "", until: Number(r.until), url: urlRow ? urlRow.v : "" });
+  }
+  if (act === "del") {
+    await db.batch([db.prepare("DELETE FROM demo WHERE u = ?").bind(u), db.prepare("DELETE FROM dsess WHERE u = ?").bind(u)]);
+    await audit(db, request, "حذف حساب تجربة " + u);
+    return json({ ok: true });
+  }
   return json({ ok: false, error: "not found" }, 404);
 }
 
@@ -830,6 +945,7 @@ export default {
       if (path === "/r/ai" && request.method === "POST") return await aiAsk(request, env);
       if (path === "/r/ai-set" && request.method === "POST") return await aiSet(request, env);
       if (path.startsWith("/a/")) return await panelApi(request, env, path, url);
+      if (path.startsWith("/d/")) return await demoPublic(request, env, path);
       if (path === "/" && request.method === "GET") {
         return new Response(PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer",
           "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'" } });
@@ -883,6 +999,7 @@ textarea{width:100%;min-height:70px}
 <div id="login" class="login card" hidden><h3>🔒 ادخل كلمة السر</h3><input type="password" id="pw" autocomplete="current-password"><button class="btn" id="go">دخول</button><div class="msg bad" id="lmsg"></div></div>
 <div id="main" class="wrap" hidden></div>
 <div id="codeArea" class="wrap" style="padding-top:0" hidden></div>
+<div id="demoArea" class="wrap" style="padding-top:0" hidden></div>
 <div id="aiArea" class="wrap" style="padding-top:0" hidden></div>
 <div id="lib" class="wrap" hidden></div>
 <script>
@@ -891,7 +1008,7 @@ textarea{width:100%;min-height:70px}
 var $=function(i){return document.getElementById(i)};
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function api(p,b){return fetch(p,b===undefined?{credentials:"same-origin"}:{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","x-panel":"1"},body:JSON.stringify(b)}).then(function(r){if(r.status===401&&p!=="/a/login"&&p!=="/a/cmd"&&p!=="/a/forget"){show("login");throw new Error("login")}return r.json()})}
-function show(v){["login","main","lib"].forEach(function(x){$(x).hidden=x!==v});$("aiArea").hidden=$("codeArea").hidden=v!=="main";if(v==="main"&&!$("codeArea").innerHTML)renderCode();if(v==="main"&&!AIC)loadAi();$("outBtn").hidden=$("audBtn").hidden=v==="login";if(v==="login")setTimeout(function(){$("pw").focus()},50)}
+function show(v){["login","main","lib"].forEach(function(x){$(x).hidden=x!==v});$("aiArea").hidden=$("codeArea").hidden=$("demoArea").hidden=v!=="main";if(v==="main"&&!$("codeArea").innerHTML)renderCode();if(v==="main"&&!DM)loadDemo();if(v==="main"&&!AIC)loadAi();$("outBtn").hidden=$("audBtn").hidden=v==="login";if(v==="login")setTimeout(function(){$("pw").focus()},50)}
 var D=null,CUR=null,SNAP=null,TAB="books",Q="";
 function today(){return Math.floor((Date.now()+72e5-Date.UTC(2026,0,1))/864e5)}
 function dayOf(v){var m=/^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(v||""));return m?Math.round((Date.UTC(+m[1],+m[2]-1,+m[3])-Date.UTC(2026,0,1))/864e5):null}
@@ -908,6 +1025,26 @@ var AIC=null,PN={claude:"Claude",openai:"ChatGPT",gemini:"Gemini",groq:"Groq"},K
 ML={claude:["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5"],openai:["gpt-5-mini","gpt-5"],gemini:["gemini-3.8-flash","gemini-3.5-flash-lite"],groq:["openai/gpt-oss-120b","llama-3.3-70b-versatile"]},
 MLN={"claude-opus-5-5":"الأقوى والأغلى — Opus 5.5","claude-sonnet-5-5":"متوسط في القوة والسعر — Sonnet 5.5","claude-haiku-5-5":"الأسرع والأرخص — Haiku 5.5","gemini-3.8-flash":"مجاني — Gemini 3.8 Flash","gemini-3.5-flash-lite":"مجاني وأخف — Gemini 3.5 Flash-Lite","openai/gpt-oss-120b":"مجاني — GPT-OSS 120B","llama-3.3-70b-versatile":"مجاني — Llama 3.3 70B"};
 function tok(n){n=+n||0;return n>=1e6?(n/1e6).toFixed(1)+" مليون":n>=1e3?Math.round(n/1e3)+" ألف":String(n)}
+var DM=null;
+function loadDemo(){api("/a/demo").then(function(j){if(j.ok){DM=j;renderDemo()}}).catch(function(){})}
+function dLeft(r){if(r.state==="off")return'<span class="red">موقوف</span>';if(r.state==="ended")return'<span class="red">خلصت</span>';var n=Math.ceil((r.until-Date.now())/864e5);return'<span class="'+(n<=2?"amb":"grn")+'">باقي '+n+' يوم</span>'}
+function dText(j){var url=j.url||(DM&&DM.url)||"";return"تجربة منظومة خوارزم للمكاتب"+(j.name?" — "+j.name:"")+"\\n"+(url?"الرابط: "+url+"\\n":"")+"اليوزر: "+j.u+"\\nالباسوورد: "+j.pw+"\\nالتجربة لين: "+new Date(j.until).toLocaleDateString("ar-LY")+"\\n\\nافتح الرابط (الأحسن من كمبيوتر، ويخدم حتى من التلفون)، وادخل باليوزر والباسوورد."}
+function dOut(j){var t=dText(j);$("dmOut").innerHTML='<div class="box pad" style="background:#eef6f5"><div class="kv"><span>اليوزر</span><b class="code" style="font-size:18px">'+esc(j.u)+'</b><span>الباسوورد</span><b class="code" style="font-size:18px">'+esc(j.pw)+'</b><span>لين</span><b>'+esc(new Date(j.until).toLocaleDateString("ar-LY"))+'</b></div>'+((j.url||DM.url)?"":'<p class="msg bad">اكتب «رابط التجربة» فوق باش يدخل في الرسالة.</p>')+'<p class="mut" style="font-size:13px">الباسوورد يبان هنا مرة وحدة بس. لو ضاع: «باسوورد جديد».</p><p><button class="btn lt" id="dmCopy">نسخ الرسالة</button> <a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text='+encodeURIComponent(t)+'">ابعتها واتساب</a></p></div>';
+$("dmCopy").onclick=function(){var b=this;(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){b.textContent="انسخت ✓"}).catch(function(){prompt("انسخ الرسالة:",t)})}}
+function renderDemo(){var j=DM,h='<div class="box pad"><h3>🧪 حسابات التجربة (المنظومة أونلاين)</h3><p class="mut" style="font-size:13px;margin:4px 0 10px">يوزر وباسوورد لزبون يجرّب المنظومة من المتصفح، ببيانات تجريبية (بياناته تقعد في متصفحه هو بس). الحساب يقف وحده بعد المدة، أو توقّفه انت.</p><div class="kv">';
+h+='<span>رابط التجربة</span><span><input id="dmUrl" dir="ltr" style="width:290px" placeholder="https://....netlify.app/" value="'+esc(j.url)+'"> <button class="btn lt sm" id="dmUrlGo">حفظ</button></span>';
+h+='<span>اسم الزبون (اختياري)</span><span><input id="dmName" style="width:220px" placeholder="مثلاً: مكتبة النور"></span>';
+h+='<span>المدة</span><span><input id="dmDays" type="number" min="1" max="365" value="7" style="width:90px"> يوم</span></div>';
+h+='<p><button class="btn" id="dmGo">اصنع حساب تجربة</button></p><div class="msg" id="dmMsg"></div><div id="dmOut"></div>';
+if(j.rows.length){h+='<div style="overflow:auto"><table><tr><th>الزبون</th><th>اليوزر</th><th>الحالة</th><th>آخر دخول</th><th>مرات الدخول</th><th></th></tr>';
+j.rows.forEach(function(r){h+="<tr><td>"+esc(r.name||"—")+'</td><td><bdi dir="ltr" class="k">'+esc(r.u)+"</bdi></td><td>"+dLeft(r)+"</td><td>"+ago(r.last_at)+"</td><td>"+r.logins+'</td><td style="white-space:nowrap"><button class="btn lt sm" data-a="days" data-u="'+esc(r.u)+'">+7 أيام</button> <button class="btn lt sm" data-a="'+(r.off?"on":"off")+'" data-u="'+esc(r.u)+'">'+(r.off?"شغّل":"وقّف")+'</button> <button class="btn lt sm" data-a="pw" data-u="'+esc(r.u)+'">باسوورد جديد</button> <button class="btn red sm" data-a="del" data-u="'+esc(r.u)+'">حذف</button></td></tr>'});
+h+="</table></div>"}else h+='<p class="mut">ما فيش حسابات تجربة بعد.</p>';
+$("demoArea").innerHTML=h+"</div>";
+$("dmUrlGo").onclick=function(){var m=$("dmMsg");api("/a/demo",{act:"url",url:$("dmUrl").value}).then(function(r){m.className=r.ok?"msg ok":"msg bad";m.textContent=r.ok?"انحفظ ✓":r.error;if(r.ok)DM.url=$("dmUrl").value.trim()})};
+$("dmGo").onclick=function(){var m=$("dmMsg");m.className="msg";m.textContent="…";api("/a/demo",{act:"new",name:$("dmName").value,days:+$("dmDays").value}).then(function(r){if(!r.ok){m.className="msg bad";m.textContent=r.error;return}m.textContent="";var keep=r;api("/a/demo").then(function(x){if(x.ok){DM=x;renderDemo();dOut(keep)}})})};
+$("demoArea").querySelector("table")&&($("demoArea").querySelector("table").onclick=function(e){var b=e.target.closest("button[data-a]");if(!b)return;var a=b.getAttribute("data-a"),u=b.getAttribute("data-u");
+if(a==="del"&&!confirm("نحذفو حساب التجربة "+u+"؟"))return;if(a==="off"&&!confirm("نوقّفو حساب التجربة "+u+"؟ يطلع من التجربة في خلال دقائق."))return;
+api("/a/demo",{act:a,u:u,days:7}).then(function(r){if(!r.ok){alert(r.error);return}var keep=a==="pw"?r:null;api("/a/demo").then(function(x){if(x.ok){DM=x;renderDemo();if(keep)dOut(keep)}})})})}
 function renderCode(){var h='<div class="box pad"><h3>🔑 كود ترخيص جديد</h3><p class="mut" style="font-size:13px;margin:4px 0 10px">لمكتبة جديدة، أو مكتبة ما عندهاش إنترنت. رقم الترخيص يبان في شاشة التفعيل في المنظومة عندهم. لو المكتبة في اللوحة واشتراكها لازال، المدة تبدأ بعد آخر يوم فيه.</p><div class="kv">';
 h+='<span>رقم الترخيص</span><span><input id="ncNo" dir="ltr" inputmode="numeric" placeholder="1234-5678" style="width:160px"></span>';
 h+='<span>المدة</span><select id="ncDays" style="width:200px;justify-self:start"><option value="">— المدة —</option><option value="7">7 أيام</option><option value="30">شهر (30 يوم)</option><option value="90">3 أشهر</option><option value="365">سنة</option><option value="0">مدى الحياة</option></select>';

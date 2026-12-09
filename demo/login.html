@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>تجربة منظومة خوارزم للمكاتب</title>
+<link rel="icon" type="image/png" href="icon.png">
+<style>
+:root{--bg:#f3f2ee;--card:#fff;--ink:#16191d;--mute:#5d6670;--teal:#11707a;--line:#dcd9d2;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#111417;--card:#1b1f24;--ink:#eef1f3;--mute:#9aa4ad;--line:#2f363d;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:17px/1.6 system-ui,"Segoe UI",Tahoma,"Noto Sans Arabic",sans-serif;display:grid;place-items:center;padding:16px}
+.box{width:100%;max-width:400px;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:28px 24px;box-shadow:0 10px 40px rgba(0,0,0,.08)}
+.logo{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.logo img{width:54px;height:54px;border-radius:14px}
+h1{font-size:20px;margin:0}
+.sub{color:var(--mute);font-size:15px;margin:0 0 18px}
+label{display:block;font-weight:600;margin:12px 0 6px;font-size:15px}
+input{width:100%;font:inherit;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;background:transparent;color:inherit;direction:ltr;text-align:left}
+input:focus{outline:none;border-color:var(--teal)}
+button{width:100%;margin-top:20px;font:700 17px system-ui,sans-serif;padding:13px;border:0;border-radius:999px;background:var(--teal);color:#fff;cursor:pointer}
+button:disabled{opacity:.6}
+.msg{min-height:24px;margin-top:12px;color:var(--bad);font-size:15px;text-align:center}
+.foot{margin-top:18px;text-align:center;color:var(--mute);font-size:14px}
+.foot a{color:var(--teal);font-weight:700;text-decoration:none}
+</style>
+</head>
+<body>
+<form class="box" id="f" autocomplete="on">
+  <div class="logo"><img src="icon.png" alt=""><h1>منظومة خوارزم للمكاتب</h1></div>
+  <p class="sub">نسخة تجربة — ادخل باليوزر والباسوورد اللي وصلوك.</p>
+  <label for="u">اليوزر</label>
+  <input id="u" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+  <label for="p">الباسوورد</label>
+  <input id="p" name="password" type="password" autocomplete="current-password" required>
+  <button id="go" type="submit">دخول</button>
+  <div class="msg" id="msg"></div>
+  <div class="foot" id="foot"></div>
+</form>
+<script src="config.js"></script>
+<script>
+(function () {
+  "use strict";
+  var D = window.KHW_DEMO || {}, $ = function (i) { return document.getElementById(i); };
+  var m = new URLSearchParams(location.search).get("m");
+  if (m) $("msg").textContent = m;
+  if (D.wa) $("foot").innerHTML = 'ما عندكش حساب تجربة؟ <a href="https://wa.me/' + encodeURIComponent(D.wa) + '?text=' + encodeURIComponent("السلام عليكم، نبي نجرّب منظومة خوارزم للمكاتب") + '">كلّمنا على واتساب</a>';
+  try { if (localStorage.getItem("khw.demo.tok")) { location.replace("app.html"); return; } } catch (e) { }
+  $("f").onsubmit = function (e) {
+    e.preventDefault();
+    var u = $("u").value.trim().toLowerCase(), p = $("p").value.trim();
+    if (!u || !p) { $("msg").textContent = "اكتب اليوزر والباسوورد."; return; }
+    $("go").disabled = true; $("msg").textContent = "";
+    fetch(String(D.panel || "").replace(/\/*$/, "/") + "d/login", { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ u: u, p: p }) })
+      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (!r || !r.ok) { $("msg").textContent = (r && r.error) || "ما قدرناش ندخلو — جرّب مرة ثانية."; $("go").disabled = false; return; }
+        localStorage.setItem("khw.demo.tok", r.tok);
+        localStorage.setItem("khw.demo.u", u);
+        location.replace("app.html");
+      })
+      .catch(function () { $("msg").textContent = "ما قدرناش نوصلو — تأكد من الإنترنت."; $("go").disabled = false; });
+  };
+})();
+</script>
+</body>
+</html>
