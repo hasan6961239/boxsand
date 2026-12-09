@@ -84,6 +84,7 @@ fs.writeFileSync(path.join(OUT, '_headers'), [
   '/index.html', '  Cache-Control: no-store', '/app.html', '  Cache-Control: no-store', '/config.js', '  Cache-Control: no-store', '/demo/seed.json', '  Cache-Control: no-store', ''
 ].join('\n'));
 fs.writeFileSync(path.join(OUT, 'robots.txt'), 'User-agent: *\nDisallow: /\n');
+fs.writeFileSync(path.join(OUT, 'netlify.toml'), '[build]\n  publish = "."\n  command = ""\n');
 
 const size = dir => fs.readdirSync(dir, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? size(path.join(dir, e.name)) : fs.statSync(path.join(dir, e.name)).size), 0);
 console.log('build/demo جاهز — ' + Math.round(size(OUT) / 1024) + ' KB، إصدار ' + ver + '، ' + s.books.length + ' كتاب و' + s.stationery.length + ' قرطاسية و' + s.invoices.length + ' فاتورة');
