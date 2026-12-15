@@ -6,7 +6,7 @@ var People = (function () {
 
   var q = "", onlyDebt = false;
   /* الصفحة فيها الديون كلها: «لنا» على الزبائن، و«علينا» للموردين */
-  var tab = "cust", sq = "", sOnlyDebt = false;
+  var tab = "cust", sq = "", sOnlyDebt = false, supView = "list";
 
   function S() { return App.S; }
 
@@ -38,8 +38,36 @@ var People = (function () {
 
   function setTab(t) { tab = t; App.rerender(); }
 
+  /* ============================================================
+     «ديون الموردين»: قسمين — الموردين وديونهم، وفواتير الموردين.
+     فواتير الموردين هي نفس «فواتير المشتريات» (inventory.js): فاتورة
+     جديدة بأصنافها (موجودة أو جديدة) وسعر الشراء لكل وحدة، آجل أو نقداً،
+     وكل الفواتير تنفتح بعدين وتنطبع.
+     ============================================================ */
+  function canSupInv() {
+    return typeof Inv !== "undefined" && !!Inv.purInvoicesTab && App.can(["goods", "items"]);
+  }
+
+  function supTabs() {
+    return '<div class="seg" style="margin-bottom:16px;max-width:440px">' +
+      '<button class="' + (supView === "inv" ? "" : "on") + '" onclick="People.setSupView(\'list\')">الموردين وديونهم</button>' +
+      '<button class="' + (supView === "inv" ? "on" : "") + '" onclick="People.setSupView(\'inv\')">فواتير الموردين</button></div>';
+  }
+
+  function setSupView(v) { supView = v === "inv" ? "inv" : "list"; App.rerender(); }
+
+  /* فاتورة مورد جديدة — آجل من الأول (تقدر تبدّلها نقداً) */
+  function newSupInv(id) {
+    if (!canSupInv()) return;
+    supView = "inv";
+    Inv.purNew({ sup: id || "", pay: "credit" });
+  }
+
   function customers() {
-    if (tab === "sup") return debtTabs() + supDebts();
+    if (tab === "sup") {
+      if (!canSupInv()) return debtTabs() + supDebts();
+      return debtTabs() + supTabs() + (supView === "inv" ? Inv.purInvoicesTab() : supDebts());
+    }
     var totalDebt = S().customers.reduce(function (s, c) { return s + App.num(c.balance); }, 0);
     var withDebt = S().customers.filter(function (c) { return App.num(c.balance) > 0; }).length;
 
@@ -353,10 +381,13 @@ var People = (function () {
       '<label class="row small" style="gap:6px;cursor:pointer"><input type="checkbox" ' + (sOnlyDebt ? "checked" : "") +
       ' onchange="People.setSDebtOnly(this.checked)"> اللي علينا ليهم فقط</label>' +
       '<div class="spacer"></div>' +
-      '<button class="btn primary" onclick="People.editSupplier()">+ مورد جديد</button></div>' +
+      '<button class="btn' + (canSupInv() ? "" : " primary") + '" onclick="People.editSupplier()">+ مورد جديد</button>' +
+      (canSupInv() ? '<button class="btn primary" onclick="People.newSupInv()">+ فاتورة مورد</button>' : "") + "</div>" +
       '<div class="card"><div id="sList"></div></div>' +
-      '<p class="muted small" style="line-height:1.8;margin-top:12px">فاتورة الشراء الآجلة تُسجَّل من «إدخال بضاعة ← إضافة كمية» ' +
-      "باختيار «آجل»، فتنضاف لدين المورد وحدها.</p>";
+      '<p class="muted small" style="line-height:1.8;margin-top:12px">' +
+      (canSupInv() ? "فاتورة المورد تتسجّل من زر «+ فاتورة مورد»: تختار المورد والأصناف وسعر الشراء لكل وحدة، آجل أو نقداً. " +
+        "الآجل ينضاف لدين المورد وحده. وكل الفواتير تلقاها في «فواتير الموردين»، تفتحها وتطبعها وقت ما تبي."
+        : "فاتورة الشراء الآجلة تُسجَّل من «إدخال بضاعة ← إضافة كمية» باختيار «آجل»، فتنضاف لدين المورد وحدها.") + "</p>";
 
     setTimeout(paintSupDebts, 0);
     return h;
@@ -400,7 +431,8 @@ var People = (function () {
       { h: "ملاحظة", c: function (s) { return App.esc(s.note || "—"); } },
       {
         h: "", cls: "act", c: function (s) {
-          return (supDebt(s) > 0 ? '<button class="btn sm primary" onclick="People.supPay(\'' + s.id + '\')">تسديد</button> ' : "") +
+          return (canSupInv() ? '<button class="btn sm" onclick="People.newSupInv(\'' + s.id + '\')">+ فاتورة</button> ' : "") +
+            (supDebt(s) > 0 ? '<button class="btn sm primary" onclick="People.supPay(\'' + s.id + '\')">تسديد</button> ' : "") +
             (supLater(s.id).length ? '<button class="btn sm" onclick="People.supCountLater(\'' + s.id + '\')">احسب المؤجّلة</button> ' : "") +
             '<button class="btn sm" onclick="People.supStatement(\'' + s.id + '\')">كشف حساب</button> ' +
             '<button class="btn sm ghost" onclick="People.editSupplier(\'' + s.id + '\')">تعديل</button>';
@@ -1154,7 +1186,7 @@ var People = (function () {
   return {
     customers: customers, customer: customer, editCustomer: editCustomer, delCustomer: delCustomer,
     pay: pay, statement: statement, printStatement: printStatement, exportDebts: exportDebts,
-    setQ: setQ, setDebtOnly: setDebtOnly, setTab: setTab,
+    setQ: setQ, setDebtOnly: setDebtOnly, setTab: setTab, setSupView: setSupView, newSupInv: newSupInv,
     supDebt: supDebt, supPay: supPay, supStatement: supStatement, printSupStatement: printSupStatement,
     supCountLater: supCountLater,
     setSQ: setSQ, setSDebtOnly: setSDebtOnly,

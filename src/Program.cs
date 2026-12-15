@@ -35,7 +35,7 @@ namespace Qirtasiya
         static readonly long DefBranchNo = Tripoli ? 2L : 1L;
         /* لكل تطبيق إصداره (tools/build-linux.sh يقرأ سطر تطبيقه): مصراتة رسمية،
            وطرابلس تجريبية حتى يعتمدها المحل. ملف التثبيت: الرقم لويندوز، و«-test» في اسمه */
-        const string AppVersionMisrata = "4.7";
+        const string AppVersionMisrata = "4.8";
         const string AppVersionTripoli = "4.7-test";
         const string AppVersionKhwarizm = "1.4";
         static readonly string AppVersion = General ? AppVersionKhwarizm : Tripoli ? AppVersionTripoli : AppVersionMisrata;

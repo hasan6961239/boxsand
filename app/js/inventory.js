@@ -575,13 +575,15 @@ var Inv = (function () {
     var b = id ? App.findItem("book", id) : null;
     var lb = S().meta.lastBook || {};
     var roy = !!(typeof People !== "undefined" && People.authorsOn && People.authorsOn());
+    var fp = !b && purFor;          // من داخل فاتورة مورد: الكمية تدخل مع الفاتورة
+    purFor = false;
     dupOK = false;
     newDest = "shelf";
     royPrev = b && b.royAu ? b.royAu : "";
     var fm = App.form({
-      title: b ? "تعديل كتاب" : "كتاب جديد",
+      title: b ? "تعديل كتاب" : fp ? "كتاب جديد — في فاتورة المورد" : "كتاب جديد",
       size: "wide",
-      topHtml: b ? "" : '<div style="margin-bottom:14px">' + destTabs("shelf", "Inv.setNewDest") + "</div>" +
+      topHtml: b ? "" : (fp ? purForNote() : '<div style="margin-bottom:14px">' + destTabs("shelf", "Inv.setNewDest") + "</div>") +
         '<button class="btn" style="margin-bottom:12px" onclick="Inv.smartPaste()">📋 لصق البيانات من جيميناي دفعة واحدة</button>' +
         /* بيانات الكتاب من رقم الباركود (Google Books ثم Open Library، عبر المحرك؛ خوارزم: مصادر كثيرة، وتنطفي من خيارات المطور) */
         (App.devOff && App.devOff("feat:isbn") ? "" : '<div class="isbn-box"><div class="isbn-h">امسح باركود الكتاب أولاً</div><div class="row isbn-row">' +
@@ -655,7 +657,7 @@ var Inv = (function () {
         { k: "cost", label: "سعر الشراء من المورّد", type: "money", min: 0 },
         { k: "price", label: "سعر البيع قطاعي", type: "money", min: 0, required: true, hint: "اكتبه واختر دار النشر ليُحسب سعر الجملة" },
         { k: "priceW", label: "سعر البيع جملة", type: "money", min: 0, hint: "يُحسب تلقائياً من نسبة دار النشر — أو اكتبه بيدك" },
-        { k: "qty", label: b ? "الكمية الحالية (كلها)" : "الكمية", type: "number", min: 0, hint: b ? "على الرفوف + في غرفة الخزين" : "تذهب إلى المكان المختار بالأعلى" },
+        { k: "qty", label: b ? "الكمية الحالية (كلها)" : fp ? "الكمية في الفاتورة" : "الكمية", type: "number", min: 0, hint: b ? "على الرفوف + في غرفة الخزين" : fp ? "تدخل المخزون لما تحفظ الفاتورة" : "تذهب إلى المكان المختار بالأعلى" },
         b ? { k: "store", label: "منها في غرفة الخزين", type: "number", min: 0, hint: "الباقي يُحسب على الرفوف" } : null,
         { k: "min", label: "حد التنبيه", type: "number", min: 0, hint: "ينبّهك عند الوصول لهذا العدد" },
         { k: "note", label: "ملاحظة", type: "textarea", full: true }
@@ -733,12 +735,14 @@ var Inv = (function () {
           App.log("تعديل كتاب", b.title);
           App.toast("حُفظت تعديلات: " + b.title);
         } else {
+          var fq = fp ? purForTake(v) : 0;
           v.id = App.uid();
           v.code = App.nextCode("book");
           v.created = v.updated = App.nowStamp();
           S().books.unshift(v);
           App.log("إضافة كتاب", v.title);
-          App.toast("أُضيف الكتاب: " + v.title);
+          if (fp) purForAdd("book", v, fq);
+          else App.toast("أُضيف الكتاب: " + v.title);
         }
         App.save(); App.rerender();
       }
@@ -1494,12 +1498,14 @@ var Inv = (function () {
   function editStat(id) {
     var p = id ? App.findItem("stat", id) : null;
     var ls = S().meta.lastStat || {};
+    var fp = !p && purFor;
+    purFor = false;
     dupOK = false;
     newDest = "shelf";
     var fs2 = App.form({
-      title: p ? "تعديل صنف" : "صنف قرطاسية جديد",
+      title: p ? "تعديل صنف" : fp ? "صنف قرطاسية جديد — في فاتورة المورد" : "صنف قرطاسية جديد",
       size: "wide",
-      topHtml: p ? "" : '<div style="margin-bottom:14px">' + destTabs("shelf", "Inv.setNewDest") + "</div>",
+      topHtml: p ? "" : fp ? purForNote() : '<div style="margin-bottom:14px">' + destTabs("shelf", "Inv.setNewDest") + "</div>",
       values: p || {
         unit: ls.unit || "قطعة", cat: ls.cat || "", loc: ls.loc || "",
         qty: App.num(ls.qty) || 2, min: 0
@@ -1566,12 +1572,14 @@ var Inv = (function () {
           App.log("تعديل صنف", p.name);
           App.toast("حُفظت تعديلات: " + p.name);
         } else {
+          var fq = fp ? purForTake(v) : 0;
           v.id = App.uid();
           v.code = App.nextCode("stat");
           v.created = v.updated = App.nowStamp();
           S().stationery.unshift(v);
           App.log("إضافة صنف", v.name);
-          App.toast("أُضيف الصنف: " + v.name);
+          if (fp) purForAdd("stat", v, fq);
+          else App.toast("أُضيف الصنف: " + v.name);
         }
         App.save(); App.rerender();
       }
@@ -2231,7 +2239,10 @@ var Inv = (function () {
       'oninput="Inv.purSuggest(this.value)" onfocus="Inv.purSuggest(this.value)" onblur="Inv.purBlur()" onkeydown="Inv.purKey(event)">' +
       '<button class="clr" type="button" title="مسح البحث" onclick="Inv.purClearQ()">✕</button></div>' +
       '<div id="purSug"></div>' +
-      '<div class="hint">' + (inInv ? "اكتب الاسم أو امسح الباركود لكل صنف في الفاتورة" : "أو اختر من القائمة بالأسفل") + "</div></div>" +
+      '<div class="hint">' + (inInv ? "اكتب الاسم أو امسح الباركود لكل صنف في الفاتورة" : "أو اختر من القائمة بالأسفل") + "</div>" +
+      '<div class="row pur-newitem" style="gap:8px;margin-top:8px;flex-wrap:wrap"><span class="muted small">صنف مش مسجّل في المنظومة؟</span>' +
+      '<button type="button" class="btn sm" onclick="Inv.purNewItem(\'book\')">+ كتاب جديد</button>' +
+      '<button type="button" class="btn sm" onclick="Inv.purNewItem(\'stat\')">+ صنف قرطاسية جديد</button></div></div>' +
       (inInv ? "" : quickPick()) +
 
       '<div id="purLines"></div>' +
@@ -2279,9 +2290,11 @@ var Inv = (function () {
   function pfSet(k, v) { pf[k] = v; pf.shown = 200; paintPurInvoices(); }
   function pfMore() { pf.shown += 200; paintPurInvoices(); }
 
-  function purNew() {
+  function purNew(o) {
     if (!draft || !draft.lines.length) draft = null;     // مسوّدة فيها أصناف تكمل كما هي
     ensureDraft();
+    if (o && o.sup) draft.supplierId = o.sup;
+    if (o && o.pay) draft.pay = o.pay === "credit" ? "credit" : "cash";
     pf.adding = true;
     App.rerender();
     setTimeout(function () { var e = document.getElementById("purSup"); if (e) e.focus(); }, 60);
@@ -2393,6 +2406,38 @@ var Inv = (function () {
     });
   }
 
+  /* ============================================================
+     صنف جديد من داخل الفاتورة: نفس نموذج «كتاب جديد» / «صنف جديد»،
+     لكن الصنف يتسجّل بكمية صفر، وكميته تدخل سطراً في الفاتورة (fresh)
+     فتدخل المخزون مرة واحدة لما تنحفظ الفاتورة، حتى لو «سابقة».
+     ============================================================ */
+  var purFor = false;
+
+  function purNewItem(type) {
+    ensureDraft();
+    purFor = true;
+    if (type === "stat") editStat(); else editBook();
+    purFor = false;
+  }
+
+  function purForNote() {
+    return '<div class="hint" style="margin-bottom:14px">الصنف يتسجّل في المنظومة، وكميته وسعر شرائه ينضافوا سطراً في الفاتورة. ' +
+      "الكمية تدخل المخزون لما تحفظ الفاتورة.</div>";
+  }
+
+  /* يأخذ الكمية من النموذج ويصفّرها في الصنف */
+  function purForTake(v) {
+    var q = Math.max(Math.floor(App.num(v.qty)), 0) || 1;
+    v.qty = 0; v.store = 0;
+    return q;
+  }
+
+  function purForAdd(type, it, q) {
+    ensureDraft();
+    draft.lines.push({ type: type, id: it.id, name: App.itemName(it), qty: q, cost: App.num(it.cost), fresh: true });
+    App.toast("انضاف «" + App.itemName(it) + "» للفاتورة: " + q + " × " + App.money0(it.cost) + ".", "ok");
+  }
+
   /* نقداً أو آجل، وفاتورة سابقة (بضاعتها في المحل من قبل) */
   function purPay(v) { ensureDraft().pay = v === "credit" ? "credit" : "cash"; App.rerender(); }
   function purPast(v) { ensureDraft().past = !!v; App.rerender(); }
@@ -2445,7 +2490,7 @@ var Inv = (function () {
       var res = searchItems(e.target.value, 1);
       if (App.exactCount(res)) purAdd(res[0].type, res[0].it.id, true);
       else if (res.length) { purSuggest(e.target.value); App.toast("ما لقيناش الاسم بالضبط — اختر من «هل تقصد؟».", "warn"); }
-      else App.toast("لم يُعثر على الصنف. أضفه أولاً من صفحة الكتب أو القرطاسية.", "warn");
+      else App.toast("لم يُعثر على الصنف. لو جديد، اضغط «+ كتاب جديد» أو «+ صنف قرطاسية جديد» تحت خانة البحث.", "warn");
     }
     if (e.key === "Escape") purClearQ();
   }
@@ -2488,7 +2533,8 @@ var Inv = (function () {
           '<td><input class="inp num" style="width:88px" type="number" min="1" value="' + App.num(l.qty) + '" onchange="Inv.purSet(' + i + ',\'qty\',this.value)"></td>' +
           '<td><input class="inp num" style="width:110px" type="number" step="0.01" min="0" value="' + App.num(l.cost) + '" onchange="Inv.purSet(' + i + ',\'cost\',this.value)"></td>' +
           '<td class="num"><b>' + App.money0(sub) + "</b></td>" +
-          '<td class="num"><b>' + have + '</b><div class="muted small">ما تتغيّرش</div></td>' +
+          (l.fresh ? '<td class="num"><b>' + (have + App.num(l.qty)) + '</b><div class="muted small">صنف جديد</div></td>'
+            : '<td class="num"><b>' + have + '</b><div class="muted small">ما تتغيّرش</div></td>') +
           '<td class="act"><button class="btn sm ghost" onclick="Inv.purDel(' + i + ')">✕</button></td></tr>';
         return;
       }
@@ -2547,10 +2593,10 @@ var Inv = (function () {
     }
     var total = App.r3(draft.lines.reduce(function (s, l) { return s + App.num(l.qty) * App.num(l.cost); }, 0));
     draft.lines.forEach(function (l) {
-      if (past) { l.st = 0; return; }          // فاتورة سابقة: بضاعتها محسوبة من قبل
+      if (past && !l.fresh) { l.st = 0; return; }   // فاتورة سابقة: بضاعتها محسوبة من قبل (إلا صنف جديد من الفاتورة)
       var it = App.findItem(l.type, l.id);
       if (!it) return;
-      l.st = lineToStore(l);
+      l.st = past ? 0 : lineToStore(l);
       App.receiveStock(it, App.num(l.qty), l.st);
       if (App.num(l.cost) > 0) it.cost = App.num(l.cost);
       it.updated = App.nowStamp();
@@ -3665,7 +3711,7 @@ var Inv = (function () {
     pd: pd, purSuggest: purSuggest, purKey: purKey, purAdd: purAdd, purClearQ: purClearQ, purBlur: purBlur,
     purSet: purSet, purDel: purDel, purClear: purClear, purSave: purSave, showPurchase: showPurchase, purSetTo: purSetTo,
     purPay: purPay, purPast: purPast, pastImport: pastImport, __pastPlan: pastPlan, __pastApply: pastApply,
-    purInvoicesTab: purInvoicesTab, pfSet: pfSet, pfMore: pfMore, purNew: purNew, purCancel: purCancel, purSup: purSup,
+    purInvoicesTab: purInvoicesTab, pfSet: pfSet, pfMore: pfMore, purNew: purNew, purCancel: purCancel, purNewItem: purNewItem, purSup: purSup,
     delPurchase: delPurchase, printPurchase: printPurchase,
     exportBooks: exportBooks, exportStat: exportStat, exportGoods: exportGoods, importItems: importItems,
     oldImport: oldImport, __oldPlan: oldPlan, __oldApply: oldApply,
