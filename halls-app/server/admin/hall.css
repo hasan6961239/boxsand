@@ -52,8 +52,9 @@ html[data-theme] .btn.primary { color: var(--on-primary); }
 html[data-theme] .btn.primary:hover { filter: brightness(1.06); }
 html[data-theme] .btn:active:not([disabled]) { transform: scale(.97); }
 html[data-theme] .btn { transition: background .15s, transform .1s, box-shadow .2s, filter .15s; }
-html[data-theme] .tile.alert { color: var(--on-primary); }
+html[data-theme] .tile.alert { display: grid; align-items: normal; background: var(--primary); color: var(--on-primary); }
 html[data-theme] .tile.alert .muted { color: inherit; opacity: .78; }
+html[data-theme] .tile.alert b { display: block; height: auto; min-width: 0; padding: 0; border-radius: 0; background: none; }
 
 /* The shell: the same pieces in every look, laid out by each. */
 html[data-theme] .shell { display: grid; min-height: 100vh; }

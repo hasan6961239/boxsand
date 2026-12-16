@@ -898,9 +898,15 @@ async function hallEditor(id) {
     workOrder: ['أمر العمل', 'أمر عمل مطبوع لمشرف الصالة بتفاصيل المناسبة'],
     schedule: ['عرض المواعيد وطباعتها', 'جدول المواعيد لأي فترة، مع الطباعة'],
     themes: ['أشكال صفحة الويب', 'يختار كل حساب شكلاً من ثلاثة لصفحة الصالة؛ إن أُوقفت يبقى الشكل الأول'],
+    ledger: ['دفتر اليومية', 'كل ما دخل وما خرج يوماً بيوم، والرصيد، والرصيد الافتتاحي'],
+    dayClose: ['الإقفال اليومي', 'عدّ المال آخر اليوم ومقارنته بالدفتر وتسجيل الفرق (يحتاج دفتر اليومية)'],
+    withdrawals: ['مسحوبات صاحب الصالة', 'ما يأخذه صاحب الصالة لنفسه: يُنقص الرصيد ولا يُحسب مصروفاً (يحتاج دفتر اليومية)'],
+    expenseTypes: ['أنواع مصروفات خاصة', 'تضيف الصالة أنواعاً بنفسها تحت المجموعات الأربع'],
+    payroll: ['الرواتب', 'يومية، لكل مناسبة، أو راتب شهري: المستحق والمدفوع والباقي لكل موظف'],
+    staffEntries: ['السُّلف والخصومات والمكافآت', 'تسجيلها على أجر الموظف في الشهر (تحتاج الرواتب)'],
   };
   // Parts that work as soon as they are allowed: the hall has no switch of its own for them.
-  const SYSTEM = ['erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes'];
+  const SYSTEM = ['erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes', 'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries'];
   const allowedBoxes = {};
   const onBoxes = {};
   const featureRows = Object.entries(FEATURE_TEXT).map(([k, [title, text]]) => {

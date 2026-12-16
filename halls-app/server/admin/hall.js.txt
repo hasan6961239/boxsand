@@ -1747,16 +1747,22 @@ function storeItemDialog(x, i) {
 
 /** The same words as the app, so both read alike. */
 const PAY_METHODS = { cash: 'نقداً', transfer: 'تحويل', card: 'بطاقة', cheque: 'صك', other: 'أخرى' };
-const SPEND_KINDS = {
-  food: 'أكل ومتعهدين', supplies: 'مستلزمات', utilities: 'كهرباء وماء واتصالات', maintenance: 'صيانة',
-  rent: 'إيجار', wages: 'رواتب وأجور', marketing: 'دعاية', other: 'أخرى',
+/** The four groups of what a hall spends on (their types come from the server). */
+const GROUPS = { equipment: 'معدات', products: 'منتجات', staff: 'عمال وموظفين', other: 'مصاريف أخرى' };
+const GROUP_HINT = {
+  equipment: 'تُسجَّل مصروفاً يوم شرائها.',
+  products: 'مشتريات المخزن المكتوب مبلغها تُحسب وحدها، فلا تسجّلها هنا مرة ثانية.',
+  staff: 'أجور الحضور والرواتب المصروفة من «الرواتب» تُحسب وحدها. سجّل هنا ما سواها، كعمال اليومية من خارج الصالة.',
+  other: '',
 };
+const PAY_TYPES = { event: 'لكل مناسبة', daily: 'يومية', monthly: 'راتب شهري' };
+const ENTRY_KINDS = { payment: 'صرف أجر', advance: 'سلفة', deduction: 'خصم', bonus: 'مكافأة' };
 const SPANS = { month: 'هذا الشهر', last: 'الشهر الماضي', quarter: 'آخر 3 أشهر', year: 'هذه السنة' };
 /** What is often added to a bill, offered as suggestions. */
 const EXTRAS = ['زينة إضافية', 'ساعة إضافية', 'تصوير', 'دي جي وصوت', 'كوشة', 'رسوم إلغاء'];
 const SAMPLE_TERMS = 'العربون لا يُرد بعد تأكيد الحجز.\nيُدفع باقي المبلغ قبل المناسبة بأسبوع.\nالصالة غير مسؤولة عن المفقودات.\nأي تلف في محتويات الصالة على صاحب المناسبة.';
 const MAX_MONEY = 10_000_000;
-const accountsState = { tab: 'summary', span: 'month' };
+const accountsState = { tab: 'summary', span: 'month', ledgerTo: null, month: null, grp: 'all' };
 
 /** "2,500 د.ل", or "−500 د.ل" for money given back or taken off: the sign stays on the left of its number. */
 const signed = (n) => (n < 0 ? `⁦−${num(-n)}⁩ د.ل` : money(n));
@@ -1812,65 +1818,89 @@ const kvLine = (k, v, cls = '') => h('div', { class: 'kv' }, h('span', { class: 
 
 async function accountsPage() {
   const x = hall();
+  // A part switched off while its tab was open: back to the summary.
+  if ((accountsState.tab === 'ledger' && !allowed('ledger')) || (accountsState.tab === 'payroll' && !allowed('payroll'))) accountsState.tab = 'summary';
   const { tab, span } = accountsState;
   const { from, to } = spanDays(span);
   const base = `/api/owner/halls/${x.id}/accounts`;
-  const [report, expenses, settings] = await Promise.all([
+  const t = todayLocal();
+  accountsState.ledgerTo ??= t;
+  accountsState.month ??= t.slice(0, 7);
+  const ledgerFrom = plusDays(accountsState.ledgerTo, -13);
+  const [report, expenses, types, settings, ledger, payroll] = await Promise.all([
     api('GET', `${base}/report?from=${from}&to=${to}`),
     tab === 'expenses' ? api('GET', `${base}/expenses?from=${from}&to=${to}`) : null,
-    tab === 'summary' ? api('GET', `${base}/settings`) : null,
+    tab === 'expenses' ? api('GET', `${base}/expense-types`) : null,
+    tab === 'summary' || tab === 'ledger' ? api('GET', `${base}/settings`) : null,
+    tab === 'ledger' && allowed('ledger') ? api('GET', `${base}/ledger?from=${ledgerFrom}&to=${accountsState.ledgerTo}`) : null,
+    tab === 'payroll' && allowed('payroll') ? api('GET', `${base}/payroll?month=${accountsState.month}`) : null,
   ]);
   const dues = report.dues;
   const duesCount = dues.customers.length + dues.refunds.length + (dues.wages ? 1 : 0);
+  const TABS = [
+    ['summary', 'الملخص'],
+    allowed('ledger') ? ['ledger', 'دفتر اليومية'] : null,
+    ['expenses', 'المصروفات'],
+    allowed('payroll') ? ['payroll', 'الرواتب'] : null,
+    ['dues', duesCount ? `المستحقات (${num(duesCount)})` : 'المستحقات'],
+  ].filter(Boolean);
   const tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'العرض' },
-    [['summary', 'الملخص'], ['expenses', 'المصروفات'], ['dues', duesCount ? `المستحقات (${num(duesCount)})` : 'المستحقات']].map(([k, label]) =>
-      h('button', { type: 'button', 'aria-pressed': String(tab === k), onclick: () => { accountsState.tab = k; route(); } }, label)));
-  // What is owed is owed today, whatever the span.
-  const spans = tab === 'dues' ? null : h('div', { class: 'card row', style: 'justify-content:space-between' },
+    TABS.map(([k, label]) => h('button', { type: 'button', 'aria-pressed': String(tab === k), onclick: () => { accountsState.tab = k; route(); } }, label)));
+  // What is owed is owed today, whatever the span; the register and the payroll have their own days.
+  const spans = tab === 'dues' || tab === 'ledger' || tab === 'payroll' ? null : h('div', { class: 'card row', style: 'justify-content:space-between' },
     h('div', { class: 'seg', role: 'group', 'aria-label': 'المدة' }, Object.entries(SPANS).map(([k, label]) =>
       h('button', { type: 'button', 'aria-pressed': String(span === k), onclick: () => { accountsState.span = k; route(); } }, label))),
     h('span', { class: 'small muted' }, `من ${fmtDay(from)} إلى ${fmtDay(to)}`));
   const subs = {
-    summary: 'ما دخل الصالة وما صرفته، وقيمة المناسبات المؤكدة',
-    expenses: 'ما تدفعه الصالة: الكهرباء والماء، الصيانة، المتعهدون، المستلزمات، الرواتب…',
+    summary: 'ما دخل الصالة من الحجوزات وما صرفته، والصافي',
+    ledger: 'كل ما دخل وما خرج، يوماً بيوم، والرصيد آخر كل يوم',
+    expenses: 'المصروفات التشغيلية: معدات، منتجات، عمال وموظفين، ومصاريف أخرى',
+    payroll: 'أجر كل موظف في الشهر: المستحق والمدفوع والباقي',
     dues: 'ما بقي على الزبائن، وما على الصالة إرجاعه أو دفعه',
   };
-  const add = tab === 'expenses' ? h('button', { class: 'btn primary', type: 'button', onclick: () => expenseDialog(x, null) }, 'مصروف جديد') : null;
-  const body = tab === 'expenses' ? expensesView(x, expenses) : tab === 'dues' ? duesView(x, report) : summaryView(x, report, settings.contractTerms);
+  const add = tab === 'expenses' ? h('button', { class: 'btn primary', type: 'button', onclick: () => expenseDialog(x, null, types) }, icon('plus'), 'مصروف جديد') : null;
+  const body = tab === 'expenses' ? expensesView(x, expenses, types)
+    : tab === 'dues' ? duesView(x, report)
+    : tab === 'ledger' ? (ledger ? ledgerView(x, ledger, settings) : null)
+    : tab === 'payroll' ? (payroll ? payrollView(x, payroll) : null)
+    : summaryView(x, report, settings.contractTerms);
   return [pageHead('الحسابات', subs[tab], tabs, add), h('div', { class: 'grid' }, spans, body)];
 }
 
 function summaryView(x, r, terms) {
-  const spent = [
-    ...Object.entries(SPEND_KINDS).filter(([k]) => r.spent.byCategory[k] > 0).map(([k, label]) => ({ label, value: r.spent.byCategory[k] })),
-    r.spent.wages ? { label: 'أجور الحضور المدفوعة', value: r.spent.wages } : null,
-    r.spent.store ? { label: 'مشتريات المخزن', value: r.spent.store } : null,
-  ].filter(Boolean).sort((a, b) => b.value - a.value);
   const empty = !r.sales.total && !r.received.total && !r.received.refunds && !r.spent.total;
   const total = (k, v) => h('div', { class: 'kv' }, h('b', {}, k), h('b', { class: 'amt' }, v));
+  const byType = r.spent.byType ?? [];
+  const groups = Object.entries(GROUPS).map(([k, name]) => ({ k, name, amount: r.spent.byGroup?.[k] ?? 0, types: byType.filter((t) => t.grp === k) })).filter((g) => g.amount > 0);
   return h('div', { class: 'grid' },
     h('div', { class: 'card', style: 'display:grid;gap:2px' },
-      h('span', { class: 'muted small' }, 'الصافي: ما دخل الصالة ناقص ما صرفته'),
-      h('b', { class: `amt ${r.net < 0 ? 'red-text' : r.net > 0 ? 'green-text' : ''}`, style: 'font-size:32px;line-height:1.35;justify-self:start' }, signed(r.net))),
+      h('span', { class: 'muted small' }, 'الصافي: ما دخل الصالة ناقص مصروفاتها التشغيلية'),
+      h('b', { class: `amt ${r.net < 0 ? 'red-text' : r.net > 0 ? 'green-text' : ''}`, style: 'font-size:32px;line-height:1.35;justify-self:start' }, signed(r.net)),
+      r.withdrawn ? h('span', { class: 'small muted' }, `ومسحوبات صاحب الصالة في المدة: ${money(r.withdrawn)} (ليست مصروفاً).`) : null),
     h('div', { class: 'grid tiles' },
-      tileOf('دخل الصالة', money(r.received.total), r.received.refunds ? `بعد إرجاع ${money(r.received.refunds)}` : 'عربون ودفعات'),
-      tileOf('المصروفات', money(r.spent.total)),
+      tileOf('دخل الصالة من الحجوزات', money(r.received.total), r.received.refunds ? `بعد إرجاع ${money(r.received.refunds)}` : 'عربون ودفعات'),
+      tileOf('المصروفات التشغيلية', money(r.spent.total)),
       tileOf('قيمة المناسبات المؤكدة', money(r.sales.total), r.sales.events ? eventsText(r.sales.events) : 'لا مناسبات'),
       tileOf('على الزبائن الآن', money(r.dues.customersTotal), r.dues.customers.length ? bookingsText(r.dues.customers.length) : 'لا أحد')),
     empty ? h('div', { class: 'card empty' }, 'لا حركة في هذه المدة. اختر مدة أخرى من الأعلى.') : null,
     r.sales.total || r.received.total || r.received.refunds ? h('div', { class: 'cols', style: 'align-items:start;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr))' },
       r.sales.total ? h('section', { class: 'card grid', style: 'gap:8px' }, h('h2', { style: 'margin:0' }, 'قيمة المناسبات المؤكدة'),
         h('div', { class: 'kvs' }, kvLine('إيجار القاعة', money(r.sales.rent)), r.sales.food ? kvLine('الأكل المبيع', money(r.sales.food)) : null,
+          r.sales.extras ? kvLine('متطلبات من الصالة', money(r.sales.extras)) : null,
           r.sales.charges ? kvLine('إضافات وخصومات', signed(r.sales.charges)) : null, total('المجموع', money(r.sales.total))),
         h('span', { class: 'small muted' }, 'حسب يوم المناسبة، ما دُفع منه وما لم يُدفع.')) : null,
       r.received.total || r.received.refunds ? h('section', { class: 'card grid', style: 'gap:8px' }, h('h2', { style: 'margin:0' }, 'ما دخل الصالة'),
         h('div', { class: 'kvs' }, kvLine('عربون', money(r.received.deposits)), kvLine('دفعات', money(r.received.payments)),
           r.received.refunds ? kvLine('أُرجع للزبائن', signed(-r.received.refunds)) : null, total('المجموع', signed(r.received.total))),
         h('span', { class: 'small muted' }, 'حسب يوم استلام المال.')) : null) : null,
-    spent.length ? h('section', { class: 'card grid' }, h('h2', { style: 'margin:0' }, 'أين ذهب المال'), spendBars(spent)) : null,
+    groups.length ? h('section', { class: 'card grid' }, h('h2', { style: 'margin:0' }, 'أين ذهب المال'),
+      h('div', { class: 'cols', style: 'grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));align-items:start' }, groups.map((g) => h('div', { class: 'card grid', style: 'gap:8px' },
+        h('div', { class: 'row', style: 'justify-content:space-between' }, h('b', {}, g.name), h('b', { class: 'amt' }, money(g.amount))),
+        h('div', { class: 'small muted' }, `${Math.round((g.amount / Math.max(1, r.spent.total)) * 100)}% من المصروفات`),
+        spendBars(g.types.map((t) => ({ label: t.name, value: t.amount }))))))) : null,
     r.months.length > 1 ? h('section', { class: 'card grid' }, h('h2', { style: 'margin:0' }, 'شهراً بشهر'),
       h('div', { class: 'tablewrap' }, h('table', { class: 'compact' },
-        h('thead', {}, h('tr', {}, ['الشهر', 'دخل', 'صُرف', 'الصافي'].map((t) => h('th', {}, t)))),
+        h('thead', {}, h('tr', {}, ['الشهر', 'دخل', 'صُرف', 'الصافي'].map((tt) => h('th', {}, tt)))),
         h('tbody', {}, r.months.map((m) => h('tr', {},
           h('td', {}, monthName(m.month)),
           h('td', { class: 'amt' }, signedNum(m.received)),
@@ -1880,56 +1910,228 @@ function summaryView(x, r, terms) {
     h('section', { class: 'card row', style: 'justify-content:space-between' },
       h('div', { style: 'min-width:0;flex:1 1 260px' }, h('b', {}, 'شروط الحجز في الفاتورة'),
         h('div', { class: 'small muted ellipsis' }, terms ? terms.split('\n')[0] : 'لم تُكتب بعد. تُطبع تحت كل فاتورة فوق التوقيعين.'),
-        h('div', { class: 'small muted' }, 'فاتورة كل حجز تُفتح من حسابه: من نافذة الحجز، أو من «المستحقات».')),
+        h('div', { class: 'small muted' }, 'فاتورة كل حجز تُفتح من حسابه: من بطاقة الحجز، أو من «المستحقات».')),
       h('button', { class: 'btn sm', type: 'button', onclick: () => termsDialog(x, terms, () => route()) }, terms ? 'تعديل الشروط' : 'كتابة الشروط')));
 }
 
-function expensesView(x, e) {
+/* ── the daily register ── */
+
+function ledgerView(x, g, settings) {
+  const url = `/api/owner/halls/${x.id}/accounts`;
+  const t = todayLocal();
+  const days = [...g.days];
+  // Today is there to be closed, even with nothing on it yet.
+  if (accountsState.ledgerTo >= t && plusDays(accountsState.ledgerTo, -13) <= t && !days.some((d) => d.date === t)) {
+    days.unshift({ date: t, opening: g.balance, in: 0, out: 0, lines: [], close: null, balance: g.balance });
+  }
+  const go = (n) => { accountsState.ledgerTo = n === 0 ? t : plusDays(accountsState.ledgerTo, n); if (accountsState.ledgerTo > t) accountsState.ledgerTo = t; route(); };
+  const lineRow = (l) => h('tr', {},
+    h('td', {}, h('b', {}, l.label), l.detail ? h('div', { class: 'small muted' }, l.detail) : null),
+    h('td', { class: `amt nowrap ${l.amount < 0 ? 'red-text' : 'green-text'}`, style: 'text-align:end;width:1%' }, signed(l.amount)),
+    h('td', { style: 'width:1%' }, l.kind === 'withdrawal' && !employee() ? h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'حذف السحب', onclick: () => {
+      const c = dialog('حذف هذا السحب؟', h('p', { class: 'muted', style: 'margin:0' }, `${money(-l.amount)} يوم ${fmtDay(l.date)}. للسحب المسجّل خطأً فقط.`),
+        [h('button', { class: 'btn', type: 'button', onclick: () => c.close() }, 'تراجع'),
+          h('button', { class: 'btn danger', type: 'button', onclick: async () => { const ok = await run(() => api('DELETE', `${url}/withdrawals/${l.id}`), 'حُذف السحب'); c.close(); if (ok) route(); } }, 'حذف')]);
+    } }, '×') : null));
+  const dayCard = (d) => {
+    const k = d.close;
+    return h('section', { class: 'card grid', style: 'gap:10px' },
+      h('div', { class: 'row', style: 'justify-content:space-between' },
+        h('div', {}, h('b', {}, fmtDay(d.date)), d.date === t ? h('span', { class: 'dotchip green', style: 'margin-inline-start:8px' }, 'اليوم') : null,
+          h('div', { class: 'small muted' }, `أول اليوم ${money(d.opening)}`)),
+        h('div', { class: 'row', style: 'gap:16px' },
+          h('div', {}, h('div', { class: 'small muted' }, 'دخل'), h('b', { class: 'amt green-text' }, money(d.in))),
+          h('div', {}, h('div', { class: 'small muted' }, 'خرج'), h('b', { class: 'amt red-text' }, money(d.out))),
+          h('div', {}, h('div', { class: 'small muted' }, k ? 'آخر اليوم (المعدود)' : 'آخر اليوم'), h('b', { class: 'amt', style: 'font-size:18px' }, money(d.balance))))),
+      d.lines.length ? h('div', { class: 'tablewrap' }, h('table', { class: 'compact' }, h('tbody', {}, d.lines.map((l) => lineRow({ ...l, date: d.date })))))
+        : h('p', { class: 'small muted', style: 'margin:0' }, 'لا حركة في هذا اليوم.'),
+      k ? h('div', { class: 'transferchip', style: `background:${k.difference ? 'var(--amber-soft)' : 'var(--green-soft)'}` },
+          h('b', {}, 'مُقفل'),
+          h('span', {}, `عُدّ ${money(k.counted)} · الدفتر ${money(k.expected)} · ${diffText(k.difference)}`),
+          k.note ? h('span', { class: 'small muted' }, k.note) : null,
+          h('span', { class: 'small muted' }, k.byName ? `أقفله ${k.byName}` : ''),
+          g.closes.allowed ? h('button', { class: 'btn sm', type: 'button', onclick: () => closeDialog(x, d) }, 'إعادة الإقفال') : null,
+          g.closes.allowed ? h('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { if (await run(() => api('DELETE', `${url}/closes/${d.date}`), 'فُتح اليوم من جديد')) route(); } }, 'فتح اليوم') : null)
+        : g.closes.allowed && d.date <= t ? h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { class: `btn sm${d.date === t ? ' primary' : ''}`, type: 'button', onclick: () => closeDialog(x, d) }, 'إقفال اليوم')) : null);
+  };
+  return h('div', { class: 'grid' },
+    h('div', { class: 'card row', style: 'justify-content:space-between' },
+      h('div', {}, h('span', { class: 'small muted' }, 'الرصيد الآن'), h('div', {}, h('b', { class: 'amt', style: 'font-size:30px' }, signed(g.balance))),
+        h('span', { class: 'small muted' }, g.start ? `من رصيد افتتاحي ${money(g.opening)} يوم ${fmtDay(g.start)}` : 'من أول حركة مسجّلة (لم يُحدَّد رصيد افتتاحي)')),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', type: 'button', onclick: () => openingDialog(x, settings) }, 'الرصيد الافتتاحي'),
+        g.withdrawals.allowed && !employee() ? h('button', { class: 'btn', type: 'button', onclick: () => withdrawalDialog(x) }, 'سحب من الصالة') : null)),
+    h('div', { class: 'card row', style: 'justify-content:space-between' },
+      h('div', { class: 'row' },
+        h('button', { class: 'btn sm', type: 'button', onclick: () => go(-14) }, '→ أيام أقدم'),
+        h('b', {}, `${dayLabel(g.from)} — ${dayLabel(g.to)}`),
+        h('button', { class: 'btn sm', type: 'button', disabled: accountsState.ledgerTo >= t, onclick: () => go(14) }, 'أيام أحدث ←'),
+        accountsState.ledgerTo < t ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => go(0) }, 'اليوم') : null),
+      h('div', { class: 'row', style: 'gap:16px' },
+        h('span', {}, h('span', { class: 'small muted' }, 'دخل '), h('b', { class: 'amt green-text' }, money(g.totals.in))),
+        h('span', {}, h('span', { class: 'small muted' }, 'خرج '), h('b', { class: 'amt red-text' }, money(g.totals.out))),
+        h('span', {}, h('span', { class: 'small muted' }, 'الصافي '), h('b', { class: 'amt' }, signed(g.totals.in - g.totals.out))))),
+    days.length ? days.map(dayCard) : h('div', { class: 'card empty' }, 'لا حركة في هذه الأيام.'));
+}
+
+/** What a count came to against the register: a surplus, a shortage, or neither. */
+const diffText = (d) => (d === 0 ? 'مطابق' : d > 0 ? `زيادة ${money(d)}` : `نقص ${money(-d)}`);
+
+/** The end of a day: count the money and write it down; any difference is recorded and carried on. */
+function closeDialog(x, d) {
+  const expected = d.close ? d.close.expected : d.balance;
+  const counted = moneyBox(d.close ? d.close.counted : '');
+  const note = h('input', { type: 'text', maxlength: 200, value: d.close?.note ?? '', placeholder: 'اختياري: سبب الفرق إن وُجد' });
+  const diff = h('b', { class: 'amt' }, '—');
+  const calc = () => {
+    const v = wholeText(counted);
+    diff.textContent = v === null ? '—' : diffText(v - expected);
+    diff.className = `amt ${v === null || v === expected ? 'green-text' : 'amber-text'}`;
+  };
+  counted.addEventListener('input', calc);
+  calc();
+  const c = dialog(`إقفال ${fmtDay(d.date)}`,
+    h('div', { class: 'grid' },
+      h('div', { class: 'kvs' }, kvLine('أول اليوم', money(d.opening)), kvLine('دخل', money(d.in), 'green-text'), kvLine('خرج', money(d.out), 'red-text'), kvLine('ما يقوله الدفتر آخر اليوم', money(expected))),
+      field('المبلغ المعدود فعلاً (كل الأموال)', counted),
+      h('div', { class: 'sumbar', style: 'justify-content:space-between' }, h('span', {}, 'الفرق'), diff),
+      field('ملاحظة', note),
+      h('p', { class: 'small muted', style: 'margin:0' }, 'بعد الإقفال يبدأ اليوم التالي من المبلغ المعدود، ويبقى الفرق مسجّلاً في الدفتر.')),
+    [h('button', { class: 'btn', type: 'button', onclick: () => c.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        const v = wholeText(counted);
+        if (v === null) { counted.focus(); return toast('اكتب المبلغ المعدود بالدينار.'); }
+        const r = await run(() => api('POST', `/api/owner/halls/${x.id}/accounts/closes`, { date: d.date, counted: v, note: note.value.trim() }));
+        if (!r) return;
+        c.close();
+        toast(`أُقفل اليوم: ${diffText(r.difference)}`);
+        route();
+      } }, 'إقفال')]);
+  counted.focus();
+}
+
+function openingDialog(x, settings) {
+  const amount = moneyBox(settings?.cashOpening || '');
+  const date = h('input', { type: 'date', value: settings?.cashOpeningDate ?? todayLocal(), max: todayLocal() });
+  const c = dialog('الرصيد الافتتاحي',
+    h('div', { class: 'grid' },
+      h('p', { class: 'small muted', style: 'margin:0' }, 'كم كان عند الصالة من مال يوم بدء الدفتر. ما قبل هذا اليوم لا يدخل الرصيد، ويبقى في التقارير.'),
+      h('div', { class: 'cols' }, field('المبلغ (د.ل)', amount), field('يوم بداية الدفتر', date))),
+    [settings?.cashOpeningDate ? h('button', { class: 'btn ghost', type: 'button', onclick: async () => {
+        if (await run(() => api('PATCH', `/api/owner/halls/${x.id}/accounts/settings`, { cashOpening: 0, cashOpeningDate: null }), 'صار الدفتر يبدأ من أول حركة')) { c.close(); route(); }
+      } }, 'من أول حركة') : null,
+      h('button', { class: 'btn', type: 'button', onclick: () => c.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        const v = amount.value.trim() === '' ? 0 : wholeText(amount);
+        if (v === null) return toast('اكتب المبلغ بالدينار، رقماً صحيحاً.');
+        if (!date.value || date.value > todayLocal()) return toast('اختر يوم البداية (اليوم أو قبله).');
+        if (await run(() => api('PATCH', `/api/owner/halls/${x.id}/accounts/settings`, { cashOpening: v, cashOpeningDate: date.value }), 'حُفظ الرصيد الافتتاحي')) { c.close(); route(); }
+      } }, 'حفظ')]);
+  amount.focus();
+}
+
+/** What the owner takes out of the hall's money: less money, not an expense. */
+function withdrawalDialog(x) {
+  const amount = moneyBox('');
+  const date = dayBox();
+  const note = h('input', { type: 'text', maxlength: 200, placeholder: 'اختياري' });
+  const c = dialog('سحب من مال الصالة',
+    h('div', { class: 'grid' },
+      h('p', { class: 'small muted', style: 'margin:0' }, 'ما يأخذه صاحب الصالة لنفسه: يُنقص الرصيد ولا يُحسب مصروفاً، فيبقى الربح صحيحاً.'),
+      h('div', { class: 'cols' }, field('المبلغ (د.ل)', amount), field('اليوم', date)),
+      field('ملاحظة', note)),
+    [h('button', { class: 'btn', type: 'button', onclick: () => c.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        const { n, error } = amountOf(amount);
+        const bad = error ?? dayError(date, 'سحب');
+        if (bad) return toast(bad);
+        if (await run(() => api('POST', `/api/owner/halls/${x.id}/accounts/withdrawals`, { amount: n, date: date.value, note: note.value.trim() }), `سُجّل سحب ${money(n)}`)) { c.close(); route(); }
+      } }, 'تسجيل السحب')]);
+  amount.focus();
+}
+
+/* ── expenses ── */
+
+/** The types of a group: the ready ones, then the hall's own still in use (and the one an expense already has). */
+function typesOf(types, grp, current) {
+  return [
+    ...types.presets.filter((p) => p.grp === grp).map((p) => ({ value: p.key, name: p.name })),
+    ...types.custom.filter((c) => c.grp === grp && (c.active || c.id === current)).map((c) => ({ value: c.id, name: c.active ? c.name : `${c.name} (موقوف)` })),
+  ];
+}
+
+function expensesView(x, e, types) {
+  const grp = accountsState.grp;
+  const items = grp === 'all' ? e.items : e.items.filter((it) => it.grp === grp);
+  const sum = (g) => e.items.filter((it) => it.grp === g).reduce((n, it) => n + it.amount, 0) + (g === 'staff' ? e.wages.amount + (e.payroll?.amount ?? 0) : g === 'products' ? e.store.amount : 0);
   return h('div', { class: 'grid' },
     h('div', { class: 'grid tiles' },
-      tileOf('مجموع المصروفات', money(e.total), e.items.length ? expensesText(e.items.length) + (e.wages.amount || e.store.amount ? ' وما يُحسب وحده' : '') : 'لا مصروفات مسجّلة'),
-      e.wages.amount ? tileOf('أجور الحضور المدفوعة', money(e.wages.amount), `${workDaysText(e.wages.shifts)} · تُحسب من «الموظفون والحضور»`) : null,
-      e.store.amount ? tileOf('مشتريات المخزن', money(e.store.amount), `${countTimes(e.store.moves)} · تُحسب من «المخزن»`) : null),
-    e.items.length
+      tileOf('مجموع المصروفات', money(e.total), e.items.length ? expensesText(e.items.length) + (e.wages.amount || e.store.amount || e.payroll?.amount ? ' وما يُحسب وحده' : '') : 'لا مصروفات مسجّلة'),
+      ...Object.entries(GROUPS).map(([k, name]) => tileOf(name, money(sum(k))))),
+    h('div', { class: 'card row', style: 'justify-content:space-between' },
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'المجموعة' }, [['all', 'الكل'], ...Object.entries(GROUPS)].map(([k, label]) =>
+        h('button', { type: 'button', 'aria-pressed': String(grp === k), onclick: () => { accountsState.grp = k; route(); } }, label))),
+      types.canAdd ? h('button', { class: 'btn sm', type: 'button', onclick: () => typesDialog(x, types) }, 'أنواع الصالة الخاصة') : null),
+    (grp === 'all' || grp === 'staff') && (e.wages.amount || e.payroll?.amount) ? h('div', { class: 'alert', style: 'display:flex' },
+      h('b', {}, '↺'), h('span', {}, [e.wages.amount ? `أجور الحضور المدفوعة ${money(e.wages.amount)} (${workDaysText(e.wages.shifts)})` : '', e.payroll?.amount ? `رواتب وسُلف مصروفة ${money(e.payroll.amount)}` : ''].filter(Boolean).join(' · '), ' — تُحسب من «الرواتب» و«الموظفون والحضور».')) : null,
+    (grp === 'all' || grp === 'products') && e.store.amount ? h('div', { class: 'alert', style: 'display:flex' },
+      h('b', {}, '↺'), h('span', {}, `مشتريات المخزن ${money(e.store.amount)} (${countTimes(e.store.moves)}) — تُحسب من «المخزن».`)) : null,
+    items.length
       ? h('div', { class: 'tablewrap' }, h('table', {},
-          h('thead', {}, h('tr', {}, ['اليوم', 'النوع', 'المبلغ', 'التفاصيل', ''].map((t) => h('th', {}, t)))),
-          h('tbody', {}, e.items.map((it) => h('tr', { class: 'click', onclick: () => expenseDialog(x, it) },
+          h('thead', {}, h('tr', {}, ['اليوم', 'النوع', 'المبلغ', 'التفاصيل', ''].map((tt) => h('th', {}, tt)))),
+          h('tbody', {}, items.map((it) => h('tr', { class: 'click', onclick: () => expenseDialog(x, it, types) },
             h('td', { class: 'small nowrap' }, dayLabel(it.date)),
-            h('td', {}, SPEND_KINDS[it.category] ?? it.category),
+            h('td', {}, h('b', {}, it.typeName), h('div', { class: 'small muted' }, GROUPS[it.grp] ?? '')),
             h('td', { class: 'amt nowrap' }, h('b', {}, money(it.amount))),
             h('td', { class: 'small' }, [it.party, it.note, it.booking ? `لمناسبة ${it.booking.customerName}` : ''].filter(Boolean).join(' · ') || '—',
               it.byName ? h('div', { class: 'muted' }, `سجّله ${it.byName}`) : null),
-            h('td', {}, h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `تعديل مصروف ${money(it.amount)} يوم ${dayLabel(it.date)}`, onclick: (ev) => { ev.stopPropagation(); expenseDialog(x, it); } }, 'تعديل')))))))
-      : h('div', { class: 'card empty' }, 'لا مصروفات مسجّلة في هذه المدة. سجّل ما تدفعه الصالة: الكهرباء والماء، الصيانة، المتعهدين، المستلزمات، الرواتب الشهرية…'));
+            h('td', {}, h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `تعديل مصروف ${money(it.amount)} يوم ${dayLabel(it.date)}`, onclick: (ev) => { ev.stopPropagation(); expenseDialog(x, it, types); } }, 'تعديل')))))))
+      : h('div', { class: 'card empty' }, grp === 'all' ? 'لا مصروفات مسجّلة في هذه المدة. سجّل ما تدفعه الصالة: وقود المولّد، الكهرباء، الصيانة، المتعهدين، مواد النظافة، الرواتب الشهرية…' : `لا مصروفات في «${GROUPS[grp]}» في هذه المدة.`));
 }
 
-/** One expense, new or recorded; a wrong one can be taken out. */
-function expenseDialog(x, e) {
+/** One expense, new or recorded: its group and type, amount, day and whom it was paid to. */
+function expenseDialog(x, e, types) {
+  let grp = e?.grp ?? (accountsState.grp !== 'all' ? accountsState.grp : 'other');
   const f = {
-    category: h('select', {}, optionsOf(SPEND_KINDS, e?.category ?? 'supplies')),
+    type: h('select', { 'aria-label': 'النوع' }),
     amount: moneyBox(e?.amount),
     date: dayBox(e?.date),
-    party: h('input', { type: 'text', maxlength: 60, value: e?.party ?? '', placeholder: 'مثال: شركة الكهرباء، فني التكييف' }),
+    party: h('input', { type: 'text', maxlength: 60, value: e?.party ?? '', placeholder: 'مثال: محطة الوقود، شركة الكهرباء، فني التكييف' }),
     note: h('input', { type: 'text', maxlength: 200, value: e?.note ?? '', placeholder: 'اختياري' }),
   };
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'المجموعة' });
   const hint = h('p', { class: 'small muted', style: 'margin:0' });
-  const explain = () => {
-    const k = f.category.value;
-    hint.textContent = k === 'wages' ? 'أجور الحضور التي تُسجَّل مدفوعة في «الموظفون والحضور» تُحسب وحدها. سجّل هنا ما سواها، كالرواتب الشهرية.'
-      : k === 'supplies' || k === 'food' ? 'مشتريات المخزن المكتوب مبلغها عند دخولها تُحسب وحدها، فلا تسجّلها هنا مرة ثانية.' : '';
+  const draw = (keep) => {
+    seg.replaceChildren(...Object.entries(GROUPS).map(([k, label]) => h('button', { type: 'button', 'aria-pressed': String(grp === k), onclick: () => { grp = k; draw(); } }, label)));
+    const list = typesOf(types, grp, e?.type);
+    f.type.replaceChildren(...list.map((tt) => h('option', { value: tt.value, selected: tt.value === keep }, tt.name)));
+    hint.textContent = GROUP_HINT[grp];
     hint.hidden = !hint.textContent;
   };
-  f.category.addEventListener('change', explain);
-  explain();
+  draw(e?.type);
+  const addType = types.canAdd ? h('button', { class: 'linkbtn small', type: 'button', style: 'color:var(--primary);text-decoration:underline', onclick: () => {
+    const name = h('input', { type: 'text', maxlength: 60, placeholder: 'مثال: شموع وبخور' });
+    const c = dialog(`نوع جديد في «${GROUPS[grp]}»`, h('div', { class: 'grid' }, field('اسم النوع', name)),
+      [h('button', { class: 'btn', type: 'button', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+          const made = await run(() => api('POST', `/api/owner/halls/${x.id}/accounts/expense-types`, { grp, name: name.value }), 'أُضيف النوع');
+          if (!made) return;
+          types.custom.push(made);
+          c.close();
+          draw(made.id);
+        } }, 'إضافة')]);
+    name.focus();
+  } }, '+ نوع جديد') : null;
   const url = `/api/owner/halls/${x.id}/accounts/expenses`;
   const remove = () => {
-    const c = dialog('حذف المصروف؟', h('p', { class: 'muted', style: 'margin:0' }, `سيُحذف مصروف ${money(e.amount)} (${SPEND_KINDS[e.category]}) يوم ${fmtDay(e.date)} من الحسابات.`),
+    const c = dialog('حذف المصروف؟', h('p', { class: 'muted', style: 'margin:0' }, `سيُحذف مصروف ${money(e.amount)} (${e.typeName}) يوم ${fmtDay(e.date)} من الحسابات.`),
       [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
         h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', `${url}/${e.id}`), 'حُذف المصروف'); c.close(); if (ok) route(); } }, 'حذف المصروف')]);
   };
   const d = dialog(e ? 'تعديل مصروف' : 'مصروف جديد',
     h('div', { class: 'grid' },
-      h('div', { class: 'cols' }, field('النوع', f.category), field('المبلغ (د.ل)', f.amount)),
+      h('div', { class: 'grid', style: 'gap:6px' }, h('span', { class: 'small', style: 'color:var(--ink2);font-weight:500' }, 'المجموعة'), seg),
+      h('div', { class: 'cols' }, h('div', { class: 'grid', style: 'gap:4px' }, field('النوع', f.type), addType), field('المبلغ (د.ل)', f.amount)),
       hint,
       h('div', { class: 'cols' }, field('يوم الدفع', f.date), field('لمن دُفع (اختياري)', f.party)),
       field('ملاحظة', f.note),
@@ -1941,11 +2143,161 @@ function expenseDialog(x, e) {
         const { n, error } = amountOf(f.amount);
         const bad = error ?? dayError(f.date, 'مصروف');
         if (bad) return toast(bad);
-        const out = { category: f.category.value, amount: n, date: f.date.value, party: f.party.value.trim(), note: f.note.value.trim() };
+        const out = { grp, type: f.type.value, amount: n, date: f.date.value, party: f.party.value.trim(), note: f.note.value.trim() };
         const ok = await run(() => (e ? api('PATCH', `${url}/${e.id}`, out) : api('POST', url, out)), e ? 'حُفظ المصروف' : `سُجّل مصروف ${money(n)}`);
         if (ok) route();
       } }, e ? 'حفظ التعديلات' : 'تسجيل المصروف')]);
   if (!e) f.amount.focus();
+}
+
+/** The hall's own types of expense: added under a group, renamed, retired or used again. */
+function typesDialog(x, types) {
+  const body = h('div', { class: 'grid' });
+  const draw = () => body.replaceChildren(
+    h('p', { class: 'small muted', style: 'margin:0' }, 'الأنواع الجاهزة موجودة دائماً. هنا ما تضيفه الصالة بنفسها تحت كل مجموعة.'),
+    ...Object.entries(GROUPS).map(([k, name]) => {
+      const mine = types.custom.filter((c) => c.grp === k);
+      const box = h('input', { type: 'text', maxlength: 60, placeholder: 'نوع جديد' });
+      return h('div', { class: 'grid', style: 'gap:6px' }, h('b', { class: 'small' }, name),
+        mine.length ? h('div', { class: 'row', style: 'gap:6px' }, mine.map((c) => h('span', { class: `dotchip ${c.active ? 'green' : ''}` }, c.name,
+          h('button', { class: 'linkbtn', type: 'button', style: 'margin-inline-start:4px;opacity:.7', 'aria-label': c.active ? `إيقاف ${c.name}` : `إعادة ${c.name}`, onclick: async () => {
+            const r = await run(() => api('PATCH', `/api/owner/halls/${x.id}/accounts/expense-types/${c.id}`, { active: !c.active }));
+            if (r) { c.active = r.active; draw(); }
+          } }, c.active ? '×' : '↺')))) : h('span', { class: 'small muted' }, 'لا أنواع خاصة.'),
+        h('div', { class: 'row', style: 'gap:6px' }, box, h('button', { class: 'btn sm', type: 'button', onclick: async () => {
+          const made = await run(() => api('POST', `/api/owner/halls/${x.id}/accounts/expense-types`, { grp: k, name: box.value }), 'أُضيف النوع');
+          if (made) { types.custom.push(made); draw(); }
+        } }, 'إضافة')));
+    }));
+  draw();
+  const d = dialog('أنواع الصالة الخاصة', body, [h('button', { class: 'btn primary', type: 'button', onclick: () => { d.close(); route(); } }, 'تم')]);
+}
+
+/* ── pay ── */
+
+const payTypeText = (r) => (r.payType === 'monthly' ? `${PAY_TYPES.monthly} · ${money(r.salary)}` : `${PAY_TYPES[r.payType]} · ${money(r.wage)}`);
+
+function payrollView(x, p) {
+  const go = (n) => { accountsState.month = plusMonths(`${accountsState.month}-01`, n).slice(0, 7); route(); };
+  const t = todayLocal().slice(0, 7);
+  const due = p.staff.reduce((n, r) => n + r.earned + r.bonus - r.deduction, 0);
+  return h('div', { class: 'grid' },
+    h('div', { class: 'card row', style: 'justify-content:space-between' },
+      h('div', { class: 'row' },
+        h('button', { class: 'btn sm', type: 'button', onclick: () => go(-1) }, '→ الشهر السابق'),
+        h('b', { style: 'font-size:17px' }, monthName(p.month)),
+        h('button', { class: 'btn sm', type: 'button', disabled: p.month >= t, onclick: () => go(1) }, 'الشهر التالي ←')),
+      h('span', { class: 'small muted' }, p.over ? 'شهر انتهى' : 'الشهر الجاري: الراتب الشهري يُستحق بنهايته')),
+    h('div', { class: 'grid tiles' },
+      tileOf('المستحق في الشهر', money(due), 'الأجور والرواتب مع المكافآت بعد الخصومات'),
+      tileOf('المدفوع', money(p.totals.paid), 'أيام مدفوعة وسُلف وصرف'),
+      tileOf('الباقي للموظفين', money(p.totals.owed), p.totals.owed ? 'يُصرف من «صرف»' : 'لا شيء', p.totals.owed ? 'alert' : null)),
+    p.staff.length ? h('div', { class: 'tablewrap' }, h('table', { class: 'wide' },
+      h('thead', {}, h('tr', {}, ['الموظف', 'نوع الأجر', 'العمل', 'المستحق', 'مكافآت', 'خصومات', 'المدفوع', 'الباقي', ''].map((tt) => h('th', {}, tt)))),
+      h('tbody', {}, p.staff.map((r) => h('tr', { class: 'click', onclick: () => staffPayDialog(x, p, r) },
+        h('td', {}, h('b', {}, r.name), h('div', { class: 'small muted' }, `${JOBS[r.job] ?? ''}${r.active ? '' : ' · موقوف'}`)),
+        h('td', { class: 'small' }, payTypeText(r)),
+        h('td', { class: 'small' }, r.payType === 'monthly' ? '—' : r.days ? `${workDaysText(r.days)}${r.events ? ` (${eventsText(r.events)})` : ''}` : 'لا أيام'),
+        h('td', { class: 'amt' }, money(r.earned)),
+        h('td', { class: 'amt green-text' }, r.bonus ? `+${num(r.bonus)}` : '—'),
+        h('td', { class: 'amt red-text' }, r.deduction ? signedNum(-r.deduction) : '—'),
+        h('td', { class: 'amt' }, money(r.paidDays + r.advance + r.payment)),
+        h('td', { class: `amt ${r.owed > 0 ? 'amber-text' : r.owed < 0 ? 'red-text' : 'green-text'}` }, h('b', {}, r.owed < 0 ? `دُفع زيادة ${money(-r.owed)}` : money(r.owed))),
+        h('td', { class: 'nowrap', style: 'width:1%' },
+          r.owed > 0 ? h('button', { class: 'btn sm primary', type: 'button', onclick: (ev) => { ev.stopPropagation(); entryDialog(x, p, r, 'payment'); } }, 'صرف') : null,
+          h('button', { class: 'btn sm ghost', type: 'button', onclick: (ev) => { ev.stopPropagation(); staffPayDialog(x, p, r); } }, 'التفاصيل')))))))
+      : h('div', { class: 'card empty' }, 'لا موظفين بعد. أضفهم من «الموظفون والحضور»، ثم حدّد هنا نوع أجر كل واحد.'),
+    h('p', { class: 'small muted', style: 'margin:0' }, 'اليومية ولكل مناسبة: من أيام الحضور في «الموظفون والحضور». الراتب الشهري: كامل لكل شهر. ما يُصرف هنا يخرج من دفتر اليومية.'));
+}
+
+/** One employee's month: how they are paid, every entry, and the ways to pay or change it. */
+function staffPayDialog(x, p, r) {
+  const url = `/api/owner/halls/${x.id}/accounts/payroll`;
+  const c = dialog(`${r.name} · ${monthName(p.month)}`,
+    h('div', { class: 'grid' },
+      h('div', { class: 'kvs' },
+        kvLine('نوع الأجر', payTypeText(r)),
+        r.payType !== 'monthly' ? kvLine('أيام العمل', r.days ? workDaysText(r.days) : '—') : null,
+        kvLine('المستحق', money(r.earned)),
+        r.bonus ? kvLine('مكافآت', `+${num(r.bonus)}`, 'green-text') : null,
+        r.deduction ? kvLine('خصومات', signedNum(-r.deduction), 'red-text') : null,
+        r.paidDays ? kvLine('أيام دُفعت في الحضور', money(r.paidDays)) : null,
+        r.advance ? kvLine('سُلف', money(r.advance)) : null,
+        r.payment ? kvLine('صُرف', money(r.payment)) : null,
+        h('div', { class: 'kv' }, h('b', {}, r.owed < 0 ? 'دُفع زيادة' : 'الباقي له'), h('b', { class: `amt ${r.owed > 0 ? 'amber-text' : 'green-text'}`, style: 'font-size:18px' }, money(Math.abs(r.owed))))),
+      r.entries.length ? h('div', { class: 'minilist', style: 'max-height:none' }, r.entries.map((e) => h('div', { class: 'mini', style: 'cursor:default' },
+        h('span', { class: `dotchip ${e.kind === 'bonus' ? 'green' : e.kind === 'deduction' ? 'red' : e.kind === 'advance' ? 'amber' : ''}` }, ENTRY_KINDS[e.kind]),
+        h('span', { class: 'small' }, h('b', { class: 'amt' }, money(e.amount)), h('div', { class: 'muted' }, [dayLabel(e.date), e.note, e.byName].filter(Boolean).join(' · '))),
+        h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `حذف ${ENTRY_KINDS[e.kind]} ${money(e.amount)}`, onclick: async () => {
+          if (await run(() => api('DELETE', `${url}/entries/${e.id}`))) {
+            c.close();
+            route();
+            toastUndo(`حُذف ${ENTRY_KINDS[e.kind]} ${money(e.amount)}`, async () => {
+              if (await run(() => api('POST', `${url}/entries`, { staffId: r.id, kind: e.kind, amount: e.amount, date: e.date, month: p.month, note: e.note }), 'رجع كما كان')) route();
+            });
+          }
+        } }, '×')))) : h('p', { class: 'small muted', style: 'margin:0' }, 'لا سُلف ولا خصومات ولا مكافآت ولا صرف في هذا الشهر.')),
+    [h('button', { class: 'btn', type: 'button', onclick: () => { c.close(); payTypeDialog(x, r); } }, 'نوع الأجر'),
+      ...(p.entriesAllowed ? [
+        h('button', { class: 'btn', type: 'button', onclick: () => { c.close(); entryDialog(x, p, r, 'advance'); } }, 'سلفة'),
+        h('button', { class: 'btn', type: 'button', onclick: () => { c.close(); entryDialog(x, p, r, 'deduction'); } }, 'خصم'),
+        h('button', { class: 'btn', type: 'button', onclick: () => { c.close(); entryDialog(x, p, r, 'bonus'); } }, 'مكافأة'),
+      ] : []),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => { c.close(); entryDialog(x, p, r, 'payment'); } }, 'صرف')]);
+}
+
+/** Paying, an advance, a deduction or a bonus: an amount, its day, and the month of pay it counts in. */
+function entryDialog(x, p, r, kind) {
+  const amount = moneyBox(kind === 'payment' && r.owed > 0 ? r.owed : '');
+  const date = dayBox();
+  const note = h('input', { type: 'text', maxlength: 200, placeholder: kind === 'deduction' ? 'مثال: غياب يوم' : kind === 'bonus' ? 'مثال: عيد' : 'اختياري' });
+  const words = {
+    payment: ['صرف أجر', 'يخرج من دفتر اليومية، ويُنقص الباقي له.'],
+    advance: ['سلفة', 'تُعطى الآن وتُخصم من أجر الشهر المختار. تخرج من دفتر اليومية.'],
+    deduction: ['خصم', 'يُنقص المستحق ولا يخرج به مال.'],
+    bonus: ['مكافأة', 'تزيد المستحق، وتُصرف مع الأجر.'],
+  }[kind];
+  const c = dialog(`${words[0]} · ${r.name}`,
+    h('div', { class: 'grid' },
+      h('p', { class: 'small muted', style: 'margin:0' }, `${words[1]} الشهر: ${monthName(p.month)}.`),
+      h('div', { class: 'cols' }, field('المبلغ (د.ل)', amount), field('اليوم', date)),
+      field('ملاحظة', note)),
+    [h('button', { class: 'btn', type: 'button', onclick: () => c.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        const { n, error } = amountOf(amount);
+        const bad = error ?? dayError(date, words[0]);
+        if (bad) return toast(bad);
+        const made = await run(() => api('POST', `/api/owner/halls/${x.id}/accounts/payroll/entries`, { staffId: r.id, kind, amount: n, date: date.value, month: p.month, note: note.value.trim() }));
+        if (!made) return;
+        c.close();
+        route();
+        toast(`سُجّل ${words[0]} ${money(n)} لـ${r.name}${made.owed > 0 ? ` · الباقي له ${money(made.owed)}` : ''}`);
+      } }, 'تسجيل')]);
+  amount.focus();
+}
+
+/** How an employee is paid: by the event, by the day, or a monthly salary. */
+function payTypeDialog(x, r) {
+  let type = r.payType;
+  const wage = moneyBox(r.wage || '');
+  const salary = moneyBox(r.salary || '');
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'نوع الأجر' });
+  const rows = h('div', { class: 'grid' });
+  const draw = () => {
+    seg.replaceChildren(...Object.entries(PAY_TYPES).map(([k, l]) => h('button', { type: 'button', 'aria-pressed': String(type === k), onclick: () => { type = k; draw(); } }, l)));
+    rows.replaceChildren(type === 'monthly'
+      ? field('الراتب الشهري (د.ل)', salary)
+      : field(type === 'daily' ? 'أجر اليوم (د.ل)' : 'أجر المناسبة (د.ل)', wage),
+      h('p', { class: 'small muted', style: 'margin:0' }, type === 'monthly' ? 'راتب ثابت لكل شهر، يُصرف مرة أو على دفعات.' : type === 'daily' ? 'يُحسب لكل يوم حضور في «الموظفون والحضور»، بمناسبة أو بدونها.' : 'يُحسب لكل مناسبة يحضرها. يُكتب أجر كل يوم عمل عند توزيعه، وهذا هو الأجر المعتاد.'));
+  };
+  draw();
+  const c = dialog(`أجر ${r.name}`, h('div', { class: 'grid' }, seg, rows),
+    [h('button', { class: 'btn', type: 'button', onclick: () => c.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        const out = { payType: type };
+        if (type === 'monthly') { const v = wholeText(salary); if (!v) return toast('اكتب الراتب الشهري.'); out.salary = v; } else { const v = wage.value.trim() === '' ? 0 : wholeText(wage); if (v === null) return toast('اكتب الأجر بالدينار.'); out.wage = v; }
+        if (await run(() => api('PATCH', `/api/owner/halls/${x.id}/accounts/payroll/staff/${r.id}`, out), 'حُفظ نوع الأجر')) { c.close(); route(); }
+      } }, 'حفظ')]);
 }
 
 function duesView(x, r) {

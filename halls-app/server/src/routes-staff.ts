@@ -477,6 +477,8 @@ export function staffRoutes(app: App) {
       // Money paid out is the accounts' business: the owner, or whoever keeps the accounts.
       if (!allows(access, 'accounts')) fail(403, 'NO_PERMISSION', 'تسجيل دفع الأجور لصاحب الصالة أو المحاسب.');
       put('paid', b.paid ? 1 : 0);
+      // The day the money left, for the daily register; a wage marked paid again keeps its first day.
+      if (!!b.paid !== !!t!.paid) put('paid_at', b.paid ? now : null);
     }
     if (set.length) {
       await db.batch([

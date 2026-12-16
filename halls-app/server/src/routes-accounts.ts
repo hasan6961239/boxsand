@@ -2,6 +2,8 @@ import { body, type App, type Ctx } from './app';
 import { allows } from './auth';
 import { PAY_METHODS, audit, transferOf } from './bookings';
 import { allowedFeatures, loadHall, type HallBundle } from './halls';
+import { GROUPS, GROUP_TEXT, LEGACY, PRESET_TYPES, legacyCategory, presetOf, type Group } from './expenses';
+import { wagesOwed } from './routes-ledger';
 import { hallOf } from './routes-owner';
 import { erpOn } from './routes-staff';
 import { addDays, arDate, fail, isISO, localClock, num, str, uid, type Env, type ISO } from './util';
@@ -10,7 +12,7 @@ import { addDays, arDate, fail, isISO, localClock, num, str, uid, type Env, type
 export const EXPENSE_CATEGORIES = ['food', 'supplies', 'utilities', 'maintenance', 'rent', 'wages', 'marketing', 'other'] as const;
 const METHODS = PAY_METHODS;
 const LIVE = ['tentative', 'review', 'confirmed'];
-const MAX_MONEY = 10_000_000;
+export const MAX_MONEY = 10_000_000;
 const MAX_REPORT_DAYS = 370;
 const MAX_CHARGES = 30;
 const MAX_TERMS = 3000;
@@ -70,6 +72,9 @@ type FoodRow = { name: string; unit: string; qty: number; price: number };
 type ExpenseRow = {
   id: string;
   category: (typeof EXPENSE_CATEGORIES)[number];
+  grp: Group;
+  type: string;
+  type_name?: string | null;
   amount: number;
   date: ISO;
   party: string;
@@ -84,17 +89,17 @@ type ExpenseRow = {
 /* ───────────── checks ───────────── */
 
 /** A hall's accounts: for its owner, and employees allowed to keep them. */
-async function accountsHall(c: Ctx) {
+export async function accountsHall(c: Ctx) {
   const got = await hallOf(c, 'accounts');
   erpOn(got.hall);
   return got;
 }
 
-const pick = <T extends readonly string[]>(list: T, v: unknown, fallback: T[number]): T[number] => (list.includes(v as never) ? (v as T[number]) : fallback);
-const today = (env: Env) => localClock(Date.now(), env.TIMEZONE).date;
+export const pick = <T extends readonly string[]>(list: T, v: unknown, fallback: T[number]): T[number] => (list.includes(v as never) ? (v as T[number]) : fallback);
+export const today = (env: Env) => localClock(Date.now(), env.TIMEZONE).date;
 
 /** A day the money changed hands: today unless given, never in the future. */
-function dayOf(env: Env, v: unknown): ISO {
+export function dayOf(env: Env, v: unknown): ISO {
   const now = today(env);
   if (v === undefined || v === null || v === '') return now;
   if (!isISO(v)) fail(400, 'BAD_DATE', 'تاريخ غير صحيح.');
@@ -102,7 +107,7 @@ function dayOf(env: Env, v: unknown): ISO {
   return v as ISO;
 }
 
-function rangeOf(c: Ctx): { from: ISO; to: ISO } {
+export function rangeOf(c: Ctx): { from: ISO; to: ISO } {
   const from = c.req.query('from');
   const to = c.req.query('to') ?? from;
   if (!isISO(from) || !isISO(to) || to! < from!) fail(400, 'BAD_DATE', 'حدّد الأيام بتاريخين صحيحين.');
@@ -229,7 +234,10 @@ const monthOf = (d: string) => d.slice(0, 7);
 
 async function reportOf(env: Env, hallId: string, from: ISO, to: ISO) {
   const db = env.DB;
-  const [rent, food, charges, received, spent, wages, store, deposits, dues, refunds, unpaid, extras] = await db.batch([
+  // A day's wage counts on the day it was marked paid (older ones: on the day of work).
+  const offset = localClock(Date.now(), env.TIMEZONE).offsetMs;
+  const PAID_DAY = `CASE WHEN paid_at IS NULL THEN date ELSE date((paid_at + ${Math.round(offset)}) / 1000, 'unixepoch') END`;
+  const [rent, food, charges, received, spent, wages, store, deposits, dues, refunds, extras, payroll, taken] = await db.batch([
     // Sales: what confirmed events in these days are worth, by the day of the event.
     db.prepare(`SELECT substr(date, 1, 7) AS m, SUM(price) AS n, COUNT(DISTINCT COALESCE(group_id, id)) AS events FROM bookings WHERE hall_id = ? AND status = 'confirmed' AND date BETWEEN ? AND ? GROUP BY m`).bind(hallId, from, to),
     db
@@ -247,8 +255,13 @@ async function reportOf(env: Env, hallId: string, from: ISO, to: ISO) {
     // Money in and back out, by the day it changed hands.
     db.prepare(`SELECT substr(date, 1, 7) AS m, kind, SUM(amount) AS n FROM booking_payments WHERE hall_id = ? AND date BETWEEN ? AND ? GROUP BY m, kind`).bind(hallId, from, to),
     // Money spent.
-    db.prepare(`SELECT substr(date, 1, 7) AS m, category, SUM(amount) AS n FROM hall_expenses WHERE hall_id = ? AND date BETWEEN ? AND ? GROUP BY m, category`).bind(hallId, from, to),
-    db.prepare(`SELECT substr(date, 1, 7) AS m, SUM(wage) AS n FROM staff_shifts WHERE hall_id = ? AND paid = 1 AND date BETWEEN ? AND ? GROUP BY m`).bind(hallId, from, to),
+    db
+      .prepare(
+        `SELECT substr(e.date, 1, 7) AS m, e.grp, e.type, e.category, MIN(t.name) AS type_name, SUM(e.amount) AS n
+         FROM hall_expenses e LEFT JOIN expense_types t ON t.id = e.type WHERE e.hall_id = ? AND e.date BETWEEN ? AND ? GROUP BY m, e.grp, e.type, e.category`,
+      )
+      .bind(hallId, from, to),
+    db.prepare(`SELECT substr(d, 1, 7) AS m, SUM(wage) AS n FROM (SELECT wage, ${PAID_DAY} AS d FROM staff_shifts WHERE hall_id = ? AND paid = 1) WHERE d BETWEEN ? AND ? GROUP BY m`).bind(hallId, from, to),
     db.prepare(`SELECT substr(date, 1, 7) AS m, SUM(cost) AS n FROM store_moves WHERE hall_id = ? AND kind = 'in' AND cost IS NOT NULL AND date BETWEEN ? AND ? GROUP BY m`).bind(hallId, from, to),
     // Deposits the hall holds or held: each booking once, with the day it came in and the day it went back.
     db
@@ -280,7 +293,6 @@ async function reportOf(env: Env, hallId: string, from: ISO, to: ISO) {
          FROM bookings WHERE hall_id = ? AND refund_due = 1 AND refunded_at IS NULL GROUP BY lead ORDER BY date LIMIT 100`,
       )
       .bind(hallId),
-    db.prepare(`SELECT COALESCE(SUM(wage), 0) AS n, COUNT(*) AS shifts FROM staff_shifts WHERE hall_id = ? AND status IN ('present', 'late') AND paid = 0 AND wage > 0`).bind(hallId),
     // What customers asked of the hall besides the food, by the day of the event.
     db
       .prepare(
@@ -288,6 +300,10 @@ async function reportOf(env: Env, hallId: string, from: ISO, to: ISO) {
          WHERE r.hall_id = ? AND b.status = 'confirmed' AND b.date BETWEEN ? AND ? GROUP BY m`,
       )
       .bind(hallId, from, to),
+    // Pay given to employees through the payroll (advances and payments), by the day it was given.
+    db.prepare(`SELECT substr(date, 1, 7) AS m, SUM(amount) AS n FROM staff_entries WHERE hall_id = ? AND kind IN ('advance', 'payment') AND date BETWEEN ? AND ? GROUP BY m`).bind(hallId, from, to),
+    // What the owner took out: less money in the hall, not an expense.
+    db.prepare(`SELECT substr(date, 1, 7) AS m, SUM(amount) AS n FROM owner_withdrawals WHERE hall_id = ? AND date BETWEEN ? AND ? GROUP BY m`).bind(hallId, from, to),
   ]);
 
   type M = { m: string; n: number };
@@ -314,37 +330,62 @@ async function reportOf(env: Env, hallId: string, from: ISO, to: ISO) {
     at(r.m).received += r.kind === 'in' ? r.n : -r.n;
   }
   const byCategory = Object.fromEntries(EXPENSE_CATEGORIES.map((k) => [k, 0])) as Record<(typeof EXPENSE_CATEGORIES)[number], number>;
-  for (const r of spent.results as (M & { category: (typeof EXPENSE_CATEGORIES)[number] })[]) {
+  const byGroup = Object.fromEntries(GROUPS.map((g) => [g, 0])) as Record<Group, number>;
+  const types = new Map<string, { grp: Group; type: string; name: string; amount: number }>();
+  const addType = (grp: Group, type: string, name: string, n: number) => {
+    const k = `${grp}:${type}`;
+    const t = types.get(k) ?? (types.set(k, { grp, type, name, amount: 0 }), types.get(k)!);
+    t.amount += n;
+  };
+  for (const r of spent.results as (M & { category: (typeof EXPENSE_CATEGORIES)[number]; grp: Group; type: string; type_name: string | null })[]) {
     byCategory[r.category] = (byCategory[r.category] ?? 0) + r.n;
+    const grp = GROUPS.includes(r.grp) ? r.grp : 'other';
+    byGroup[grp] += r.n;
+    addType(grp, r.type || 'other', presetOf(r.type)?.name ?? r.type_name ?? 'أخرى', r.n);
     at(r.m).spent += r.n;
   }
-  for (const r of [...wages.results, ...store.results] as M[]) at(r.m).spent += r.n ?? 0;
+  for (const r of [...wages.results, ...store.results, ...payroll.results] as M[]) at(r.m).spent += r.n ?? 0;
+  const paidWages = total(wages.results);
+  const paidPayroll = total(payroll.results);
+  const storeBought = total(store.results);
+  // What is counted from its own records: wages and pay under workers and staff, store purchases under products.
+  byGroup.staff += paidWages + paidPayroll;
+  byGroup.products += storeBought;
+  if (paidWages) addType('staff', 'auto:wages', 'أجور الحضور المدفوعة', paidWages);
+  if (paidPayroll) addType('staff', 'auto:payroll', 'رواتب وسُلف مدفوعة', paidPayroll);
+  if (storeBought) addType('products', 'auto:store', 'مشتريات المخزن', storeBought);
+  // The apps that know only the first categories see salaries with the wages.
+  byCategory.wages += paidPayroll;
 
   const sales = { rent: total(rent.results), food: total(food.results), extras: total(extras.results), charges: total(charges.results), events: (rent.results as { events: number }[]).reduce((n, r) => n + r.events, 0) };
   const receivedTotal = depositsIn + paymentsIn - depositsBack - paymentsBack;
-  const spentAuto = { wages: total(wages.results), store: total(store.results) };
-  const spentTotal = Object.values(byCategory).reduce((n, v) => n + v, 0) + spentAuto.wages + spentAuto.store;
+  const spentAuto = { wages: paidWages, store: storeBought, payroll: paidPayroll };
+  const spentTotal = Object.values(byGroup).reduce((n, v) => n + v, 0);
+  const withdrawn = total(taken.results);
+  const owed = await wagesOwed(env, hallId, today(env));
   const owing = (dues.results as { lead: string; code: string; customer_name: string; date: ISO; rent: number; deposit: number; food: number; extras: number; charges: number; paid: number }[])
     .map((r) => {
       const bill = r.rent + r.food + r.extras + r.charges;
       return { bookingId: r.lead, code: r.code, customerName: r.customer_name, date: r.date, bill, remaining: bill - r.deposit - r.paid };
     })
     .filter((r) => r.remaining > 0);
-  const unpaidRow = unpaid.results[0] as { n: number; shifts: number };
   return {
     from,
     to,
     sales: { ...sales, total: sales.rent + sales.food + sales.extras + sales.charges },
     received: { deposits: depositsIn, payments: paymentsIn, refunds: depositsBack + paymentsBack, total: receivedTotal },
-    spent: { byCategory, ...spentAuto, total: spentTotal },
+    spent: { byCategory, byGroup, byType: [...types.values()].sort((a, b) => b.amount - a.amount), groups: GROUP_TEXT, ...spentAuto, total: spentTotal },
     net: receivedTotal - spentTotal,
+    /** What the owner took out in these days: not an expense, so not in the net. */
+    withdrawn,
     months: [...months.values()].sort((a, b) => (a.month < b.month ? -1 : 1)),
     dues: {
       customers: owing,
       customersTotal: owing.reduce((n, r) => n + r.remaining, 0),
       refunds: (refunds.results as { lead: string; code: string; customer_name: string; date: ISO; deposit: number }[]).map((r) => ({ bookingId: r.lead, code: r.code, customerName: r.customer_name, date: r.date, amount: r.deposit })),
-      wages: unpaidRow.n,
-      wageShifts: unpaidRow.shifts,
+      wages: owed.total,
+      wageShifts: owed.shifts,
+      wageStaff: owed.staff,
     },
   };
 }
@@ -352,6 +393,9 @@ async function reportOf(env: Env, hallId: string, from: ISO, to: ISO) {
 const expenseOut = (r: ExpenseRow) => ({
   id: r.id,
   category: r.category,
+  grp: r.grp || LEGACY[r.category]?.[0] || 'other',
+  type: r.type || LEGACY[r.category]?.[1] || 'other',
+  typeName: presetOf(r.type)?.name ?? r.type_name ?? presetOf(LEGACY[r.category]?.[1] ?? 'other')?.name ?? 'أخرى',
   amount: r.amount,
   date: r.date,
   party: r.party,
@@ -361,7 +405,36 @@ const expenseOut = (r: ExpenseRow) => ({
   byName: r.by_name,
   at: r.created_at,
 });
-const EXPENSE_SELECT = 'SELECT e.*, b.code AS booking_code, b.customer_name AS booking_customer FROM hall_expenses e LEFT JOIN bookings b ON b.id = e.booking_id';
+const EXPENSE_SELECT =
+  'SELECT e.*, b.code AS booking_code, b.customer_name AS booking_customer, t.name AS type_name FROM hall_expenses e LEFT JOIN bookings b ON b.id = e.booking_id LEFT JOIN expense_types t ON t.id = e.type';
+
+/**
+ * The group and type of an expense: a ready type of the group, or one the hall
+ * added (where the developers allow those). The apps that send only a first
+ * category get the type it stands for.
+ */
+async function expenseTypeOf(env: Env, hall: HallBundle, b: Record<string, unknown>, fallback?: { grp: Group; type: string }) {
+  if (b.grp === undefined && b.type === undefined) {
+    if (b.category !== undefined) {
+      const [grp, type] = LEGACY[String(b.category)] ?? LEGACY.other;
+      return { grp, type, category: legacyCategory(grp, type) };
+    }
+    const f = fallback ?? { grp: 'other' as Group, type: 'other' };
+    return { ...f, category: legacyCategory(f.grp, f.type) };
+  }
+  const grp = GROUPS.includes(b.grp as Group) ? (b.grp as Group) : fail(400, 'BAD_INPUT', 'اختر مجموعة المصروف.');
+  const type = str(b.type, 60);
+  const preset = presetOf(type);
+  if (preset) {
+    if (preset.grp !== grp) fail(400, 'BAD_INPUT', 'هذا النوع ليس من هذه المجموعة.');
+    return { grp, type, category: legacyCategory(grp, type) };
+  }
+  if (!allowedFeatures(hall.hall).expenseTypes) fail(403, 'NOT_ALLOWED', 'الأنواع الخاصة غير متاحة لصالتك حالياً. اختر نوعاً من القائمة.');
+  const own = await env.DB.prepare('SELECT id, grp FROM expense_types WHERE id = ? AND hall_id = ?').bind(type, hall.hall.id).first<{ id: string; grp: Group }>();
+  if (!own) fail(400, 'BAD_INPUT', 'نوع المصروف غير موجود.');
+  if (own!.grp !== grp) fail(400, 'BAD_INPUT', 'هذا النوع ليس من هذه المجموعة.');
+  return { grp, type, category: legacyCategory(grp, type) };
+}
 
 async function bookingIdOf(env: Env, hallId: string, v: unknown): Promise<string | null> {
   if (v === null || v === undefined || v === '') return null;
@@ -584,20 +657,95 @@ export function accountsRoutes(app: App) {
   });
 
   /** The terms printed under every invoice. */
+  const settingsOut = (h: HallBundle['hall']) => ({
+    contractTerms: h.contract_terms ?? '',
+    /** The money the hall had on the day its daily register starts. */
+    cashOpening: h.cash_opening ?? 0,
+    cashOpeningDate: h.cash_opening_date ?? null,
+  });
+
   app.get('/api/owner/halls/:id/accounts/settings', async (c) => {
     const { hall } = await accountsHall(c);
-    return c.json({ contractTerms: hall.hall.contract_terms ?? '' });
+    return c.json(settingsOut(hall.hall));
   });
 
   app.patch('/api/owner/halls/:id/accounts/settings', async (c) => {
     const { user, hall } = await accountsHall(c);
     const b = await body(c);
-    const terms = typeof b.contractTerms === 'string' ? b.contractTerms.replace(/\r\n/g, '\n').trim().slice(0, MAX_TERMS) : '';
+    const set: string[] = [];
+    const binds: unknown[] = [];
+    const changed: string[] = [];
+    // Only what is sent changes: the terms stay when the register's start is set, and the other way round.
+    if (b.contractTerms !== undefined) {
+      const terms = typeof b.contractTerms === 'string' ? b.contractTerms.replace(/\r\n/g, '\n').trim().slice(0, MAX_TERMS) : '';
+      set.push('contract_terms = ?');
+      binds.push(terms);
+      changed.push(`terms ${terms.length}`);
+    }
+    if (b.cashOpening !== undefined || b.cashOpeningDate !== undefined) {
+      if (!allowedFeatures(hall.hall).ledger) fail(403, 'NOT_ALLOWED', 'دفتر اليومية غير متاح لصالتك حالياً. تواصل مع فريق التطبيق.');
+      const amount = num(b.cashOpening ?? hall.hall.cash_opening ?? 0, 0, MAX_MONEY, 'الرصيد الافتتاحي');
+      const day = b.cashOpeningDate === undefined ? hall.hall.cash_opening_date ?? null : b.cashOpeningDate === null || b.cashOpeningDate === '' ? null : dayOf(c.env, b.cashOpeningDate);
+      set.push('cash_opening = ?', 'cash_opening_date = ?');
+      binds.push(amount, day);
+      changed.push(`opening ${amount} ${day ?? '-'}`);
+    }
+    if (set.length) {
+      await c.env.DB.batch([
+        c.env.DB.prepare(`UPDATE halls SET ${set.join(', ')} WHERE id = ?`).bind(...binds, hall.hall.id),
+        audit(c.env, user, 'accounts.settings', hall.hall.id, changed.join(', ')),
+      ]);
+    }
+    return c.json(settingsOut((await loadHall(c.env, hall.hall.id, true)).hall));
+  });
+
+  /* ── the types of expense ── */
+
+  /** The four groups with their ready types, and the types this hall added. */
+  app.get('/api/owner/halls/:id/accounts/expense-types', async (c) => {
+    const { hall } = await accountsHall(c);
+    const own = await c.env.DB.prepare('SELECT id, grp, name, active FROM expense_types WHERE hall_id = ? ORDER BY grp, created_at').bind(hall.hall.id).all<{ id: string; grp: Group; name: string; active: number }>();
+    return c.json({
+      groups: GROUPS.map((g) => ({ key: g, name: GROUP_TEXT[g] })),
+      presets: PRESET_TYPES,
+      custom: own.results.map((t) => ({ id: t.id, grp: t.grp, name: t.name, active: !!t.active })),
+      canAdd: allowedFeatures(hall.hall).expenseTypes,
+    });
+  });
+
+  app.post('/api/owner/halls/:id/accounts/expense-types', async (c) => {
+    const { user, hall } = await accountsHall(c);
+    if (!allowedFeatures(hall.hall).expenseTypes) fail(403, 'NOT_ALLOWED', 'الأنواع الخاصة غير متاحة لصالتك حالياً. تواصل مع فريق التطبيق.');
+    const b = await body(c);
+    const grp = GROUPS.includes(b.grp as Group) ? (b.grp as Group) : fail(400, 'BAD_INPUT', 'اختر المجموعة.');
+    const name = str(b.name, 60);
+    if (name.length < 2) fail(400, 'BAD_NAME', 'اكتب اسم النوع.');
+    const n = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM expense_types WHERE hall_id = ?').bind(hall.hall.id).first<{ n: number }>();
+    if ((n?.n ?? 0) >= 100) fail(409, 'TOO_MANY', 'أقصى عدد للأنواع الخاصة 100.');
+    const dup = await c.env.DB.prepare('SELECT 1 AS x FROM expense_types WHERE hall_id = ? AND grp = ? AND name = ? AND active = 1').bind(hall.hall.id, grp, name).first();
+    if (dup || PRESET_TYPES.some((t) => t.grp === grp && t.name === name)) fail(409, 'DUPLICATE', 'هذا النوع موجود في المجموعة.');
+    const id = uid();
     await c.env.DB.batch([
-      c.env.DB.prepare('UPDATE halls SET contract_terms = ? WHERE id = ?').bind(terms, hall.hall.id),
-      audit(c.env, user, 'accounts.terms', hall.hall.id, `${terms.length}`),
+      c.env.DB.prepare('INSERT INTO expense_types (id, hall_id, grp, name, active, created_at) VALUES (?, ?, ?, ?, 1, ?)').bind(id, hall.hall.id, grp, name, Date.now()),
+      audit(c.env, user, 'accounts.expense_type', hall.hall.id, `${grp}: ${name}`),
     ]);
-    return c.json({ contractTerms: terms });
+    return c.json({ id, grp, name, active: true });
+  });
+
+  app.patch('/api/owner/halls/:id/accounts/expense-types/:type', async (c) => {
+    const { user, hall } = await accountsHall(c);
+    if (!allowedFeatures(hall.hall).expenseTypes) fail(403, 'NOT_ALLOWED', 'الأنواع الخاصة غير متاحة لصالتك حالياً. تواصل مع فريق التطبيق.');
+    const b = await body(c);
+    const t = await c.env.DB.prepare('SELECT id, grp, name, active FROM expense_types WHERE id = ? AND hall_id = ?').bind(c.req.param('type'), hall.hall.id).first<{ id: string; grp: Group; name: string; active: number }>();
+    if (!t) fail(404, 'NOT_FOUND', 'هذا النوع غير موجود.');
+    const name = b.name === undefined ? t!.name : str(b.name, 60);
+    if (name.length < 2) fail(400, 'BAD_NAME', 'اكتب اسم النوع.');
+    const active = b.active === undefined ? !!t!.active : !!b.active;
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE expense_types SET name = ?, active = ? WHERE id = ?').bind(name, active ? 1 : 0, t!.id),
+      audit(c.env, user, 'accounts.expense_type.update', hall.hall.id, `${name} ${active ? 'on' : 'off'}`),
+    ]);
+    return c.json({ id: t!.id, grp: t!.grp, name, active });
   });
 
   /* ── what the hall spends ── */
@@ -608,15 +756,31 @@ export function accountsRoutes(app: App) {
     const { from, to } = rangeOf(c);
     const db = c.env.DB;
     const hallId = hall.hall.id;
-    const [items, wages, store] = await db.batch([
+    const offset = Math.round(localClock(Date.now(), c.env.TIMEZONE).offsetMs);
+    const [items, wages, store, pay] = await db.batch([
       db.prepare(`${EXPENSE_SELECT} WHERE e.hall_id = ? AND e.date BETWEEN ? AND ? ORDER BY e.date DESC, e.created_at DESC LIMIT 500`).bind(hallId, from, to),
-      db.prepare('SELECT COALESCE(SUM(wage), 0) AS n, COUNT(*) AS shifts FROM staff_shifts WHERE hall_id = ? AND paid = 1 AND date BETWEEN ? AND ?').bind(hallId, from, to),
+      // A day's wage counts on the day it was marked paid.
+      db
+        .prepare(
+          `SELECT COALESCE(SUM(wage), 0) AS n, COUNT(*) AS shifts FROM staff_shifts
+           WHERE hall_id = ? AND paid = 1 AND (CASE WHEN paid_at IS NULL THEN date ELSE date((paid_at + ${offset}) / 1000, 'unixepoch') END) BETWEEN ? AND ?`,
+        )
+        .bind(hallId, from, to),
       db.prepare("SELECT COALESCE(SUM(cost), 0) AS n, COUNT(*) AS moves FROM store_moves WHERE hall_id = ? AND kind = 'in' AND cost IS NOT NULL AND date BETWEEN ? AND ?").bind(hallId, from, to),
+      db.prepare("SELECT COALESCE(SUM(amount), 0) AS n, COUNT(*) AS entries FROM staff_entries WHERE hall_id = ? AND kind IN ('advance', 'payment') AND date BETWEEN ? AND ?").bind(hallId, from, to),
     ]);
     const w = wages.results[0] as { n: number; shifts: number };
     const s = store.results[0] as { n: number; moves: number };
+    const p = pay.results[0] as { n: number; entries: number };
     const list = (items.results as ExpenseRow[]).map(expenseOut);
-    return c.json({ items: list, wages: { amount: w.n, shifts: w.shifts }, store: { amount: s.n, moves: s.moves }, total: list.reduce((n, e) => n + e.amount, 0) + w.n + s.n });
+    return c.json({
+      items: list,
+      wages: { amount: w.n, shifts: w.shifts },
+      store: { amount: s.n, moves: s.moves },
+      /** Salaries and advances given through the payroll. */
+      payroll: { amount: p.n, entries: p.entries },
+      total: list.reduce((n, e) => n + e.amount, 0) + w.n + s.n + p.n,
+    });
   });
 
   app.post('/api/owner/halls/:id/accounts/expenses', async (c) => {
@@ -625,12 +789,12 @@ export function accountsRoutes(app: App) {
     const hallId = hall.hall.id;
     const id = uid();
     const amount = num(b.amount, 1, MAX_MONEY, 'المبلغ');
-    const category = pick(EXPENSE_CATEGORIES, b.category, 'other');
+    const { grp, type, category } = await expenseTypeOf(c.env, hall, b);
     await c.env.DB.batch([
       c.env.DB
-        .prepare('INSERT INTO hall_expenses (id, hall_id, category, amount, date, party, note, booking_id, by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(id, hallId, category, amount, dayOf(c.env, b.date), str(b.party, 60), str(b.note, 200), await bookingIdOf(c.env, hallId, b.bookingId), user.name ?? '', Date.now()),
-      audit(c.env, user, 'accounts.expense', hallId, `${category}: ${amount}`),
+        .prepare('INSERT INTO hall_expenses (id, hall_id, category, grp, type, amount, date, party, note, booking_id, by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(id, hallId, category, grp, type, amount, dayOf(c.env, b.date), str(b.party, 60), str(b.note, 200), await bookingIdOf(c.env, hallId, b.bookingId), user.name ?? '', Date.now()),
+      audit(c.env, user, 'accounts.expense', hallId, `${grp}/${type}: ${amount}`),
     ]);
     return c.json(expenseOut((await c.env.DB.prepare(`${EXPENSE_SELECT} WHERE e.id = ?`).bind(id).first<ExpenseRow>())!));
   });
@@ -639,12 +803,17 @@ export function accountsRoutes(app: App) {
     const { user, hall } = await accountsHall(c);
     const b = await body(c);
     const hallId = hall.hall.id;
-    const e = await c.env.DB.prepare('SELECT id FROM hall_expenses WHERE id = ? AND hall_id = ?').bind(c.req.param('expense'), hallId).first<{ id: string }>();
+    const e = await c.env.DB.prepare('SELECT id, grp, type FROM hall_expenses WHERE id = ? AND hall_id = ?').bind(c.req.param('expense'), hallId).first<{ id: string; grp: Group; type: string }>();
     if (!e) fail(404, 'NOT_FOUND', 'هذا المصروف غير موجود.');
     const set: string[] = [];
     const binds: unknown[] = [];
     const put = (col: string, v: unknown) => (set.push(`${col} = ?`), binds.push(v));
-    if (b.category !== undefined) put('category', pick(EXPENSE_CATEGORIES, b.category, 'other'));
+    if (b.category !== undefined || b.grp !== undefined || b.type !== undefined) {
+      const t = await expenseTypeOf(c.env, hall, b, { grp: e!.grp, type: e!.type });
+      put('category', t.category);
+      put('grp', t.grp);
+      put('type', t.type);
+    }
     if (b.amount !== undefined) put('amount', num(b.amount, 1, MAX_MONEY, 'المبلغ'));
     if (b.date !== undefined) put('date', dayOf(c.env, b.date));
     if (b.party !== undefined) put('party', str(b.party, 60));

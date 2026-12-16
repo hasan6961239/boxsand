@@ -2138,14 +2138,14 @@ await check('expenses: written in, linked to an event, changed and removed; wage
   eq(list.total, list.items.reduce((n, x) => n + x.amount, 0) + list.wages.amount + list.store.amount, 'the total');
   await good('DELETE', `${accUrl}/expenses/${odd.id}`, { token: acc.token });
   await refused('PATCH', `${accUrl}/expenses/${odd.id}`, { token: acc.token, json: { amount: 1 } }, 404, 'NOT_FOUND');
-  // A wage marked paid in attendance counts as spent on its day.
-  const before = (await good('GET', `${accUrl}/expenses?from=${A1}&to=${A1}`, { token: wOwner })).wages.amount;
+  // A wage marked paid in attendance counts as spent on the day it was paid.
+  const before = (await good('GET', `${accUrl}/expenses?from=${today}&to=${today}`, { token: wOwner })).wages.amount;
   const [shift] = await good('POST', shiftsUrl, { token: wOwner, json: { staffIds: [wStaff.waiter.id], date: A1, wage: 70 } });
   await good('PATCH', `${shiftsUrl}/${shift.id}`, { token: wOwner, json: { status: 'present' } });
   const unpaid = (await good('GET', `${accUrl}/report?from=${A1}&to=${A1}`, { token: wOwner })).dues;
   ok(unpaid.wages >= 70 && unpaid.wageShifts >= 1, 'an unpaid wage is owed');
   await good('PATCH', `${shiftsUrl}/${shift.id}`, { token: wOwner, json: { paid: true } });
-  eq((await good('GET', `${accUrl}/expenses?from=${A1}&to=${A1}`, { token: wOwner })).wages.amount, before + 70, 'counted once paid');
+  eq((await good('GET', `${accUrl}/expenses?from=${today}&to=${today}`, { token: wOwner })).wages.amount, before + 70, 'counted once paid, on the day it was paid');
   await refused('GET', `${accUrl}/expenses?from=${today}&to=${addDaysIso(today, -1)}`, { token: wOwner }, 400, 'BAD_DATE');
   await refused('GET', `${accUrl}/expenses?from=${today}&to=${addDaysIso(today, 400)}`, { token: wOwner }, 400, 'BAD_DATE');
 });
@@ -2360,6 +2360,151 @@ await check('the halls\' page brings its looks, its font, its icons and what let
   eq(manifest.display, 'standalone', 'opens in its own window');
   eq(manifest.icons.length, 3, 'with its icons');
   eq((await api('GET', manifest.icons[1].src)).headers.get('content-type'), 'image/png', 'which exist');
+});
+
+console.log('\nThe hall\'s own accounts: expense groups and types, the daily register, closes, withdrawals, pay');
+const lOwner = await login('l.owner@example.com', 'صاحب صالة الحسابات');
+const lHall = await openHall('صالة الحسابات', lOwner);
+const lUrl = `/api/owner/halls/${lHall.id}/accounts`;
+const lStaffUrl = `/api/owner/halls/${lHall.id}/staff`;
+const lShiftsUrl = `/api/owner/halls/${lHall.id}/shifts`;
+const L = {};
+
+await check('expenses in four groups, under ready types or the hall\'s own; the first apps\' categories still work', async () => {
+  const t = await good('GET', `${lUrl}/expense-types`, { token: lOwner });
+  eq(t.groups.map((g) => g.key).join(), 'equipment,products,staff,other', 'four groups');
+  ok(t.presets.some((p) => p.key === 'fuel' && p.grp === 'other'), 'generator fuel ready under other expenses');
+  eq(t.canAdd, true, 'the hall may add its own');
+  const fuel = await good('POST', `${lUrl}/expenses`, { token: lOwner, json: { grp: 'other', type: 'fuel', amount: 300, date: addDaysIso(today, -5), party: 'محطة الوقود' } });
+  eq(fuel.typeName, 'وقود المولّد', 'named');
+  eq(fuel.category, 'utilities', 'and still a first category for the apps');
+  const old = await good('POST', `${lUrl}/expenses`, { token: lOwner, json: { category: 'food', amount: 200, date: addDaysIso(today, -5) } });
+  eq(`${old.grp}/${old.type}`, 'products/catering', 'an app sending a category lands in its group');
+  await refused('POST', `${lUrl}/expenses`, { token: lOwner, json: { grp: 'staff', type: 'fuel', amount: 1 } }, 400, 'BAD_INPUT');
+  const own = await good('POST', `${lUrl}/expense-types`, { token: lOwner, json: { grp: 'products', name: 'شموع وبخور' } });
+  await refused('POST', `${lUrl}/expense-types`, { token: lOwner, json: { grp: 'products', name: 'شموع وبخور' } }, 409, 'DUPLICATE');
+  const e = await good('POST', `${lUrl}/expenses`, { token: lOwner, json: { grp: 'products', type: own.id, amount: 45, date: addDaysIso(today, -5) } });
+  eq(e.typeName, 'شموع وبخور', 'the hall\'s own type');
+  await refused('POST', `${lUrl}/expenses`, { token: lOwner, json: { grp: 'other', type: own.id, amount: 1 } }, 400, 'BAD_INPUT');
+  const moved = await good('PATCH', `${lUrl}/expenses/${e.id}`, { token: lOwner, json: { grp: 'products', type: 'cleaning' } });
+  eq(moved.typeName, 'مواد تنظيف', 'its type changed');
+  await good('PATCH', `${lUrl}/expenses/${e.id}`, { token: lOwner, json: { grp: 'products', type: own.id } });
+  await good('PATCH', `${lUrl}/expense-types/${own.id}`, { token: lOwner, json: { active: false } });
+  const r = await good('GET', `${lUrl}/report?from=${addDaysIso(today, -5)}&to=${addDaysIso(today, -5)}`, { token: lOwner });
+  eq(`${r.spent.byGroup.other}/${r.spent.byGroup.products}`, '300/245', 'by group');
+  ok(r.spent.byType.some((x) => x.name === 'شموع وبخور' && x.amount === 45), 'a retired type keeps its name on what it named');
+  eq(r.spent.byCategory.utilities, 300, 'the first categories, for the apps');
+  await good('PATCH', `/api/admin/halls/${lHall.id}`, { token: admin, json: { features: { expenseTypes: false } } });
+  await refused('POST', `${lUrl}/expense-types`, { token: lOwner, json: { grp: 'other', name: 'شيء' } }, 403, 'NOT_ALLOWED');
+  await refused('POST', `${lUrl}/expenses`, { token: lOwner, json: { grp: 'products', type: own.id, amount: 5 } }, 403, 'NOT_ALLOWED');
+  eq((await good('GET', `${lUrl}/expense-types`, { token: lOwner })).canAdd, false, 'said so');
+  await good('PATCH', `/api/admin/halls/${lHall.id}`, { token: admin, json: { features: { expenseTypes: true } } });
+});
+
+await check('the daily register: from its opening balance, every movement day by day; what came before it is left out', async () => {
+  const D0 = addDaysIso(today, -3);
+  await refused('GET', `${lUrl}/ledger`, { token: owner }, 404, 'NOT_FOUND');
+  const st = await good('PATCH', `${lUrl}/settings`, { token: lOwner, json: { cashOpening: 1000, cashOpeningDate: D0 } });
+  eq(`${st.cashOpening}/${st.cashOpeningDate}`, `1000/${D0}`, 'kept');
+  eq((await good('GET', `${lUrl}/settings`, { token: lOwner })).contractTerms, '', 'the terms untouched');
+  L.booking = await good('POST', `/api/owner/halls/${lHall.id}/bookings`, { token: lOwner, json: { card: true, date: addDaysIso(today, 20), periodId: lHall.periods[0].id, customerName: 'عرس آل سالم', customerPhone: '0925559911', status: 'confirmed', price: 3000, paid: { amount: 500, method: 'cash', date: addDaysIso(today, -2) } } });
+  await good('POST', `${lUrl}/expenses`, { token: lOwner, json: { grp: 'other', type: 'electricity', amount: 300, date: addDaysIso(today, -1) } });
+  const acc2 = await good('POST', lStaffUrl, { token: lOwner, json: { name: 'سعاد المحاسبة', job: 'accountant', perms: ['accounts'], username: 'suad.acc', password: 'suad-pass-1' } });
+  L.acc = await staffLogin('suad.acc', 'suad-pass-1');
+  L.accId = acc2.id;
+  await refused('POST', `${lUrl}/withdrawals`, { token: L.acc, json: { amount: 200 } }, 403, 'NO_PERMISSION');
+  const w = await good('POST', `${lUrl}/withdrawals`, { token: lOwner, json: { amount: 200, note: 'مصروف البيت' } });
+  await refused('POST', `${lUrl}/withdrawals`, { token: lOwner, json: { amount: 10, date: addDaysIso(today, 1) } }, 400, 'BAD_DATE');
+  const g = await good('GET', `${lUrl}/ledger?from=${addDaysIso(today, -6)}&to=${today}`, { token: L.acc });
+  eq(g.balanceBefore, 1000, 'the opening balance');
+  eq(g.days.map((d) => `${d.date}:${d.in}-${d.out}`).join('|'), `${today}:0-200|${addDaysIso(today, -1)}:0-300|${addDaysIso(today, -2)}:500-0`, 'newest first; the expenses before the register\'s start are left out');
+  eq(g.days[2].lines[0].label, 'دفعة من عرس آل سالم', 'what came in, and from whom');
+  eq(g.days[0].lines[0].label, 'مسحوبات صاحب الصالة', 'what the owner took');
+  eq(g.balance, 1000, 'the balance now');
+  eq(g.totals.in - g.totals.out, 0, 'in and out of these days');
+  const r = await good('GET', `${lUrl}/report?from=${today}&to=${today}`, { token: lOwner });
+  eq(r.withdrawn, 200, 'withdrawals reported');
+  eq(r.spent.total, 0, 'but not as an expense');
+  L.withdrawal = w.id;
+});
+
+await check('a day closed: the money counted against the register; the day ends at what was counted, and can be closed again or reopened', async () => {
+  const D1 = addDaysIso(today, -1);
+  const k = await good('POST', `${lUrl}/closes`, { token: L.acc, json: { date: D1, counted: 1150, note: 'نقص 50' } });
+  eq(`${k.expected}/${k.difference}`, '1200/-50', 'what the register said, and the difference');
+  let g = await good('GET', `${lUrl}/ledger?from=${D1}&to=${today}`, { token: lOwner });
+  eq(g.days[1].close.difference, -50, 'shown on the day');
+  eq(g.balance, 950, 'the next day starts from what was counted');
+  await good('POST', `${lUrl}/closes`, { token: L.acc, json: { date: D1, counted: 1200 } });
+  g = await good('GET', `${lUrl}/ledger?from=${D1}&to=${today}`, { token: lOwner });
+  eq(g.days[1].close.difference, 0, 'counted again');
+  eq(g.balance, 1000, 'and the balance with it');
+  await refused('POST', `${lUrl}/closes`, { token: L.acc, json: { date: addDaysIso(today, 1), counted: 1 } }, 400, 'BAD_DATE');
+  await refused('POST', `${lUrl}/closes`, { token: L.acc, json: { date: addDaysIso(today, -10), counted: 1 } }, 400, 'BAD_DATE');
+  await good('DELETE', `${lUrl}/closes/${D1}`, { token: lOwner });
+  await refused('DELETE', `${lUrl}/closes/${D1}`, { token: lOwner }, 404, 'NOT_FOUND');
+  await good('DELETE', `${lUrl}/withdrawals/${L.withdrawal}`, { token: lOwner });
+  eq((await good('GET', `${lUrl}/ledger?from=${D1}&to=${today}`, { token: lOwner })).balance, 1200, 'the withdrawal taken back');
+  await good('PATCH', `/api/admin/halls/${lHall.id}`, { token: admin, json: { features: { ledger: false, dayClose: false, withdrawals: false } } });
+  await refused('GET', `${lUrl}/ledger`, { token: lOwner }, 403, 'NOT_ALLOWED');
+  await refused('POST', `${lUrl}/closes`, { token: lOwner, json: { counted: 1 } }, 403, 'NOT_ALLOWED');
+  await refused('POST', `${lUrl}/withdrawals`, { token: lOwner, json: { amount: 1 } }, 403, 'NOT_ALLOWED');
+  await good('PATCH', `/api/admin/halls/${lHall.id}`, { token: admin, json: { features: { ledger: true, dayClose: true, withdrawals: true } } });
+});
+
+await check('pay: a monthly salary, wages by the event and by the day; advances, deductions, bonuses and payments; what is left', async () => {
+  const month = today.slice(0, 7);
+  const guard = await good('POST', lStaffUrl, { token: lOwner, json: { name: 'منصور الحارس', job: 'security' } });
+  const host = await good('POST', lStaffUrl, { token: lOwner, json: { name: 'أمل المضيفة', job: 'waiter', wage: 80 } });
+  const cleaner = await good('POST', lStaffUrl, { token: lOwner, json: { name: 'فاطمة النظافة', job: 'cleaning', wage: 40 } });
+  await refused('PATCH', `${lUrl}/payroll/staff/${guard.id}`, { token: L.acc, json: { payType: 'monthly' } }, 400, 'BAD_INPUT');
+  await good('PATCH', `${lUrl}/payroll/staff/${guard.id}`, { token: L.acc, json: { payType: 'monthly', salary: 1500 } });
+  await good('PATCH', `${lUrl}/payroll/staff/${cleaner.id}`, { token: lOwner, json: { payType: 'daily' } });
+  // The hostess works the wedding; the cleaner two days with no event.
+  const [hs] = await good('POST', lShiftsUrl, { token: lOwner, json: { bookingId: L.booking.id, staffIds: [host.id] } });
+  const dayA = await good('POST', lShiftsUrl, { token: lOwner, json: { date: today, staffIds: [cleaner.id] } });
+  const dayB = await good('POST', lShiftsUrl, { token: lOwner, json: { date: addDaysIso(today, -1), staffIds: [cleaner.id] } });
+  for (const id of [hs.id, dayA[0].id, dayB[0].id]) await good('PATCH', `${lShiftsUrl}/${id}`, { token: lOwner, json: { status: 'present' } });
+  const hostMonth = L.booking.date.slice(0, 7);
+  let p = await good('GET', `${lUrl}/payroll?month=${month}`, { token: L.acc });
+  const row = (pp, id) => pp.staff.find((r) => r.id === id);
+  eq(row(p, guard.id).earned, 1500, 'the salary');
+  eq(row(p, cleaner.id).earned, 80, 'two days at 40');
+  eq(row(p, cleaner.id).days, 2, 'two days');
+  // Advance, deduction and payment for the guard; a bonus for the hostess.
+  await good('POST', `${lUrl}/payroll/entries`, { token: L.acc, json: { staffId: guard.id, kind: 'advance', amount: 300, note: 'سلفة' } });
+  await good('POST', `${lUrl}/payroll/entries`, { token: L.acc, json: { staffId: guard.id, kind: 'deduction', amount: 100, note: 'غياب يوم' } });
+  const g1 = await good('POST', `${lUrl}/payroll/entries`, { token: L.acc, json: { staffId: guard.id, kind: 'payment', amount: 1100 } });
+  eq(g1.owed, 0, 'the guard is paid in full');
+  await good('POST', `${lUrl}/payroll/entries`, { token: L.acc, json: { staffId: host.id, kind: 'bonus', amount: 50, month: hostMonth } });
+  await good('PATCH', `${lShiftsUrl}/${hs.id}`, { token: lOwner, json: { paid: true } });
+  p = await good('GET', `${lUrl}/payroll?month=${hostMonth}`, { token: L.acc });
+  eq(`${row(p, host.id).earned}/${row(p, host.id).paidDays}/${row(p, host.id).owed}`, '80/80/50', 'the event paid on the night; the bonus still owed');
+  const c1 = await good('POST', `${lUrl}/payroll/entries`, { token: L.acc, json: { staffId: cleaner.id, kind: 'payment', amount: 80 } });
+  eq(c1.owed, 0, 'the cleaner paid');
+  await refused('POST', `${lUrl}/payroll/entries`, { token: L.acc, json: { staffId: cleaner.id, kind: 'payment', amount: 10, date: addDaysIso(today, 1) } }, 400, 'BAD_DATE');
+  // What the money did: out of the register, under workers and staff.
+  const r = await good('GET', `${lUrl}/report?from=${addDaysIso(today, -1)}&to=${today}`, { token: lOwner });
+  eq(r.spent.byGroup.staff, 300 + 1100 + 80 + 80, 'advances, payments and the wage marked paid today');
+  ok(r.spent.byType.some((x) => x.type === 'auto:payroll' && x.amount === 1480), 'shown as pay given');
+  eq(r.dues.wages, 50, 'still owed: the hostess\'s bonus');
+  const g = await good('GET', `${lUrl}/ledger?from=${today}&to=${today}`, { token: lOwner });
+  ok(g.days[0].lines.some((l) => l.label === 'سلفة: منصور الحارس' && l.amount === -300), 'the advance in the register');
+  ok(g.days[0].lines.some((l) => l.label === 'أجر أمل المضيفة' && l.amount === -80), 'the wage on the day it was paid');
+  // Taking an entry back.
+  const adv = p.staff.find((x) => x.id === host.id).entries[0];
+  await good('DELETE', `${lUrl}/payroll/entries/${adv.id}`, { token: L.acc });
+  eq((await good('GET', `${lUrl}/report?from=${today}&to=${today}`, { token: lOwner })).dues.wages, 0, 'nothing owed now');
+  // Who may: the accounts permission; advances and the like have their own switch.
+  const desk = await good('POST', lStaffUrl, { token: lOwner, json: { name: 'منى الاستقبال', job: 'reception', perms: ['bookings', 'manual'], username: 'mona.desk', password: 'mona-desk-1' } });
+  ok(desk.id, 'a receptionist');
+  await refused('GET', `${lUrl}/payroll`, { token: await staffLogin('mona.desk', 'mona-desk-1') }, 403, 'NO_PERMISSION');
+  await good('PATCH', `/api/admin/halls/${lHall.id}`, { token: admin, json: { features: { staffEntries: false } } });
+  await refused('POST', `${lUrl}/payroll/entries`, { token: L.acc, json: { staffId: guard.id, kind: 'advance', amount: 10 } }, 403, 'NOT_ALLOWED');
+  await good('POST', `${lUrl}/payroll/entries`, { token: L.acc, json: { staffId: cleaner.id, kind: 'payment', amount: 5, note: 'بقشيش' } });
+  await good('PATCH', `/api/admin/halls/${lHall.id}`, { token: admin, json: { features: { payroll: false } } });
+  await refused('GET', `${lUrl}/payroll`, { token: lOwner }, 403, 'NOT_ALLOWED');
+  await good('PATCH', `/api/admin/halls/${lHall.id}`, { token: admin, json: { features: { payroll: true, staffEntries: true } } });
 });
 
 console.log('\nProduction configuration');

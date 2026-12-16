@@ -92,6 +92,12 @@ export const weekday = (date: ISO): number => {
 const AR_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 
+/** A month as people say it: "ديسمبر 2026". */
+export const arMonth = (month: string): string => `${AR_MONTHS[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
+
+/** A day without its weekday: "10 ديسمبر". */
+export const arDay = (date: ISO): string => `${Number(date.slice(8, 10))} ${AR_MONTHS[Number(date.slice(5, 7)) - 1]}`;
+
 /** A date as notices write it: "الخميس 10 ديسمبر". */
 export function arDate(date: ISO): string {
   const [, m, d] = date.split('-').map(Number);

@@ -46,6 +46,8 @@ export type HallRow = {
   options: string;
   /** Printed under a booking's invoice, as its contract (migration 0011). */
   contract_terms?: string;
+  cash_opening?: number;
+  cash_opening_date?: string | null;
 };
 
 export type PeriodRow = {
@@ -80,9 +82,15 @@ export type OfferRow = {
 };
 
 /** The features a hall can use; see migration 0008. */
-export const FEATURES = ['eventPricing', 'offers', 'multiDay', 'erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes'] as const;
+export const FEATURES = [
+  'eventPricing', 'offers', 'multiDay', 'erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes',
+  'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries',
+] as const;
 /** Parts that work as soon as the developers allow them: the hall has no switch of its own for these. */
-export const SYSTEM_FEATURES: readonly Feature[] = ['erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes'];
+export const SYSTEM_FEATURES: readonly Feature[] = [
+  'erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes',
+  'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries',
+];
 export type Feature = (typeof FEATURES)[number];
 
 const jsonObject = (s: string | null | undefined): Record<string, unknown> => {
@@ -114,6 +122,12 @@ export function hallFeatures(h: Pick<HallRow, 'features' | 'options'>): Record<F
     workOrder: allowed.workOrder,
     schedule: allowed.schedule,
     themes: allowed.themes,
+    ledger: allowed.ledger,
+    dayClose: allowed.dayClose,
+    withdrawals: allowed.withdrawals,
+    expenseTypes: allowed.expenseTypes,
+    payroll: allowed.payroll,
+    staffEntries: allowed.staffEntries,
   };
 }
 
