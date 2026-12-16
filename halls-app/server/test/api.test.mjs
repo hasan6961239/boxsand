@@ -91,7 +91,7 @@ function runtime(bindings) {
     modules: true,
     scriptPath: join(here, '../dist/index.js'),
     // The dashboard's files sit next to the bundle as text modules (see wrangler.jsonc).
-    modulesRules: [{ type: 'Text', include: ['**/*.html', '**/*.css', '**/*.js.txt'] }],
+    modulesRules: [{ type: 'Text', include: ['**/*.html', '**/*.css', '**/*.js.txt'] }, { type: 'Data', include: ['**/*.woff2', '**/*.png'] }],
     compatibilityDate: '2026-08-01',
     d1Databases: ['DB'],
     kvNamespaces: ['FILES'],
@@ -2198,6 +2198,168 @@ await check('with the system withheld, the accounts close', async () => {
   await refused('POST', `${accUrl}/bookings/${acc.booking.id}/invoice`, { token: wOwner }, 403, 'ERP_OFF');
   await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { erp: true } } });
   eq((await good('GET', `${accUrl}/report?from=${today}`, { token: wOwner })).from, today, 'open again');
+});
+
+console.log('\nThe booking card: who answers for the event, what the hall provides, the customer\'s things, work orders');
+const cardUrl = (id) => `/api/owner/halls/${wHall.id}/card/${id}`;
+const C1 = plainAfter(A4);
+const C2 = plain(320);
+const crd = {};
+
+await check('a booking taken on the card: the two people who answer for it, the rent agreed, and the money paid by transfer', async () => {
+  await good('PATCH', `${staffUrl}/${wStaff.desk.id}`, { token: wOwner, json: { perms: ['bookings', 'manual'] } });
+  const q = await good('POST', `/api/owner/halls/${wHall.id}/quote`, { token: wDesk, json: { date: C1, periodId: wHall.periods[0].id, eventType: 'خطوبة' } });
+  eq(q.days.length, 1, 'one day');
+  ok(q.price > 0 && q.price === q.days[0].price, 'the rent the hall would ask');
+  await refused('POST', `/api/owner/halls/${wHall.id}/quote`, { token: wCook, json: { date: C1, periodId: wHall.periods[0].id } }, 403, 'NO_PERMISSION');
+  await refused('POST', `/api/owner/halls/${wHall.id}/bookings`, { token: wDesk, json: { card: true, date: C1, periodId: wHall.periods[0].id, customerName: 'خطوبة آل عمر', customerPhone: '0925551111', contacts: [{ name: 'عمر', phone: '12' }] } }, 400, 'BAD_PHONE');
+  const b = await good('POST', `/api/owner/halls/${wHall.id}/bookings`, {
+    token: wDesk,
+    json: {
+      card: true, date: C1, periodId: wHall.periods[0].id, customerName: 'خطوبة آل عمر', customerPhone: '0925551111', eventType: 'خطوبة', guests: 120, status: 'confirmed',
+      contacts: [{ name: 'عمر الصادق', phone: '0915552222' }, { name: 'سالم الصادق', phone: '' }],
+      price: 1800,
+      paid: { amount: 700, method: 'transfer', bankFrom: 'مصرف الجمهورية', bankTo: 'مصرف التجارة والتنمية', reference: 'TR-5521', date: addDaysIso(today, -1) },
+    },
+  });
+  eq(b.price, 1800, 'the rent agreed');
+  eq(b.listPrice, 1800, 'shown as it is, not as a discount');
+  eq(b.deposit, 0, 'no deposit assumed: the money paid is written down');
+  eq(b.contacts.map((x) => `${x.name}:${x.phone}`).join('|'), 'عمر الصادق:0915552222|سالم الصادق:', 'the two people');
+  const a = await good('GET', `${accUrl}/bookings/${b.id}`, { token: wOwner });
+  eq(a.payments.map((p) => `${p.kind}:${p.amount}:${p.method}:${p.note}`).join(), 'in:700:transfer:دفعة عند الحجز', 'paid at booking');
+  eq(JSON.stringify(a.payments[0].transfer), JSON.stringify({ bankFrom: 'مصرف الجمهورية', bankTo: 'مصرف التجارة والتنمية', reference: 'TR-5521' }), 'how the transfer came');
+  eq(a.payments[0].date, addDaysIso(today, -1), 'on the day it was sent');
+  eq(a.totals.remaining, 1100, 'what is left');
+  eq(a.booking.contacts.length, 2, 'on the account too');
+  eq((await good('GET', `${accUrl}/bookings/${b.id}`, { token: acc.token })).booking.contacts[0].phone, '', 'their numbers only for those who see customers');
+  // A later payment by transfer keeps its details; cash keeps none.
+  const p2 = await good('POST', `${accUrl}/bookings/${b.id}/payments`, { token: acc.token, json: { amount: 100, method: 'cash', bankFrom: 'x', reference: 'y' } });
+  eq(p2.payments.find((p) => p.amount === 100).transfer, null, 'cash has no transfer details');
+  crd.booking = b;
+});
+
+await check('the card changes who answers for the event and the rent of one day; several days keep each day\'s price', async () => {
+  await good('PATCH', cardUrl(crd.booking.id), { token: wDesk, json: { contacts: [{ name: 'عمر الصادق', phone: '0915552222' }, { name: 'هدى', phone: '0945553333' }], price: 2000 } });
+  const list = await good('GET', `/api/owner/halls/${wHall.id}/bookings`, { token: wOwner });
+  const b = list.find((x) => x.id === crd.booking.id);
+  eq(b.contacts[1].phone, '0945553333', 'changed');
+  eq(b.price, 2000, 'the new rent');
+  await refused('PATCH', cardUrl(crd.booking.id), { token: wDesk, json: { contacts: [{ name: '', phone: '0915552222' }] } }, 400, 'BAD_NAME');
+  await refused('PATCH', cardUrl(crd.booking.id), { token: wCook, json: { price: 1 } }, 403, 'NO_PERMISSION');
+  await refused('PATCH', cardUrl(acc.multi.id), { token: wOwner, json: { price: 10 } }, 400, 'SEVERAL_DAYS');
+  await good('PATCH', cardUrl(acc.multi.group.days[1].id), { token: wOwner, json: { contacts: [{ name: 'أحمد', phone: '0915550001' }] } });
+  const days = (await good('GET', `/api/owner/halls/${wHall.id}/bookings`, { token: wOwner })).filter((x) => x.groupId === acc.multi.id);
+  eq(days.map((d) => d.contacts[0].name).join(), 'أحمد,أحمد', 'kept on every day');
+});
+
+await check('what the customer asks of the hall: a list replaced as a whole, on the bill, the statement and the invoice', async () => {
+  const url = `${cardUrl(crd.booking.id)}/requirements`;
+  await refused('PUT', url, { token: wCook, json: { items: [] } }, 403, 'NO_PERMISSION');
+  await refused('PUT', url, { token: wDesk, json: { items: [{ name: 'ك', qty: 1, price: 1 }] } }, 400, 'BAD_NAME');
+  await refused('PUT', url, { token: wDesk, json: { items: [{ name: 'كراسي', qty: 0, price: 1 }] } }, 400, 'BAD_INPUT');
+  let list = await good('PUT', url, { token: wDesk, json: { items: [{ name: 'كراسي زيادة', qty: 50, unit: 'كرسي', price: 3, note: 'بأغطية بيضاء' }, { name: 'شاشة عرض', qty: 1, unit: 'قطعة', price: 250 }] } });
+  eq(list.map((r) => `${r.name}:${r.total}`).join('|'), 'كراسي زيادة:150|شاشة عرض:250', 'the list');
+  // The accountant changes one line; the other keeps who wrote it.
+  list = await good('PUT', url, { token: acc.token, json: { items: [{ id: list[0].id, name: 'كراسي زيادة', qty: 60, unit: 'كرسي', price: 3, note: 'بأغطية بيضاء' }, { id: list[1].id, name: 'شاشة عرض', qty: 1, unit: 'قطعة', price: 250 }, { name: 'إضاءة ملونة', qty: 1, price: 0 }] } });
+  eq(list[0].byName, 'هدى الاستقبال', 'kept as written');
+  eq(list.length, 3, 'one more');
+  const a = await good('GET', `${accUrl}/bookings/${crd.booking.id}`, { token: wOwner });
+  eq(a.lines.filter((l) => l.kind === 'extra').map((l) => `${l.label}:${l.qty}:${l.unit}:${l.unitPrice}:${l.amount}`).join('|'), 'كراسي زيادة:60:كرسي:3:180|شاشة عرض:1:قطعة:250:250', 'on the bill; what costs nothing is left out');
+  eq(a.totals.extras, 430, 'their sum');
+  eq(a.totals.bill, 2000 + 430, 'the bill');
+  const r = await good('GET', `${accUrl}/report?from=${C1}&to=${C1}`, { token: wOwner });
+  eq(r.sales.extras, 430, 'sales of the day of the event');
+  eq(r.sales.total, r.sales.rent + r.sales.food + r.sales.extras + r.sales.charges, 'in the total');
+  const due = r.dues.customers.find((x) => x.bookingId === crd.booking.id);
+  eq(due.bill, 2430, 'owed with them');
+  const html = htmlOf(await api('GET', (await good('POST', `${accUrl}/bookings/${crd.booking.id}/invoice`, { token: wOwner })).path));
+  ok(html.includes('كراسي زيادة') && html.includes('بأغطية بيضاء') && html.includes('سعر الوحدة'), 'the invoice lists them with their columns');
+  ok(html.includes('مصرف الجمهورية') && html.includes('TR-5521'), 'and how the transfer came');
+  ok(html.includes('عمر الصادق') && html.includes('0915552222'), 'and who answers for the event');
+  list = await good('PUT', url, { token: wOwner, json: { items: list.slice(0, 2) } });
+  eq(list.length, 2, 'a line left out goes');
+  const card = await good('GET', cardUrl(crd.booking.id), { token: wDesk });
+  eq(card.requirementsTotal, 430, 'the card sums them');
+});
+
+await check('the customer\'s things: received, given back in part, never more than the hall holds; a mistake undone in order', async () => {
+  const url = `${cardUrl(crd.booking.id)}/goods`;
+  await refused('POST', url, { token: wDesk, json: { kind: 'in', personName: 'عمر', lines: [] } }, 400, 'EMPTY');
+  await refused('POST', url, { token: wDesk, json: { kind: 'in', personName: '', lines: [{ name: 'كيكة', qty: 1 }] } }, 400, 'BAD_NAME');
+  await refused('POST', url, { token: acc.token, json: { kind: 'in', personName: 'عمر', lines: [{ name: 'كيكة', qty: 1 }] } }, 403, 'NO_PERMISSION');
+  let g = await good('POST', url, { token: wDesk, json: { kind: 'in', personName: 'عمر الصادق', personRole: 'أخو العريس', personPhone: '0915552222', lines: [{ name: 'صواني حلويات', qty: 12, unit: 'صينية' }, { name: 'كيكة', qty: 1, unit: 'قطعة', note: 'ثلاث طبقات' }] } });
+  eq(g.items.map((i) => `${i.name}:${i.qty}:${i.returned}`).join('|'), 'صواني حلويات:12:0|كيكة:1:0', 'with the hall');
+  eq(g.held, 2, 'both held');
+  const trays = g.items[0];
+  const cake = g.items[1];
+  await refused('POST', url, { token: wDesk, json: { kind: 'out', personName: 'عمر', staffName: '', lines: [{ itemId: trays.id, qty: 1 }] } }, 400, 'BAD_NAME');
+  await refused('POST', url, { token: wDesk, json: { kind: 'out', personName: 'عمر', staffName: 'هدى', lines: [{ itemId: trays.id, qty: 13 }] } }, 409, 'TOO_MUCH');
+  await refused('POST', url, { token: wDesk, json: { kind: 'out', personName: 'عمر', staffName: 'هدى', lines: [{ itemId: 'nope', qty: 1 }] } }, 400, 'BAD_INPUT');
+  g = await good('POST', url, { token: wDesk, json: { kind: 'out', personName: 'عمر الصادق', staffName: 'هدى', lines: [{ itemId: trays.id, qty: 10 }, { itemId: cake.id, qty: 0 }] } });
+  eq(g.items.map((i) => `${i.name}:${i.returned}`).join('|'), 'صواني حلويات:10|كيكة:0', 'given back in part');
+  eq(g.held, 2, 'still something of each');
+  await refused('POST', url, { token: wDesk, json: { kind: 'out', personName: 'عمر', staffName: 'هدى', lines: [{ itemId: trays.id, qty: 3 }] } }, 409, 'TOO_MUCH');
+  const inId = g.handovers.find((x) => x.kind === 'in').id;
+  const outId = g.handovers.find((x) => x.kind === 'out').id;
+  await refused('DELETE', `/api/owner/halls/${wHall.id}/goods/${inId}`, { token: wDesk }, 409, 'RETURNED');
+  g = await good('DELETE', `/api/owner/halls/${wHall.id}/goods/${outId}`, { token: wDesk });
+  eq(g.items[0].returned, 0, 'the return undone');
+  g = await good('POST', url, { token: wDesk, json: { kind: 'out', personName: 'عمر الصادق', staffName: 'هدى', lines: [{ itemId: trays.id, qty: 12 }, { itemId: cake.id, qty: 1 }] } });
+  eq(g.held, 0, 'everything back');
+  await refused('GET', cardUrl(crd.booking.id), { token: owner }, 404, 'NOT_FOUND');
+});
+
+await check('work orders to the supervisor: numbered in the hall, with the names to pick from', async () => {
+  const url = `${cardUrl(crd.booking.id)}/work-orders`;
+  await refused('POST', url, { token: wDesk, json: { supervisor: '' } }, 400, 'BAD_NAME');
+  const o1 = await good('POST', url, { token: wDesk, json: { supervisor: 'محمود المشرف', note: 'تجهيز القاعة قبل ساعتين' } });
+  const o2 = await good('POST', `${cardUrl(acc.booking.id)}/work-orders`, { token: wOwner, json: { supervisor: 'محمود المشرف' } });
+  eq(o2.number, o1.number + 1, 'the next number');
+  const card = await good('GET', cardUrl(crd.booking.id), { token: wDesk });
+  eq(card.workOrders[0].note, 'تجهيز القاعة قبل ساعتين', 'kept');
+  ok(card.staffNames.includes('هدى الاستقبال'), 'the hall\'s employees to pick from');
+  await refused('POST', url, { token: wCook, json: { supervisor: 'x y' } }, 403, 'NO_PERMISSION');
+});
+
+await check('the developers can withhold each part of the card; the hall cannot switch them back on', async () => {
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { requirements: false, goods: false, workOrder: false, contacts: false, transfers: false } } });
+  await refused('PUT', `${cardUrl(crd.booking.id)}/requirements`, { token: wOwner, json: { items: [] } }, 403, 'NOT_ALLOWED');
+  await refused('POST', `${cardUrl(crd.booking.id)}/goods`, { token: wOwner, json: { kind: 'in', personName: 'عمر', lines: [{ name: 'كيكة', qty: 1 }] } }, 403, 'NOT_ALLOWED');
+  await refused('POST', `${cardUrl(crd.booking.id)}/work-orders`, { token: wOwner, json: { supervisor: 'محمود' } }, 403, 'NOT_ALLOWED');
+  await refused('PATCH', cardUrl(crd.booking.id), { token: wOwner, json: { contacts: [] } }, 403, 'NOT_ALLOWED');
+  const b = await good('POST', `/api/owner/halls/${wHall.id}/bookings`, { token: wOwner, json: { card: true, date: C2, periodId: wHall.periods[0].id, customerName: 'زواج آل سالم', customerPhone: '0925554444', contacts: [{ name: 'سالم', phone: '0915550002' }], paid: { amount: 100, method: 'transfer', bankFrom: 'مصرف', reference: 'R1' } } });
+  eq(b.contacts[0].name, '', 'who answers is not kept');
+  eq((await good('GET', `${accUrl}/bookings/${b.id}`, { token: wOwner })).payments[0].transfer, null, 'nor the transfer details');
+  const x = await good('PATCH', `/api/owner/halls/${wHall.id}`, { token: wOwner, json: { options: { requirements: true } } });
+  eq(x.allowed.requirements, false, 'still withheld');
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { requirements: true, goods: true, workOrder: true, contacts: true, transfers: true } } });
+  eq((await good('GET', cardUrl(crd.booking.id), { token: wOwner })).requirements.length, 2, 'open again, nothing lost');
+});
+
+await check('each account keeps its own look of the web page', async () => {
+  eq((await good('GET', '/api/me', { token: wOwner })).theme, null, 'the default at first');
+  await refused('PUT', '/api/me/theme', { token: wOwner, json: { theme: 'pink' } }, 400, 'BAD_INPUT');
+  eq((await good('PUT', '/api/me/theme', { token: wOwner, json: { theme: 'glass' } })).theme, 'glass', 'chosen');
+  eq((await good('GET', '/api/me', { token: wOwner })).theme, 'glass', 'kept');
+  await good('PUT', '/api/me/theme', { token: wDesk, json: { theme: 'calm-dark' } });
+  eq((await good('GET', '/api/me', { token: wDesk })).theme, 'calm-dark', 'an employee too');
+  await refused('PUT', '/api/me/theme', { json: { theme: 'teal' } }, 401, 'AUTH');
+});
+
+await check('the halls\' page brings its looks, its font, its icons and what lets it be installed', async () => {
+  const css = await api('GET', '/hall.css');
+  eq(css.status, 200, 'the looks');
+  ok(String(css.headers.get('content-type')).startsWith('text/css'), 'as a stylesheet');
+  const font = await api('GET', '/fonts/readex-arabic.woff2');
+  eq(font.headers.get('content-type'), 'font/woff2', 'the Arabic font');
+  ok(font.data.byteLength > 10000, 'whole');
+  ok(String(font.headers.get('cache-control')).includes('max-age'), 'kept a while');
+  const m = await api('GET', '/manifest.webmanifest');
+  const manifest = m.data;
+  eq(manifest.display, 'standalone', 'opens in its own window');
+  eq(manifest.icons.length, 3, 'with its icons');
+  eq((await api('GET', manifest.icons[1].src)).headers.get('content-type'), 'image/png', 'which exist');
 });
 
 console.log('\nProduction configuration');

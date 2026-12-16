@@ -1,7 +1,7 @@
 import { body, member, readImage, storeImage, type App, type Ctx } from './app';
 import { hallIdsOf, requireHallAccess, type HallAccess, type Need, type User } from './auth';
 import { audit, bookingFull, bookingsOut, createManualBooking, decide, getBooking, markRefunded } from './bookings';
-import { FEATURES, LIVE, allowedFeatures, loadHall, loadHalls, ownerHall, photoUrl, type HallBundle } from './halls';
+import { FEATURES, LIVE, SYSTEM_FEATURES, allowedFeatures, loadHall, loadHalls, ownerHall, photoUrl, type HallBundle } from './halls';
 import { fail, hasPhone, isISO, localClock, num, phoneOf, str, uid, workSpan, type Env } from './util';
 
 export const ACCENTS = ['wine', 'emerald', 'navy', 'plum', 'terracotta', 'teal', 'charcoal', 'gold'];
@@ -185,7 +185,7 @@ export async function applyHallSettings(
   if (input.options !== undefined) {
     const asked = (input.options ?? {}) as Record<string, unknown>;
     for (const f of FEATURES) {
-      if (f === 'erp' || asked[f] === undefined) continue;
+      if (SYSTEM_FEATURES.includes(f) || asked[f] === undefined) continue;
       if (asked[f] && !allowed[f]) fail(403, 'NOT_ALLOWED', 'هذه الخاصية غير متاحة لصالتك حالياً. تواصل مع فريق التطبيق.');
       options[f] = !!asked[f];
     }

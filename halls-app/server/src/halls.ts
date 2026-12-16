@@ -80,7 +80,9 @@ export type OfferRow = {
 };
 
 /** The features a hall can use; see migration 0008. */
-export const FEATURES = ['eventPricing', 'offers', 'multiDay', 'erp'] as const;
+export const FEATURES = ['eventPricing', 'offers', 'multiDay', 'erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes'] as const;
+/** Parts that work as soon as the developers allow them: the hall has no switch of its own for these. */
+export const SYSTEM_FEATURES: readonly Feature[] = ['erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes'];
 export type Feature = (typeof FEATURES)[number];
 
 const jsonObject = (s: string | null | undefined): Record<string, unknown> => {
@@ -105,12 +107,19 @@ export function hallFeatures(h: Pick<HallRow, 'features' | 'options'>): Record<F
     offers: allowed.offers && on.offers === true,
     multiDay: allowed.multiDay && on.multiDay === true,
     erp: allowed.erp,
+    contacts: allowed.contacts,
+    transfers: allowed.transfers,
+    requirements: allowed.requirements,
+    goods: allowed.goods,
+    workOrder: allowed.workOrder,
+    schedule: allowed.schedule,
+    themes: allowed.themes,
   };
 }
 
 /** The owner's own switches, as stored. */
 export const ownerOptions = (h: Pick<HallRow, 'options'>): Record<string, boolean> =>
-  Object.fromEntries(FEATURES.filter((f) => f !== 'erp').map((f) => [f, jsonObject(h.options)[f] === true]));
+  Object.fromEntries(FEATURES.filter((f) => !SYSTEM_FEATURES.includes(f)).map((f) => [f, jsonObject(h.options)[f] === true]));
 
 type PhotoRow = { id: string; hall_id: string; file_key: string; position: number };
 type PaymentRow = { id: string; hall_id: string; kind: 'bank' | 'wallet'; provider: string; holder: string; number: string; position: number };

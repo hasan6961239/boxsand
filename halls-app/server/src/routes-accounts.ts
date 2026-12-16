@@ -1,14 +1,14 @@
 import { body, type App, type Ctx } from './app';
 import { allows } from './auth';
-import { audit } from './bookings';
-import { loadHall, type HallBundle } from './halls';
+import { PAY_METHODS, audit, transferOf } from './bookings';
+import { allowedFeatures, loadHall, type HallBundle } from './halls';
 import { hallOf } from './routes-owner';
 import { erpOn } from './routes-staff';
 import { addDays, arDate, fail, isISO, localClock, num, str, uid, type Env, type ISO } from './util';
 
 /** What the hall spends on, in the order a statement lists it. */
 export const EXPENSE_CATEGORIES = ['food', 'supplies', 'utilities', 'maintenance', 'rent', 'wages', 'marketing', 'other'] as const;
-const METHODS = ['cash', 'transfer', 'card', 'cheque', 'other'] as const;
+const METHODS = PAY_METHODS;
 const LIVE = ['tentative', 'review', 'confirmed'];
 const MAX_MONEY = 10_000_000;
 const MAX_REPORT_DAYS = 370;
@@ -42,10 +42,29 @@ type DayRow = {
   refund_due: number;
   refunded_at: number | null;
   confirmed_at: number | null;
+  contact1_name: string;
+  contact1_phone: string;
+  contact2_name: string;
+  contact2_phone: string;
 };
-const DAY_COLS = 'id, code, group_id, date, slot_label, start_min, end_min, status, event_type, guests, customer_name, customer_phone, price, list_price, deposit, source, created_at, receipt_at, refund_due, refunded_at, confirmed_at';
+const DAY_COLS =
+  'id, code, group_id, date, slot_label, start_min, end_min, status, event_type, guests, customer_name, customer_phone, price, list_price, deposit, source, created_at, receipt_at, refund_due, refunded_at, confirmed_at, contact1_name, contact1_phone, contact2_name, contact2_phone';
 
-type PaymentRow = { id: string; booking_id: string; kind: 'in' | 'refund'; amount: number; method: (typeof METHODS)[number]; date: ISO; note: string; by_name: string; created_at: number };
+type PaymentRow = {
+  id: string;
+  booking_id: string;
+  kind: 'in' | 'refund';
+  amount: number;
+  method: (typeof METHODS)[number];
+  date: ISO;
+  note: string;
+  by_name: string;
+  created_at: number;
+  bank_from: string;
+  bank_to: string;
+  reference: string;
+};
+type RequirementRow = { id: string; name: string; qty: number; unit: string; price: number; note: string };
 type ChargeRow = { id: string; booking_id: string; label: string; amount: number; by_name: string; created_at: number };
 type FoodRow = { name: string; unit: string; qty: number; price: number };
 type ExpenseRow = {
@@ -128,10 +147,11 @@ async function accountOf(env: Env, hallId: string, id: string, withPhone: boolea
   const { lead, days } = await daysOf(env, hallId, id);
   const ids = days.map((d) => d.id);
   const marks = ids.map(() => '?').join(', ');
-  const [food, charges, payments] = await env.DB.batch([
+  const [food, charges, payments, extras] = await env.DB.batch([
     env.DB.prepare(`SELECT name, unit, qty, price FROM booking_food WHERE booking_id IN (${marks}) ORDER BY created_at`).bind(...ids),
     env.DB.prepare('SELECT * FROM booking_charges WHERE booking_id = ? ORDER BY created_at').bind(lead.id),
     env.DB.prepare('SELECT * FROM booking_payments WHERE booking_id = ? ORDER BY date, created_at').bind(lead.id),
+    env.DB.prepare('SELECT id, name, qty, unit, price, note FROM booking_requirements WHERE booking_id = ? ORDER BY position, created_at').bind(lead.id),
   ]);
   const live = days.filter((d) => LIVE.includes(d.status));
   const several = days.length > 1;
@@ -143,21 +163,39 @@ async function accountOf(env: Env, hallId: string, id: string, withPhone: boolea
       label: several ? `إيجار اليوم ${days.indexOf(d) + 1} · ${arDate(d.date)}` : 'إيجار القاعة',
       detail: d.slot_label,
       amount: d.price,
+      qty: 1,
+      unit: d.slot_label || 'يوم',
+      unitPrice: d.price,
+      note: '',
     })),
     ...(live.length ? (food.results as FoodRow[]) : [])
       .filter((f) => f.qty * f.price > 0)
-      .map((f) => ({ kind: 'food' as const, id: null, label: f.name, detail: qtyText(f.qty, f.unit), amount: f.qty * f.price })),
-    ...(charges.results as ChargeRow[]).map((ch) => ({ kind: 'charge' as const, id: ch.id, label: ch.label, detail: ch.by_name, amount: ch.amount })),
+      .map((f) => ({ kind: 'food' as const, id: null, label: f.name, detail: qtyText(f.qty, f.unit), amount: f.qty * f.price, qty: f.qty, unit: UNIT_WORD[f.unit] ?? '', unitPrice: f.price, note: '' })),
+    // What the customer asked of the hall besides the food, as written on the booking card.
+    ...(live.length ? (extras.results as RequirementRow[]) : [])
+      .filter((r) => r.qty * r.price > 0)
+      .map((r) => ({ kind: 'extra' as const, id: r.id, label: r.name, detail: `${r.qty}${r.unit ? ` ${r.unit}` : ''}`, amount: r.qty * r.price, qty: r.qty, unit: r.unit, unitPrice: r.price, note: r.note })),
+    ...(charges.results as ChargeRow[]).map((ch) => ({ kind: 'charge' as const, id: ch.id, label: ch.label, detail: ch.by_name, amount: ch.amount, qty: null, unit: '', unitPrice: null, note: '' })),
   ];
   const deposit = depositOf(env, lead, days);
   const list = [
-    ...(deposit.amount > 0 ? [{ id: null, kind: 'deposit' as const, amount: deposit.amount, method: deposit.method, date: deposit.date, note: 'العربون', byName: '', auto: true }] : []),
-    ...(payments.results as PaymentRow[]).map((p) => ({ id: p.id, kind: p.kind, amount: p.amount, method: p.method, date: p.date, note: p.note, byName: p.by_name, auto: false })),
-    ...(deposit.back ? [{ id: null, kind: 'refund' as const, amount: deposit.back.amount, method: deposit.method, date: deposit.back.date, note: 'إرجاع العربون', byName: '', auto: true }] : []),
+    ...(deposit.amount > 0 ? [{ id: null, kind: 'deposit' as const, amount: deposit.amount, method: deposit.method, date: deposit.date, note: 'العربون', byName: '', auto: true, transfer: null }] : []),
+    ...(payments.results as PaymentRow[]).map((p) => ({
+      id: p.id,
+      kind: p.kind,
+      amount: p.amount,
+      method: p.method,
+      date: p.date,
+      note: p.note,
+      byName: p.by_name,
+      auto: false,
+      transfer: p.method === 'transfer' && (p.bank_from || p.bank_to || p.reference) ? { bankFrom: p.bank_from, bankTo: p.bank_to, reference: p.reference } : null,
+    })),
+    ...(deposit.back ? [{ id: null, kind: 'refund' as const, amount: deposit.back.amount, method: deposit.method, date: deposit.back.date, note: 'إرجاع العربون', byName: '', auto: true, transfer: null }] : []),
   ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const sum = (kind: string) => lines.filter((l) => l.kind === kind).reduce((n, l) => n + l.amount, 0);
   const paid = list.reduce((n, p) => n + (p.kind === 'refund' ? -p.amount : p.amount), 0);
-  const bill = sum('rent') + sum('food') + sum('charge');
+  const bill = sum('rent') + sum('food') + sum('extra') + sum('charge');
   return {
     booking: {
       id: lead.id,
@@ -165,6 +203,11 @@ async function accountOf(env: Env, hallId: string, id: string, withPhone: boolea
       customerName: lead.customer_name,
       /** Only for those allowed to see the hall's customers. */
       customerPhone: withPhone ? lead.customer_phone : null,
+      /** Who answers for the event besides the customer: their numbers only for those allowed to see the hall's customers. */
+      contacts: [
+        { name: lead.contact1_name, phone: withPhone ? lead.contact1_phone : '' },
+        { name: lead.contact2_name, phone: withPhone ? lead.contact2_phone : '' },
+      ].filter((x) => x.name),
       eventType: lead.event_type,
       guests: lead.guests,
       status: lead.status,
@@ -174,7 +217,7 @@ async function accountOf(env: Env, hallId: string, id: string, withPhone: boolea
     },
     lines,
     payments: list,
-    totals: { rent: sum('rent'), food: sum('food'), charges: sum('charge'), bill, paid, remaining: bill - paid },
+    totals: { rent: sum('rent'), food: sum('food'), extras: sum('extra'), charges: sum('charge'), bill, paid, remaining: bill - paid },
     /** A deposit the hall must still give back. */
     depositOwed: deposit.owed ? deposit.amount : 0,
   };
@@ -186,7 +229,7 @@ const monthOf = (d: string) => d.slice(0, 7);
 
 async function reportOf(env: Env, hallId: string, from: ISO, to: ISO) {
   const db = env.DB;
-  const [rent, food, charges, received, spent, wages, store, deposits, dues, refunds, unpaid] = await db.batch([
+  const [rent, food, charges, received, spent, wages, store, deposits, dues, refunds, unpaid, extras] = await db.batch([
     // Sales: what confirmed events in these days are worth, by the day of the event.
     db.prepare(`SELECT substr(date, 1, 7) AS m, SUM(price) AS n, COUNT(DISTINCT COALESCE(group_id, id)) AS events FROM bookings WHERE hall_id = ? AND status = 'confirmed' AND date BETWEEN ? AND ? GROUP BY m`).bind(hallId, from, to),
     db
@@ -223,6 +266,7 @@ async function reportOf(env: Env, hallId: string, from: ISO, to: ISO) {
         `SELECT l.lead, b.code, b.customer_name, l.date, l.rent, l.deposit,
                 (SELECT COALESCE(SUM(f.qty * f.price), 0) FROM booking_food f JOIN bookings x ON x.id = f.booking_id WHERE x.hall_id = ?1 AND COALESCE(x.group_id, x.id) = l.lead) AS food,
                 (SELECT COALESCE(SUM(amount), 0) FROM booking_charges WHERE booking_id = l.lead) AS charges,
+                (SELECT COALESCE(SUM(qty * price), 0) FROM booking_requirements WHERE booking_id = l.lead) AS extras,
                 (SELECT COALESCE(SUM(CASE kind WHEN 'in' THEN amount ELSE -amount END), 0) FROM booking_payments WHERE booking_id = l.lead) AS paid
          FROM (SELECT COALESCE(group_id, id) AS lead, MIN(date) AS date, SUM(price) AS rent, SUM(deposit) AS deposit
                FROM bookings WHERE hall_id = ?1 AND status = 'confirmed' GROUP BY lead) l
@@ -237,13 +281,20 @@ async function reportOf(env: Env, hallId: string, from: ISO, to: ISO) {
       )
       .bind(hallId),
     db.prepare(`SELECT COALESCE(SUM(wage), 0) AS n, COUNT(*) AS shifts FROM staff_shifts WHERE hall_id = ? AND status IN ('present', 'late') AND paid = 0 AND wage > 0`).bind(hallId),
+    // What customers asked of the hall besides the food, by the day of the event.
+    db
+      .prepare(
+        `SELECT substr(b.date, 1, 7) AS m, SUM(r.qty * r.price) AS n FROM booking_requirements r JOIN bookings b ON b.id = r.booking_id
+         WHERE r.hall_id = ? AND b.status = 'confirmed' AND b.date BETWEEN ? AND ? GROUP BY m`,
+      )
+      .bind(hallId, from, to),
   ]);
 
   type M = { m: string; n: number };
   const months = new Map<string, { month: string; sales: number; received: number; spent: number }>();
   const at = (m: string) => months.get(m) ?? (months.set(m, { month: m, sales: 0, received: 0, spent: 0 }), months.get(m)!);
   const total = (rows: unknown[]) => (rows as M[]).reduce((n, r) => n + (r.n ?? 0), 0);
-  for (const r of [...rent.results, ...food.results, ...charges.results] as M[]) at(r.m).sales += r.n ?? 0;
+  for (const r of [...rent.results, ...food.results, ...extras.results, ...charges.results] as M[]) at(r.m).sales += r.n ?? 0;
 
   let depositsIn = 0;
   let depositsBack = 0;
@@ -269,18 +320,21 @@ async function reportOf(env: Env, hallId: string, from: ISO, to: ISO) {
   }
   for (const r of [...wages.results, ...store.results] as M[]) at(r.m).spent += r.n ?? 0;
 
-  const sales = { rent: total(rent.results), food: total(food.results), charges: total(charges.results), events: (rent.results as { events: number }[]).reduce((n, r) => n + r.events, 0) };
+  const sales = { rent: total(rent.results), food: total(food.results), extras: total(extras.results), charges: total(charges.results), events: (rent.results as { events: number }[]).reduce((n, r) => n + r.events, 0) };
   const receivedTotal = depositsIn + paymentsIn - depositsBack - paymentsBack;
   const spentAuto = { wages: total(wages.results), store: total(store.results) };
   const spentTotal = Object.values(byCategory).reduce((n, v) => n + v, 0) + spentAuto.wages + spentAuto.store;
-  const owing = (dues.results as { lead: string; code: string; customer_name: string; date: ISO; rent: number; deposit: number; food: number; charges: number; paid: number }[])
-    .map((r) => ({ bookingId: r.lead, code: r.code, customerName: r.customer_name, date: r.date, bill: r.rent + r.food + r.charges, remaining: r.rent + r.food + r.charges - r.deposit - r.paid }))
+  const owing = (dues.results as { lead: string; code: string; customer_name: string; date: ISO; rent: number; deposit: number; food: number; extras: number; charges: number; paid: number }[])
+    .map((r) => {
+      const bill = r.rent + r.food + r.extras + r.charges;
+      return { bookingId: r.lead, code: r.code, customerName: r.customer_name, date: r.date, bill, remaining: bill - r.deposit - r.paid };
+    })
     .filter((r) => r.remaining > 0);
   const unpaidRow = unpaid.results[0] as { n: number; shifts: number };
   return {
     from,
     to,
-    sales: { ...sales, total: sales.rent + sales.food + sales.charges },
+    sales: { ...sales, total: sales.rent + sales.food + sales.extras + sales.charges },
     received: { deposits: depositsIn, payments: paymentsIn, refunds: depositsBack + paymentsBack, total: receivedTotal },
     spent: { byCategory, ...spentAuto, total: spentTotal },
     net: receivedTotal - spentTotal,
@@ -337,12 +391,24 @@ export function invoicePage(b: HallBundle, a: Account, issued: ISO, nonce: strin
   const k = a.booking;
   const row = (label: string, value: string) => `<tr><th>${escape(label)}</th><td>${value}</td></tr>`;
   const when = k.days.map((d, i) => `${k.days.length > 1 ? `اليوم ${i + 1}: ` : ''}${escape(longDate(d.date))} · ${escape(d.slotLabel ? `${d.slotLabel} · ` : '')}${escape(clockText(d.startMin))} – ${escape(clockText(d.endMin))}`).join('<br>');
+  // The columns of the hall's own invoice form: item, quantity, unit, unit price, total, notes.
   const lines = a.lines
-    .map((l) => `<tr><td>${escape(l.label)}${l.kind === 'charge' ? '' : l.detail ? `<div class="sub">${escape(l.detail)}</div>` : ''}</td><td class="num">${escape(moneyText(l.amount))}</td></tr>`)
+    .map(
+      (l, i) =>
+        `<tr><td class="n">${i + 1}</td><td>${escape(l.label)}${l.kind === 'rent' && l.detail ? `<div class="sub">${escape(l.detail)}</div>` : ''}</td>` +
+        `<td class="c">${l.qty === null || l.kind === 'rent' ? '—' : escape(String(l.qty))}</td><td class="c">${l.kind === 'rent' ? '—' : escape(l.unit || '—')}</td>` +
+        `<td class="num">${l.unitPrice === null || l.kind === 'rent' ? '—' : escape(moneyText(l.unitPrice))}</td><td class="num">${escape(moneyText(l.amount))}</td>` +
+        `<td class="sub">${escape(l.note || '')}</td></tr>`,
+    )
     .join('');
+  const how = (p: Account['payments'][number]) =>
+    [METHOD_TEXT[p.method], p.transfer?.bankFrom ? `من ${p.transfer.bankFrom}` : '', p.transfer?.bankTo ? `إلى ${p.transfer.bankTo}` : '', p.transfer?.reference ? `مرجع ${p.transfer.reference}` : '']
+      .filter(Boolean)
+      .join(' · ');
   const pays = a.payments
-    .map((p) => `<tr><td>${escape(longDate(p.date))}</td><td>${escape(p.note || (p.kind === 'refund' ? 'مُرجَع للزبون' : 'دفعة'))}</td><td>${escape(METHOD_TEXT[p.method])}</td><td class="num">${escape(moneyText(p.kind === 'refund' ? -p.amount : p.amount))}</td></tr>`)
+    .map((p) => `<tr><td>${escape(longDate(p.date))}</td><td>${escape(p.note || (p.kind === 'refund' ? 'مُرجَع للزبون' : 'دفعة'))}</td><td>${escape(how(p))}</td><td class="num">${escape(moneyText(p.kind === 'refund' ? -p.amount : p.amount))}</td></tr>`)
     .join('');
+  const contacts = k.contacts.map((x) => `${escape(x.name)}${x.phone ? ` · <span class="ltr">${escape(x.phone)}</span>` : ''}`).join('<br>');
   const terms = (h.contract_terms ?? '').trim();
   const status = k.status === 'confirmed' ? 'مؤكد' : k.live ? 'لم يُؤكَّد بعد' : 'ملغى';
   return `<!doctype html>
@@ -368,6 +434,10 @@ export function invoicePage(b: HallBundle, a: Account, issued: ISO, nonce: strin
   .lines td, .lines th { padding: 8px 6px; border-bottom: 1px solid #E7DFD3; text-align: start; }
   .lines th { background: #F6F1EA; font-weight: 600; font-size: 13px; }
   .num { text-align: left !important; white-space: nowrap; }
+  .lines .n { width: 28px; color: #6B625B; }
+  .lines .c { text-align: center !important; white-space: nowrap; }
+  .items td.sub { min-width: 80px; }
+  .wrap { overflow-x: auto; }
   .ltr { direction: ltr; unicode-bidi: isolate; }
   .totals { margin-top: 10px; margin-inline-start: auto; width: min(340px, 100%); }
   .totals td { padding: 5px 6px; }
@@ -392,12 +462,13 @@ export function invoicePage(b: HallBundle, a: Account, issued: ISO, nonce: strin
 <table class="info">
   ${row('الزبون', escape(k.customerName))}
   ${k.customerPhone ? row('الهاتف', `<span class="ltr">${escape(k.customerPhone)}</span>`) : ''}
+  ${contacts ? row(k.contacts.length > 1 ? 'المسؤولان' : 'المسؤول', contacts) : ''}
   ${row('المناسبة', escape([k.eventType, k.guests ? `${k.guests} ضيف` : ''].filter(Boolean).join(' · ') || '—'))}
   ${row(k.days.length > 1 ? 'الأيام' : 'الموعد', when)}
   ${row('حالة الحجز', escape(status))}
 </table>
 <h2>تفاصيل الفاتورة</h2>
-<table class="lines"><thead><tr><th>البند</th><th class="num">المبلغ</th></tr></thead><tbody>${lines || '<tr><td colspan="2" class="muted">لا بنود.</td></tr>'}</tbody></table>
+<div class="wrap"><table class="lines items"><thead><tr><th class="n">ت</th><th>الصنف</th><th class="c">الكمية</th><th class="c">الوحدة</th><th class="num">سعر الوحدة</th><th class="num">الإجمالي</th><th>ملاحظات</th></tr></thead><tbody>${lines || '<tr><td colspan="7" class="muted">لا بنود.</td></tr>'}</tbody></table></div>
 <table class="totals">
   <tr><td>المجموع</td><td class="num">${escape(moneyText(a.totals.bill))}</td></tr>
   <tr><td>المدفوع</td><td class="num">${escape(moneyText(a.totals.paid))}</td></tr>
@@ -429,13 +500,16 @@ export function accountsRoutes(app: App) {
     const hallId = hall.hall.id;
     const before = await accountOf(c.env, hallId, c.req.param('booking'), false);
     const kind = b.kind === 'refund' ? 'refund' : 'in';
+    const method = pick(METHODS, b.method, 'cash');
     const amount = num(b.amount, 1, MAX_MONEY, 'المبلغ');
     if (kind === 'refund' && amount > before.totals.paid) fail(409, 'TOO_MUCH', `المدفوع على هذا الحجز ${moneyText(before.totals.paid)} فقط.`);
     const date = dayOf(c.env, b.date);
     await c.env.DB.batch([
       c.env.DB
-        .prepare('INSERT INTO booking_payments (id, hall_id, booking_id, kind, amount, method, date, note, by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(uid(), hallId, before.booking.id, kind, amount, pick(METHODS, b.method, 'cash'), date, str(b.note, 200), user.name ?? '', Date.now()),
+        .prepare(
+          'INSERT INTO booking_payments (id, hall_id, booking_id, kind, amount, method, date, note, by_name, created_at, bank_from, bank_to, reference) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .bind(uid(), hallId, before.booking.id, kind, amount, method, date, str(b.note, 200), user.name ?? '', Date.now(), ...Object.values(transferOf(b, method, allowedFeatures(hall.hall).transfers))),
       audit(c.env, user, kind === 'in' ? 'accounts.payment' : 'accounts.refund', hallId, `${before.booking.code}: ${amount}`),
     ]);
     return c.json(await accountOf(c.env, hallId, before.booking.id, allows(access, 'bookings')));

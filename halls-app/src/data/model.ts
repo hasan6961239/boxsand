@@ -440,7 +440,8 @@ export type PayMethod = 'cash' | 'transfer' | 'card' | 'cheque' | 'other';
 export type ExpenseCategory = 'food' | 'supplies' | 'utilities' | 'maintenance' | 'rent' | 'wages' | 'marketing' | 'other';
 
 /** A line of a booking's bill: the rent of a day, food sold, or an extra (a negative one is a discount). */
-export type BillLine = { kind: 'rent' | 'food' | 'charge'; id: string | null; label: string; detail: string; amount: number };
+/** 'extra': what the customer asked of the hall besides the food, written on the booking card (the halls' web page). */
+export type BillLine = { kind: 'rent' | 'food' | 'extra' | 'charge'; id: string | null; label: string; detail: string; amount: number };
 
 /** Money that changed hands: the deposit and its return come from the booking itself (`auto`), the rest was written in. */
 export type AccountPayment = { id: string | null; kind: 'deposit' | 'in' | 'refund'; amount: number; method: PayMethod; date: ISO; note: string; byName: string; auto: boolean };
@@ -464,7 +465,7 @@ export type BookingAccount = {
   lines: BillLine[];
   payments: AccountPayment[];
   /** `remaining` below zero: the customer's money at the hall. */
-  totals: { rent: number; food: number; charges: number; bill: number; paid: number; remaining: number };
+  totals: { rent: number; food: number; extras?: number; charges: number; bill: number; paid: number; remaining: number };
   /** A deposit the hall must still give back. */
   depositOwed: number;
 };

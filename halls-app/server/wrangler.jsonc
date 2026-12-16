@@ -9,7 +9,10 @@
   "preview_urls": false,
   // The developers' dashboard (admin/) is bundled into the Worker as text and
   // served next to the API (src/dashboard.ts).
-  "rules": [{ "type": "Text", "globs": ["**/*.html", "**/*.css", "**/*.js.txt"], "fallthrough": false }],
+  "rules": [
+    { "type": "Text", "globs": ["**/*.html", "**/*.css", "**/*.js.txt"], "fallthrough": false },
+    { "type": "Data", "globs": ["**/*.woff2", "**/*.png"], "fallthrough": false }
+  ],
   "d1_databases": [
     {
       "binding": "DB",

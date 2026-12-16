@@ -15,6 +15,8 @@ export type User = {
   blocked: number;
   /** Only for accounts that sign in with a phone number. */
   password_hash?: string | null;
+  /** The look chosen for the halls' web page ('' = the default). */
+  ui_theme?: string;
   created_at: number;
   last_seen_at: number;
 };
@@ -407,6 +409,8 @@ export const publicUser = (u: User, hallIds: string[], staff: StaffLink | null =
   hallIds,
   /** For an employee's account: the hall, the job and what the owner allows. Null for everyone else. */
   staff,
+  /** The look of the halls' web page this account chose; null for the default. */
+  theme: u.ui_theme || null,
 });
 
 /** The signed-in account as the app sees it. */

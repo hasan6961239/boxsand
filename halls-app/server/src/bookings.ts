@@ -1,8 +1,8 @@
 import { ERP_ALLOWED, purgeAuthFlows, type User } from './auth';
 import { sendPush } from './push';
 import { quote } from '../../src/data/pricing';
-import { LIVE, hallFeatures, loadHall, openToCustomers, openWindow, periodSpan, pricingHall, sellable, type HallBundle, type HallRow } from './halls';
-import { addDays, addWorkingMinutes, arDate, arDateSql, dayNumber, fail, int, isISO, isWorkingTime, localClock, phoneOf, str, uid, type Env, type ISO } from './util';
+import { LIVE, allowedFeatures, hallFeatures, loadHall, openToCustomers, openWindow, periodSpan, pricingHall, sellable, type HallBundle, type HallRow } from './halls';
+import { addDays, addWorkingMinutes, arDate, arDateSql, dayNumber, fail, int, isISO, isWorkingTime, localClock, num, phoneOf, str, uid, type Env, type ISO } from './util';
 
 export const MAX_ACTIVE_HOLDS = 2;
 /** New bookings one account may place in a day. Each one rings a hall and may store a photo. */
@@ -58,6 +58,11 @@ export type BookingRow = {
   /** The price before an offer; null for bookings made before offers existed. */
   list_price: number | null;
   offer_id: string | null;
+  /** Who answers for the event besides the customer: kept on every day of the booking. */
+  contact1_name?: string;
+  contact1_phone?: string;
+  contact2_name?: string;
+  contact2_phone?: string;
 };
 
 /** One day of a booking that covers several. */
@@ -163,6 +168,11 @@ export const bookingOut = (b: BookingRow, groups?: Groups) => ({
   listPrice: b.list_price ?? b.price,
   groupId: b.group_id ?? null,
   group: b.group_id && groups?.get(b.group_id) ? groupOut(groups.get(b.group_id)!) : null,
+  /** The two people who answer for the event besides the customer; empty when not given. */
+  contacts: [
+    { name: b.contact1_name ?? '', phone: b.contact1_phone ?? '' },
+    { name: b.contact2_name ?? '', phone: b.contact2_phone ?? '' },
+  ],
 });
 
 /** A booking as sent to the apps, with its other days when it covers several. */
@@ -385,8 +395,9 @@ async function insertIfFree(env: Env, rows: NewRow[], now: number) {
         .prepare(
           `INSERT INTO bookings (id, code, hall_id, user_id, date, period_id, slot_label, start_min, end_min, start_abs, end_abs,
                                  status, event_type, guests, customer_name, customer_phone, notes, price, deposit, source, created_at, expires_at,
-                                 group_id, event_type_id, list_price, offer_id, confirmed_at)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                                 group_id, event_type_id, list_price, offer_id, confirmed_at,
+                                 contact1_name, contact1_phone, contact2_name, contact2_phone)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
            WHERE NOT EXISTS (SELECT 1 FROM bookings b WHERE b.hall_id = ? AND b.start_abs < ? AND b.end_abs > ? AND ${LIVE})
              AND NOT EXISTS (SELECT 1 FROM blocks k WHERE k.hall_id = ? AND k.date = ? AND (k.period_id IS NULL OR k.period_id = ?))
              ${i ? 'AND (SELECT COUNT(*) FROM bookings WHERE group_id = ?) = ?' : ''}`,
@@ -395,6 +406,7 @@ async function insertIfFree(env: Env, rows: NewRow[], now: number) {
           row.id, row.code, row.hall_id, row.user_id, row.date, row.period_id, row.slot_label, row.start_min, row.end_min, row.start_abs, row.end_abs,
           row.status, row.event_type, row.guests, row.customer_name, row.customer_phone, row.notes, row.price, row.deposit, row.source, row.created_at, row.expires_at,
           row.group_id, row.event_type_id, row.list_price, row.offer_id, row.status === 'confirmed' ? row.created_at : null,
+          row.contact1_name ?? '', row.contact1_phone ?? '', row.contact2_name ?? '', row.contact2_phone ?? '',
           row.hall_id, row.end_abs, row.start_abs, now,
           row.hall_id, row.date, row.period_id,
           // Each later day goes in only if every day before it did.
@@ -513,15 +525,64 @@ export async function createBooking(env: Env, user: User, body: NewBooking): Pro
   return getBooking(env, id);
 }
 
+/** How money is paid, as the accounts list it. */
+export const PAY_METHODS = ['cash', 'transfer', 'card', 'cheque', 'other'] as const;
+export type PayMethod = (typeof PAY_METHODS)[number];
+const MAX_MONEY = 10_000_000;
+
+/** The two people who answer for an event, as typed: each a name and a number, either may be left empty. */
+export function contactsOf(v: unknown): { contact1_name: string; contact1_phone: string; contact2_name: string; contact2_phone: string } {
+  const list = Array.isArray(v) ? v : [];
+  const one = (i: number) => {
+    const c = (list[i] ?? {}) as Record<string, unknown>;
+    const name = str(c.name, 80);
+    const raw = str(c.phone, 30);
+    const phone = raw ? phoneOf(raw) : '';
+    if (raw && !phone) fail(400, 'BAD_PHONE', `رقم هاتف المسؤول ${i === 0 ? 'الأول' : 'الثاني'} غير صحيح. اكتب رقماً ليبياً مثل 0912345678.`);
+    if (phone && !name) fail(400, 'BAD_NAME', `اكتب اسم المسؤول ${i === 0 ? 'الأول' : 'الثاني'} مع رقمه.`);
+    return { name, phone: phone ?? '' };
+  };
+  const [a, b] = [one(0), one(1)];
+  return { contact1_name: a.name, contact1_phone: a.phone, contact2_name: b.name, contact2_phone: b.phone };
+}
+
+/** A transfer's details, kept only where the developers allow them for the hall. */
+export function transferOf(v: Record<string, unknown>, method: PayMethod, allowed: boolean) {
+  if (!allowed || method !== 'transfer') return { bank_from: '', bank_to: '', reference: '' };
+  return { bank_from: str(v.bankFrom, 60), bank_to: str(v.bankTo, 60), reference: str(v.reference, 60) };
+}
+
+/** What a booking typed in by the hall would cost, day by day, before it is saved (the booking card's rent field). */
+export async function quoteManual(env: Env, hallId: string, body: Record<string, unknown>): Promise<{ price: number; days: { date: ISO; price: number; list: number }[] }> {
+  const hall = await loadHall(env, hallId);
+  const days = daysOf(hall, body as NewBooking, localClock(Date.now(), env.TIMEZONE).date, true);
+  const priced = days.map((d) => {
+    const slot = resolveSlot(hall, d.date, body as NewBooking, d.event, true);
+    return { date: d.date, price: slot.price, list: slot.list };
+  });
+  return { price: priced.reduce((n, d) => n + d.price, 0), days: priced };
+}
+
 export async function createManualBooking(env: Env, actor: User, hallId: string, body: Record<string, unknown>): Promise<BookingRow> {
   const now = Date.now();
   const hall = await loadHall(env, hallId);
-  const days = daysOf(hall, body as NewBooking, localClock(now, env.TIMEZONE).date, true);
+  const today = localClock(now, env.TIMEZONE).date;
+  const days = daysOf(hall, body as NewBooking, today, true);
   const name = str(body.customerName, 80);
   const phone = phoneOf(body.customerPhone);
   if (name.length < 3) fail(400, 'BAD_NAME', 'اكتب اسم الزبون.');
   if (!phone) fail(400, 'BAD_PHONE', 'اكتب رقم هاتف ليبي صحيح.');
   const confirmed = body.status !== 'tentative';
+  const allowed = allowedFeatures(hall.hall);
+  // From the booking card on the web: the money paid is written down as it is, so no deposit is assumed.
+  const card = body.card === true;
+  const contacts = allowed.contacts ? contactsOf(body.contacts) : {};
+  const agreed = body.price === undefined || body.price === null || body.price === '' ? null : num(body.price, 0, MAX_MONEY, 'قيمة أجرة الصالة');
+  const paidIn = card && body.paid && typeof body.paid === 'object' ? (body.paid as Record<string, unknown>) : null;
+  const paidAmount = paidIn && paidIn.amount !== undefined && paidIn.amount !== '' && paidIn.amount !== null ? num(paidIn.amount, 0, MAX_MONEY, 'القيمة المدفوعة') : 0;
+  // The day the money came (a transfer may have been sent the day before); never a day still to come.
+  const paidOn = isISO(paidIn?.date) && (paidIn!.date as ISO) <= today ? (paidIn!.date as ISO) : today;
+  const method: PayMethod = PAY_METHODS.includes(paidIn?.method as never) ? (paidIn!.method as PayMethod) : 'cash';
   const rows = await rowsFor(
     env,
     hall,
@@ -538,12 +599,30 @@ export async function createManualBooking(env: Env, actor: User, hallId: string,
       source: 'manual',
       created_at: now,
       expires_at: confirmed ? null : now + hall.hall.hold_hours * 3_600_000,
+      ...contacts,
     },
     true,
   );
+  // The rent agreed with the customer, for a booking of one day; several days keep each day's own price.
+  if (agreed !== null && rows.length === 1) Object.assign(rows[0], { price: agreed, list_price: agreed, offer_id: null, deposit: Math.min(hall.hall.deposit, agreed) });
+  if (card) for (const r of rows) r.deposit = 0;
   await insertIfFree(env, rows, now);
-  await audit(env, actor, 'booking.manual', rows[0].id, `${hall.hall.name} ${rows.map((r) => r.date).join(' ')}`).run();
-  return getBooking(env, rows[0].id);
+  const lead = rows[0].id;
+  await env.DB.batch([
+    audit(env, actor, 'booking.manual', lead, `${hall.hall.name} ${rows.map((r) => r.date).join(' ')}`),
+    ...(paidAmount > 0
+      ? [
+          env.DB
+            .prepare(
+              `INSERT INTO booking_payments (id, hall_id, booking_id, kind, amount, method, date, note, by_name, created_at, bank_from, bank_to, reference)
+               VALUES (?, ?, ?, 'in', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .bind(uid(), hallId, lead, paidAmount, method, paidOn, 'دفعة عند الحجز', actor.name ?? '', now, ...Object.values(transferOf(paidIn!, method, allowed.transfers))),
+          audit(env, actor, 'accounts.payment', hallId, `${rows[0].code}: ${paidAmount}`),
+        ]
+      : []),
+  ]);
+  return getBooking(env, lead);
 }
 
 /** The customer says the deposit was sent. From here the hall's phone rings until it answers. */
