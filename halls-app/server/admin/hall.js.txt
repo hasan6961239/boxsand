@@ -2393,9 +2393,9 @@ function themePreview(k) {
     box('top:12px;right:12px;width:40px;height:12px;border-radius:999px;background:#74CDEB'),
     [0, 1, 2].map((n) => box(`top:14px;right:${62 + n * 40}px;width:30px;height:8px;border-radius:4px;background:rgba(255,255,255,.5)`)),
     [['#74CDEB', 0], ['#38C6A6', 1], ['#F17463', 2], ['#EEF3F6', 3]].map(([c, n]) => [
-      box(`top:36px;right:${12 + n * 24}%;width:21%;height:104px;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14)`),
-      box(`top:46px;right:calc(${12 + n * 24}% + 6px);width:calc(21% - 12px);height:30px;border-radius:8px;background:${c}`),
-      box(`top:82px;right:calc(${12 + n * 24}% + 6px);width:calc(21% - 12px);height:30px;border-radius:8px;background:${c};opacity:.8`),
+      box(`top:36px;right:${4 + n * 24}%;width:21%;height:104px;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14)`),
+      box(`top:46px;right:calc(${4 + n * 24}% + 6px);width:calc(21% - 12px);height:30px;border-radius:8px;background:${c}`),
+      box(`top:82px;right:calc(${4 + n * 24}% + 6px);width:calc(21% - 12px);height:30px;border-radius:8px;background:${c};opacity:.8`),
     ]).flat());
 }
 
