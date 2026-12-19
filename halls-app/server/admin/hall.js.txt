@@ -3494,3 +3494,6 @@ async function newCard(x, params) {
           h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { class: 'btn primary', type: 'button', onclick: save }, 'حفظ البطاقة'))))),
   ];
 }
+
+// The looks and their motion, shared with the developers' dashboard.
+export { THEMES, THEME_INFO, applyTheme, setTheme, loadThemeCss, toggleMode, slidePill, enter, countUp, toastUndo, themePreview };

@@ -627,6 +627,8 @@ html[data-theme="glass"] .photo { background: rgba(255, 255, 255, .06); }
   html[data-theme="teal"] .shell { padding: 0 14px; }
   html[data-theme="teal"] .nav a { color: var(--shell-muted); }
   html[data-theme="teal"] .nav a[aria-current="page"] { background: #fff; color: var(--primary); }
+  html[data-theme] .nav .badge { position: static; transform: none; margin: 0; margin-inline-start: 6px; }
+  html[data-theme] .tile b { font-size: 24px; white-space: nowrap; }
   html[data-theme="glass"] .shell { padding: 0 14px; }
   html[data-theme="glass"] .rail { display: none; }
   html[data-theme] .hero .big { font-size: 54px; }

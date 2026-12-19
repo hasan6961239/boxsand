@@ -128,6 +128,23 @@ const ACTIONS = {
   'plan.renew': 'تجديد اشتراك', 'plan.payment.remove': 'حذف دفعة اشتراك', 'booking.admin_edit': 'تعديل حجز من اللوحة',
   'user.delete': 'حذف حساب', 'settings.update': 'تعديل إعدادات التطبيق', 'city.create': 'إضافة مدينة', 'city.update': 'تعديل مدينة',
   'broadcast.send': 'رسالة جماعية', 'user.password_reset': 'كلمة سر جديدة لحساب',
+  // The hall's own system, written by its owner and staff.
+  'booking.card': 'تعديل بطاقة حجز', 'booking.requirements': 'متطلبات حجز', 'booking.work_order': 'أمر عمل',
+  'goods.in': 'استلام أصناف زبون', 'goods.out': 'ترجيع أصناف زبون', 'goods.remove': 'حذف صنف زبون',
+  'staff.add': 'إضافة موظف', 'staff.update': 'تعديل موظف', 'staff.remove': 'حذف موظف',
+  'staff.shift.add': 'توزيع موظف على يوم', 'staff.shift.update': 'تعديل يوم عمل', 'staff.shift.remove': 'حذف يوم عمل',
+  'food.add': 'إضافة صنف أكل', 'food.update': 'تعديل صنف أكل', 'food.remove': 'حذف صنف أكل', 'food.booking': 'أكل حجز',
+  'food.menu.add': 'إضافة قائمة أكل', 'food.menu.update': 'تعديل قائمة أكل', 'food.menu.remove': 'حذف قائمة أكل',
+  'food.caterer.add': 'إضافة متعهد', 'food.caterer.update': 'تعديل متعهد', 'food.caterer.remove': 'حذف متعهد',
+  'store.add': 'إضافة صنف مخزن', 'store.update': 'تعديل صنف مخزن', 'store.remove': 'حذف صنف مخزن',
+  'store.in': 'إدخال للمخزن', 'store.out': 'صرف من المخزن', 'store.undo': 'تراجع عن حركة مخزن',
+  'accounts.payment': 'دفعة زبون', 'accounts.refund': 'إرجاع لزبون', 'accounts.payment.remove': 'حذف دفعة زبون',
+  'accounts.charge': 'إضافة أو خصم على حجز', 'accounts.charge.remove': 'حذف إضافة أو خصم', 'accounts.invoice': 'فاتورة',
+  'accounts.expense': 'مصروف', 'accounts.expense.update': 'تعديل مصروف', 'accounts.expense.remove': 'حذف مصروف',
+  'accounts.expense_type': 'نوع مصروف جديد', 'accounts.expense_type.update': 'تعديل نوع مصروف', 'accounts.settings': 'إعدادات الحسابات',
+  'accounts.close': 'إقفال يوم', 'accounts.close.remove': 'فتح يوم مقفل', 'accounts.withdrawal': 'سحب صاحب الصالة',
+  'accounts.withdrawal.remove': 'حذف سحب', 'accounts.pay_type': 'نوع أجر موظف', 'accounts.pay.remove': 'حذف حركة أجر',
+  'accounts.pay.payment': 'صرف أجر', 'accounts.pay.advance': 'سلفة موظف', 'accounts.pay.deduction': 'خصم على موظف', 'accounts.pay.bonus': 'مكافأة موظف',
 };
 const AUDIENCES = { all: 'كل الحسابات', customers: 'الزبائن فقط', owners: 'أصحاب الصالات فقط' };
 const num = (n) => Math.round(n ?? 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -252,6 +269,21 @@ function renderLogin(message) {
     );
   }
   app.replaceChildren(h('div', { class: 'login' }, box));
+  themedLogin(box);
+}
+
+/** The sign-in page in the look last used on this computer (the first look on a new one). */
+async function themedLogin(box) {
+  try {
+    look ??= await import('/hall.js');
+    await look.loadThemeCss();
+    let t = null;
+    try { t = localStorage.getItem(THEME_KEY); } catch {}
+    look.applyTheme(look.THEMES.includes(t) ? t : 'teal');
+    box.classList.add('reveal');
+  } catch {
+    // The plain page is still a working sign-in.
+  }
 }
 
 /* ───────────── shell and routing ───────────── */
@@ -304,6 +336,7 @@ const ROUTES = [
   ['settings', 'إعدادات التطبيق', 'settings', 'app'],
   ['contacts', 'سجل الأرقام', 'contacts', 'logs'],
   ['audit', 'سجل التغييرات', 'audit', 'logs'],
+  ['prefs', 'المظهر', 'prefs', 'logs'],
 ];
 const GROUPS = { main: 'الإدارة', app: 'التطبيق', logs: 'السجلات' };
 
@@ -323,10 +356,65 @@ async function refreshBadges() {
   });
 }
 
-function shell(active, content) {
+/** hall.js: the three looks of the halls' page and their motion, used here too. */
+let look = null;
+const THEME_KEY = 'farahna.hall.theme';
+
+/** This account's look: kept with the account, and on this computer for the moment the page opens. */
+function adminTheme() {
+  const known = look?.THEMES ?? [];
+  let t = store.me?.theme;
+  if (!known.includes(t)) {
+    try { t = localStorage.getItem(THEME_KEY); } catch {}
+  }
+  return known.includes(t) ? t : 'teal';
+}
+
+function shell(active, content, entering = false) {
+  if (!look) return plainShell(active, content);
+  // The list of sections scrolls sideways in two of the looks: it stays where it was.
+  const scrolled = document.querySelector('.shell .nav')?.scrollLeft ?? 0;
+  look.applyTheme(adminTheme());
+  const theme = document.documentElement.dataset.theme;
+  const mode = theme === 'calm' || theme === 'calm-dark'
+    ? h('button', { class: 'iconbtn modebtn', type: 'button', 'aria-label': theme === 'calm' ? 'الوضع الداكن' : 'الوضع الفاتح', title: theme === 'calm' ? 'الوضع الداكن' : 'الوضع الفاتح', onclick: look.toggleMode }, icon(theme === 'calm' ? 'sun' : 'moon'))
+    : null;
+  const nav = h('nav', { class: 'nav', 'aria-label': 'الأقسام' },
+    h('div', { class: 'navgroup' }, ROUTES.map(([id, label, ic]) =>
+      h('a', { href: `#/${id}`, 'data-id': id, 'aria-current': id === active ? 'page' : null, title: label }, icon(ic), h('span', {}, label),
+        store.badges[id] ? h('span', { class: 'badge', 'aria-label': `${store.badges[id]} تحتاج انتباهك` }, String(store.badges[id])) : null))));
+  const rail = h('div', { class: 'rail', role: 'navigation', 'aria-label': 'اختصارات' },
+    h('a', { class: 'plus', href: '#/halls', 'data-tip': 'الصالات', 'aria-label': 'الصالات' }, icon('halls')),
+    h('a', { href: '#/bookings', 'data-tip': 'الحجوزات', 'aria-label': 'الحجوزات' }, icon('bookings')),
+    h('a', { href: '#/subscriptions', 'data-tip': 'الاشتراكات', 'aria-label': 'الاشتراكات' }, icon('money')),
+    h('a', { href: '#/prefs', 'data-tip': 'المظهر', 'aria-label': 'المظهر' }, icon('prefs')));
+  const main = h('main', { class: 'main' }, content);
+  app.replaceChildren(
+    h('div', { class: 'shell' },
+      h('aside', { class: 'side' },
+        h('div', { class: 'brand' }, MARK(), h('div', {}, h('b', {}, 'صالتي'), h('div', { class: 'small muted' }, 'لوحة المطورين'))),
+        nav),
+      h('header', { class: 'topbar' },
+        h('div', { class: 'hallpick' }, h('span', { class: 'small muted' }, 'إدارة التطبيق'), h('b', {}, 'لوحة المطورين')),
+        h('div', { class: 'tools' }, mode,
+          h('div', { class: 'who' },
+            h('div', { class: 'avatar', 'aria-hidden': 'true' }, (store.me.name || store.me.email || '؟').trim().charAt(0)),
+            h('div', { class: 'whoname' }, h('span', { class: 'small ellipsis' }, store.me.name || '—'), h('span', { class: 'small muted ellipsis num' }, store.me.email ?? 'مشرف التطبيق')),
+            h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { delete document.documentElement.dataset.theme; signOut(); }, title: 'تسجيل الخروج' }, 'خروج')))),
+      main,
+      rail,
+    ),
+  );
+  nav.scrollLeft = scrolled;
+  look.slidePill(nav);
+  if (entering) look.enter(main);
+}
+
+/** The first frame, if the looks could not be loaded: one plain column of sections. */
+function plainShell(active, content) {
   const groups = Object.entries(GROUPS).map(([g, title]) =>
     h('div', { class: 'navgroup' }, h('div', { class: 'navtitle' }, title),
-      ROUTES.filter((r) => r[3] === g).map(([id, label, ic]) =>
+      ROUTES.filter((r) => r[3] === g && r[0] !== 'prefs').map(([id, label, ic]) =>
         h('a', { href: `#/${id}`, 'data-id': id, 'aria-current': id === active ? 'page' : null }, icon(ic), h('span', {}, label),
           store.badges[id] ? h('span', { class: 'badge' }, String(store.badges[id])) : null))));
   app.replaceChildren(
@@ -344,6 +432,41 @@ function shell(active, content) {
   );
 }
 
+/** This account's look of the dashboard, chosen from the same three as the halls' page. */
+async function prefsView() {
+  if (!look) return [pageHead('المظهر', null), h('div', { class: 'card empty' }, 'تعذّر تحميل الأشكال. أعد تحميل الصفحة.')];
+  const now = adminTheme();
+  const base = now === 'calm-dark' ? 'calm' : now;
+  const nameOf = (t) => look.THEME_INFO.find(([k]) => k === (t === 'calm-dark' ? 'calm' : t))?.[1] ?? t;
+  const pick = (t) => {
+    const before = adminTheme();
+    if (t === before) return;
+    look.setTheme(t);
+    route();
+    look.toastUndo(`صار شكل اللوحة: ${nameOf(t)}${t === 'calm-dark' ? ' (داكن)' : ''}`, () => { look.setTheme(before); route(); });
+  };
+  return [
+    pageHead('المظهر', 'شكل لوحة المطورين لحسابك: يظهر نفسه على أي كمبيوتر تدخل منه'),
+    h('div', { class: 'grid', style: 'gap:22px' },
+      h('div', { class: 'themes', role: 'radiogroup', 'aria-label': 'شكل اللوحة' }, look.THEME_INFO.map(([k, name, text]) => {
+        const on = base === k;
+        return h('div', {
+          class: 'themecard', role: 'radio', tabindex: '0', 'aria-checked': String(on), 'aria-label': name,
+          onclick: () => pick(k === 'calm' && base === 'calm' ? now : k),
+          onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(k); } },
+        },
+          look.themePreview(k),
+          h('div', { class: 'row', style: 'justify-content:space-between' }, h('b', {}, name), on ? h('span', { class: 'dotchip green' }, 'المستعمل الآن') : null),
+          h('span', { class: 'small muted' }, text),
+          k === 'calm' ? h('div', { class: 'seg', role: 'group', 'aria-label': 'الوضع', style: 'width:fit-content' },
+            [['calm', 'فاتح'], ['calm-dark', 'داكن']].map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(now === v), onclick: (e) => { e.stopPropagation(); pick(v); } }, l))) : null);
+      })),
+      h('div', { class: 'card grid' },
+        h('b', {}, 'نفس أشكال صفحة الصالات'),
+        h('p', { class: 'small muted', style: 'margin:0' }, 'الشكل يُحفظ مع حسابك أنت، فلا يتغيّر شكل صفحة أي صالة. وكل صاحب صالة يختار شكل صفحته من «المظهر» عنده.'))),
+  ];
+}
+
 const pageHead = (title, sub, ...right) =>
   h('div', { class: 'head' }, h('div', {}, h('h1', {}, title), sub ? h('p', { class: 'muted small', style: 'margin:2px 0 0' }, sub) : null), h('div', { class: 'row' }, right));
 const loading = () => h('div', { class: 'empty' }, h('div', { class: 'spinner', 'aria-hidden': 'true' }), 'جارٍ التحميل…');
@@ -354,14 +477,14 @@ async function route() {
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   hideTip();
   const [, name = 'overview', arg, sub] = location.hash.split('/');
-  const views = { overview, users, halls: arg ? (sub === 'pricing' ? hallPricing : hallEditor) : halls, bookings, subscriptions, settings, messages, contacts, audit };
+  const views = { overview, users, halls: arg ? (sub === 'pricing' ? hallPricing : hallEditor) : halls, bookings, subscriptions, settings, messages, contacts, audit, prefs: prefsView };
   const view = views[name] ?? overview;
   const id = views[name] ? name : 'overview';
   shell(id, loading());
   refreshBadges();
   const content = await run(() => view(arg));
   if (content) {
-    shell(id, content);
+    shell(id, content, true);
     window.scrollTo(0, 0);
   }
 }
@@ -1428,7 +1551,7 @@ async function audit() {
       ? h('div', { class: 'card empty' }, 'لا شيء بعد.')
       : h('div', { class: 'tablewrap' }, h('table', {},
           h('thead', {}, h('tr', {}, ['الوقت', 'من', 'الإجراء', 'التفاصيل'].map((t) => h('th', {}, t)))),
-          h('tbody', {}, list.map((a) => h('tr', {}, h('td', { class: 'small' }, fmtWhen(a.at)), h('td', {}, a.by), h('td', {}, ACTIONS[a.action] ?? a.action), h('td', { class: 'small muted' }, a.detail)))),
+          h('tbody', {}, list.map((a) => h('tr', {}, h('td', { class: 'small nowrap' }, fmtWhen(a.at)), h('td', {}, a.by), h('td', { class: 'nowrap' }, ACTIONS[a.action] ?? a.action), h('td', { class: 'small muted' }, a.detail)))),
         )),
   ];
 }
@@ -1446,6 +1569,14 @@ async function boot() {
   }
   if (store.me.role === 'admin') {
     store.mode = 'admin';
+    // The same three looks as the halls' page; the plain frame stays if they cannot be loaded.
+    try {
+      look = await import('/hall.js');
+      await look.loadThemeCss();
+    } catch (e) {
+      look = null;
+      console.error(e);
+    }
     return route();
   }
   // A hall's own page: loaded only for its owners, with the owner permissions the server enforces.
