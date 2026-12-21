@@ -378,6 +378,7 @@ async function refreshBadges() {
     a.querySelector('.badge')?.remove();
     if (n) a.append(h('span', { class: 'badge', 'aria-label': `${n} تحتاج انتباهك` }, String(n)));
   });
+  look?.settlePill();
 }
 
 /** hall.js: the three looks of the halls' page and their motion, used here too. */

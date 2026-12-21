@@ -158,6 +158,7 @@ function drawBadges() {
     a.querySelector('.badge')?.remove();
     if (here) a.append(h('span', { class: 'badge' }, String(here)));
   }
+  settlePill();
   const elsewhere = state.halls.filter((x) => x.id !== hall()?.id && state.waiting[x.id]?.length);
   const note = document.getElementById('elsewhere');
   if (note) note.replaceChildren(...elsewhere.map((x) =>
@@ -2707,10 +2708,34 @@ function slidePill(nav) {
       pill.classList.add('stretch');
       put(span);
       setTimeout(() => { pill.classList.remove('stretch'); put(to); }, 190);
+      // Whatever moved the section meanwhile (a badge, the font): the pill ends exactly on it.
+      setTimeout(settlePill, 720);
     }));
   }
   pillFrom = { ...to, theme: t };
 }
+
+/**
+ * Puts the pill exactly on the open section again, without a slide: once the
+ * font has loaded, after the badges are drawn, and when the window changes size.
+ */
+function settlePill() {
+  const nav = document.querySelector('.shell .nav');
+  const pill = nav?.querySelector('.navpill');
+  const cur = nav?.querySelector('a[aria-current="page"]');
+  if (!pill || !cur || pill.classList.contains('stretch') || (pillTrip && performance.now() - pillTrip.at < 700)) return;
+  const to = { x: cur.offsetLeft, y: cur.offsetTop, w: cur.offsetWidth, h: cur.offsetHeight };
+  pill.style.transition = 'none';
+  pill.style.width = `${to.w}px`;
+  pill.style.height = `${to.h}px`;
+  pill.style.transform = `translate(${to.x}px, ${to.y}px)`;
+  void pill.offsetWidth;
+  pill.style.transition = '';
+  pillFrom = { ...to, theme: document.documentElement.dataset.theme };
+}
+document.fonts?.ready.then(settlePill).catch(() => {});
+let resizeTimer;
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(settlePill, 120); });
 
 /** On a phone the sections are a row that scrolls sideways: the open one is brought into view. */
 function revealCurrent(nav) {
@@ -3722,5 +3747,5 @@ async function newCard(x, params) {
 // The looks and their motion, shared with the developers' dashboard.
 export {
   THEMES, THEME_FAMILIES, familyOf, themeOn, lookAsked, themeName, themePicker, modeButton, applyTheme, setTheme, loadThemeCss, toggleMode,
-  slidePill, revealCurrent, glideSegs, enter, countUp, toastUndo, celebrate, themePreview,
+  slidePill, settlePill, revealCurrent, glideSegs, enter, countUp, toastUndo, celebrate, themePreview,
 };
