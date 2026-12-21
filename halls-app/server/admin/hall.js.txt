@@ -2582,7 +2582,8 @@ const THEME_FAMILIES = [
   { id: 'deepsea', name: 'Deep Sea Gold', light: null, dark: 'deepsea', text: 'بحري غامق بلمعة ذهبية: لوحات عميقة وتوهّج هادي، لسهرات الأفراح.' },
 ];
 const THEMES = THEME_FAMILIES.flatMap((f) => [f.light, f.dark].filter(Boolean));
-const familyOf = (t) => THEME_FAMILIES.find((f) => f.light === t || f.dark === t) ?? null;
+// A side that a family lacks is null: only a real id may match.
+const familyOf = (t) => (typeof t === 'string' && t ? THEME_FAMILIES.find((f) => f.light === t || f.dark === t) ?? null : null);
 const THEME_COLOR = {
   teal: '#4F6C76', calm: '#EFF1F0', 'calm-dark': '#0E100F', glass: '#071E24', honey: '#F3F1E6', 'honey-dark': '#17150F',
   ember: '#F3F1EA', 'ember-dark': '#13110F', pastel: '#F5F7F4', 'pastel-dark': '#0E1614', navy: '#F1F2ED', 'navy-dark': '#12151C',

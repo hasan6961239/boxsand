@@ -24,4 +24,4 @@ export const THEMES: string[] = THEME_FAMILIES.flatMap((f) => [f.light, f.dark].
 export const FAMILY_IDS: string[] = THEME_FAMILIES.map((f) => f.id);
 
 /** The family a look belongs to. */
-export const familyOf = (theme: string) => THEME_FAMILIES.find((f) => f.light === theme || f.dark === theme)?.id ?? null;
+export const familyOf = (theme: string) => (theme ? THEME_FAMILIES.find((f) => f.light === theme || f.dark === theme)?.id ?? null : null);
