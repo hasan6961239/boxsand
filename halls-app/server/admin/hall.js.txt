@@ -178,7 +178,9 @@ function shell(active, content, entering = false) {
   const x = hall();
   const several = state.halls.length > 1;
   // The list of sections scrolls sideways in two of the looks: it stays where it was.
-  const scrolled = document.querySelector('.shell .nav')?.scrollLeft ?? 0;
+  const oldNav = document.querySelector('.shell .nav');
+  const scrolled = oldNav?.scrollLeft ?? 0;
+  const scrolledDown = oldNav?.scrollTop ?? 0;
   applyTheme(themeNow());
   const soundOn = localStorage.getItem(SOUND_KEY) !== 'off';
   const sound = !can('decide') ? null : h('button', {
@@ -224,6 +226,7 @@ function shell(active, content, entering = false) {
     ),
   );
   nav.scrollLeft = scrolled;
+  nav.scrollTop = scrolledDown;
   revealCurrent(nav);
   slidePill(nav);
   drawBadges();
@@ -2737,14 +2740,17 @@ document.fonts?.ready.then(settlePill).catch(() => {});
 let resizeTimer;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(settlePill, 120); });
 
-/** On a phone the sections are a row that scrolls sideways: the open one is brought into view. */
+/**
+ * The list of sections can scroll (sideways on a phone, down in a tall rail on
+ * a short screen): the open one is brought into view.
+ */
 function revealCurrent(nav) {
-  if (!matchMedia('(max-width: 820px)').matches) return;
   const cur = nav.querySelector('a[aria-current="page"]');
   if (!cur) return;
   const n = nav.getBoundingClientRect();
   const c = cur.getBoundingClientRect();
-  if (c.left < n.left + 8 || c.right > n.right - 8) nav.scrollBy({ left: c.left + c.width / 2 - (n.left + n.width / 2), behavior: 'instant' });
+  if (nav.scrollWidth > nav.clientWidth + 2 && (c.left < n.left + 8 || c.right > n.right - 8)) nav.scrollBy({ left: c.left + c.width / 2 - (n.left + n.width / 2), behavior: 'instant' });
+  if (nav.scrollHeight > nav.clientHeight + 2 && (c.top < n.top + 8 || c.bottom > n.bottom - 8)) nav.scrollBy({ top: c.top + c.height / 2 - (n.top + n.height / 2), behavior: 'instant' });
 }
 
 /**

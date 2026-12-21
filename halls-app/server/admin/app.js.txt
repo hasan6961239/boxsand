@@ -399,7 +399,9 @@ function adminTheme() {
 function shell(active, content, entering = false) {
   if (!look) return plainShell(active, content);
   // The list of sections scrolls sideways in two of the looks: it stays where it was.
-  const scrolled = document.querySelector('.shell .nav')?.scrollLeft ?? 0;
+  const oldNav = document.querySelector('.shell .nav');
+  const scrolled = oldNav?.scrollLeft ?? 0;
+  const scrolledDown = oldNav?.scrollTop ?? 0;
   look.applyTheme(adminTheme());
   const mode = look.modeButton();
   const nav = h('nav', { class: 'nav', 'aria-label': 'الأقسام' },
@@ -429,6 +431,7 @@ function shell(active, content, entering = false) {
     ),
   );
   nav.scrollLeft = scrolled;
+  nav.scrollTop = scrolledDown;
   look.revealCurrent(nav);
   look.slidePill(nav);
   if (entering) look.enter(main);

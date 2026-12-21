@@ -1,1 +1,513 @@
-/* royal — filled in by its own file. */
+/*
+ * Royal Capsule (royal) and its night side, Midnight Blue (royal-dark).
+ * Cool grey page, near-white cards on a soft two-layer shadow, royal blue.
+ * A 60px top bar with a gradient logo square; the sections sit in one white
+ * capsule under it, and a blue pill stretches to the open one. The title types
+ * itself behind a blue caret (hall.js). Source: "amplo" (Spindle).
+ */
+
+/* ───── tokens ───── */
+
+html[data-family="royal"] {
+  --bg: #EBECEF;
+  --surface: #F8F9FA;
+  --surface-2: #EFF1F3;
+  --card2: #FBFCFC;
+  --sand: #E6E8EB;
+  --sand-deep: #D9DCE1;
+  --line: #E3E6EA;
+  --line-2: #ECEEF0;
+  --field-line: #DFE2E7;
+  --ink: #0E1013;
+  --ink2: #3B3F46;
+  --ink3: #62676F;
+  --primary: #2554D4;
+  --primary-2: #3A6CF0;
+  --primary-600: #1E46B8;
+  --primary-soft: #E4EAFC;
+  --primary-ink: #2D4FC0;
+  --primary-ghost: rgba(37, 84, 212, .07);
+  --on-primary: #FFFFFF;
+  --brass: #8A5A0B;
+  --brass-soft: #F6EAD3;
+  --green: #1A7A50;
+  --green-soft: #DCF1E8;
+  --amber: #96590A;
+  --amber-soft: #FBEFD8;
+  --red: #BB3726;
+  --red-soft: #FBE4DF;
+  --bell: #D6412F;
+  --radius: 16px;
+  --toast: #141618;
+  --tipbg: #16181B;
+  --seg: #E6E8EB;
+  --thumb: #FBFCFC;
+  --join: #121417;
+  --join-ink: #FFFFFF;
+  --grad: linear-gradient(180deg, #3A6CF0, #2554D4);
+  --shadow: 0 1px 2px rgba(20, 24, 30, .04), 0 12px 32px -20px rgba(20, 24, 30, .28);
+  --shadow-s: 0 1px 2px rgba(20, 24, 30, .05), 0 0 0 1px rgba(20, 24, 30, .035);
+  --shadow-l: 0 24px 60px -20px rgba(15, 20, 30, .35), 0 2px 6px rgba(15, 20, 30, .08);
+  --ring: 0 1px 2px rgba(20, 24, 30, .05), 0 0 0 1px rgba(20, 24, 30, .07);
+  --pill-shadow: 0 4px 10px -4px rgba(37, 84, 212, .7);
+  --pill-fill: #2554D4;
+  --btn-shadow: 0 6px 14px -7px rgba(37, 84, 212, .85), inset 0 1px 0 rgba(255, 255, 255, .18);
+  --btn-glow: 0 10px 20px -8px rgba(37, 84, 212, .95), inset 0 1px 0 rgba(255, 255, 255, .18);
+  --focus: 0 0 0 3px rgba(37, 84, 212, .16);
+  --press: .97;
+  --rc-ease: cubic-bezier(.2, .7, .2, 1);
+  --rc-spring: cubic-bezier(.34, 1.4, .64, 1);
+  color-scheme: light;
+}
+html[data-family="royal"][data-mode="dark"] {
+  --bg: #0A0C0C;
+  --surface: #131518;
+  --surface-2: #1B1D20;
+  --card2: #181A1D;
+  --sand: #202327;
+  --sand-deep: #2A2D32;
+  --line: #23262B;
+  --line-2: #1F2226;
+  --field-line: #2C3035;
+  --ink: #F1F3F5;
+  --ink2: #C9CDD3;
+  --ink3: #9AA0A8;
+  --primary: #5A8AFC;
+  --primary-2: #6B97FF;
+  --primary-600: #4A7AF0;
+  --primary-soft: #1C2741;
+  --primary-ink: #9BB8FF;
+  --primary-ghost: rgba(90, 138, 252, .09);
+  --on-primary: #FFFFFF;
+  --brass: #E6B45A;
+  --brass-soft: #33270F;
+  --green: #3FC48A;
+  --green-soft: #12342A;
+  --amber: #E9A640;
+  --amber-soft: #3A2A10;
+  --red: #F0715C;
+  --red-soft: #3B1D18;
+  --bell: #E5533F;
+  --toast: #24272B;
+  --tipbg: #25282C;
+  --seg: #1B1D20;
+  --thumb: #34373B;
+  --join: #ECEEF0;
+  --join-ink: #111316;
+  --grad: linear-gradient(180deg, #3F6CE8, #2F5AD6);
+  --shadow: 0 0 0 1px #1F2226, inset 0 1px 0 rgba(255, 255, 255, .03), 0 12px 30px -18px rgba(0, 0, 0, .8);
+  --shadow-s: 0 0 0 1px #23262B;
+  --shadow-l: 0 0 0 1px #2A2D32, 0 24px 60px -16px rgba(0, 0, 0, .85);
+  --ring: 0 0 0 1px #262A2F;
+  --pill-shadow: 0 4px 12px -4px rgba(90, 138, 252, .55);
+  --pill-fill: linear-gradient(180deg, #3F6CE8, #2F5AD6);
+  --btn-shadow: 0 6px 16px -8px rgba(90, 138, 252, .75), inset 0 1px 0 rgba(255, 255, 255, .18);
+  --btn-glow: 0 10px 22px -8px rgba(90, 138, 252, .9), inset 0 1px 0 rgba(255, 255, 255, .2);
+  --focus: 0 0 0 3px rgba(90, 138, 252, .22);
+  color-scheme: dark;
+}
+
+html[data-family="royal"] body { background: var(--bg); color: var(--ink); }
+html[data-family="royal"] ::selection { background: var(--primary-soft); }
+html[data-family="royal"] .muted { color: var(--ink2); }
+html[data-family="royal"] .small.muted, html[data-family="royal"] .muted.small { color: var(--ink3); }
+
+/* ───── the shell: top bar, then the capsule, then the page ───── */
+
+/* The logo: the hall's arch on a royal-blue gradient square. */
+html[data-family="royal"] :is(.brand, .login .card) > svg {
+  border-radius: 10px;
+  background: linear-gradient(160deg, #4277F4, #1F4FCF);
+  box-shadow: 0 5px 12px -5px rgba(37, 84, 212, .65), inset 0 1px 0 rgba(255, 255, 255, .25);
+}
+html[data-family="royal"] :is(.brand, .login .card) > svg path:nth-child(1) { fill: transparent; }
+html[data-family="royal"] :is(.brand, .login .card) > svg path:nth-child(2) { fill: #FFFFFF; }
+html[data-family="royal"] :is(.brand, .login .card) > svg path:nth-child(3) { fill: #FFD98A; }
+html[data-family="royal"] .brand { gap: 11px; color: var(--ink); }
+html[data-family="royal"] .brand b { display: block; font-size: 19px; font-weight: 700; line-height: 1.15; }
+html[data-family="royal"] .brand .small { display: block; font-size: 12px; color: var(--ink3); line-height: 1.3; margin-top: 2px; }
+
+html[data-family="royal"] .topbar .tools { gap: 10px; }
+html[data-family="royal"] .hallpick { height: 40px; padding-block: 0; padding-inline: 14px 8px; gap: 8px; border-radius: 12px; background: var(--surface); box-shadow: var(--ring); }
+html[data-family="royal"] .hallpick .muted { color: var(--ink3); font-size: 12.5px; }
+html[data-family="royal"] .hallpick b { font-size: 14.5px; font-weight: 600; white-space: nowrap; }
+html[data-family="royal"] .hallpick select { border: 0; background: transparent; min-height: 32px; padding-block: 0; padding-inline: 4px; font-weight: 600; box-shadow: none; }
+html[data-family="royal"] .iconbtn { width: 38px; height: 38px; border-radius: 10px; border: 0; background: var(--surface); color: var(--ink2); box-shadow: var(--ring); }
+html[data-family="royal"] .iconbtn:hover { color: var(--ink); background: var(--card2); }
+html[data-family="royal"] .modebtn svg { transition: transform .5s var(--ease-inout); }
+html[data-family="royal"] .modebtn:hover svg { transform: rotate(-24deg); }
+html[data-family="royal"] .who { gap: 10px; }
+html[data-family="royal"] .who .avatar { width: 34px; height: 34px; border-radius: 50%; background: #E5EBFB; color: #2A48A8; font-weight: 700; box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px rgba(37, 84, 212, .18); }
+html[data-family="royal"][data-mode="dark"] .who .avatar { background: #1C2741; color: #9BB8FF; box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px rgba(90, 138, 252, .3); }
+html[data-family="royal"] .who .whoname .small:first-child { font-weight: 600; color: var(--ink); font-size: 13.5px; }
+html[data-family="royal"] .who .whoname .muted { font-size: 12px; color: var(--ink3); }
+
+/* The capsule: every section in one white pill-shaped bar, the open one on a blue pill. */
+html[data-family="royal"] .nav {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(20, 24, 30, .04), 0 0 0 1px rgba(20, 24, 30, .035), 0 12px 28px -16px rgba(20, 24, 30, .3);
+}
+html[data-family="royal"][data-mode="dark"] .nav { box-shadow: 0 0 0 1px var(--line), 0 14px 30px -20px rgba(0, 0, 0, .9); }
+html[data-family="royal"] .navgroup { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; position: relative; }
+html[data-family="royal"] .nav a {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  gap: 6px;
+  border-radius: 18px;
+  background: none;
+  color: var(--ink2);
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: color .2s, background .2s;
+}
+html[data-family="royal"] .nav a svg { display: none; }
+html[data-family="royal"] .nav a:not([aria-current="page"]):hover { color: var(--ink); background: var(--primary-ghost); }
+html[data-family="royal"] .nav a[aria-current="page"] { background: var(--pill-fill); color: #FFFFFF; box-shadow: var(--pill-shadow), inset 0 1px 0 rgba(255, 255, 255, .14); }
+/*
+ * The pill carries the move (it stretches over both sections, then settles); once it has
+ * landed, the open section's own blue takes over and the pill fades, so the blue stays
+ * true to the link even if the text reflows later (the font arriving, a badge, a resize).
+ */
+html[data-family="royal"] .nav.sliding a[aria-current="page"] { background: transparent; box-shadow: none; animation: rc-land .01s linear .58s both; }
+@keyframes rc-land { to { background: var(--pill-fill); box-shadow: var(--pill-shadow), inset 0 1px 0 rgba(255, 255, 255, .14); } }
+html[data-family="royal"] .navpill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  border-radius: 18px;
+  background: var(--pill-fill);
+  box-shadow: var(--pill-shadow), inset 0 1px 0 rgba(255, 255, 255, .14);
+  pointer-events: none;
+  transition: transform .36s cubic-bezier(.3, .7, .3, 1), width .36s cubic-bezier(.3, .7, .3, 1), height .36s cubic-bezier(.3, .7, .3, 1);
+  animation: rc-pill-off .16s linear .62s forwards;
+}
+@keyframes rc-pill-off { to { opacity: 0; } }
+html[data-family="royal"] .nav .badge { margin: 0; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; background: var(--bell); color: #FFFFFF; font-size: 11px; box-shadow: 0 0 0 2px var(--surface); }
+html[data-family="royal"] .nav a[aria-current="page"] .badge { box-shadow: 0 0 0 2px rgba(255, 255, 255, .55); }
+
+@media (min-width: 821px) {
+  html[data-family="royal"] .shell {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: 64px auto 1fr;
+    grid-template-areas: "side top" "nav nav" "main main";
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 0 28px;
+    column-gap: 18px;
+    align-items: start;
+  }
+  html[data-family="royal"] .side { display: contents; }
+  html[data-family="royal"] .brand { grid-area: side; align-self: center; padding: 0; }
+  html[data-family="royal"] .topbar { grid-area: top; align-self: center; padding: 0; }
+  /* The capsule stays in reach while the page scrolls under it. */
+  html[data-family="royal"] .nav { grid-area: nav; justify-self: center; position: sticky; top: 10px; z-index: 30; margin-top: 6px; }
+  html[data-family="royal"] .main { grid-area: main; padding: 22px 0 72px; }
+}
+/* Narrower windows: the capsule tightens before it ever breaks onto a second row. */
+@media (min-width: 821px) and (max-width: 1360px) {
+  html[data-family="royal"] .shell { padding: 0 22px; }
+  html[data-family="royal"] .nav a { padding: 0 11px; font-size: 13.5px; }
+}
+@media (min-width: 821px) and (max-width: 1180px) {
+  html[data-family="royal"] .nav a { padding: 0 9px; font-size: 13px; }
+  html[data-family="royal"] .who .whoname { display: none; }
+}
+
+/* Shortcuts: a small white capsule on the far edge of wide screens; its "+" turns a quarter. */
+@media (min-width: 1400px) {
+  html[data-family="royal"] .rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    position: fixed;
+    inset-inline-end: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 5px;
+    border-radius: 16px;
+    background: var(--surface);
+    box-shadow: 0 1px 2px rgba(20, 24, 30, .04), 0 0 0 1px rgba(20, 24, 30, .035), 0 18px 40px -24px rgba(20, 24, 30, .5);
+    z-index: 20;
+  }
+  html[data-family="royal"][data-mode="dark"] .rail { box-shadow: 0 0 0 1px var(--line), 0 18px 40px -20px rgba(0, 0, 0, .9); }
+  html[data-family="royal"] .rail a { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; color: var(--ink2); position: relative; transition: background .15s, color .15s, transform .15s; }
+  html[data-family="royal"] .rail a:hover { background: var(--surface-2); color: var(--ink); }
+  html[data-family="royal"] .rail a:active { transform: scale(.95); }
+  html[data-family="royal"] .rail a.plus { background: var(--grad); color: #FFFFFF; box-shadow: var(--btn-shadow); margin-bottom: 4px; }
+  html[data-family="royal"] .rail a.plus svg { transition: transform .3s var(--rc-spring); }
+  html[data-family="royal"] .rail a.plus:hover svg { transform: rotate(90deg); }
+  html[data-family="royal"] .rail [data-tip]:hover::after {
+    content: attr(data-tip);
+    position: absolute;
+    inset-inline-end: calc(100% + 10px);
+    top: 50%;
+    transform: translateY(-50%);
+    white-space: nowrap;
+    background: var(--tipbg);
+    color: #FFFFFF;
+    padding: 4px 10px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 500;
+    pointer-events: none;
+    box-shadow: 0 8px 18px -8px rgba(0, 0, 0, .5);
+  }
+}
+
+/* ───── the page ───── */
+
+html[data-family="royal"] .head { align-items: flex-end; margin-bottom: 20px; }
+html[data-family="royal"] .head h1 { font-size: 31px; font-weight: 600; line-height: 1.35; letter-spacing: 0; min-height: 1.35em; }
+html[data-family="royal"] .head h1 + p, html[data-family="royal"] .head .muted { color: var(--ink3); font-size: 14px; }
+html[data-family="royal"] h2 { font-weight: 600; letter-spacing: 0; }
+html[data-family="royal"] .empty { color: var(--ink3); }
+
+/* Cards: no border, a soft two-layer shadow (a fine ring in the dark). */
+html[data-family="royal"] .card { background: var(--surface); border: 0; border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px 20px; }
+html[data-family="royal"] .card .card { background: var(--surface-2); box-shadow: none; }
+html[data-family="royal"] .tile { padding: 16px 18px; gap: 4px; }
+html[data-family="royal"] .tile .muted { color: var(--ink3); }
+html[data-family="royal"] .tile b { font-size: 30px; font-weight: 500; line-height: 1.25; }
+html[data-family="royal"] .tile.alert { background: var(--grad); color: #FFFFFF; box-shadow: 0 14px 30px -16px rgba(37, 84, 212, .85), inset 0 1px 0 rgba(255, 255, 255, .18); }
+html[data-family="royal"][data-mode="dark"] .tile.alert { box-shadow: 0 14px 30px -16px rgba(90, 138, 252, .6), inset 0 1px 0 rgba(255, 255, 255, .18); }
+html[data-family="royal"] .tile.alert .muted { color: #FFFFFF; opacity: .82; }
+
+/* Buttons: white with a hairline ring; the main one a blue gradient that lifts. */
+html[data-family="royal"] .btn {
+  height: 38px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: var(--ring);
+}
+html[data-family="royal"] a.btn { color: var(--ink); }
+html[data-family="royal"] .btn:hover { background: var(--card2); }
+html[data-family="royal"][data-mode="dark"] .btn:hover { background: #1D2024; }
+html[data-family="royal"] .btn.sm { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13px; }
+html[data-family="royal"] .btn.primary, html[data-family="royal"] a.btn.primary { background: var(--grad); color: #FFFFFF; box-shadow: var(--btn-shadow); }
+html[data-family="royal"] .btn.primary:hover { filter: none; background: var(--grad); }
+html[data-family="royal"] .btn.ghost { background: transparent; box-shadow: none; color: var(--ink2); }
+html[data-family="royal"] .btn.ghost:hover { background: var(--seg); color: var(--ink); }
+html[data-family="royal"] .btn.danger { background: var(--red-soft); color: var(--red); box-shadow: none; }
+html[data-family="royal"] .btn.danger:hover { background: color-mix(in srgb, var(--red-soft) 80%, var(--red)); }
+html[data-family="royal"] .btn[disabled] { opacity: .45; }
+html[data-family="royal"] :is(.btn, a, button):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* Working: a blue shine sweeps across, and the main button pales while it waits. */
+html[data-family="royal"] .btn.busy::before { background: linear-gradient(100deg, transparent 20%, rgba(37, 84, 212, .10) 40%, rgba(120, 160, 255, .30) 50%, rgba(37, 84, 212, .10) 60%, transparent 80%); }
+html[data-family="royal"] .btn.primary.busy { background: color-mix(in srgb, var(--primary) 55%, #FFFFFF); box-shadow: none; }
+html[data-family="royal"][data-mode="dark"] .btn.primary.busy { background: color-mix(in srgb, var(--primary) 45%, #1B1D20); }
+html[data-family="royal"] .btn.primary.busy::before { background: linear-gradient(100deg, transparent 25%, rgba(255, 255, 255, .45) 50%, transparent 75%); }
+
+/* Fields: a soft inner grey, white and ringed in blue while typing. */
+html[data-family="royal"] :is(input[type="text"], input[type="number"], input[type="search"], input[type="date"], input[type="time"], input[type="email"], input[type="password"], input:not([type]), select, textarea) {
+  background: var(--surface-2);
+  border: 1px solid var(--field-line);
+  border-radius: 10px;
+  color: var(--ink);
+  transition: border-color .15s, background .15s, box-shadow .15s;
+}
+html[data-family="royal"] :is(input, select, textarea):hover { border-color: color-mix(in srgb, var(--field-line) 70%, var(--ink3)); }
+html[data-family="royal"] :is(input, select, textarea):focus-visible { outline: 0; border-color: var(--primary); background: var(--card2); box-shadow: var(--focus); }
+html[data-family="royal"] ::placeholder { color: var(--ink3); opacity: 1; }
+html[data-family="royal"] label.f { color: var(--ink2); font-size: 13px; font-weight: 500; align-content: start; }
+html[data-family="royal"] .check input, html[data-family="royal"] input[type="checkbox"], html[data-family="royal"] input[type="radio"] { accent-color: var(--primary); }
+
+/* Tables: quiet headers, 48px rows, a faint blue under the pointer. */
+html[data-family="royal"] .tablewrap { border: 0; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+html[data-family="royal"] .card .tablewrap, html[data-family="royal"] dialog .tablewrap { box-shadow: inset 0 0 0 1px var(--line); border-radius: 12px; }
+html[data-family="royal"] th { background: transparent; color: var(--ink3); font-size: 12.5px; font-weight: 500; padding-block: 11px; border-bottom: 1px solid var(--line); }
+html[data-family="royal"] td { border-bottom: 1px solid var(--line-2); padding-block: 12px; }
+html[data-family="royal"][data-mode="dark"] td { border-bottom-color: var(--line); }
+html[data-family="royal"] tbody tr { transition: background .15s; }
+html[data-family="royal"] tbody tr.click:hover, html[data-family="royal"] tbody tr:hover { background: var(--primary-ghost); }
+
+/* Pills and labels. */
+html[data-family="royal"] .tag { border-radius: 7px; padding: 2px 9px; font-size: 12px; font-weight: 600; background: var(--seg); color: var(--ink2); }
+html[data-family="royal"] .tag.green { background: var(--green-soft); color: var(--green); }
+html[data-family="royal"] .tag.amber { background: var(--amber-soft); color: var(--amber); }
+html[data-family="royal"] .tag.red { background: var(--red-soft); color: var(--red); }
+html[data-family="royal"] .tag.brass { background: var(--brass-soft); color: var(--brass); }
+html[data-family="royal"] .tag.primary { background: var(--primary-soft); color: var(--primary-ink); }
+html[data-family="royal"] .dotchip { border-radius: 7px; padding: 2px 9px; background: var(--seg); }
+html[data-family="royal"] .dotchip::before { width: 5px; height: 5px; }
+html[data-family="royal"] .badge { background: var(--bell); }
+
+/* Rows of choices and tabs: a grey track and a white thumb that glides. */
+html[data-family="royal"] .seg, html[data-family="royal"] .tabs { background: var(--seg); border-radius: 11px; padding: 3px; gap: 2px; box-shadow: none; }
+html[data-family="royal"] .seg button, html[data-family="royal"] .tabs button { border-radius: 8px; padding: 6px 14px; font-size: 13.5px; font-weight: 500; color: var(--ink3); transition: color .2s, background .2s; }
+html[data-family="royal"] .seg button:hover, html[data-family="royal"] .tabs button:hover { color: var(--ink); }
+html[data-family="royal"] :is(.seg button[aria-pressed="true"], .tabs button[aria-selected="true"]), html[data-family="royal"] .seg .segghost {
+  background: var(--thumb);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(20, 24, 30, .08), 0 2px 6px -2px rgba(20, 24, 30, .14);
+}
+html[data-family="royal"][data-mode="dark"] :is(.seg button[aria-pressed="true"], .tabs button[aria-selected="true"]), html[data-family="royal"][data-mode="dark"] .seg .segghost { box-shadow: none; }
+html[data-family="royal"] .seg .segghost { transition: left .35s var(--rc-spring), width .35s var(--rc-spring); }
+html[data-family="royal"] .tabs button .cnt { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--primary); color: #FFFFFF; font-size: 11px; font-weight: 700; opacity: 1; line-height: 1; }
+html[data-family="royal"] .days span { border: 0; border-radius: 8px; background: var(--seg); color: var(--ink2); padding: 5px 13px; transition: background .15s, color .15s; }
+html[data-family="royal"] .days input:checked + span { background: var(--join); color: var(--join-ink); }
+html[data-family="royal"] .chip { background: var(--seg); }
+html[data-family="royal"] .switch .slider { background: #D3D7DD; }
+html[data-family="royal"][data-mode="dark"] .switch .slider { background: #2E3237; }
+html[data-family="royal"] .switch input:checked + .slider { background: var(--primary); }
+html[data-family="royal"] .switch .slider::after { transition: transform .25s var(--rc-spring); }
+
+/* Details, short lists and notes. */
+html[data-family="royal"] .kvs { background: var(--surface-2); border: 0; border-radius: 12px; padding: 6px 14px; }
+html[data-family="royal"] .kv { border-bottom-color: var(--line); }
+html[data-family="royal"] .mini { border: 0; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-s); padding: 8px 12px; transition: background .15s, box-shadow .15s; }
+html[data-family="royal"] .card .mini, html[data-family="royal"] dialog .mini { background: var(--surface-2); box-shadow: none; }
+html[data-family="royal"] .mini:hover, html[data-family="royal"] .card .mini:hover { background: color-mix(in srgb, var(--primary) 7%, var(--surface)); }
+html[data-family="royal"] .alert { border: 0; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-s); padding: 10px 14px; transition: transform .2s var(--rc-ease), box-shadow .2s; }
+html[data-family="royal"] .alert b { border-radius: 8px; }
+html[data-family="royal"] :is(a, button).alert:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+html[data-family="royal"] .banner { border-radius: 14px; }
+html[data-family="royal"] .banner:not(.red):not(.amber) { background: var(--surface); box-shadow: var(--shadow-s); }
+html[data-family="royal"] .shift, html[data-family="royal"] .pickrow { border: 0; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-s); }
+html[data-family="royal"] .card :is(.shift, .pickrow) { background: var(--surface-2); box-shadow: none; }
+html[data-family="royal"] .foodnote { border-radius: 10px; }
+html[data-family="royal"] .photo { border-radius: 12px; }
+html[data-family="royal"] .notice-preview { background: var(--surface-2); border: 0; border-radius: 12px; }
+html[data-family="royal"] .transferchip { background: var(--primary-soft); color: var(--ink); border-radius: 12px; }
+html[data-family="royal"] .sumbar { background: var(--surface-2); border-radius: 12px; }
+html[data-family="royal"] .insertrow { background: var(--surface-2); border: 1px dashed var(--field-line); border-radius: 14px; }
+html[data-family="royal"] .handover { background: var(--surface-2); border: 0; border-radius: 14px; }
+html[data-family="royal"] .group > .gt .n { background: var(--grad); color: #FFFFFF; border-radius: 7px; box-shadow: 0 4px 10px -5px rgba(37, 84, 212, .8); }
+
+/* Requests waiting: a blue wash from the reading edge, a blue date leaf. */
+html[data-family="royal"] .req { border: 0; background: linear-gradient(270deg, #E2E8F8, #EEF1F8 45%, var(--surface) 85%); box-shadow: var(--shadow); }
+html[data-family="royal"][data-mode="dark"] .req { background: linear-gradient(270deg, #17213A, #151A24 45%, var(--surface) 85%); }
+html[data-family="royal"] .leaf { background: var(--grad); color: #FFFFFF; border-radius: 12px; box-shadow: 0 6px 12px -6px rgba(37, 84, 212, .8); }
+
+/* The calendar. */
+html[data-family="royal"] .calhead { color: var(--ink3); font-weight: 500; font-size: 13px; }
+html[data-family="royal"] .calday { border: 0; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-s); transition: transform .2s var(--rc-ease), box-shadow .2s; }
+html[data-family="royal"] .calday:hover { transform: translateY(-2px); box-shadow: var(--shadow-s), 0 10px 22px -14px rgba(20, 24, 30, .45); }
+html[data-family="royal"] .calday.today { box-shadow: inset 0 0 0 2px var(--primary), 0 6px 16px -10px rgba(37, 84, 212, .7); }
+html[data-family="royal"] .calday.closed { background: repeating-linear-gradient(45deg, var(--surface), var(--surface) 6px, var(--surface-2) 6px, var(--surface-2) 12px); }
+html[data-family="royal"] .pmark.booked { background: var(--primary); }
+html[data-family="royal"] .pmark.pending { background: #C27B08; }
+html[data-family="royal"][data-mode="dark"] .pmark.pending { background: #EAA12C; }
+
+/* Dialogs: a card that springs up from .97. */
+@keyframes rc-pop { from { opacity: 0; transform: translateY(8px) scale(.97); } to { opacity: 1; transform: none; } }
+html[data-family="royal"] dialog { background: var(--surface); color: var(--ink); border-radius: 18px; box-shadow: var(--shadow-l); }
+html[data-family="royal"] dialog[open] { animation: rc-pop .38s var(--rc-spring) both; }
+html[data-family="royal"] dialog::backdrop { background: rgba(12, 14, 18, .34); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+html[data-family="royal"][data-mode="dark"] dialog::backdrop { background: rgba(0, 0, 0, .6); }
+html[data-family="royal"] dialog .in { padding: 22px 24px; }
+html[data-family="royal"] dialog h2 { font-size: 18px; }
+
+/* The message at the bottom: near-black, a mint tick, and its way back. */
+html[data-family="royal"] #toast { background: var(--toast); color: #FFFFFF; border-radius: 12px; box-shadow: 0 14px 30px -12px rgba(0, 0, 0, .55); }
+html[data-family="royal"][data-mode="dark"] #toast { box-shadow: 0 0 0 1px #33373C, 0 14px 30px -12px rgba(0, 0, 0, .8); }
+html[data-family="royal"] #toast .tick { background: rgba(143, 224, 181, .14); color: #8FE0B5; }
+html[data-family="royal"] #toast .tick i { background: #8FE0B5; }
+html[data-family="royal"] #toast button { background: #2B2E33; border-radius: 8px; }
+html[data-family="royal"] #toast button:hover { background: #3A3E44; }
+html[data-family="royal"][data-mode="dark"] #toast button { background: #33373C; }
+
+/* Charts: dashed grid, a 2.2px blue line, the point ringed in blue; bars fade in from their start. */
+html[data-family="royal"] .chart .grid { stroke: var(--line); stroke-dasharray: 2 3; }
+html[data-family="royal"] .chart .base { stroke: var(--sand-deep); }
+html[data-family="royal"] .chart .tick { fill: var(--ink3); font-size: 11.5px; }
+html[data-family="royal"] .chart .line { stroke-width: 2.2; }
+html[data-family="royal"] .chart .area { opacity: .13; }
+html[data-family="royal"] .chart .dot { fill: var(--surface); stroke: var(--primary); stroke-width: 1.8; }
+html[data-family="royal"] .chart .bar { rx: 3px; }
+html[data-family="royal"] #tip { background: var(--tipbg); color: #FFFFFF; border-radius: 8px; padding: 7px 10px; box-shadow: 0 8px 18px -8px rgba(0, 0, 0, .5); }
+html[data-family="royal"] #tip .muted { color: #A3A8B0; }
+html[data-family="royal"] .bartrack { background: var(--line-2); border-radius: 5px; }
+html[data-family="royal"][data-mode="dark"] .bartrack { background: #1C1F23; }
+html[data-family="royal"] .barfill { border-radius: 5px; background: linear-gradient(to left, color-mix(in srgb, var(--primary) 50%, var(--surface)), var(--primary)); }
+html[data-family="royal"] .barrow:hover, html[data-family="royal"] .barrow:focus { background: var(--primary-ghost); }
+
+/* The first page: the month in one big number, and the next event. */
+html[data-family="royal"] .hero { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 22px 24px; }
+html[data-family="royal"] .hero > .muted:first-child { color: var(--ink3); font-size: 14px; }
+html[data-family="royal"] .hero .big { font-size: 72px; font-weight: 500; letter-spacing: -0.035em; color: var(--ink); }
+html[data-family="royal"] .hero .chipglass { display: inline-flex; align-items: center; gap: 7px; width: fit-content; height: 26px; padding: 0 10px; border-radius: 8px; background: var(--primary-soft); color: var(--primary-ink); font-size: 13px; font-weight: 600; }
+html[data-family="royal"] .hero .chipglass::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #1F9D6B; box-shadow: 0 0 0 2.5px rgba(31, 157, 107, .2); animation: rc-live 2.4s ease-in-out infinite; }
+@keyframes rc-live { 50% { box-shadow: 0 0 0 4px rgba(31, 157, 107, .08); } }
+html[data-family="royal"] .hero .stat i { width: 36px; height: 36px; border-radius: 10px; background: var(--primary-soft); color: var(--primary); }
+html[data-family="royal"] .hero .stat b { font-size: 16px; }
+/* The hall's drawing in royal blue, on faint grooves like a record's. */
+html[data-family="royal"] .hero::before {
+  content: '';
+  position: absolute;
+  inset-inline-end: 40px;
+  top: 50%;
+  width: 250px;
+  height: 250px;
+  margin-top: -125px;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle, color-mix(in srgb, var(--primary) 9%, transparent) 0 1px, transparent 1.5px 7px);
+  -webkit-mask: radial-gradient(circle, transparent 34px, #000 36px, #000 60%, transparent 71%);
+  mask: radial-gradient(circle, transparent 34px, #000 36px, #000 60%, transparent 71%);
+  pointer-events: none;
+}
+html[data-family="royal"] .hero .art { color: var(--primary); opacity: .85; inset-inline-end: 50px; }
+@media (max-width: 680px) { html[data-family="royal"] .hero::before { display: none; } }
+
+html[data-family="royal"] .next { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); color: var(--ink); padding: 20px 22px; }
+html[data-family="royal"] .next .muted { color: var(--ink3); }
+html[data-family="royal"] .next .av { border-radius: 12px; background: #F6EAD3; color: #93600C; font-weight: 700; }
+html[data-family="royal"][data-mode="dark"] .next .av { background: #33270F; color: #F0C77A; }
+html[data-family="royal"] .next .inner { background: var(--surface-2); border-radius: 12px; }
+html[data-family="royal"] .next .inner i { width: 34px; height: 34px; border-radius: 10px; background: var(--primary-soft); color: var(--primary); display: grid; place-items: center; font-style: normal; flex: none; }
+html[data-family="royal"] .next .bar { height: 5px; border-radius: 3px; background: var(--line); }
+html[data-family="royal"] .next .bar span { background: var(--primary); border-radius: 3px; }
+
+/* The appearance page. */
+html[data-family="royal"] .themecard { background: var(--surface); border: 2px solid transparent; border-radius: 18px; box-shadow: var(--shadow); transition: border-color .2s, transform .2s var(--rc-ease), box-shadow .2s; }
+html[data-family="royal"] .themecard:hover { transform: translateY(-3px); }
+html[data-family="royal"] .themecard[aria-checked="true"] { border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft), var(--shadow); }
+html[data-family="royal"] .themecard .pv { border-radius: 12px; }
+
+/* The sign-in: one card on the grey page, under a faint blue light. */
+html[data-family="royal"] .login { background: radial-gradient(70% 45% at 50% 0%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 70%); }
+html[data-family="royal"] .login .card { padding: 32px 30px; border-radius: 20px; box-shadow: var(--shadow-l); gap: 16px; }
+html[data-family="royal"] .login .card > svg { width: 60px; height: 60px; border-radius: 17px; }
+html[data-family="royal"] .login h1 { font-size: 28px; font-weight: 700; }
+
+/* Pages and blocks come in: up 8px out of a 6px blur, one after another. */
+@keyframes rc-in { from { opacity: 0; transform: translateY(8px); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+html[data-family="royal"] .reveal { animation: rc-in 550ms var(--rc-ease) both; animation-delay: calc(var(--i, 0) * 55ms + 120ms); }
+
+/* ───── a phone ───── */
+
+@media (max-width: 820px) {
+  html[data-family="royal"] .brand { padding: 14px 0 6px; }
+  html[data-family="royal"] .topbar { padding: 4px 0 10px; gap: 10px; }
+  html[data-family="royal"] .hallpick { min-width: 0; max-width: 100%; }
+  html[data-family="royal"] .nav { width: auto; max-width: none; overflow-x: auto; scrollbar-width: none; margin: 0 0 4px; padding: 4px; border-radius: 22px; }
+  html[data-family="royal"] .nav::-webkit-scrollbar { display: none; }
+  html[data-family="royal"] .navgroup { flex-wrap: nowrap; justify-content: flex-start; gap: 2px; width: max-content; }
+  html[data-family="royal"] .nav a { height: 34px; padding: 0 12px; font-size: 13.5px; }
+  html[data-family="royal"] .main { padding: 18px 14px 56px; }
+  html[data-family="royal"] .head h1 { font-size: 26px; }
+  html[data-family="royal"] .card { padding: 16px; }
+  html[data-family="royal"] .tile b { font-size: 24px; }
+  html[data-family="royal"] .hero .big { font-size: 56px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-family="royal"] .hero .chipglass::before { animation: none; }
+  html[data-family="royal"] dialog[open], html[data-family="royal"] .reveal { animation: none; }
+}
