@@ -3,35 +3,54 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { StyleSheet, useColorScheme } from 'react-native';
 
 import { withAccent, type AccentId } from './accents';
+import { familyById, FAMILY_IDS, type Family, type FamilyId } from './families';
 import { palettes, shadows, type Palette, type Scheme } from './palette';
 
 export type ThemePreference = 'system' | Scheme;
 
 const KEY = 'farahna.theme';
+const LOOK_KEY = 'farahna.look';
 
 const isPreference = (v: unknown): v is ThemePreference => v === 'system' || v === 'light' || v === 'dark';
+const isFamily = (v: unknown): v is FamilyId => typeof v === 'string' && (FAMILY_IDS as string[]).includes(v);
+
+/** The side of a look on screen: the one asked for, or the phone's, where the look has it. */
+function sideOf(family: Family, preference: ThemePreference, system: Scheme): Scheme {
+  const wanted: Scheme = preference === 'system' ? system : preference;
+  if (family[wanted]) return wanted;
+  return family.light ? 'light' : 'dark';
+}
 
 type Ctx = {
   scheme: Scheme;
-  /** The colours on screen: the scheme's palette, or that palette in a hall's colour. */
+  /** The colours on screen: the look's palette, or that palette in a hall's colour. */
   palette: Palette;
+  /** The look's own palette, before any hall's colour. */
+  base: Palette;
+  family: FamilyId;
+  setFamily: (f: FamilyId) => void;
   preference: ThemePreference;
   setPreference: (p: ThemePreference) => void;
   ready: boolean;
 };
 
-const ThemeCtx = createContext<Ctx>({ scheme: 'light', palette: palettes.light, preference: 'system', setPreference: () => {}, ready: true });
+const ThemeCtx = createContext<Ctx>({
+  scheme: 'light', palette: palettes.light, base: palettes.light, family: 'classic', setFamily: () => {}, preference: 'system', setPreference: () => {}, ready: true,
+});
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const system = useColorScheme();
   const [preference, setChoice] = useState<ThemePreference>('system');
+  const [family, setLook] = useState<FamilyId>('classic');
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let live = true;
-    AsyncStorage.getItem(KEY)
-      .then((v) => {
-        if (live && isPreference(v)) setChoice(v);
+    AsyncStorage.multiGet([KEY, LOOK_KEY])
+      .then(([[, v], [, f]]) => {
+        if (!live) return;
+        if (isPreference(v)) setChoice(v);
+        if (isFamily(f)) setLook(f);
       })
       // An unreadable store just means the phone's own setting is followed.
       .catch(() => {})
@@ -48,8 +67,18 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     AsyncStorage.setItem(KEY, p).catch(() => {});
   }, []);
 
-  const scheme: Scheme = preference === 'system' ? (system === 'dark' ? 'dark' : 'light') : preference;
-  const value = useMemo(() => ({ scheme, palette: palettes[scheme], preference, setPreference, ready }), [scheme, preference, setPreference, ready]);
+  const setFamily = useCallback((f: FamilyId) => {
+    setLook(f);
+    AsyncStorage.setItem(LOOK_KEY, f).catch(() => {});
+  }, []);
+
+  const look = familyById(family);
+  const scheme = sideOf(look, preference, system === 'dark' ? 'dark' : 'light');
+  const palette = look[scheme] ?? palettes[scheme];
+  const value = useMemo(
+    () => ({ scheme, palette, base: palette, family, setFamily, preference, setPreference, ready }),
+    [scheme, palette, family, setFamily, preference, setPreference, ready],
+  );
 
   return <ThemeCtx.Provider value={value}>{children}</ThemeCtx.Provider>;
 }
@@ -61,7 +90,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
  */
 export function AccentScope({ accent, children }: { accent: AccentId | undefined; children: ReactNode }) {
   const parent = useContext(ThemeCtx);
-  const palette = withAccent(palettes[parent.scheme], parent.scheme, accent);
+  const palette = withAccent(parent.base, parent.scheme, accent);
   const value = useMemo(() => ({ ...parent, palette }), [parent, palette]);
   return <ThemeCtx.Provider value={value}>{children}</ThemeCtx.Provider>;
 }
@@ -75,12 +104,13 @@ export const useScheme = (): Scheme => useContext(ThemeCtx).scheme;
 export const useShadow = () => shadows[useContext(ThemeCtx).scheme];
 
 /**
- * The user's choice of appearance. `ready` turns true once the stored choice
- * has been read; until then the phone's own setting is assumed.
+ * The user's choice of appearance: the look (`family`) and its side
+ * (`preference`). `ready` turns true once the stored choice has been read;
+ * until then the app's own look and the phone's setting are assumed.
  */
 export function useThemePreference() {
-  const { preference, setPreference, ready } = useContext(ThemeCtx);
-  return { preference, setPreference, ready };
+  const { preference, setPreference, family, setFamily, ready } = useContext(ThemeCtx);
+  return { preference, setPreference, family, setFamily, ready };
 }
 
 /** What `StyleSheet.create` accepts; React Native does not export that type under a name. */

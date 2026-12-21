@@ -20,6 +20,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
 import { useOnboarding, useSession } from '@/data/hooks';
+import { LookGuard } from '@/features/AppearanceRow';
 import { RingHost } from '@/features/ring/RingHost';
 import { OverlayProvider } from '@/state/overlays';
 import { brand, makeStyles, ThemeProvider, useColors, useScheme, useThemePreference } from '@/theme';
@@ -87,6 +88,7 @@ function Shell() {
         <Stack.Screen name="auth" options={{ animation: 'fade' }} />
       </Stack>
       <RingHost />
+      <LookGuard />
     </OverlayProvider>
   );
 }

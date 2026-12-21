@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { ActivityIndicator, Animated, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { radius, useColors, type ColorName } from '@/theme';
 import type { Icon } from './icons';
@@ -37,6 +37,8 @@ const variants: Record<Variant, { bg?: ColorName; fg: ColorName; border?: ColorN
 
 const heights: Record<Size, number> = { lg: 54, md: 46, sm: 38 };
 
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
 export function Button({
   label,
   onPress,
@@ -54,15 +56,28 @@ export function Button({
   const colors = useColors();
   const p = variants[variant];
   const off = disabled || loading;
+  // Pressed in with a quick spring, let go with a small bounce.
+  const [scale] = useState(() => new Animated.Value(1));
+  const [pressed, setPressed] = useState(false);
+  const springTo = (toValue: number, bounce: boolean) =>
+    Animated.spring(scale, { toValue, useNativeDriver: true, speed: bounce ? 16 : 40, bounciness: bounce ? 12 : 0 }).start();
   return (
-    <Pressable
+    <AnimatedPressable
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: !!off, busy: !!loading }}
       disabled={off}
       onPress={onPress}
-      style={({ pressed }) => [
+      onPressIn={() => {
+        setPressed(true);
+        springTo(0.96, false);
+      }}
+      onPressOut={() => {
+        setPressed(false);
+        springTo(1, true);
+      }}
+      style={[
         styles.base,
         {
           height: heights[size],
@@ -71,8 +86,8 @@ export function Button({
           borderWidth: p.border ? 1 : 0,
           paddingHorizontal: size === 'sm' ? 14 : 20,
           alignSelf: full ? 'stretch' : 'flex-start',
-          opacity: disabled ? 0.45 : pressed ? 0.82 : 1,
-          transform: [{ scale: pressed ? 0.985 : 1 }],
+          opacity: disabled ? 0.45 : pressed ? 0.9 : 1,
+          transform: [{ scale }],
         },
         style,
       ]}
@@ -89,7 +104,7 @@ export function Button({
           {IconCmp && iconAfter ? <IconCmp size={size === 'sm' ? 17 : 20} color={colors[p.fg]} weight="bold" /> : null}
         </View>
       )}
-    </Pressable>
+    </AnimatedPressable>
   );
 }
 

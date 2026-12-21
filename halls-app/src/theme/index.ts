@@ -2,6 +2,7 @@ import type { TextStyle } from 'react-native';
 
 export { ACCENT_IDS, accents, type AccentId } from './accents';
 export { brand, type ColorName, type Palette, type Scheme } from './palette';
+export { FAMILIES, FAMILY_IDS, familyById, type Family, type FamilyId } from './families';
 export {
   AccentScope,
   makeStyles,

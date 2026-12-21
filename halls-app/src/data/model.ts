@@ -604,6 +604,8 @@ export type ServerConfig = {
   appleReady?: boolean;
   /** The app team's contacts, set from the developers' dashboard (empty strings when not set). */
   support?: { whatsapp: string; phone: string; email: string } | null;
+  /** The looks the app team switched off for everyone (family ids, as the web pages use them). */
+  themesOff?: string[];
 };
 
 /** An image that needs the session to load, ready to hand to an <Image>. */

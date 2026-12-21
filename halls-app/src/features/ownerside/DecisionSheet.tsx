@@ -75,7 +75,7 @@ export function DecisionSheet({ booking, decision, onClose, onRefused }: { booki
 }
 
 function DecisionForm({ booking: b, decision, visible, onClose, onRefused }: { booking: Booking; decision: Decision; visible: boolean; onClose: () => void; onRefused?: () => void }) {
-  const { toast } = useOverlays();
+  const { toast, celebrate } = useOverlays();
   const decide = useAct(api.decideBooking);
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -89,6 +89,7 @@ function DecisionForm({ booking: b, decision, visible, onClose, onRefused }: { b
       await decide.mutateAsync([b.id, decision, negative ? note.trim() || undefined : undefined]);
       toast(w.done);
       onClose();
+      if (decision === 'confirm') celebrate('تم الحجز', b.customerName);
     } catch (e) {
       setError(messageOf(e));
       // The booking may have moved on meanwhile (the customer cancelled, the time ran out).

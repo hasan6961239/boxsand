@@ -54,16 +54,23 @@ export const accents: Record<AccentId, { label: string; light: Tones; dark: Tone
 
 export const ACCENT_IDS = Object.keys(accents) as AccentId[];
 
-const derived = new Map<string, Palette>();
+const derived = new WeakMap<Palette, Map<AccentId, Palette>>();
 
-/** The page palette with a hall's colour in place of the app's. One object per combination, so styles are built once. */
+/**
+ * The look's palette with a hall's colour in place of its own. One object per
+ * look and colour, so styles are built once.
+ */
 export function withAccent(base: Palette, scheme: Scheme, accent: AccentId | undefined): Palette {
   if (!accent || accent === 'wine' || !accents[accent]) return base;
-  const key = `${scheme}:${accent}`;
-  let p = derived.get(key);
+  let byAccent = derived.get(base);
+  if (!byAccent) {
+    byAccent = new Map();
+    derived.set(base, byAccent);
+  }
+  let p = byAccent.get(accent);
   if (!p) {
     p = { ...base, ...accents[accent][scheme] };
-    derived.set(key, p);
+    byAccent.set(accent, p);
   }
   return p;
 }
