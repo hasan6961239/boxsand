@@ -428,6 +428,7 @@ function shell(active, content, entering = false) {
     ),
   );
   nav.scrollLeft = scrolled;
+  look.revealCurrent(nav);
   look.slidePill(nav);
   if (entering) look.enter(main);
 }

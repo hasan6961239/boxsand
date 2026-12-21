@@ -223,6 +223,7 @@ function shell(active, content, entering = false) {
     ),
   );
   nav.scrollLeft = scrolled;
+  revealCurrent(nav);
   slidePill(nav);
   drawBadges();
   if (entering) enter(main);
@@ -2674,6 +2675,8 @@ function toggleMode(e) {
  * section to the new one, its leading edge first, then settles there.
  */
 let pillFrom = null;
+/** A slide under way. A page is drawn twice (while it loads, then done): the second draw slides again from the same start. */
+let pillTrip = null;
 function slidePill(nav) {
   const root = document.documentElement;
   const t = root.dataset.theme;
@@ -2685,13 +2688,16 @@ function slidePill(nav) {
   const to = { x: cur.offsetLeft, y: cur.offsetTop, w: cur.offsetWidth, h: cur.offsetHeight };
   const pill = h('span', { class: 'navpill', 'aria-hidden': 'true' });
   const put = (p) => { pill.style.width = `${p.w}px`; pill.style.height = `${p.h}px`; pill.style.transform = `translate(${p.x}px, ${p.y}px)`; };
-  const moved = pillFrom && (pillFrom.x !== to.x || pillFrom.y !== to.y || pillFrom.w !== to.w);
-  const glide = pillFrom?.theme === t && !reduced() && moved;
-  put(glide ? pillFrom : to);
+  const same = (a, b) => a.x === b.x && a.y === b.y && a.w === b.w;
+  let start = pillFrom;
+  if (pillTrip && performance.now() - pillTrip.at < 700 && same(pillTrip.to, to)) start = pillTrip.from;
+  const glide = start?.theme === t && !reduced() && !same(start, to);
+  put(glide ? start : to);
   group.prepend(pill);
   nav.classList.add('sliding');
   if (glide) {
-    const from = pillFrom;
+    const from = start;
+    pillTrip = { from, to, at: performance.now() };
     const span = {
       x: Math.min(from.x, to.x), y: Math.min(from.y, to.y),
       w: Math.max(from.x + from.w, to.x + to.w) - Math.min(from.x, to.x),
@@ -2704,6 +2710,16 @@ function slidePill(nav) {
     }));
   }
   pillFrom = { ...to, theme: t };
+}
+
+/** On a phone the sections are a row that scrolls sideways: the open one is brought into view. */
+function revealCurrent(nav) {
+  if (!matchMedia('(max-width: 820px)').matches) return;
+  const cur = nav.querySelector('a[aria-current="page"]');
+  if (!cur) return;
+  const n = nav.getBoundingClientRect();
+  const c = cur.getBoundingClientRect();
+  if (c.left < n.left + 8 || c.right > n.right - 8) nav.scrollBy({ left: c.left + c.width / 2 - (n.left + n.width / 2), behavior: 'instant' });
 }
 
 /**
@@ -3706,5 +3722,5 @@ async function newCard(x, params) {
 // The looks and their motion, shared with the developers' dashboard.
 export {
   THEMES, THEME_FAMILIES, familyOf, themeOn, lookAsked, themeName, themePicker, modeButton, applyTheme, setTheme, loadThemeCss, toggleMode,
-  slidePill, glideSegs, enter, countUp, toastUndo, celebrate, themePreview,
+  slidePill, revealCurrent, glideSegs, enter, countUp, toastUndo, celebrate, themePreview,
 };
