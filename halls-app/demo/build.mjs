@@ -69,7 +69,9 @@ const fonts = {
   '/fonts/readex-arabic.woff2': `data:font/woff2;base64,${b64(join(ADMIN, 'fonts', 'readex-arabic.woff2'))}`,
   '/fonts/readex-latin.woff2': `data:font/woff2;base64,${b64(join(ADMIN, 'fonts', 'readex-latin.woff2'))}`,
 };
-let hallCss = readFileSync(join(ADMIN, 'hall.css'), 'utf8');
+// The shared rules and the first three looks, then one file per look (the same order the server serves them in).
+const LOOKS = ['honey', 'ember', 'pastel', 'navy', 'charcoal', 'royal', 'deepsea'];
+let hallCss = [readFileSync(join(ADMIN, 'hall.css'), 'utf8'), ...LOOKS.map((t) => readFileSync(join(ADMIN, 'themes', `${t}.css`), 'utf8'))].join('\n');
 for (const [path, data] of Object.entries(fonts)) hallCss = hallCss.split(path).join(data);
 const baseCss = readFileSync(join(ADMIN, 'styles.css'), 'utf8');
 const demoCss = readFileSync(join(HERE, 'src', 'demo.css'), 'utf8');

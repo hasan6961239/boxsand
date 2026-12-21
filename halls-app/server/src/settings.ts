@@ -1,3 +1,4 @@
+import { FAMILY_IDS } from './themes';
 import { fail, str, type Env } from './util';
 
 /**
@@ -9,9 +10,11 @@ export type AppSettings = {
   supportWhatsapp: string;
   supportPhone: string;
   supportEmail: string;
+  /** The families of looks switched off for everyone, comma-separated (Soft Teal is never among them). */
+  themesOff: string;
 };
 
-const DEFAULTS: AppSettings = { supportWhatsapp: '', supportPhone: '', supportEmail: '' };
+const DEFAULTS: AppSettings = { supportWhatsapp: '', supportPhone: '', supportEmail: '', themesOff: '' };
 const KEYS = Object.keys(DEFAULTS) as (keyof AppSettings)[];
 
 export async function readSettings(env: Env): Promise<AppSettings> {
@@ -48,7 +51,17 @@ export function writeSettings(env: Env, input: Record<string, unknown>): D1Prepa
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) fail(400, 'BAD_EMAIL', 'اكتب بريداً إلكترونياً صحيحاً للدعم.');
     next.supportEmail = email;
   }
+  if (input.themesOff !== undefined) {
+    const list = Array.isArray(input.themesOff) ? input.themesOff : String(input.themesOff).split(',');
+    const off = [...new Set(list.map((v) => String(v).trim()).filter((v) => v && v !== 'teal'))];
+    const bad = off.find((v) => !FAMILY_IDS.includes(v));
+    if (bad) fail(400, 'BAD_INPUT', `مظهر غير معروف: ${bad}`);
+    next.themesOff = off.join(',');
+  }
   return Object.entries(next).map(([k, v]) =>
     env.DB.prepare('INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at').bind(k, JSON.stringify(v), now),
   );
 }
+
+/** The families switched off, as a list. */
+export const themesOffOf = (s: AppSettings | null): string[] => (s?.themesOff ? s.themesOff.split(',').filter(Boolean) : []);

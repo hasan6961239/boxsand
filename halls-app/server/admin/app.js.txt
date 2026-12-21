@@ -34,6 +34,27 @@ function toast(text) {
 
 class ApiError extends Error {}
 
+/*
+ * A button pressed just before a request shows that it is working (a spinner
+ * and a passing shine) until the answer comes, if that takes a moment.
+ */
+let pressed = null;
+let pressedAt = 0;
+const press = (b) => { pressed = b; pressedAt = performance.now(); };
+document.addEventListener('pointerdown', (e) => { const b = e.target.closest?.('.btn'); if (b) press(b); }, true);
+document.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && document.activeElement?.matches?.('.btn')) press(document.activeElement); }, true);
+function busyButton() {
+  const b = pressed && performance.now() - pressedAt < 900 && pressed.isConnected ? pressed : null;
+  if (!b) return () => {};
+  pressed = null;
+  const timer = setTimeout(() => { b.classList.add('busy'); b.setAttribute('aria-busy', 'true'); }, 140);
+  return () => {
+    clearTimeout(timer);
+    b.classList.remove('busy');
+    b.removeAttribute('aria-busy');
+  };
+}
+
 async function api(method, path, body) {
   const headers = {};
   if (store.token) headers.authorization = `Bearer ${store.token}`;
@@ -46,12 +67,15 @@ async function api(method, path, body) {
     payload = JSON.stringify(body);
   }
   let res;
+  const done = busyButton();
   try {
     res = await fetch(path, { method, headers, body: payload });
   } catch {
+    done();
     throw new ApiError('تعذّر الاتصال بالخادم. تحقق من الإنترنت.');
   }
-  const data = (res.headers.get('content-type') ?? '').includes('json') ? await res.json() : null;
+  const data = (res.headers.get('content-type') ?? '').includes('json') ? await res.json().catch(() => null) : null;
+  done();
   if (!res.ok) throw new ApiError(data?.error?.message ?? `خطأ ${res.status}`);
   return data;
 }
@@ -277,9 +301,9 @@ async function themedLogin(box) {
   try {
     look ??= await import('/hall.js');
     await look.loadThemeCss();
-    let t = null;
-    try { t = localStorage.getItem(THEME_KEY); } catch {}
-    look.applyTheme(look.THEMES.includes(t) ? t : 'teal');
+    let t = look.lookAsked();
+    if (!t) try { t = localStorage.getItem(THEME_KEY); } catch {}
+    look.applyTheme(look.themeOn(t) ? t : 'teal');
     box.classList.add('reveal');
   } catch {
     // The plain page is still a working sign-in.
@@ -362,12 +386,13 @@ const THEME_KEY = 'farahna.hall.theme';
 
 /** This account's look: kept with the account, and on this computer for the moment the page opens. */
 function adminTheme() {
-  const known = look?.THEMES ?? [];
+  if (!look) return 'teal';
+  if (look.lookAsked()) return look.lookAsked();
   let t = store.me?.theme;
-  if (!known.includes(t)) {
+  if (!look.themeOn(t)) {
     try { t = localStorage.getItem(THEME_KEY); } catch {}
   }
-  return known.includes(t) ? t : 'teal';
+  return look.themeOn(t) ? t : 'teal';
 }
 
 function shell(active, content, entering = false) {
@@ -375,10 +400,7 @@ function shell(active, content, entering = false) {
   // The list of sections scrolls sideways in two of the looks: it stays where it was.
   const scrolled = document.querySelector('.shell .nav')?.scrollLeft ?? 0;
   look.applyTheme(adminTheme());
-  const theme = document.documentElement.dataset.theme;
-  const mode = theme === 'calm' || theme === 'calm-dark'
-    ? h('button', { class: 'iconbtn modebtn', type: 'button', 'aria-label': theme === 'calm' ? 'الوضع الداكن' : 'الوضع الفاتح', title: theme === 'calm' ? 'الوضع الداكن' : 'الوضع الفاتح', onclick: look.toggleMode }, icon(theme === 'calm' ? 'sun' : 'moon'))
-    : null;
+  const mode = look.modeButton();
   const nav = h('nav', { class: 'nav', 'aria-label': 'الأقسام' },
     h('div', { class: 'navgroup' }, ROUTES.map(([id, label, ic]) =>
       h('a', { href: `#/${id}`, 'data-id': id, 'aria-current': id === active ? 'page' : null, title: label }, icon(ic), h('span', {}, label),
@@ -436,34 +458,20 @@ function plainShell(active, content) {
 async function prefsView() {
   if (!look) return [pageHead('المظهر', null), h('div', { class: 'card empty' }, 'تعذّر تحميل الأشكال. أعد تحميل الصفحة.')];
   const now = adminTheme();
-  const base = now === 'calm-dark' ? 'calm' : now;
-  const nameOf = (t) => look.THEME_INFO.find(([k]) => k === (t === 'calm-dark' ? 'calm' : t))?.[1] ?? t;
   const pick = (t) => {
     const before = adminTheme();
     if (t === before) return;
     look.setTheme(t);
     route();
-    look.toastUndo(`صار شكل اللوحة: ${nameOf(t)}${t === 'calm-dark' ? ' (داكن)' : ''}`, () => { look.setTheme(before); route(); });
+    look.toastUndo(`صار شكل اللوحة: ${look.themeName(t)}`, () => { look.setTheme(before); route(); });
   };
   return [
     pageHead('المظهر', 'شكل لوحة المطورين لحسابك: يظهر نفسه على أي كمبيوتر تدخل منه'),
     h('div', { class: 'grid', style: 'gap:22px' },
-      h('div', { class: 'themes', role: 'radiogroup', 'aria-label': 'شكل اللوحة' }, look.THEME_INFO.map(([k, name, text]) => {
-        const on = base === k;
-        return h('div', {
-          class: 'themecard', role: 'radio', tabindex: '0', 'aria-checked': String(on), 'aria-label': name,
-          onclick: () => pick(k === 'calm' && base === 'calm' ? now : k),
-          onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(k); } },
-        },
-          look.themePreview(k),
-          h('div', { class: 'row', style: 'justify-content:space-between' }, h('b', {}, name), on ? h('span', { class: 'dotchip green' }, 'المستعمل الآن') : null),
-          h('span', { class: 'small muted' }, text),
-          k === 'calm' ? h('div', { class: 'seg', role: 'group', 'aria-label': 'الوضع', style: 'width:fit-content' },
-            [['calm', 'فاتح'], ['calm-dark', 'داكن']].map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(now === v), onclick: (e) => { e.stopPropagation(); pick(v); } }, l))) : null);
-      })),
+      look.themePicker(now, pick),
       h('div', { class: 'card grid' },
         h('b', {}, 'نفس أشكال صفحة الصالات'),
-        h('p', { class: 'small muted', style: 'margin:0' }, 'الشكل يُحفظ مع حسابك أنت، فلا يتغيّر شكل صفحة أي صالة. وكل صاحب صالة يختار شكل صفحته من «المظهر» عنده.'))),
+        h('p', { class: 'small muted', style: 'margin:0' }, 'الشكل يُحفظ مع حسابك أنت، فلا يتغيّر شكل صفحة أي صالة. وكل صاحب صالة يختار شكل صفحته من «المظهر» عنده. تشغيل الأشكال وإيقافها للجميع من «إعدادات التطبيق».'))),
   ];
 }
 
@@ -1446,11 +1454,25 @@ async function settings() {
     h('input', { type: 'checkbox', checked: x.featured, onchange: async (e) => { if (!(await run(() => api('PATCH', `/api/admin/halls/${x.id}`, { featured: e.target.checked }), e.target.checked ? `${x.name} مميزة` : `${x.name} لم تعد مميزة`))) e.target.checked = !e.target.checked; } }),
     h('span', {}, x.name, h('span', { class: 'small muted' }, ` · ${x.area || '—'}`))));
   const section = (title, sub, ...kids) => h('section', { class: 'section' }, h('div', {}, h('h2', {}, title), sub ? h('p', { class: 'muted small', style: 'margin:2px 0 0' }, sub) : null), ...kids);
+  // The looks everyone can choose from; Soft Teal, the first, is always there.
+  const off = new Set((st.themesOff || '').split(',').filter(Boolean));
+  const looks = look ? h('div', { class: 'card grid' },
+    h('div', { class: 'featured' }, look.THEME_FAMILIES.map((fam) => h('label', { class: 'check card', style: 'padding:10px 14px' },
+      h('input', { type: 'checkbox', checked: !off.has(fam.id), disabled: fam.id === 'teal', onchange: (e) => { if (e.target.checked) off.delete(fam.id); else off.add(fam.id); } }),
+      h('span', {}, fam.name, h('span', { class: 'small muted' }, ` · ${fam.light && fam.dark ? 'فاتح وداكن' : fam.light ? 'فاتح' : 'داكن'}${fam.id === 'teal' ? ' · الأساسي، دائماً موجود' : ''}`))))),
+    h('div', {}, h('button', { class: 'btn primary', onclick: async () => {
+      const saved = await run(() => api('PUT', '/api/admin/settings', { themesOff: [...off] }), 'حُفظت المظاهر المتاحة');
+      if (saved) {
+        store.config = { ...store.config, themesOff: [...off] };
+        route();
+      }
+    } }, 'حفظ'))) : null;
   return [
     pageHead('إعدادات التطبيق', 'تصل للتطبيق مباشرة دون إصدار نسخة جديدة'),
     section('التواصل مع إدارة التطبيق', 'يظهر في التطبيق لأصحاب الصالات (لتجديد الاشتراك) وللزبائن في «حسابي». اترك الخانة فارغة لإخفائها.',
       h('div', { class: 'card grid' }, h('div', { class: 'cols' }, field('واتساب', f.supportWhatsapp), field('هاتف', f.supportPhone), field('البريد الإلكتروني', f.supportEmail)),
         h('div', {}, h('button', { class: 'btn primary', onclick: saveSupport }, 'حفظ')))),
+    looks ? section('المظاهر المتاحة', 'المظاهر اللي يقدر يختار منها أصحاب الصالات وموظفيهم وفريق التطبيق، في صفحة الويب والتطبيق. اللي تطفيه يختفي من «المظهر»، واللي كان مختاره يرجع للمظهر الأساسي.', looks) : null,
     section('المدن', 'المدينة الظاهرة يختارها الزبائن في التطبيق. جهّز مدينة مخفية ثم أظهرها حين تضيف صالاتها.',
       h('div', { class: 'grid' }, cityRows),
       h('div', { class: 'card newcity' }, field('مدينة جديدة', newCity.name), field('المعرّف بالإنجليزية', newCity.id),

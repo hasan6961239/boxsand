@@ -87,6 +87,49 @@ html[data-theme] #toast.on { transform: none; pointer-events: auto; }
 html[data-theme] #toast .tick { width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--green); color: #fff; font-size: 13px; flex: none; }
 html[data-theme] #toast button { border: 0; border-radius: 999px; padding: 4px 12px; font: inherit; font-weight: 600; cursor: pointer; background: rgba(255, 255, 255, .14); color: inherit; }
 
+/* ───── motion shared by every look ───── */
+
+/* Buttons press in with a spring; the main one lifts on hover with a glow of its own colour. */
+html[data-theme] .btn { transition: transform .18s var(--ease-spring), box-shadow .22s var(--ease-out), filter .15s, background .15s, color .15s, border-color .15s; }
+html[data-theme] .btn:active:not([disabled]) { transform: scale(var(--press, .96)); transition-duration: .1s; }
+html[data-theme] .btn.primary:hover:not([disabled]):not(:active) { transform: translateY(-1px); box-shadow: var(--btn-glow, 0 8px 18px -10px color-mix(in srgb, var(--primary) 80%, transparent)); }
+html[data-theme] .iconbtn:active { transform: scale(.92); }
+
+/* A button whose request is under way: a small spinner, and a shine passing over it. */
+@keyframes th-spin { to { transform: rotate(360deg); } }
+@keyframes th-sweep { from { transform: translateX(110%); } to { transform: translateX(-110%); } }
+html[data-theme] .btn.busy { position: relative; overflow: hidden; cursor: progress; pointer-events: none; }
+html[data-theme] .btn.busy::after { content: ''; width: 13px; height: 13px; flex: none; border-radius: 50%; border: 2px solid currentColor; border-inline-end-color: transparent; animation: th-spin .7s linear infinite; margin-inline-start: 6px; }
+html[data-theme] .btn.busy::before { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .38) 50%, transparent 70%); animation: th-sweep 1.1s linear infinite; pointer-events: none; }
+
+/* The pill under the open section: it stretches over both sections first, then settles. */
+html[data-theme] .navpill.stretch { transition-duration: .19s !important; transition-timing-function: cubic-bezier(.65, 0, .35, 1) !important; }
+
+/* A row of choices: the chosen colour glides from the one chosen before. */
+html[data-theme] .seg { position: relative; }
+html[data-theme] .seg button { position: relative; z-index: 1; }
+html[data-theme] .seg .segghost { position: absolute; z-index: 0; pointer-events: none; transition: left .34s var(--ease-spring), width .34s var(--ease-spring); }
+html[data-theme] .seg.gliding button[aria-pressed="true"] { background: transparent !important; box-shadow: none !important; }
+
+/* A title that types itself. */
+@keyframes th-blink { 50% { opacity: 0; } }
+html[data-theme] .head h1 .caret { display: inline-block; width: 2px; height: .9em; margin-inline-start: 3px; vertical-align: -0.08em; background: var(--primary); animation: th-blink .8s steps(1) infinite; }
+
+/* A booking confirmed: a stamp drops in, settles, and confetti flies out of it. */
+@keyframes th-stamp { 0% { opacity: 0; transform: translate(-50%, -50%) scale(1.7) rotate(-14deg); } 55% { opacity: 1; transform: translate(-50%, -50%) scale(.94) rotate(-8deg); } 100% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(-8deg); } }
+@keyframes th-confetti { from { opacity: 1; transform: translate(-50%, -50%) scale(1); } to { opacity: 0; transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) scale(.6); } }
+.stamppop { position: fixed; inset: 0; z-index: 90; pointer-events: none; transition: opacity .35s ease; }
+.stamppop.out { opacity: 0; }
+.stamppop .stamp { position: absolute; left: 50%; top: 46%; display: grid; place-items: center; gap: 2px; min-width: 190px; padding: 18px 26px; border-radius: 18px; border: 4px double #2F8A6E; color: #2F8A6E; background: rgba(255, 255, 255, .94); box-shadow: 0 20px 50px rgba(0, 0, 0, .18); text-align: center; animation: th-stamp .5s cubic-bezier(.2, 1.5, .4, 1) both; font-family: 'Readex Pro', Tahoma, sans-serif; }
+.stamppop .stamp b { font-size: 30px; font-weight: 700; letter-spacing: .02em; }
+.stamppop .stamp span { font-size: 14px; font-weight: 500; opacity: .85; }
+.stamppop i { position: absolute; left: 50%; top: 46%; width: 7px; height: 7px; border-radius: 2px; opacity: 0; animation: th-confetti .7s cubic-bezier(.2, .7, .2, 1) both; }
+
+/* The tick of a message: a small burst of dots around it. */
+@keyframes th-burst { from { opacity: 1; transform: rotate(var(--a)) translateY(0) scale(1); } to { opacity: 0; transform: rotate(var(--a)) translateY(-15px) scale(.4); } }
+html[data-theme] #toast .tick { position: relative; }
+html[data-theme] #toast .tick i { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: var(--green); animation: th-burst .6s var(--ease-out) .1s both; }
+
 /* Pills and dots shared by the new lists. */
 html[data-theme] .dotchip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--sand); color: var(--ink2); white-space: nowrap; }
 html[data-theme] .dotchip::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }

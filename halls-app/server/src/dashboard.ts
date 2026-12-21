@@ -3,6 +3,13 @@ import script from '../admin/app.js.txt';
 import hallScript from '../admin/hall.js.txt';
 import styles from '../admin/styles.css';
 import hallStyles from '../admin/hall.css';
+import honeyLook from '../admin/themes/honey.css';
+import emberLook from '../admin/themes/ember.css';
+import pastelLook from '../admin/themes/pastel.css';
+import navyLook from '../admin/themes/navy.css';
+import charcoalLook from '../admin/themes/charcoal.css';
+import royalLook from '../admin/themes/royal.css';
+import deepseaLook from '../admin/themes/deepsea.css';
 import fontArabic from '../admin/fonts/readex-arabic.woff2';
 import fontLatin from '../admin/fonts/readex-latin.woff2';
 import icon192 from '../admin/icons/icon-192.png';
@@ -21,8 +28,8 @@ const FILES: Record<string, { body: string; type: string }> = {
   // A hall's own page, loaded by app.js only for the accounts that manage a hall.
   '/hall.js': { body: hallScript, type: 'text/javascript; charset=utf-8' },
   '/styles.css': { body: styles, type: 'text/css; charset=utf-8' },
-  // The three looks of a hall's page, loaded by hall.js.
-  '/hall.css': { body: hallStyles, type: 'text/css; charset=utf-8' },
+  // The looks of a hall's page and the dashboard, loaded by hall.js: the shared rules and the first three, then one file per look.
+  '/hall.css': { body: [hallStyles, honeyLook, emberLook, pastelLook, navyLook, charcoalLook, royalLook, deepseaLook].join('\n'), type: 'text/css; charset=utf-8' },
   // What lets a browser put the page on the computer as an app of its own.
   '/manifest.webmanifest': {
     body: JSON.stringify({

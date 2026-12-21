@@ -1,7 +1,7 @@
 import { body, member, readReceipt, serveImage, storeImage, type App, type Ctx } from './app';
 import { matchesHall } from '../../src/data/search';
 import { codesEnabled, sendCode, useCode } from './phonecodes';
-import { readSettings } from './settings';
+import { readSettings, themesOffOf } from './settings';
 import { publicMenu } from './routes-food';
 import { refusePhones } from './routes-owner';
 import {
@@ -85,6 +85,8 @@ export function publicRoutes(app: App) {
       phoneCodes: codesEnabled(c.env),
       appleReady: appleAudiences(c.env).length > 0,
       support: support ? { whatsapp: support.supportWhatsapp, phone: support.supportPhone, email: support.supportEmail } : null,
+      // The looks the developers switched off for everyone (the web pages and the app hide them).
+      themesOff: themesOffOf(support),
     });
   });
 

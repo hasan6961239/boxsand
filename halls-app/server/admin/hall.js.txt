@@ -179,7 +179,6 @@ function shell(active, content, entering = false) {
   // The list of sections scrolls sideways in two of the looks: it stays where it was.
   const scrolled = document.querySelector('.shell .nav')?.scrollLeft ?? 0;
   applyTheme(themeNow());
-  const theme = document.documentElement.dataset.theme;
   const soundOn = localStorage.getItem(SOUND_KEY) !== 'off';
   const sound = !can('decide') ? null : h('button', {
     class: 'iconbtn', type: 'button', 'aria-pressed': String(soundOn), 'aria-label': 'تنبيه صوتي للطلبات', title: soundOn ? 'التنبيه الصوتي للطلبات يعمل' : 'التنبيه الصوتي للطلبات متوقف',
@@ -192,9 +191,7 @@ function shell(active, content, entering = false) {
       toast(on ? 'التنبيه الصوتي للطلبات يعمل' : 'أُوقف التنبيه الصوتي');
     },
   }, icon('sound'));
-  const mode = theme === 'calm' || theme === 'calm-dark'
-    ? h('button', { class: 'iconbtn modebtn', type: 'button', 'aria-label': theme === 'calm' ? 'الوضع الداكن' : 'الوضع الفاتح', title: theme === 'calm' ? 'الوضع الداكن' : 'الوضع الفاتح', onclick: toggleMode }, icon(theme === 'calm' ? 'sun' : 'moon'))
-    : null;
+  const mode = modeButton();
   const rail = h('div', { class: 'rail', role: 'navigation', 'aria-label': 'اختصارات' },
     can('manual') ? h('a', { class: 'plus', href: '#/card/new', 'data-tip': 'بطاقة حجز جديدة', 'aria-label': 'بطاقة حجز جديدة' }, icon('plus')) : null,
     can('bookings') ? h('a', { href: '#/bookings', 'data-tip': 'بحث في الحجوزات', 'aria-label': 'بحث في الحجوزات' }, icon('search')) : null,
@@ -304,7 +301,7 @@ function accept(b, after) {
     h('div', { class: 'grid' },
       h('p', { class: 'muted', style: 'margin:0' }, `تأكّد أن عربون ${money(depositOf(b))} وصل فعلاً إلى حسابك قبل القبول. بعد القبول يُحجز ${b.group ? datesOf(b) : `${fmtDay(b.date)} (${slotText(b)})`} باسم ${b.customerName}، ويصله إشعار بالتأكيد.`)),
     [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
-      h('button', { class: 'btn primary', onclick: async () => { if (await run(() => api('POST', `/api/owner/bookings/${b.id}/decision`, { decision: 'confirm' }), 'قُبل الحجز وأُبلغ الزبون')) { d.close(); after(); } } }, 'نعم، وصل العربون: اقبل')]);
+      h('button', { class: 'btn primary', onclick: async () => { if (await run(() => api('POST', `/api/owner/bookings/${b.id}/decision`, { decision: 'confirm' }), 'قُبل الحجز وأُبلغ الزبون')) { d.close(); celebrate('تم الحجز', b.customerName); after(); } } }, 'نعم، وصل العربون: اقبل')]);
 }
 
 /** Reject, with the reason the customer will read. */
@@ -2563,23 +2560,72 @@ async function openInvoice(x, bookingId) {
 
 /* ───────────── looks, motion and printing ───────────── */
 
-const THEMES = ['teal', 'calm', 'calm-dark', 'glass'];
-const THEME_COLOR = { teal: '#4F6C76', calm: '#EFF1F0', 'calm-dark': '#0E100F', glass: '#071E24' };
+/**
+ * The families of looks. Most have a light and a dark side; an account keeps one
+ * side's id. The developers can switch a family off for everyone (Soft Teal stays).
+ */
+const THEME_FAMILIES = [
+  { id: 'teal', name: 'Soft Teal', light: 'teal', dark: null, text: 'هادئ ودافئ: إطار تيلي يحضن لوحة بيضاء كبيرة، بزوايا ناعمة ولمسات خوخية.' },
+  { id: 'calm', name: 'Clinical Calm', light: 'calm', dark: 'calm-dark', text: 'دقيق وهادئ للعمل اليومي: رمادي دافئ، زر مستقل لكل قسم، ووضع ليلي.' },
+  { id: 'glass', name: 'Liquid Glass', light: null, dark: 'glass', text: 'فخم وليلي: لوحات زجاجية فوق قماش ساتان تيلي، وبطاقات بألوان زاهية.' },
+  { id: 'honey', name: 'Honey Cream', light: 'honey', dark: 'honey-dark', text: 'كريمي وذهبي بجوّ الأفراح: أضواء تتحرك بشوية، قائمة بحبة سوداء تتمطّط، وأرقام كبيرة رفيعة.' },
+  { id: 'ember', name: 'Ember Linen', light: 'ember', dark: 'ember-dark', text: 'دافي وأنيق: صفحة بيج بتوهّج خوخي، وقائمة جانبية بلون القهوة يضوّي فيها القسم المفتوح.' },
+  { id: 'pastel', name: 'Pastel Clinic', light: 'pastel', dark: 'pastel-dark', text: 'مرتب ومبهج: بطاقات أرقام بألوان الباستيل، قائمة في حبة بيضاء، وشريط اختصارات غامق طاير.' },
+  { id: 'navy', name: 'Navy Notch', light: 'navy', dark: 'navy-dark', text: 'ناعم ومميز: شريط كحلي تنزلق فيه دائرة نعناعية للقسم المفتوح، وبلاطات بألوان هادية.' },
+  { id: 'charcoal', name: 'Charcoal Ember', light: 'charcoal-light', dark: 'charcoal', first: 'charcoal', text: 'فخم وليلي: فحمي دافي بلمسات برتقالية وبلاطات باستيل هادية، وقائمة جانبية مرتبة.' },
+  { id: 'royal', name: 'Royal Capsule', light: 'royal', dark: 'royal-dark', text: 'عصري وحيوي: قائمة في كبسولة فوق حبة زرقاء تتمطّط، وعنوان ينكتب حرف حرف.' },
+  { id: 'deepsea', name: 'Deep Sea Gold', light: null, dark: 'deepsea', text: 'بحري غامق بلمعة ذهبية: لوحات عميقة وتوهّج هادي، لسهرات الأفراح.' },
+];
+const THEMES = THEME_FAMILIES.flatMap((f) => [f.light, f.dark].filter(Boolean));
+const familyOf = (t) => THEME_FAMILIES.find((f) => f.light === t || f.dark === t) ?? null;
+const THEME_COLOR = {
+  teal: '#4F6C76', calm: '#EFF1F0', 'calm-dark': '#0E100F', glass: '#071E24', honey: '#F3F1E6', 'honey-dark': '#17150F',
+  ember: '#F3F1EA', 'ember-dark': '#13110F', pastel: '#F5F7F4', 'pastel-dark': '#0E1614', navy: '#F1F2ED', 'navy-dark': '#12151C',
+  'charcoal-light': '#F2F2ED', charcoal: '#11110E', royal: '#EBECEF', 'royal-dark': '#0A0C0C', deepsea: '#08141A',
+};
+/** The families whose list of sections has a pill gliding under the open one. */
+const PILL_FAMILIES = ['calm', 'glass', 'honey', 'pastel', 'navy', 'royal'];
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Whether a look can be used: a known one, and not switched off by the app team. */
+const themeOn = (t) => {
+  const f = familyOf(t);
+  return !!f && (f.id === 'teal' || !(store.config?.themesOff ?? []).includes(f.id));
+};
+
+/** A look asked for in the address (?look=honey-dark), to see it without choosing it. */
+const lookAsked = () => {
+  const t = new URLSearchParams(location.search).get('look');
+  return themeOn(t) ? t : null;
+};
 
 /** The look of the page for this account: its own choice, unless the app team keeps the hall on the first one. */
 function themeNow() {
   if (!allowed('themes')) return 'teal';
+  if (lookAsked()) return lookAsked();
   let t = store.me?.theme;
-  if (!THEMES.includes(t)) {
+  if (!themeOn(t)) {
     try { t = localStorage.getItem(THEME_KEY); } catch {}
   }
-  return THEMES.includes(t) ? t : 'teal';
+  return themeOn(t) ? t : 'teal';
 }
 
 function applyTheme(t) {
-  document.documentElement.dataset.theme = t;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[t]);
+  const f = familyOf(t) ?? THEME_FAMILIES[0];
+  const root = document.documentElement;
+  root.dataset.theme = t;
+  root.dataset.family = f.id;
+  root.dataset.mode = f.dark === t ? 'dark' : 'light';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[t] ?? '#4F6C76');
+}
+
+/** The light and dark button, for a look that has both sides. */
+function modeButton() {
+  const t = document.documentElement.dataset.theme;
+  const f = familyOf(t);
+  if (!f?.light || !f?.dark) return null;
+  const dark = f.dark === t;
+  return h('button', { class: 'iconbtn modebtn', type: 'button', 'aria-label': dark ? 'الوضع الفاتح' : 'الوضع الداكن', title: dark ? 'الوضع الفاتح' : 'الوضع الداكن', onclick: toggleMode }, icon(dark ? 'moon' : 'sun'));
 }
 
 /** Kept with the account, so it follows it to any computer; and on this one, for the moment the page opens. */
@@ -2595,9 +2641,12 @@ function loadThemeCss() {
   return new Promise((done) => document.head.append(h('link', { id: 'hall-css', rel: 'stylesheet', href: '/hall.css', onload: done, onerror: done })));
 }
 
-/** Clinical Calm's day and night: the new side grows as a circle from the button. */
+/** A look's day and night: the new side grows as a circle from the button. */
 function toggleMode(e) {
-  const next = document.documentElement.dataset.theme === 'calm-dark' ? 'calm' : 'calm-dark';
+  const now = document.documentElement.dataset.theme;
+  const f = familyOf(now);
+  if (!f?.light || !f?.dark) return;
+  const next = now === f.dark ? f.light : f.dark;
   const b = e.currentTarget.getBoundingClientRect();
   const x = b.left + b.width / 2;
   const y = b.top + b.height / 2;
@@ -2606,8 +2655,9 @@ function toggleMode(e) {
     setTheme(next);
     const btn = document.querySelector('.modebtn');
     if (btn) {
-      btn.replaceChildren(icon(next === 'calm' ? 'sun' : 'moon'));
-      btn.title = next === 'calm' ? 'الوضع الداكن' : 'الوضع الفاتح';
+      const dark = next === f.dark;
+      btn.replaceChildren(icon(dark ? 'moon' : 'sun'));
+      btn.title = dark ? 'الوضع الفاتح' : 'الوضع الداكن';
       btn.setAttribute('aria-label', btn.title);
     }
   };
@@ -2619,23 +2669,85 @@ function toggleMode(e) {
   )).catch(() => {});
 }
 
-/** The active section's pill glides from where it was (in the looks with a row of sections). */
+/**
+ * The active section's pill (in the looks that have one) stretches from the old
+ * section to the new one, its leading edge first, then settles there.
+ */
 let pillFrom = null;
 function slidePill(nav) {
-  const t = document.documentElement.dataset.theme;
-  if (t === 'teal' || matchMedia('(max-width: 820px)').matches) { pillFrom = null; return; }
+  const root = document.documentElement;
+  const t = root.dataset.theme;
+  const vertical = root.dataset.family === 'navy' && !matchMedia('(max-width: 820px)').matches;
+  if (!PILL_FAMILIES.includes(root.dataset.family) || (!vertical && matchMedia('(max-width: 820px)').matches)) { pillFrom = null; return; }
   const group = nav.querySelector('.navgroup');
   const cur = group?.querySelector('a[aria-current="page"]');
   if (!cur) return;
   const to = { x: cur.offsetLeft, y: cur.offsetTop, w: cur.offsetWidth, h: cur.offsetHeight };
   const pill = h('span', { class: 'navpill', 'aria-hidden': 'true' });
   const put = (p) => { pill.style.width = `${p.w}px`; pill.style.height = `${p.h}px`; pill.style.transform = `translate(${p.x}px, ${p.y}px)`; };
-  const glide = pillFrom?.theme === t && !reduced() && (pillFrom.x !== to.x || pillFrom.w !== to.w);
+  const moved = pillFrom && (pillFrom.x !== to.x || pillFrom.y !== to.y || pillFrom.w !== to.w);
+  const glide = pillFrom?.theme === t && !reduced() && moved;
   put(glide ? pillFrom : to);
   group.prepend(pill);
   nav.classList.add('sliding');
-  if (glide) requestAnimationFrame(() => requestAnimationFrame(() => put(to)));
+  if (glide) {
+    const from = pillFrom;
+    const span = {
+      x: Math.min(from.x, to.x), y: Math.min(from.y, to.y),
+      w: Math.max(from.x + from.w, to.x + to.w) - Math.min(from.x, to.x),
+      h: Math.max(from.y + from.h, to.y + to.h) - Math.min(from.y, to.y),
+    };
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      pill.classList.add('stretch');
+      put(span);
+      setTimeout(() => { pill.classList.remove('stretch'); put(to); }, 190);
+    }));
+  }
   pillFrom = { ...to, theme: t };
+}
+
+/**
+ * The chosen button of a row of choices glides from the one chosen before (the
+ * page is drawn again on every choice, so where it was is remembered here).
+ */
+const segFrom = new Map();
+function glideSegs(root) {
+  root.querySelectorAll('.seg').forEach((seg, n) => {
+    const on = seg.querySelector('button[aria-pressed="true"]');
+    const key = `${location.hash.split('/')[1] ?? ''}|${seg.getAttribute('aria-label') ?? n}`;
+    if (!on) return;
+    const to = { x: on.offsetLeft, w: on.offsetWidth };
+    const from = segFrom.get(key);
+    segFrom.set(key, to);
+    if (!from || reduced() || (from.x === to.x && from.w === to.w)) return;
+    const look = getComputedStyle(on);
+    const ghost = h('span', { class: 'segghost', 'aria-hidden': 'true' });
+    Object.assign(ghost.style, {
+      left: `${from.x}px`, top: `${on.offsetTop}px`, width: `${from.w}px`, height: `${on.offsetHeight}px`,
+      background: look.backgroundImage !== 'none' ? look.backgroundImage : look.backgroundColor, borderRadius: look.borderRadius,
+    });
+    seg.classList.add('gliding');
+    seg.prepend(ghost);
+    requestAnimationFrame(() => requestAnimationFrame(() => { ghost.style.left = `${to.x}px`; ghost.style.width = `${to.w}px`; }));
+    setTimeout(() => { seg.classList.remove('gliding'); ghost.remove(); }, 380);
+  });
+}
+
+/** A title that types itself (Royal Capsule): a letter every 28ms behind a blinking caret. */
+function typeTitle(h1) {
+  const text = h1.textContent;
+  if (!text || text.length > 40) return;
+  const out = h('span', { class: 'typed' }, '');
+  h1.replaceChildren(out, h('span', { class: 'caret', 'aria-hidden': 'true' }));
+  h1.setAttribute('aria-label', text);
+  let i = 0;
+  const step = () => {
+    if (!out.isConnected) return;
+    out.textContent = text.slice(0, ++i);
+    if (i < text.length) setTimeout(step, 28);
+    else setTimeout(() => h1.querySelector('.caret')?.remove(), 900);
+  };
+  setTimeout(step, 120);
 }
 
 /** A page coming in: its title from behind its edge, its blocks one after another, its numbers counting up. */
@@ -2649,8 +2761,12 @@ function enter(main) {
   }
   main.querySelectorAll('.tiles > *, .spot > *, .themes > *').forEach((el, k) => { el.classList.add('reveal'); el.style.setProperty('--i', String(Math.min(i + k, 12))); });
   const h1 = main.querySelector('.head h1');
-  if (h1 && h1.childNodes.length === 1 && h1.firstChild.nodeType === 3) h1.replaceChildren(h('span', { class: 'maskline' }, h1.textContent));
+  if (h1 && h1.childNodes.length === 1 && h1.firstChild.nodeType === 3) {
+    if (document.documentElement.dataset.family === 'royal') typeTitle(h1);
+    else h1.replaceChildren(h('span', { class: 'maskline' }, h1.textContent));
+  }
   countUp(main);
+  glideSegs(main);
 }
 
 /** Big numbers count up to themselves (blurred while they run, in the glass look). */
@@ -2680,12 +2796,27 @@ function countUp(root) {
   });
 }
 
+/** A booking confirmed: a stamp lands with confetti around it. */
+function celebrate(title = 'تم الحجز', sub = '') {
+  if (reduced()) return;
+  const colors = ['#E0B565', '#3B8396', '#E9A063', '#2E8E67', '#C4473E', '#8C2F45'];
+  const bits = Array.from({ length: 16 }, (_, i) => {
+    const a = (i / 16) * Math.PI * 2 + Math.random() * 0.4;
+    const d = 70 + Math.random() * 60;
+    return h('i', { style: `--x:${Math.cos(a) * d}px;--y:${Math.sin(a) * d}px;background:${colors[i % colors.length]};animation-delay:${180 + Math.random() * 120}ms` });
+  });
+  const box = h('div', { class: 'stamppop', 'aria-hidden': 'true' }, h('div', { class: 'stamp' }, h('b', {}, title), sub ? h('span', {}, sub) : null), ...bits);
+  document.body.append(box);
+  setTimeout(() => box.classList.add('out'), 1500);
+  setTimeout(() => box.remove(), 1900);
+}
+
 /** A message with a way back. */
 let undoTimer;
 function toastUndo(text, undo) {
   const t = document.getElementById('toast');
   t.replaceChildren(
-    h('span', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
+    h('span', { class: 'tick', 'aria-hidden': 'true' }, '✓', reduced() ? null : Array.from({ length: 12 }, (_, i) => h('i', { style: `--a:${i * 30}deg` }))),
     h('span', {}, text),
     undo ? h('button', { type: 'button', onclick: () => { t.classList.remove('on'); clearTimeout(undoTimer); undo(); } }, 'تراجع') : null);
   t.classList.add('on');
@@ -2715,14 +2846,56 @@ function printDoc(title, ...kids) {
 let installAsk = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installAsk = e; });
 
-const THEME_INFO = [
-  ['teal', 'Soft Teal', 'هادئ ودافئ: إطار تيلي يحضن لوحة بيضاء كبيرة، بزوايا ناعمة ولمسات خوخية.'],
-  ['calm', 'Clinical Calm', 'دقيق وهادئ للعمل اليومي: رمادي دافئ، زر مستقل لكل قسم، ووضع ليلي.'],
-  ['glass', 'Liquid Glass', 'فخم وليلي: لوحات زجاجية فوق قماش ساتان تيلي، وبطاقات بألوان زاهية.'],
-];
+/** The new looks drawn small: where the sections sit, the colours of the page, the panels and the tiles. */
+const PREVIEWS = {
+  honey: { layout: 'top', page: 'linear-gradient(135deg,#f3f3ee,#f5eccf 62%,#f5e093)', nav: 'rgba(255,255,255,.75)', on: '#252520', card: '#f9f7ef', tiles: ['#f9f7ef', '#252520', '#f3c140'] },
+  'honey-dark': { layout: 'top', page: 'linear-gradient(135deg,#17150f,#221d11 62%,#3a2f12)', nav: 'rgba(255,255,255,.08)', on: '#f3c140', card: '#211e16', tiles: ['#211e16', '#f3c140', '#2c2719'] },
+  ember: { layout: 'side', page: 'radial-gradient(120% 70% at 0% 0%,#f1d9cb,transparent 60%),#f3f1ea', side: '#181612', on: '#e2552c', card: '#fdfcf8', tiles: ['#fdfcf8', '#fdfcf8', '#fbe5dc'] },
+  'ember-dark': { layout: 'side', page: 'radial-gradient(120% 70% at 0% 0%,#3a2219,transparent 60%),#13110f', side: '#0c0b09', on: '#ff8a63', card: '#1c1916', tiles: ['#1c1916', '#1c1916', '#3a2219'] },
+  pastel: { layout: 'top', page: '#f5f7f4', nav: '#ffffff', on: '#0f2c28', card: '#ffffff', tiles: ['#a7e2ce', '#f1c1bf', '#bbd2f1', '#f0e19e'], dock: '#0f2c28' },
+  'pastel-dark': { layout: 'top', page: '#0e1614', nav: '#16211e', on: '#2d7e6c', card: '#16211e', tiles: ['#1f3d35', '#3b2a2a', '#22304a', '#3a3420'], dock: '#2d7e6c' },
+  navy: { layout: 'rail', page: '#f1f2ed', side: '#1f2637', on: '#86d9c9', card: '#fdfdfb', tiles: ['#fbe8be', '#cef2f0', '#d8e5f6', '#e8f3c9'] },
+  'navy-dark': { layout: 'rail', page: '#12151c', side: '#232b40', on: '#86d9c9', card: '#191d26', tiles: ['#3a3220', '#1d3a34', '#1f2a3d', '#2c3320'] },
+  charcoal: { layout: 'side', page: '#11110e', side: '#0c0c0a', on: '#e5704e', card: '#181815', tiles: ['#352016', '#1c2a1e', '#2e2617', '#321f27'] },
+  'charcoal-light': { layout: 'side', page: '#f2f2ed', side: '#e7e5de', on: '#d9512c', card: '#fcfcf9', tiles: ['#f4e0d5', '#e0e9da', '#f1e5cd', '#efdfe3'] },
+  royal: { layout: 'top', page: '#ebecef', nav: '#f8f9fa', on: '#2554d4', card: '#f8f9fa', tiles: ['#f8f9fa', '#f8f9fa', '#e4eafc'] },
+  'royal-dark': { layout: 'top', page: '#0a0c0c', nav: '#131518', on: '#5a8afc', card: '#131518', tiles: ['#131518', '#131518', '#1c2741'] },
+  deepsea: { layout: 'side', page: 'radial-gradient(90% 70% at 15% 10%,rgba(201,162,77,.28),transparent 60%),radial-gradient(80% 60% at 90% 100%,rgba(22,96,86,.45),transparent 60%),#060d0f', side: 'rgba(255,255,255,.04)', on: '#d9b45a', card: 'rgba(255,255,255,.07)', tiles: ['rgba(255,255,255,.07)', 'rgba(217,180,90,.25)', 'rgba(255,255,255,.07)'] },
+};
+
+function previewOf(p) {
+  const box = (style) => h('i', { style });
+  const tiles = p.tiles.map((c, n, all) => box(`top:${p.layout === 'top' ? 34 : 26}px;left:${p.layout === 'side' ? 10 : 12}px;width:calc((${p.layout === 'side' ? '74%' : p.layout === 'rail' ? '76%' : '100% - 24px'}) / ${all.length} - 6px);height:34px;border-radius:9px;background:${c};transform:translateX(calc(${n} * (100% + 6px)));box-shadow:0 1px 2px rgba(0,0,0,.06)`));
+  const wide = p.layout === 'side' ? 'left:10px;width:74%' : p.layout === 'rail' ? 'left:12px;width:76%' : 'left:12px;right:12px';
+  const body = [
+    ...tiles,
+    box(`top:${p.layout === 'top' ? 76 : 68}px;${wide};height:62px;border-radius:12px;background:${p.card};box-shadow:0 1px 3px rgba(0,0,0,.08)`),
+    box(`top:${p.layout === 'top' ? 88 : 80}px;${p.layout === 'side' ? 'left:22px;width:40%' : 'left:24px;width:46%'};height:6px;border-radius:3px;background:${p.on};opacity:.85`),
+  ];
+  if (p.layout === 'side') {
+    return h('div', { class: 'pv', style: `background:${p.page}` },
+      box(`top:0;right:0;bottom:0;width:19%;background:${p.side}`),
+      [0, 1, 2, 3, 4].map((n) => box(`top:${16 + n * 22}px;right:5%;width:9%;height:8px;border-radius:4px;background:${n === 1 ? p.on : 'rgba(255,255,255,.22)'};${n === 1 ? `box-shadow:0 0 8px ${p.on}` : ''}`)),
+      ...body);
+  }
+  if (p.layout === 'rail') {
+    return h('div', { class: 'pv', style: `background:${p.page}` },
+      box(`top:10px;right:10px;bottom:10px;width:24px;border-radius:12px;background:${p.side}`),
+      box(`top:44px;right:7px;width:30px;height:30px;border-radius:50%;background:${p.on};box-shadow:0 0 0 5px ${p.page.startsWith('#') ? p.page : '#fff'}`),
+      ...body);
+  }
+  return h('div', { class: 'pv', style: `background:${p.page}` },
+    box(`top:10px;right:12px;width:62%;height:16px;border-radius:999px;background:${p.nav};box-shadow:0 1px 3px rgba(0,0,0,.08)`),
+    box(`top:12px;right:${12 + 2}px;width:16%;height:12px;border-radius:999px;background:${p.on}`),
+    box(`top:10px;left:12px;width:16px;height:16px;border-radius:50%;background:${p.on}`),
+    p.dock ? box(`top:40px;left:4px;width:6px;height:70px;border-radius:4px;background:${p.dock}`) : null,
+    ...body);
+}
 
 /** A small drawing of each look, in its own colours whatever look is on. */
 function themePreview(k) {
+  if (PREVIEWS[k]) return previewOf(PREVIEWS[k]);
+  if (k === 'calm-dark') k = 'calm';
   const box = (style) => h('i', { style });
   if (k === 'teal') {
     return h('div', { class: 'pv', style: 'background:#4F6C76' },
@@ -2751,32 +2924,66 @@ function themePreview(k) {
     ]).flat());
 }
 
+/** Which looks the picker shows: all, the light ones, or the dark ones. */
+let pickerFilter = 'all';
+
+/**
+ * The looks to choose from, in order: a filter for light and dark, a card for
+ * each family with its drawing, and its two sides where it has both.
+ */
+function themePicker(now, pick) {
+  const current = familyOf(now) ?? THEME_FAMILIES[0];
+  const usable = THEME_FAMILIES.filter((f) => themeOn(f.light ?? f.dark));
+  const box = h('div', { class: 'grid', style: 'gap:14px' });
+  const draw = () => {
+    const sideFor = (f) => (pickerFilter === 'dark' ? f.dark ?? f.light : pickerFilter === 'light' ? f.light ?? f.dark : f.id === current.id ? now : f.first ?? f.light ?? f.dark);
+    const shown = usable.filter((f) => pickerFilter === 'all' || (pickerFilter === 'light' ? f.light : f.dark));
+    const count = (k) => usable.filter((f) => (k === 'light' ? f.light : f.dark)).length;
+    box.replaceChildren(
+      h('div', { class: 'row', style: 'justify-content:space-between' },
+        h('div', { class: 'seg', role: 'group', 'aria-label': 'نوع المظهر' },
+          [['all', `الكل (${num(usable.length)})`], ['light', `فاتحة (${num(count('light'))})`], ['dark', `داكنة (${num(count('dark'))})`]].map(([k, l]) =>
+            h('button', { type: 'button', 'aria-pressed': String(pickerFilter === k), onclick: () => { pickerFilter = k; draw(); glideSegs(box); } }, l))),
+        h('span', { class: 'small muted' }, `المستعمل الآن: ${current.name}${current.light && current.dark ? (now === current.dark ? ' · داكن' : ' · فاتح') : ''}`)),
+      h('div', { class: 'themes', role: 'radiogroup', 'aria-label': 'شكل الصفحة' }, shown.map((f) => {
+        const on = f.id === current.id;
+        const side = sideFor(f);
+        return h('div', {
+          class: 'themecard', role: 'radio', tabindex: '0', 'aria-checked': String(on), 'aria-label': f.name,
+          onclick: () => pick(side),
+          onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(side); } },
+        },
+          themePreview(side),
+          h('div', { class: 'row', style: 'justify-content:space-between' }, h('b', {}, f.name),
+            on ? h('span', { class: 'dotchip green' }, 'المستعمل الآن') : h('span', { class: 'dotchip' }, f.light && f.dark ? 'فاتح وداكن' : f.light ? 'فاتح' : 'داكن')),
+          h('span', { class: 'small muted' }, f.text),
+          f.light && f.dark ? h('div', { class: 'seg', role: 'group', 'aria-label': `وضع ${f.name}`, style: 'width:fit-content' },
+            [[f.light, 'فاتح'], [f.dark, 'داكن']].map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(now === v), onclick: (e) => { e.stopPropagation(); pick(v); } }, l))) : null);
+      })));
+  };
+  draw();
+  return box;
+}
+
+/** The words for a look in a message: its name, and its side where it has two. */
+const themeName = (t) => {
+  const f = familyOf(t);
+  if (!f) return t;
+  return f.light && f.dark ? `${f.name} (${t === f.dark ? 'داكن' : 'فاتح'})` : f.name;
+};
+
 async function prefsPage() {
   const now = themeNow();
-  const base = now === 'calm-dark' ? 'calm' : now;
-  const nameOf = (t) => THEME_INFO.find(([k]) => k === (t === 'calm-dark' ? 'calm' : t))?.[1] ?? t;
   const pick = (t) => {
     const before = themeNow();
     if (t === before) return;
     setTheme(t);
     route();
-    toastUndo(`صار شكل الصفحة: ${nameOf(t)}${t === 'calm-dark' ? ' (داكن)' : ''}`, () => { setTheme(before); route(); });
+    toastUndo(`صار شكل الصفحة: ${themeName(t)}`, () => { setTheme(before); route(); });
   };
   const looks = !allowed('themes')
     ? h('div', { class: 'card' }, h('p', { class: 'muted', style: 'margin:0' }, 'اختيار شكل الصفحة غير متاح لصالتك الآن، فيبقى الشكل الأول. تواصل مع فريق التطبيق.'))
-    : h('div', { class: 'themes', role: 'radiogroup', 'aria-label': 'شكل الصفحة' }, THEME_INFO.map(([k, name, text]) => {
-        const on = base === k;
-        return h('div', {
-          class: 'themecard', role: 'radio', tabindex: '0', 'aria-checked': String(on), 'aria-label': name,
-          onclick: () => pick(k === 'calm' && base === 'calm' ? now : k),
-          onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(k); } },
-        },
-          themePreview(k),
-          h('div', { class: 'row', style: 'justify-content:space-between' }, h('b', {}, name), on ? h('span', { class: 'dotchip green' }, 'المستعمل الآن') : null),
-          h('span', { class: 'small muted' }, text),
-          k === 'calm' ? h('div', { class: 'seg', role: 'group', 'aria-label': 'الوضع', style: 'width:fit-content' },
-            [['calm', 'فاتح'], ['calm-dark', 'داكن']].map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(now === v), onclick: (e) => { e.stopPropagation(); pick(v); } }, l))) : null);
-      }));
+    : themePicker(now, pick);
   const standalone = matchMedia('(display-mode: standalone)').matches;
   const install = h('div', { class: 'card grid' },
     h('b', {}, 'صالتي كتطبيق على الكمبيوتر'),
@@ -3459,6 +3666,7 @@ async function newCard(x, params) {
     const made = await run(() => api('POST', `/api/owner/halls/${x.id}/bookings`, out));
     if (!made) return;
     toast(`حُفظت بطاقة الحجز ${made.code}`);
+    if (state2.status === 'confirmed') celebrate('تم الحجز', made.code);
     cardState.id = made.id;
     cardState.tab = 'data';
     location.hash = `#/card/${made.id}`;
@@ -3496,4 +3704,7 @@ async function newCard(x, params) {
 }
 
 // The looks and their motion, shared with the developers' dashboard.
-export { THEMES, THEME_INFO, applyTheme, setTheme, loadThemeCss, toggleMode, slidePill, enter, countUp, toastUndo, themePreview };
+export {
+  THEMES, THEME_FAMILIES, familyOf, themeOn, lookAsked, themeName, themePicker, modeButton, applyTheme, setTheme, loadThemeCss, toggleMode,
+  slidePill, glideSegs, enter, countUp, toastUndo, celebrate, themePreview,
+};

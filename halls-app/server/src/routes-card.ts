@@ -16,7 +16,9 @@ const MAX_MONEY = 10_000_000;
 const MAX_LINES = 60;
 const MAX_QTY = 100_000;
 /** The looks an account may choose for the halls' web page. */
-export const THEMES = ['teal', 'calm', 'calm-dark', 'glass'] as const;
+import { THEMES } from './themes';
+
+export { THEMES };
 
 type Lead = { id: string; code: string; status: string; group_id: string | null; date: ISO; customer_name: string; days: number };
 type RequirementRow = { id: string; name: string; qty: number; unit: string; price: number; note: string; position: number; by_name: string; created_at: number };
@@ -322,7 +324,7 @@ export function cardRoutes(app: App) {
   app.put('/api/me/theme', async (c) => {
     const u = member(c);
     const b = await body(c);
-    if (!THEMES.includes(b.theme as never)) fail(400, 'BAD_INPUT', 'شكل غير معروف.');
+    if (typeof b.theme !== 'string' || !THEMES.includes(b.theme)) fail(400, 'BAD_INPUT', 'شكل غير معروف.');
     await c.env.DB.prepare('UPDATE users SET ui_theme = ? WHERE id = ?').bind(b.theme, u.id).run();
     return c.json({ theme: b.theme });
   });
