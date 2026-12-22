@@ -120,13 +120,13 @@ const STYLE = (accent: string) => `
   .parties { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
   .party { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
   .party .k { color: var(--accent); font-weight: 700; font-size: 12.5px; display: block; }
-  .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; margin-top: 30px; break-inside: avoid; }
-  .sign { position: relative; border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px 14px; min-height: 150px; }
+  .signs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px; margin-top: 30px; break-inside: avoid; }
+  .sign { position: relative; min-width: 0; border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px 14px; min-height: 150px; }
   .sign-title { font-weight: 700; margin-bottom: 8px; }
   .sign-line { display: flex; align-items: flex-end; gap: 8px; margin-top: 16px; font-size: 12.5px; color: var(--ink2); }
   .sign-line span { white-space: nowrap; min-width: 92px; }
   .sign.withstamp .sign-line { margin-inline-end: 104px; }
-  .sign-line svg { flex: 1; height: 6px; overflow: visible; }
+  .sign-line svg { flex: 1 1 0; min-width: 0; width: 100%; height: 6px; overflow: visible; }
   .sign-line line { stroke: #8F877D; stroke-width: 1.2; stroke-dasharray: 200; stroke-dashoffset: 0; vector-effect: non-scaling-stroke; }
   .stamp { position: absolute; inset-inline-end: 14px; bottom: 12px; width: 86px; height: 86px; display: grid; place-items: center; }
   .stamp svg { position: absolute; inset: 0; }
