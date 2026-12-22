@@ -68,7 +68,7 @@ jobs:
       - name: Install the app and start signing in
         timeout-minutes: 8
         id: signin
-        run: python3 -u tools/push-test.py signin builds/salati-0.6.0.apk
+        run: python3 -u tools/push-test.py signin "$(ls builds/salati-*.apk | sort -V | tail -1)"
 
       # The name of this file tells which attempt is waiting on the server.
       - uses: actions/upload-artifact@v4

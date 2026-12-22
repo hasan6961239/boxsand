@@ -79,6 +79,7 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/notification-icon.png",
           "color": "#8C2F45",
           "sounds": [
             "./assets/sounds/ring.wav"
