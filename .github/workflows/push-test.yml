@@ -22,12 +22,14 @@ concurrency:
 jobs:
   phone:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: halls-app
     env:
       IMAGE: system-images;android-34;google_apis;x86_64
+      # avdmanager and the emulator otherwise look for the phone in different folders.
+      ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
       - uses: actions/checkout@v4
 
@@ -38,20 +40,33 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Get the phone
+        timeout-minutes: 8
         run: |
           SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$SDK/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$SDK/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_6
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          df -h / /mnt | cat
 
       - name: Start it
+        timeout-minutes: 8
         run: |
-          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > /tmp/emulator.log 2>&1 &
-          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          mkdir -p out
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > out/emulator.txt 2>&1 &
+          EMU=$!
+          for i in $(seq 1 120); do
+            [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+            if ! kill -0 $EMU 2>/dev/null || [ $i = 120 ]; then echo "the phone did not start"; tail -40 out/emulator.txt; exit 1; fi
+            sleep 2
+          done
+          echo "started after about $((i * 2)) seconds"
           sleep 20
-          "$ANDROID_HOME/platform-tools/adb" shell 'settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; input keyevent 82'
+          adb shell 'settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; input keyevent 82'
 
       - name: Install the app and start signing in
+        timeout-minutes: 8
         id: signin
         run: python3 -u tools/push-test.py signin builds/salati-0.6.0.apk
 
@@ -65,10 +80,12 @@ jobs:
         run: sleep 100
 
       - name: Finish signing in
+        timeout-minutes: 8
         run: |
           python3 -u tools/push-test.py finish "$(grep -m1 '^code: ' tools/push-test-request.txt | cut -c7-)"
 
       - name: Close the app
+        timeout-minutes: 8
         run: python3 -u tools/push-test.py close
 
       - uses: actions/upload-artifact@v4
@@ -77,12 +94,11 @@ jobs:
           path: halls-app/out/
 
       - name: Notifications arrive
+        timeout-minutes: 8
         run: python3 -u tools/push-test.py wait
 
       - if: always()
-        run: |
-          adb logcat -d | grep -iE "firebase|fcm|gcm|ly.salati|ReactNativeJS" | tail -400 > out/logcat.txt || true
-          tail -50 /tmp/emulator.log > out/emulator.txt || true
+        run: timeout 30 adb logcat -d | grep -iE "firebase|fcm|gcm|ly.salati|ReactNativeJS" | tail -400 > out/logcat.txt || true
       - if: always()
         uses: actions/upload-artifact@v4
         with:
