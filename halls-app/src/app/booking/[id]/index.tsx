@@ -193,8 +193,9 @@ function BookingBody({ booking: b, hall, hallGone, fresh, onRefresh }: BodyProps
           hall={hall}
           hallId={b.hallId}
           bookingId={b.id}
-          // With a deposit owed the button sits beside the words about it, in Outcome.
-          contact={live || !!b.refundedAt}
+          // While the hall has yet to answer the number sits right under the wait, in AwaitingHall;
+          // with a deposit owed, beside the words about it, in Outcome.
+          contact={(live && b.status !== 'review') || !!b.refundedAt}
           directions={b.status === 'confirmed' && !past}
         />
 

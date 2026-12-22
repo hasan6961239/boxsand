@@ -115,7 +115,7 @@ export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode =
                 disabled={disabled}
                 onPress={() => onSelect?.(date)}
                 accessibilityRole="button"
-                accessibilityLabel={`${fmtDate(date)}، ${later ? 'لم يأتِ بعد' : upTo ? 'متاح' : state === 'past' && date === today ? 'لا يُحجز من التطبيق في يومه' : stateLabel[state]}`}
+                accessibilityLabel={[fmtDate(date), later ? 'لم يأتِ بعد' : upTo ? 'متاح' : state === 'past' && date === today ? 'لا يُحجز من التطبيق في يومه' : info || state === 'past' ? stateLabel[state] : ''].filter(Boolean).join('، ')}
                 accessibilityState={{ selected: isSel, disabled }}
                 style={({ pressed }) => [
                   styles.tile,

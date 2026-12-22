@@ -89,7 +89,7 @@ export const FEATURES = [
   'eventPricing', 'offers', 'multiDay', 'erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes',
   'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries',
   'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore',
-  'suppliers', 'damages', 'openDeposit', 'askPrice', 'restReminder', 'eventDeposit',
+  'suppliers', 'damages', 'openDeposit', 'askPrice', 'restReminder', 'eventDeposit', 'hideDays',
 ] as const;
 /** Parts that work as soon as the developers allow them: the hall has no switch of its own for these. */
 export const SYSTEM_FEATURES: readonly Feature[] = [
@@ -146,6 +146,7 @@ export function hallFeatures(h: Pick<HallRow, 'features' | 'options'>): Record<F
     askPrice: allowed.askPrice,
     restReminder: allowed.restReminder,
     eventDeposit: allowed.eventDeposit,
+    hideDays: allowed.hideDays && on.hideDays === true,
   };
 }
 
@@ -292,7 +293,7 @@ export function pricingOf(b: HallBundle, today: ISO) {
   const f = hallFeatures(b.hall);
   const types = new Set(b.eventTypes.map((t) => t.id));
   return {
-    features: { eventPricing: f.eventPricing, offers: f.offers, multiDay: f.multiDay },
+    features: { eventPricing: f.eventPricing, offers: f.offers, multiDay: f.multiDay, hideDays: f.hideDays },
     eventTypes: f.eventPricing ? b.eventTypes.map((t) => ({ id: t.id, name: t.name, deposit: ownDeposit(b.hall, t) })) : [],
     eventPrices: f.eventPricing
       ? b.eventPrices
@@ -493,6 +494,15 @@ export function dayOf(b: HallBundle, date: ISO, first: ISO, bookings: LiveBookin
   else if (states.every((s) => s === 'blocked')) out.state = 'blocked';
   else out.state = 'booked';
   return out;
+}
+
+/**
+ * A day as customers see it. A hall may keep to itself which of its days are
+ * taken: every day to come then reads as open, and a booking on a taken one is
+ * refused when it is sent.
+ */
+export function customerDay(b: HallBundle, date: ISO, first: ISO, bookings: LiveBooking[], blocks: BlockRow[]): DayAvailability {
+  return hallFeatures(b.hall).hideDays ? dayOf(b, date, first, [], []) : dayOf(b, date, first, bookings, blocks);
 }
 
 export const hasFree = (d: DayAvailability) => d.state === 'free' || d.state === 'partial';

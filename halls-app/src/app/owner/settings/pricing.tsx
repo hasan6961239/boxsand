@@ -191,7 +191,7 @@ function PricingForm({ hall }: { hall: OwnedHall }) {
           {!allowed[k] ? 'غير متاحة لصالتكم حالياً. تواصلوا مع إدارة التطبيق.' : f.options[k] ? on : off}
         </T>
       </View>
-      {allowed[k] ? <Toggle value={f.options[k]} onChange={(v) => setOption(k, v)} label={title} /> : null}
+      {allowed[k] ? <Toggle value={!!f.options[k]} onChange={(v) => setOption(k, v)} label={title} /> : null}
     </View>
   );
 

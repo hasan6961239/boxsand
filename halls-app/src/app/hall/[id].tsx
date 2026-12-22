@@ -6,7 +6,7 @@ import { Linking, ScrollView, Share, useWindowDimensions, View } from 'react-nat
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { APP } from '@/config';
-import { addMonths, monthStart, openingMonth, todayISO } from '@/data/dates';
+import { addMonths, firstBookable, monthStart, openingMonth, todayISO } from '@/data/dates';
 import { audienceLabel, fmtDate, fmtRange, money, num, priceSpan } from '@/data/format';
 import { useCities, useHall, useMonthAvailability, useOwnedHalls, useSession } from '@/data/hooks';
 import { ApiError, messageOf, type DayAvailability, type Hall, type ISO, type SlotChoice } from '@/data/model';
@@ -113,7 +113,7 @@ function standing(hall: Hall, day: DayAvailability | undefined, choice: SlotChoi
   if (hall.bookingMode === 'hourly') {
     return choice && !isPeriodChoice(choice) && endsFor(hall, day, choice.from).includes(choice.to) ? choice : null;
   }
-  const free = (periodId: string) => hall.periods.some((p) => p.id === periodId) && day.periods[periodId] === 'free';
+  const free = (periodId: string) => hall.periods.some((p) => p.id === periodId) && (day.periods[periodId] ?? 'free') === 'free';
   if (choice && isPeriodChoice(choice) && free(choice.periodId)) return choice;
   // A hall with a single period leaves nothing to choose: picking the day picks it.
   return hall.periods.length === 1 && free(hall.periods[0].id) ? { periodId: hall.periods[0].id } : null;
@@ -143,7 +143,10 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
   const avail = useMonthAvailability(hall.id, month);
   // The chosen day keeps its own answer, so paging the calendar away from it does not lose it.
   const dayQuery = useMonthAvailability(hall.id, date ?? month);
-  const day = date ? dayQuery.data?.[date] : undefined;
+  // A hall may keep its taken days to itself. Its own staff get them from the server all the same, so the preview leaves them out here.
+  const hidden = !!hall.features?.hideDays;
+  const known = date ? dayQuery.data?.[date] : undefined;
+  const day: DayAvailability | undefined = known && hidden && known.state !== 'past' ? { date: known.date, state: 'free', periods: {}, busy: [] } : known;
   const monthReady = !!avail.data?.[monthStart(month)];
 
   const city = cities.data?.find((c) => c.id === hall.cityId)?.name;
@@ -184,7 +187,7 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
     }
   };
 
-  const share = () => send(`${hall.name} — ${place}. شاهد الأيام المتاحة واحجز عبر تطبيق ${APP.name}.`);
+  const share = () => send(`${hall.name} — ${place}. ${hidden ? 'شاهدها واحجز' : 'شاهد الأيام المتاحة واحجز'} عبر تطبيق ${APP.name}.`);
 
   const openMap = () => Linking.openURL(mapLink(hall, city)).catch(() => toast('تعذّر فتح الخرائط على هذا الجهاز.'));
   /** The hall's place, to send to family and guests: its name, its address in words, and the map link. */
@@ -287,11 +290,18 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
             <MonthCalendar
               month={month}
               onMonth={(m) => (monthStart(m) <= monthStart(addMonths(todayISO(), 12)) ? setMonth(m) : toast('يمكن الحجز حتى سنة مقدماً.'))}
-              days={avail.data}
+              days={hidden ? undefined : avail.data}
+              first={firstBookable()}
               selected={date}
               onSelect={monthReady ? pickDate : undefined}
             />
-            <CalendarLegend partial={hourly || hall.periods.length > 1} />
+            {hidden ? (
+              <T v="small" color="ink2" style={{ marginTop: space.md }}>
+                لا تعرض هذه الصالة أيامها المحجوزة. اختر يومك وأرسل حجزك، وسيظهر لك إن كان اليوم غير متاح.
+              </T>
+            ) : (
+              <CalendarLegend partial={hourly || hall.periods.length > 1} />
+            )}
           </View>
         )}
       </Section>
@@ -326,7 +336,7 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
           </View>
         ) : (
           <T v="small" color="ink3">
-            اختر يوماً من التقويم لترى {hourly ? 'الساعات المتاحة' : 'الفترات المتاحة'} والسعر.
+            اختر يوماً من التقويم لترى {hidden ? (hourly ? 'الساعات' : 'الفترات') : hourly ? 'الساعات المتاحة' : 'الفترات المتاحة'} والسعر.
           </T>
         )}
       </View>
@@ -483,7 +493,7 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
                 {fmtDate(date)}
               </T>
               <T v="h3" numberOfLines={1}>
-                متاح للحجز
+                {hidden ? priceSpan(hall.fromPrice, hall.toPrice) : 'متاح للحجز'}
               </T>
             </View>
             <Button label={hourly ? 'اختر الوقت' : 'اختر الفترة'} variant="soft" full={false} onPress={toTimes} style={styles.barButton} />

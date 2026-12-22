@@ -704,6 +704,7 @@ async function settings() {
     hourPrice: input('number', x.hourly.price, { min: 0 }),
     hourSpecial: input('number', x.hourly.specialPrice, { min: 0 }),
     minHours: input('number', x.hourly.minHours, { min: 1, max: 24 }),
+    hideDays: h('input', { type: 'checkbox', checked: !!x.options?.hideDays }),
   };
 
   let mode = x.bookingMode;
@@ -778,6 +779,7 @@ async function settings() {
       extraAmenities: extras,
       capacity: Number(f.capacity.value),
       bookingMode: mode,
+      ...(allowed('hideDays') ? { options: { hideDays: f.hideDays.checked } } : {}),
       periods: collect(periodRows),
       hourly: { openFrom: fromTime(f.openFrom.value), openTo: fromTime(f.openTo.value), price: Number(f.hourPrice.value), specialPrice: Number(f.hourSpecial.value), minHours: Number(f.minHours.value) },
       specialDays: dayBoxes.map((l) => l.firstChild).filter((i) => i.checked).map((i) => Number(i.value)),
@@ -861,7 +863,10 @@ async function settings() {
     section('المرافق', null, h('div', { class: 'days' }, amenityBoxes),
       h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'مرافق أخرى (تُكتب)'), extraChips, h('div', { class: 'row' }, extraInput, h('button', { class: 'btn sm', type: 'button', onclick: addExtra }, 'إضافة')))),
     section('أوقات الحجز والأسعار', null, h('div', { class: 'row' }, modeRadio('periods', 'فترات'), modeRadio('hourly', 'بالساعة')), modeBox,
-      h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'الأيام ذات السعر الخاص'), h('div', { class: 'days' }, dayBoxes))),
+      h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'الأيام ذات السعر الخاص'), h('div', { class: 'days' }, dayBoxes)),
+      allowed('hideDays') ? h('div', { class: 'card grid', style: 'gap:4px' },
+        h('label', { class: 'check' }, f.hideDays, 'إخفاء الأيام المحجوزة عن الزبائن'),
+        h('p', { class: 'muted small', style: 'margin:0' }, 'لا يرى الزبون أي الأيام محجوز وأيها متاح. يختار يومه ويرسل الحجز، وإن كان اليوم محجوزاً يُطلب منه يوم آخر. تقويمك أنت لا يتغيّر.')) : null),
     section('العربون والردّ على الطلبات', `مهلة تحويل العربون: مدة يبقى فيها الموعد محفوظاً للزبون حتى يرسل الإيصال، ولا تتجاوز بداية المناسبة. بعد وصول الإيصال أمامك ${minutesText(x.respondMinutes ?? 60)} من وقت الدوام لتقبل أو ترفض، وإلا يُلغى الطلب ويُعلَّم العربون للإرجاع.${allowed('eventDeposit') && x.options?.eventPricing ? ' ولكل مناسبة أن يكون لها عربونها من صفحة «المناسبات والعروض».' : ''}`,
       h('div', { class: 'cols' }, field(allowed('openDeposit') ? 'أقل عربون (د.ل)' : 'العربون (د.ل)', f.deposit), field('مهلة تحويل العربون (ساعات)', f.holdHours),
         allowed('restReminder') ? field('التذكير بالباقي قبل المناسبة (أيام، 0 بدون)', f.remindDays) : null, field('الدوام يبدأ', f.workFrom), field('الدوام ينتهي', f.workTo))),

@@ -1753,6 +1753,32 @@ await check('offers lower the price on their dates, weekdays, period and occasio
   eq((await ownerOf(eHall)).eventTypesAll.length, 7, 'the occasion is still there');
 });
 
+await check('a hall may keep its taken days to itself: customers see none of them, its staff do, a taken day is still refused', async () => {
+  const pid = eHall.periods[0].id;
+  const state = async (token) => (await good('GET', `/api/halls/${eHall.id}/availability?from=${D1}&to=${D1}`, token ? { token } : {}))[0].periods[pid];
+  const listed = async () => (await good('GET', `/api/halls?date=${D1}`)).find((h) => h.id === eHall.id);
+  const taken = await good('POST', '/api/bookings', { token: eCust2, json: { hallId: eHall.id, date: D1, periodId: pid, ...person, eventTypeId: eTypes['عرس'] } });
+  eq(await state(), 'tentative', 'shown while the switch is off');
+  ok((await listed()).nextFree, 'the nearest free day is told');
+  await patchE({ options: { hideDays: true } });
+  eq((await good('GET', `/api/halls/${eHall.id}`)).features.hideDays, true, 'announced');
+  eq(await state(), 'free', 'a visitor sees an open day');
+  eq(await state(eCust2), 'free', 'so does a customer');
+  eq(await state(eOwner), 'tentative', 'the hall sees what is there');
+  const card = await listed();
+  eq(card.nextFree, null, 'no nearest free day');
+  eq(card.freeOnDate, true, 'may be asked for');
+  await refused('POST', '/api/bookings', { token: eCust, json: { hallId: eHall.id, date: D1, periodId: pid, ...person, eventTypeId: eTypes['عرس'] } }, 409, 'SLOT_TAKEN');
+  const past = await good('GET', `/api/halls/${eHall.id}/availability?from=${addDaysIso(today, -1)}&to=${today}`);
+  ok(past.every((d) => d.state === 'past'), 'days gone by stay so');
+  await good('PATCH', `/api/admin/halls/${eHall.id}`, { token: admin, json: { features: { hideDays: false } } });
+  eq(await state(), 'tentative', 'not allowed by the developers: shown again');
+  await refused('PATCH', `/api/owner/halls/${eHall.id}`, { token: eOwner, json: { options: { hideDays: true } } }, 403, 'NOT_ALLOWED');
+  await good('PATCH', `/api/admin/halls/${eHall.id}`, { token: admin, json: { features: { hideDays: true } } });
+  await patchE({ options: { hideDays: false } });
+  await good('POST', `/api/bookings/${taken.id}/cancel`, { token: eCust2 });
+});
+
 let group;
 await check('several days in one booking need the hall to take them; the days are checked', async () => {
   const pid = eHall.periods[0].id;

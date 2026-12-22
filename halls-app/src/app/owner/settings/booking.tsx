@@ -29,6 +29,7 @@ type Form = {
   hourSpecial: string;
   minHours: number;
   specialDays: number[];
+  hideDays: boolean;
 };
 
 const formOf = (hall: OwnedHall): Form => ({
@@ -49,6 +50,7 @@ const formOf = (hall: OwnedHall): Form => ({
   hourSpecial: hall.hourly.specialPrice && hall.hourly.specialPrice !== hall.hourly.price ? String(hall.hourly.specialPrice) : '',
   minHours: hall.hourly.minHours,
   specialDays: [...hall.specialDays].sort(),
+  hideDays: !!hall.options?.hideDays,
 });
 
 /**
@@ -75,10 +77,13 @@ function BookingForm({ hall }: { hall: OwnedHall }) {
   };
   const setPeriod = (key: string, patch: Partial<PeriodDraft>) => set({ periods: f.periods.map((p) => (p.key === key ? { ...p, ...patch } : p)) });
 
+  // Absent from an older server, and when the app team does not allow it.
+  const canHide = !!hall.allowed?.hideDays;
   const dirty = JSON.stringify(f) !== JSON.stringify(initial);
 
   const onSave = () => {
     const patch: HallSettings = { bookingMode: f.mode, specialDays: f.specialDays };
+    if (canHide) patch.options = { hideDays: f.hideDays };
     if (f.mode === 'periods') {
       if (f.periods.length === 0) return save.refuse('أضيفوا فترة واحدة على الأقل، أو اختاروا الحجز بالساعة.');
       for (const p of f.periods) {
@@ -250,6 +255,24 @@ function BookingForm({ hall }: { hall: OwnedHall }) {
           })}
         </View>
       </Section>
+
+      {canHide ? (
+        <Section title="ما يراه الزبون في التقويم">
+          <View style={styles.card}>
+            <View style={styles.switchRow}>
+              <View style={{ flex: 1 }}>
+                <T v="bodyM">إخفاء الأيام المحجوزة</T>
+                <T v="small" color="ink2">
+                  {f.hideDays
+                    ? 'لا يعرف الزبون أي الأيام محجوز. يختار يومه ويرسل الحجز، وإن كان محجوزاً يُطلب منه يوم آخر.'
+                    : 'يرى الزبون الأيام المتاحة والمحجوزة في صفحة صالتكم.'}
+                </T>
+              </View>
+              <Toggle value={f.hideDays} onChange={(hideDays) => set({ hideDays })} label="إخفاء الأيام المحجوزة" />
+            </View>
+          </View>
+        </Section>
+      ) : null}
     </SettingsScreen>
   );
 }

@@ -1,38 +1,36 @@
 import { useState } from 'react';
 import { View } from 'react-native';
 
-import { fmtRange, fmtRemaining, money } from '@/data/format';
 import type { BookingDetail, Hall } from '@/data/model';
-import { useRemaining } from '@/features/booking';
+import { useTimeLeft } from '@/features/booking';
+import { HallContact } from '@/features/HallContact';
+import { hoursSpan } from '@/features/hallpage/words';
 import { useOverlays } from '@/state/overlays';
 import { makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
-import { ArrowCounterClockwise, BellRinging, Clock, PencilSimple, type Icon } from '@/ui/icons';
+import { Hourglass, PencilSimple } from '@/ui/icons';
 import { Chip } from '@/ui/kit';
 import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
 import { ReceiptForm } from './ReceiptForm';
 import { ReceiptSent } from './ReceiptSent';
-import { isOver, momentText } from './words';
+import { momentText } from './words';
 
-/** How the hall's time to answer is counted, in the customer's words. */
-function hoursRule(hall: Hall | undefined): string {
-  if (!hall) return 'تُحسب مهلة الصالة داخل أوقات عملها فقط، فقد يتأخر ردّها إن وصلها طلبك خارجها.';
-  const allowed = fmtRemaining(hall.respondMinutes * 60_000);
-  if (hall.workFrom === hall.workTo) return `مهلة الصالة للردّ ${allowed}، وهي تستقبل الطلبات على مدار اليوم.`;
-  return `مهلة الصالة للردّ ${allowed}، تُحسب داخل أوقات عملها فقط (${fmtRange(hall.workFrom, hall.workTo)}). إن وصلها طلبك خارجها بدأ العدّ عند فتحها.`;
+/** When the answer comes, in one short sentence. */
+function answerLine(left: number | null, respondBy: number | null | undefined, minutes: number): string {
+  if (left === null || !respondBy) return 'سيصلك ردّها قريباً.';
+  if (left <= 0) return 'لم تردّ الصالة في الوقت المحدّد. يُلغى الحجز، وعليها أن تُرجع إليك العربون.';
+  // More time than the hall is given: its working hours are over, and the count starts when they do.
+  if (left > minutes * 60_000) return `سيصلك ردّها ${momentText(respondBy)} على الأكثر.`;
+  return `سيصلك ردّها خلال أقل من ${hoursSpan(Math.ceil(left / 3_600_000))}.`;
 }
 
-/**
- * A booking whose receipt is with the hall: the hall's phone rings until it
- * accepts or rejects, and it has until `respondBy` to do so.
- */
+/** A booking whose receipt is with the hall: when to expect its answer, and its number for whoever would rather call. */
 export function AwaitingHall({ booking, hall, onRefused }: { booking: BookingDetail; hall: Hall | undefined; onRefused: () => void }) {
   const colors = useColors();
   const styles = useStyles();
   const { toast } = useOverlays();
-  const remaining = useRemaining(booking.respondBy);
-  const over = isOver(remaining);
+  const left = useTimeLeft(booking.respondBy);
   const [fixing, setFixing] = useState(false);
   const methods = booking.payments;
   const [picked, setPicked] = useState<string | undefined>(undefined);
@@ -41,34 +39,18 @@ export function AwaitingHall({ booking, hall, onRefused }: { booking: BookingDet
 
   return (
     <View style={{ gap: space.lg }}>
-      <View style={styles.ring}>
-        <BellRinging size={26} color={colors.brass} weight="fill" />
-        <View style={{ flex: 1 }}>
+      <View style={styles.wait}>
+        <Hourglass size={26} color={colors.brass} weight="fill" />
+        <View style={{ flex: 1, gap: 2 }}>
           <T v="h2" color="brass">
             في انتظار ردّ الصالة
           </T>
-          <T v="smallM" color="brass">
-            {over ? 'انتهت مهلتها ولم تردّ بعد' : remaining ? `وصلها طلبك وإيصالك · باقٍ لها ${remaining}` : 'وصلها طلبك وإيصالك'}
+          <T v="body" color="brass">
+            {answerLine(left, booking.respondBy, hall?.respondMinutes ?? 60)}
           </T>
-          {booking.respondBy && !over ? (
-            <T v="small" color="brass">
-              آخر موعد لردّها: {momentText(booking.respondBy)}
-            </T>
-          ) : null}
         </View>
       </View>
-
-      <View style={{ gap: space.md }}>
-        <Fact icon={Clock} text={hoursRule(hall)} />
-        <Fact
-          icon={ArrowCounterClockwise}
-          text={
-            over
-              ? `يُلغى الحجز خلال لحظات لأن الصالة لم تردّ، وعليها أن تُرجع إليك العربون (${money(booking.deposit)}).`
-              : `إذا لم تردّ الصالة قبل انتهاء المهلة يُلغى الحجز تلقائياً، وعليها أن تُرجع إليك العربون (${money(booking.deposit)}).`
-          }
-        />
-      </View>
+      <HallContact hallId={booking.hallId} bookingId={booking.id} hasWhatsapp={hall?.hasWhatsapp} />
 
       <ReceiptSent booking={booking} />
       <Button label="تصحيح الإيصال" variant="outline" size="md" icon={PencilSimple} onPress={() => setFixing(true)} />
@@ -109,21 +91,8 @@ export function AwaitingHall({ booking, hall, onRefused }: { booking: BookingDet
   );
 }
 
-/** One plain statement with its icon: a rule the customer should know while waiting. */
-function Fact({ icon: IconCmp, text }: { icon: Icon; text: string }) {
-  const colors = useColors();
-  return (
-    <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
-      <IconCmp size={18} color={colors.ink3} weight="bold" style={{ marginTop: 3 }} />
-      <T v="small" color="ink2" style={{ flex: 1 }}>
-        {text}
-      </T>
-    </View>
-  );
-}
-
 const useStyles = makeStyles((colors) => ({
-  ring: {
+  wait: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.md,

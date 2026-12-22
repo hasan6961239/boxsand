@@ -481,8 +481,8 @@ async function insertIfFree(env: Env, rows: NewRow[], now: number) {
   const results = await db.batch(statements);
   const taken = rows.findIndex((_, i) => results[i + 1].meta.changes !== 1);
   if (taken === -1) return;
-  if (rows.length === 1) fail(409, 'SLOT_TAKEN', 'هذا الموعد لم يعد متاحاً. اختر موعداً آخر.');
-  fail(409, 'SLOT_TAKEN', `يوم ${arDate(rows[taken].date)} لم يعد متاحاً، فلم يُحجز أي يوم. غيّر هذا اليوم أو احذفه.`);
+  if (rows.length === 1) fail(409, 'SLOT_TAKEN', 'هذا الموعد غير متاح. اختر موعداً آخر.');
+  fail(409, 'SLOT_TAKEN', `يوم ${arDate(rows[taken].date)} غير متاح، فلم يُحجز أي يوم. غيّر هذا اليوم أو احذفه.`);
 }
 
 /** The rows of a booking: one per day, the first day's id shared by them all when there are several. */

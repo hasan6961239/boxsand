@@ -240,7 +240,9 @@ export function HallCard({ hall, date, onOpen }: { hall: HallSummary; date?: ISO
           <View style={styles.priceRow}>
             <T v="h3">{priceSpan(hall.fromPrice, hall.toPrice)}</T>
           </View>
-          {dateMode ? (
+          {hall.features?.hideDays ? (
+            <Tag label="الموعد عند الطلب" tone="primary" />
+          ) : dateMode ? (
             <Tag label={hall.freeOnDate ? 'متاحة في هذا اليوم' : 'محجوزة في هذا اليوم'} tone={hall.freeOnDate ? 'green' : 'neutral'} />
           ) : hall.nextFree ? (
             <Tag label={`أقرب موعد: ${hall.nextFree === firstBookable() ? 'غداً' : fmtDate(hall.nextFree)}`} tone="green" icon={CalendarCheck} />

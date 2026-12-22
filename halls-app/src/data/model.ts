@@ -95,7 +95,13 @@ export type EventType = {
 export type { EventPrice, Offer };
 
 /** What works for a hall now: allowed by the app team and turned on by its owner. */
-export type HallFeatures = { eventPricing: boolean; offers: boolean; multiDay: boolean };
+export type HallFeatures = {
+  eventPricing: boolean;
+  offers: boolean;
+  multiDay: boolean;
+  /** Customers are not told which days are taken. Absent from older servers. */
+  hideDays?: boolean;
+};
 
 export type Hall = {
   id: string;

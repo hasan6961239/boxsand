@@ -53,6 +53,8 @@ import {
   loadHalls,
   LOOKAHEAD_DAYS,
   firstForCustomers,
+  customerDay,
+  hallFeatures,
   nextFree,
   OPEN_TO_CUSTOMERS,
   openToCustomers,
@@ -136,8 +138,9 @@ export function publicRoutes(app: App) {
       const closed = blocksOf(b.hall.id);
       return {
         ...publicHall(b),
-        nextFree: nextFree(b, first, mine, closed),
-        freeOnDate: date ? hasFree(dayOf(b, date as ISO, first, mine, closed)) : undefined,
+        // Not told for a hall that keeps its taken days to itself.
+        nextFree: hallFeatures(b.hall).hideDays ? null : nextFree(b, first, mine, closed),
+        freeOnDate: date ? hasFree(customerDay(b, date as ISO, first, mine, closed)) : undefined,
       };
     });
     if (date) out.sort((a, b) => Number(b.freeOnDate) - Number(a.freeOnDate));
@@ -162,9 +165,11 @@ export function publicRoutes(app: App) {
       blocksFor(c.env, [b.hall.id], from as ISO, to as ISO),
     ]);
     // Customers book until the day before; the hall itself may still fill today.
-    const first = (await managesHall(c.env, c.get('user'), b.hall.id, 'any')) ? today : firstForCustomers(today);
+    const staff = await managesHall(c.env, c.get('user'), b.hall.id, 'any');
+    const first = staff ? today : firstForCustomers(today);
+    const seen = staff ? dayOf : customerDay;
     const days = [];
-    for (let d = from as ISO; d <= (to as ISO); d = addDays(d, 1)) days.push(dayOf(b, d, first, bookings, blocks));
+    for (let d = from as ISO; d <= (to as ISO); d = addDays(d, 1)) days.push(seen(b, d, first, bookings, blocks));
     return c.json(days);
   });
 
@@ -183,7 +188,7 @@ export function publicRoutes(app: App) {
     const bookingsOf = byHall(bookings);
     const blocksOf = byHall(blocks);
     const out: Record<string, number> = {};
-    for (const d of dates) out[d] = halls.filter((b) => hasFree(dayOf(b, d, firstForCustomers(today), bookingsOf(b.hall.id), blocksOf(b.hall.id)))).length;
+    for (const d of dates) out[d] = halls.filter((b) => hasFree(customerDay(b, d, firstForCustomers(today), bookingsOf(b.hall.id), blocksOf(b.hall.id)))).length;
     return c.json(out);
   });
 

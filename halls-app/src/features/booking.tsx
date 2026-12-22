@@ -76,17 +76,23 @@ export function closedByText(b: Pick<Booking, 'status' | 'closedBy'>): string | 
 }
 
 /**
- * Time left until `until`, re-rendered every 15 s so it stays current.
+ * Milliseconds left until `until`, re-rendered every 15 s so it stays current.
  * Null when there is nothing to count down to.
  */
-export function useRemaining(until: number | null | undefined): string | null {
+export function useTimeLeft(until: number | null | undefined): number | null {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!until) return;
     const t = setInterval(() => setNow(Date.now()), 15_000);
     return () => clearInterval(t);
   }, [until]);
-  return until ? fmtRemaining(until - now) : null;
+  return until ? until - now : null;
+}
+
+/** The same countdown in words. */
+export function useRemaining(until: number | null | undefined): string | null {
+  const left = useTimeLeft(until);
+  return left === null ? null : fmtRemaining(left);
 }
 
 /** Date block shown like a torn-off calendar leaf. */
@@ -145,9 +151,12 @@ export function Ticket({ booking, hallName }: { booking: Booking; hallName: stri
           <T v="caption" color="ink3">
             رقم الحجز
           </T>
-          <T v="h2" style={{ fontFamily: fonts.display, letterSpacing: 1 }}>
-            {booking.code}
-          </T>
+          <View style={styles.code}>
+            <T v="h2" style={{ fontFamily: fonts.display, letterSpacing: 1 }} selectable>
+              {booking.code}
+            </T>
+            <CopyButton text={booking.code} label="نسخ رقم الحجز" done="نُسخ رقم الحجز" />
+          </View>
         </View>
         {confirmed ? (
           <View style={styles.stamp}>
@@ -164,11 +173,34 @@ export function Ticket({ booking, hallName }: { booking: Booking; hallName: stri
   );
 }
 
+/** "Copy" beside a number: one tap puts it on the clipboard and says so. */
+function CopyButton({ text, label, done }: { text: string; label: string; done: string }) {
+  const colors = useColors();
+  const styles = useStyles();
+  const { toast } = useOverlays();
+  return (
+    <Pressable
+      onPress={async () => {
+        const copied = await Clipboard.setStringAsync(text).catch(() => false);
+        toast(copied ? done : 'تعذّر النسخ على هذا الجهاز.');
+      }}
+      hitSlop={10}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => [styles.copy, { opacity: pressed ? 0.6 : 1 }]}
+    >
+      <Copy size={15} color={colors.primaryText} weight="bold" />
+      <T v="caption" color="primaryText">
+        نسخ
+      </T>
+    </Pressable>
+  );
+}
+
 /** Where to send the deposit, with one-tap copy of the account number. */
 export function PaymentCard({ method, selected, onSelect }: { method: PaymentMethod; selected?: boolean; onSelect?: () => void }) {
   const colors = useColors();
   const styles = useStyles();
-  const { toast } = useOverlays();
   const IconCmp = method.kind === 'bank' ? Bank : Wallet;
   return (
     <Pressable
@@ -195,21 +227,7 @@ export function PaymentCard({ method, selected, onSelect }: { method: PaymentMet
         <T v="h3" style={{ fontFamily: fonts.displayMed, letterSpacing: 0.5 }} selectable>
           {method.number}
         </T>
-        <Pressable
-          onPress={async () => {
-            await Clipboard.setStringAsync(method.number);
-            toast('تم نسخ الرقم');
-          }}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel={`نسخ رقم ${method.provider}`}
-          style={({ pressed }) => [styles.copy, { opacity: pressed ? 0.6 : 1 }]}
-        >
-          <Copy size={15} color={colors.primaryText} weight="bold" />
-          <T v="caption" color="primaryText">
-            نسخ
-          </T>
-        </Pressable>
+        <CopyButton text={method.number} label={`نسخ رقم ${method.provider}`} done="نُسخ الرقم" />
       </View>
     </Pressable>
   );
@@ -332,6 +350,7 @@ const useStyles = makeStyles((colors) => ({
     paddingHorizontal: 12,
     height: 44,
   },
+  code: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   copy: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 4, height: 32 },
   progress: { flexDirection: 'row' },
   step: { flex: 1, gap: 6 },
