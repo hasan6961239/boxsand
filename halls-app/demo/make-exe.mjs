@@ -2,7 +2,7 @@
 //   1) ملف العرض (build.mjs)  2) مجلد البرنامج (electron-builder --dir)
 //   3) أيقونة صالتي ومعلومات البرنامج على Salati.exe (resedit)  4) ملف التثبيت (makensis، بالعربي)
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import * as ResEdit from 'resedit';
 import { HERE } from './bundle.mjs';
@@ -15,6 +15,9 @@ if (!process.argv.includes('--skip-build')) run('node', ['build.mjs']);
 run('npx', ['electron-builder', '--win', 'dir', '--x64', '--projectDir', 'electron', '--publish', 'never']);
 
 const unpacked = join(HERE, 'out', 'win', 'win-unpacked');
+// Only WebGPU uses it, and without it Chromium falls back to d3dcompiler_47.dll. The demo draws no 3D, and
+// with it the installer passes GitHub's 100 MiB limit for a file.
+rmSync(join(unpacked, 'dxcompiler.dll'), { force: true });
 const exePath = join(unpacked, 'Salati.exe');
 const exe = ResEdit.NtExecutable.from(readFileSync(exePath), { ignoreCert: true });
 const res = ResEdit.NtExecutableResource.from(exe);
@@ -42,4 +45,4 @@ console.log('Salati.exe: أيقونة صالتي ومعلومات البرنام
 mkdirSync(join(HERE, 'out'), { recursive: true });
 const setup = join(HERE, 'out', `Salati-Demo-Setup-${VERSION}.exe`);
 run('makensis', ['-V2', `-DSRC=${unpacked}`, `-DOUT=${setup}`, `-DVERSION=${VERSION}`, join(ELECTRON, 'installer.nsi')], { cwd: ELECTRON });
-console.log(`ملف التثبيت: ${setup}`);
+console.log(`ملف التثبيت: ${setup} — ${(statSync(setup).size / 1048576).toFixed(1)} MiB`);
