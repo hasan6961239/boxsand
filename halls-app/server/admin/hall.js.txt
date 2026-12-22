@@ -1290,6 +1290,14 @@ const FOOD_STATUS = { planned: ['لم يصل', ''], arrived: ['وصل / جاهز
 const STORE_UNITS = ['كيلو', 'لتر', 'كرتونة', 'كيس', 'حبة', 'صندوق', 'علبة', 'قارورة'];
 const foodState = { tab: 'day', day: null };
 const STORE_HISTORY_DAYS = 180;
+/** What the customer brings: come, then served. */
+const BROUGHT_STATUS = { planned: ['لم يصل', ''], arrived: ['وصل', 'amber'], served: ['قُدِّم', 'green'] };
+/** What customers usually bring, and how they count it, offered as suggestions. */
+const BROUGHT_NAMES = ['كسكسي باللحم', 'رز باللحم', 'مكرونة', 'شوربة', 'سلطة', 'حلويات', 'كيكة', 'فواكه', 'عصير', 'مياه', 'مشروبات غازية', 'شاي', 'قهوة', 'تمر وحليب'];
+const BROUGHT_UNITS = ['صينية', 'قدر', 'صحن', 'قطعة', 'كرتونة', 'علبة', 'قارورة', 'كيلو', 'كيس'];
+const SERVE_NOTE = 'التجهيز والتقديم ضمن سعر الصالة';
+/** The places the store keeps supplies in: null shows them all. */
+const storeState = { place: null };
 
 /** "200 شخص"، "20 صينية"، "للمناسبة". */
 const qtyText = (qty, unit) => (unit === 'event'
@@ -1318,6 +1326,12 @@ function providerSelect(caterers, current) {
     caterers.filter((k) => k.active || k.id === current).map((k) => h('option', { value: k.id, selected: k.id === current }, k.active ? k.name : `${k.name} (موقوف)`)));
 }
 const optionsOf = (words, current) => Object.entries(words).map(([k, label]) => h('option', { value: k, selected: k === current }, label));
+/** Is this event's food what the customer brings? Never while the app team keeps the hall on its own food. */
+const fromCustomer = (e) => allowed('customerFood') && e.booking.foodSource === 'customer';
+/** "8 صينية", or nothing when it is not counted. */
+const broughtQty = (i) => (i.qty === null ? '' : amountText(i.qty, i.unit));
+/** A quantity typed in a box, halves allowed, in Arabic or Latin digits. */
+const decimalOf = (input) => latinDigits(input.value).replace(/[٫,]/, '.');
 
 /** The day shown, with the way to the days around it. */
 function dayBar(day, go) {
@@ -1335,6 +1349,18 @@ function dayBar(day, go) {
 function foodOfBooking(b, closeDialog) {
   const box = h('div', { class: 'grid', style: 'gap:6px' }, h('b', { class: 'small' }, 'الأكل والضيافة'), h('span', { class: 'small muted' }, '…'));
   api('GET', `/api/owner/halls/${hall().id}/food?bookingId=${b.id}`).then((e) => {
+    const go = () => { foodState.tab = 'day'; foodState.day = b.date; closeDialog(); location.hash = '#/food'; };
+    if (fromCustomer(e)) {
+      const items = e.customerItems;
+      if (!items.length && !isLive(b)) return box.remove();
+      return box.replaceChildren(
+        h('b', { class: 'small' }, items.length ? `الأكل من الزبون (${dishesWord(items.length)})` : 'الأكل من الزبون'),
+        items.length
+          ? h('div', { class: 'row', style: 'gap:4px' }, items.map((i) => h('span', { class: `tag ${BROUGHT_STATUS[i.status][1]}` }, [i.name, broughtQty(i)].filter(Boolean).join(' · '))))
+          : h('span', { class: 'small muted' }, 'لم يُكتب بعد ما يُحضره الزبون.'),
+        h('span', { class: 'small muted' }, SERVE_NOTE),
+        h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: go }, items.length ? 'أكل اليوم' : 'كتابة ما يُحضره')));
+    }
     if (!e.lines.length && !isLive(b)) return box.remove();
     box.replaceChildren(
       h('b', { class: 'small' }, e.lines.length ? `الأكل والضيافة (${dishesWord(e.lines.length)})` : 'الأكل والضيافة'),
@@ -1342,7 +1368,7 @@ function foodOfBooking(b, closeDialog) {
         ? h('div', { class: 'row', style: 'gap:4px' }, e.lines.map((l) => h('span', { class: `tag ${FOOD_STATUS[l.status][1]}` }, `${l.name} · ${qtyText(l.qty, l.unit)}`)))
         : h('span', { class: 'small muted' }, 'لم يُضَف أكل لهذه المناسبة بعد.'),
       e.lines.length ? h('span', { class: 'small muted' }, `قيمة الأكل للزبون ${money(e.totals.price)} · التكلفة على الصالة ${money(e.totals.cost)}`) : '',
-      h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => { foodState.tab = 'day'; foodState.day = b.date; closeDialog(); location.hash = '#/food'; } }, e.lines.length ? 'أكل اليوم' : 'إضافة أكل')));
+      h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: go }, e.lines.length ? 'أكل اليوم' : 'إضافة أكل')));
   }).catch(() => box.remove());
   return box;
 }
@@ -1362,9 +1388,11 @@ async function foodPage() {
 async function foodDay(x, menu) {
   const day = foodState.day;
   const list = await api('GET', `/api/owner/halls/${x.id}/food?from=${day}&to=${day}`);
-  const lines = list.flatMap((e) => e.lines);
+  // Everything that comes and goes out that day: the hall's dishes, and what customers bring.
+  const lines = list.flatMap((e) => (fromCustomer(e) ? e.customerItems : e.lines));
   const waiting = lines.filter((l) => l.status === 'planned').length;
   const served = lines.filter((l) => l.status === 'served').length;
+  const theirs = list.filter(fromCustomer);
   const caterers = menu.caterers;
 
   const lineRow = (l) => {
@@ -1382,23 +1410,73 @@ async function foodDay(x, menu) {
       h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `تعديل ${l.name}`, onclick: () => lineDialog(x, l, caterers) }, 'تعديل'));
   };
 
+  /** Something the customer brings: how much, when, and whether it has come and gone out. */
+  const broughtRow = (i) => {
+    const set = async (status) => {
+      const before = i.status;
+      if (!(await run(() => api('PATCH', `/api/owner/halls/${x.id}/food/customer-food/${i.id}`, { status })))) return;
+      toastUndo(`${i.name}: ${BROUGHT_STATUS[status][0]}`, async () => {
+        if (await run(() => api('PATCH', `/api/owner/halls/${x.id}/food/customer-food/${i.id}`, { status: before }), `${i.name}: رجع كما كان`)) route();
+      });
+      route();
+    };
+    const times = timesText(i);
+    return h('div', { class: 'shift' },
+      h('div', { class: 'shift-who' }, h('b', {}, i.name),
+        h('div', { class: 'small muted' }, broughtQty(i) || 'بلا عدد'),
+        times ? h('div', { class: 'small' }, times) : null,
+        i.note ? h('div', { class: 'small amber-text' }, i.note) : null),
+      h('div', { class: 'seg', role: 'group', 'aria-label': `حالة ${i.name}` },
+        Object.entries(BROUGHT_STATUS).map(([k, [label]]) => h('button', { type: 'button', 'aria-pressed': String(i.status === k), onclick: () => { if (i.status !== k) set(k); } }, label))),
+      h('div', { class: 'small shift-when' }, i.servedAt ? `قُدِّم ${timeOf(i.servedAt)}` : i.arrivedAt ? `وصل ${timeOf(i.arrivedAt)}` : '—',
+        i.status !== 'planned' && i.byName ? h('div', { class: 'muted' }, i.byName) : null),
+      h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `تعديل ${i.name}`, onclick: () => broughtDialog(x, i) }, 'تعديل'));
+  };
+
+  /** «من الزبون | من الصالة», while the app team allows food from the customer. */
+  const sourceBar = (e, open) => {
+    const b = e.booking;
+    return h('div', { class: 'row', style: 'gap:10px' },
+      h('span', { class: 'small muted' }, 'الأكل'),
+      h('div', { class: 'seg', role: 'group', 'aria-label': `مصدر أكل ${b.customerName}` },
+        [['customer', 'من الزبون'], ['hall', 'من الصالة']].map(([k, label]) =>
+          h('button', { type: 'button', 'aria-pressed': String(b.foodSource === k), disabled: !open, onclick: () => { if (b.foodSource !== k) foodSourceTo(x, e, k); } }, label))),
+      fromCustomer(e) ? h('span', { class: 'dotchip green' }, SERVE_NOTE) : null);
+  };
+
   const card = (e) => {
     const b = e.booking;
     const open = foodLive(b);
+    const own = fromCustomer(e);
+    const items = e.customerItems ?? [];
     const guests = b.guestsActual !== null
       ? (b.guests ? `حضر ${num(b.guestsActual)} من ${num(b.guests)} ضيف` : `حضر ${num(b.guestsActual)} ضيف`)
       : b.guests ? `${num(b.guests)} ضيف متوقع` : 'عدد الضيوف غير مكتوب';
+    const duty = (e.onDuty ?? []).filter((s) => s.status !== 'absent');
+    const come = items.filter((i) => i.status !== 'planned').length;
+    const out = items.filter((i) => i.status === 'served').length;
     return h('section', { class: 'card grid' },
       h('div', { class: 'row', style: 'justify-content:space-between' },
         h('div', {}, h('b', {}, `${b.eventType || 'مناسبة'} · ${b.customerName}`),
           h('div', { class: 'small muted' }, `${b.slotLabel ? `${b.slotLabel} · ` : ''}${clock(b.startMin)} – ${clock(b.endMin)} · ${guests}`)),
         h('div', { class: 'row', style: 'gap:6px' }, statusTag(b),
           h('button', { class: 'btn sm', type: 'button', onclick: () => guestsDialog(x, b) }, 'الضيوف والملاحظات'),
-          open ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => addFoodDialog(x, b, menu) }, 'إضافة أصناف') : null)),
+          !open ? null : own
+            ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => broughtAddDialog(x, b) }, 'كتابة ما يُحضره')
+            : h('button', { class: 'btn sm primary', type: 'button', onclick: () => addFoodDialog(x, b, menu) }, 'إضافة أصناف'))),
+      allowed('customerFood') ? sourceBar(e, open) : null,
       b.foodNotes ? h('div', { class: 'foodnote' }, b.foodNotes) : null,
       open ? null : h('p', { class: 'small muted', style: 'margin:0' }, 'هذا الحجز مغلق: يبقى أكله هنا للسجل، ولا تضاف له أصناف.'),
-      e.lines.length ? h('div', { class: 'shifts' }, e.lines.map(lineRow)) : h('p', { class: 'muted small', style: 'margin:0' }, 'لم يُضَف أكل لهذه المناسبة بعد.'),
-      e.lines.length ? h('div', { class: 'small muted' }, `${dishesWord(e.lines.length)} · للزبون ${money(e.totals.price)} · التكلفة على الصالة ${money(e.totals.cost)}`) : null);
+      ...(own ? [
+        items.length ? h('div', { class: 'shifts' }, items.map(broughtRow))
+          : h('p', { class: 'muted small', style: 'margin:0' }, open ? 'لم يُكتب بعد ما يُحضره الزبون. اكتبه ليعرف المطبخ ماذا يجهّز ومتى.' : 'لم يُكتب ما يُحضره الزبون.'),
+        items.length ? h('div', { class: 'small muted' }, `${dishesWord(items.length)} من الزبون · وصل ${num(come)} · قُدِّم ${num(out)}`) : null,
+        duty.length ? h('div', { class: 'small' }, h('span', { class: 'muted' }, 'على التجهيز والتقديم: '), duty.map((s) => `${s.name} (${(JOBS[s.job] ?? 'موظف').replace(/\s*\(.*\)$/, '')})`).join('، ')) : null,
+      ] : [
+        e.lines.length ? h('div', { class: 'shifts' }, e.lines.map(lineRow)) : h('p', { class: 'muted small', style: 'margin:0' }, 'لم يُضَف أكل لهذه المناسبة بعد.'),
+        e.lines.length ? h('div', { class: 'small muted' }, `${dishesWord(e.lines.length)} · للزبون ${money(e.totals.price)} · التكلفة على الصالة ${money(e.totals.cost)}`) : null,
+        allowed('customerFood') && items.length ? h('div', { class: 'small muted' }, `قائمة الزبون (${dishesWord(items.length)}) محفوظة، وتعود إن رجع الأكل «من الزبون».`) : null,
+      ]));
   };
 
   return h('div', { class: 'grid' },
@@ -1406,9 +1484,11 @@ async function foodDay(x, menu) {
     lines.length ? h('div', { class: 'grid tiles' },
       tileOf('الأصناف', num(lines.length), served ? `قُدِّم منها ${num(served)}` : null),
       tileOf('لم يصل بعد', num(waiting)),
-      tileOf('قيمة الأكل للزبائن', money(list.reduce((n, e) => n + e.totals.price, 0))),
-      tileOf('التكلفة على الصالة', money(list.reduce((n, e) => n + e.totals.cost, 0)))) : null,
-    !menu.items.some((i) => i.active) ? h('div', { class: 'alert amber' },
+      theirs.length ? tileOf('مناسبات أكلها من الزبون', num(theirs.length), SERVE_NOTE) : null,
+      theirs.length < list.length ? tileOf('قيمة الأكل للزبائن', money(list.reduce((n, e) => n + e.totals.price, 0))) : null,
+      theirs.length < list.length ? tileOf('التكلفة على الصالة', money(list.reduce((n, e) => n + e.totals.cost, 0))) : null) : null,
+    // The menu matters to events whose food is the hall's.
+    !menu.items.some((i) => i.active) && (!allowed('customerFood') || theirs.length < list.length) ? h('div', { class: 'alert amber' },
       h('span', {}, 'قائمة الأصناف فارغة. أضف أصناف الصالة وأسعارها مرة واحدة، ثم اخترها لكل مناسبة.'),
       h('button', { class: 'btn sm', type: 'button', onclick: () => { foodState.tab = 'menu'; route(); } }, 'قائمة الأصناف')) : null,
     list.length ? list.map(card) : h('div', { class: 'card empty' }, 'لا مناسبات في هذا اليوم.'));
@@ -1521,6 +1601,116 @@ function guestsDialog(x, b) {
       } }, 'حفظ')]);
 }
 
+/**
+ * The event's food from the customer or from the hall. Going to the customer
+ * takes the hall's dishes off the bill, so the page says which first.
+ */
+async function foodSourceTo(x, e, to) {
+  const b = e.booking;
+  const url = `/api/owner/halls/${x.id}/food/bookings/${b.id}`;
+  const word = to === 'customer' ? 'صار الأكل من الزبون' : 'صار الأكل من الصالة';
+  if (to === 'customer' && e.lines.length) {
+    const c = dialog('الأكل من الزبون؟',
+      h('div', { class: 'grid' },
+        h('p', { class: 'muted', style: 'margin:0' }, `يُحذف من هذه المناسبة ${dishesWord(e.lines.length)} من الصالة، وتخرج قيمتها ${money(e.totals.price)} من فاتورة ${b.customerName}. تجهيز ما يُحضره الزبون وتقديمه ضمن سعر الصالة.`),
+        h('div', { class: 'row', style: 'gap:4px' }, e.lines.map((l) => h('span', { class: 'tag' }, `${l.name} · ${qtyText(l.qty, l.unit)}`)))),
+      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn danger', onclick: async () => {
+          if (await run(() => api('PATCH', url, { foodSource: 'customer', dropHallFood: true }), word)) { c.close(); route(); }
+        } }, 'احذفها، والأكل من الزبون')]);
+    return;
+  }
+  if (!(await run(() => api('PATCH', url, { foodSource: to })))) return;
+  toastUndo(word, async () => { if (await run(() => api('PATCH', url, { foodSource: b.foodSource }), 'رجع كما كان')) route(); });
+  route();
+}
+
+/** What the customer brings: typed in one by one, saved together, with when it comes and goes out. */
+function broughtAddDialog(x, b) {
+  const rows = [];
+  const f = {
+    name: h('input', { type: 'text', maxlength: 60, list: 'brought-names', placeholder: 'مثال: كسكسي باللحم' }),
+    qty: h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', placeholder: 'اختياري' }),
+    unit: h('input', { type: 'text', maxlength: 20, list: 'brought-units', placeholder: 'صينية' }),
+    note: h('input', { type: 'text', maxlength: 200, placeholder: 'مثال: يحتاج تسخين' }),
+  };
+  const list = h('div', { class: 'picklist' });
+  const draw = () => list.replaceChildren(...rows.map((r, n) => h('div', { class: 'pickrow' },
+    h('span', {}, h('b', {}, r.name), h('span', { class: 'small muted' }, [r.qty ? ` · ${amountText(Number(r.qty), r.unit)}` : '', r.note ? ` · ${r.note}` : ''].join(''))),
+    h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `حذف ${r.name}`, onclick: () => { rows.splice(n, 1); draw(); } }, '×'))));
+  /** The boxes into the list; false when they do not make an item. */
+  const insert = () => {
+    const name = f.name.value.trim();
+    const qty = decimalOf(f.qty);
+    if (name.length < 2) { f.name.focus(); toast('اكتب اسم الصنف.'); return false; }
+    if (qty && !(Number(qty) > 0)) { f.qty.focus(); toast('الكمية رقم أكبر من صفر، أو اتركها فارغة.'); return false; }
+    rows.push({ name, qty, unit: f.unit.value.trim(), note: f.note.value.trim() });
+    for (const box of Object.values(f)) box.value = '';
+    draw();
+    f.name.focus();
+    return true;
+  };
+  for (const box of Object.values(f)) box.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); insert(); } });
+  const arrive = timeBox(null);
+  const serve = timeBox(null);
+  const d = dialog(`ما يُحضره الزبون · ${b.eventType || 'مناسبة'} · ${b.customerName}`,
+    h('div', { class: 'grid' },
+      h('p', { class: 'small muted', style: 'margin:0' }, `اكتب ما سيُحضره الزبون صنفاً صنفاً واضغط «إدراج». المطبخ يجهّزه ويقدّمه: ${SERVE_NOTE}، فلا يُضاف شيء للفاتورة.`),
+      h('datalist', { id: 'brought-names' }, BROUGHT_NAMES.map((v) => h('option', { value: v }))),
+      h('datalist', { id: 'brought-units' }, BROUGHT_UNITS.map((v) => h('option', { value: v }))),
+      h('div', { class: 'insertrow short' }, field('الصنف', f.name), field('الكمية', f.qty), field('الوحدة', f.unit), field('ملاحظة', f.note),
+        h('button', { class: 'btn', type: 'button', onclick: insert }, 'إدراج')),
+      list,
+      h('div', { class: 'cols' }, field('يصل الصالة الساعة (اختياري)', arrive), field('يُقدَّم للضيوف الساعة (اختياري)', serve)),
+      h('p', { class: 'small muted', style: 'margin:0' }, 'الوقتان لكل الأصناف المكتوبة الآن، ويمكن تغييرهما لكل صنف بعد الحفظ.')),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        // What is still in the boxes is meant too.
+        if (f.name.value.trim() && !insert()) return;
+        if (!rows.length) return toast('اكتب صنفاً واحداً على الأقل، ثم «إدراج».');
+        const items = rows.map((r) => ({ name: r.name, qty: r.qty || null, unit: r.unit, note: r.note }));
+        const ok = await run(() => api('POST', `/api/owner/halls/${x.id}/food/bookings/${b.id}/customer-food`, { items, arriveMin: minutesOf(arrive), serveMin: minutesOf(serve) }), `كُتب ${dishesWord(items.length)} من الزبون`);
+        if (ok) { d.close(); route(); }
+      } }, 'حفظ')]);
+  d.style.width = 'min(780px, calc(100vw - 24px))';
+  f.name.focus();
+}
+
+/** One thing the customer brings: its name, how much, and when. */
+function broughtDialog(x, i) {
+  const f = {
+    name: h('input', { type: 'text', maxlength: 60, value: i.name, list: 'brought-names' }),
+    qty: h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', value: i.qty === null ? '' : String(i.qty), placeholder: 'بلا عدد' }),
+    unit: h('input', { type: 'text', maxlength: 20, value: i.unit, list: 'brought-units', placeholder: 'صينية' }),
+    arrive: timeBox(i.arriveMin),
+    serve: timeBox(i.serveMin),
+    note: h('input', { type: 'text', maxlength: 200, value: i.note, placeholder: 'مثال: يحتاج تسخين' }),
+  };
+  const url = `/api/owner/halls/${x.id}/food/customer-food/${i.id}`;
+  const remove = () => {
+    const c = dialog(`حذف «${i.name}» مما يُحضره الزبون؟`, h('p', { class: 'muted', style: 'margin:0' }, 'للأصناف المكتوبة خطأً أو التي لن يُحضرها.'),
+      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', url), 'حُذف الصنف'); c.close(); if (ok) { d.close(); route(); } } }, 'حذف')]);
+  };
+  const d = dialog(i.name,
+    h('div', { class: 'grid' },
+      h('datalist', { id: 'brought-names' }, BROUGHT_NAMES.map((v) => h('option', { value: v }))),
+      h('datalist', { id: 'brought-units' }, BROUGHT_UNITS.map((v) => h('option', { value: v }))),
+      field('الصنف', f.name),
+      h('div', { class: 'cols' }, field('الكمية', f.qty), field('الوحدة', f.unit)),
+      h('div', { class: 'cols' }, field('يصل الصالة الساعة', f.arrive), field('يُقدَّم للضيوف الساعة', f.serve)),
+      h('p', { class: 'small muted', style: 'margin:0' }, 'امسح الوقت ليبقى «بلا وقت محدد»، والكمية لتبقى «بلا عدد».'),
+      field('ملاحظة للمطبخ', f.note)),
+    [h('button', { class: 'btn sm danger', type: 'button', onclick: remove }, 'حذف'),
+      h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const qty = decimalOf(f.qty);
+        if (qty && !(Number(qty) > 0)) return toast('الكمية رقم أكبر من صفر، أو اتركها فارغة.');
+        const out = { name: f.name.value, qty, unit: f.unit.value, arriveMin: minutesOf(f.arrive), serveMin: minutesOf(f.serve), note: f.note.value };
+        if (await run(() => api('PATCH', url, out), 'حُفظت التعديلات')) { d.close(); route(); }
+      } }, 'حفظ')]);
+}
+
 /** The hall's dishes with their prices, and the caterers it orders from. */
 function menuView(x, menu) {
   const { items, caterers } = menu;
@@ -1615,9 +1805,80 @@ function catererDialog(x, k) {
 
 async function storePage() {
   const x = hall();
-  const { items, moves } = await api('GET', `/api/owner/halls/${x.id}/store`);
+  const multi = allowed('multiStore');
+  const url = `/api/owner/halls/${x.id}/store`;
+  // One place's movements when one is chosen; a place gone since shows them all again.
+  let data = multi && storeState.place ? await api('GET', `${url}?placeId=${encodeURIComponent(storeState.place)}`).catch(() => null) : null;
+  if (!data) { storeState.place = null; data = await api('GET', url); }
+  const { items, moves, places = [], transfers = [] } = data;
   const active = items.filter((i) => i.active);
   const low = active.filter((i) => i.low);
+  if (!multi) return storeSingle(x, items, moves, active, low);
+
+  const place = places.find((p) => p.id === storeState.place) ?? null;
+  const live = places.filter((p) => p.active);
+  const where = { places, placeId: place?.id ?? null };
+  const several = live.length > 1;
+  const at = (i, p) => i.stock.find((s) => s.placeId === p.id)?.qty ?? 0;
+  const go = (id) => { storeState.place = id; route(); };
+  const placeBar = h('div', { class: 'card row', style: 'justify-content:space-between' },
+    h('div', { class: 'seg', role: 'group', 'aria-label': 'المخازن' },
+      h('button', { type: 'button', 'aria-pressed': String(!place), onclick: () => go(null) }, 'الكل'),
+      places.map((p) => h('button', { type: 'button', 'aria-pressed': String(place?.id === p.id), onclick: () => go(p.id) },
+        p.active ? p.name : `${p.name} (موقوف)`, p.items ? h('span', { class: 'muted' }, ` · ${num(p.items)}`) : null))),
+    h('div', { class: 'row', style: 'gap:6px' },
+      place ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => placeDialog(x, place) }, 'تعديل المخزن') : null,
+      h('button', { class: 'btn sm', type: 'button', onclick: () => placeDialog(x, null) }, 'إضافة مخزن')));
+  const here = place ? active.filter((i) => at(i, place) > 0) : [];
+  const buttons = (i) => (i.active
+    ? h('div', { class: 'row', style: 'gap:4px;justify-content:flex-end' },
+        h('button', { class: 'btn sm', type: 'button', disabled: place && !place.active, onclick: () => moveDialog(x, i, 'in', where) }, 'دخول'),
+        h('button', { class: 'btn sm', type: 'button', disabled: (place ? at(i, place) : i.qty) <= 0, onclick: () => moveDialog(x, i, 'out', where) }, 'خروج'),
+        several ? h('button', { class: 'btn sm', type: 'button', disabled: (place ? at(i, place) : i.qty) <= 0, onclick: () => carryDialog(x, i, where) }, 'تحويل') : null,
+        h('button', { class: 'btn sm ghost', type: 'button', onclick: () => countDialog(x, i, where) }, 'جرد'),
+        h('button', { class: 'btn sm ghost', type: 'button', onclick: () => itemHistory(x, i, where) }, 'السجل'))
+    : h('div', { class: 'row', style: 'gap:4px;justify-content:flex-end' }, h('span', { class: 'tag red' }, 'موقوف'),
+        h('button', { class: 'btn sm ghost', type: 'button', onclick: () => itemHistory(x, i, where) }, 'السجل')));
+  /** What each place holds of a supply: the empty ones faint. */
+  const perPlace = (i) => h('div', { class: 'row', style: 'gap:4px' }, live.map((p) => (at(i, p) > 0
+    ? h('span', { class: `tag${place?.id === p.id ? ' primary' : ''}` }, `${p.name}: ${amountText(at(i, p), i.unit)}`)
+    : h('span', { class: 'small muted' }, `${p.name}: 0`))));
+  const head = place ? ['الصنف', `في ${place.name}`, 'في كل المخازن', 'أقل كمية نحتفظ بها', '']
+    : several ? ['الصنف', 'الموجود (كل المخازن)', 'في كل مخزن', 'أقل كمية نحتفظ بها', ''] : ['الصنف', 'الموجود الآن', 'أقل كمية نحتفظ بها', ''];
+  return [
+    pageHead('المخزن', several ? 'ما في كل مخزن، وما يدخل ويخرج ويُحوَّل بينها' : 'ما يدخل المخزن وما يخرج منه، وكم بقي من كل صنف',
+      h('button', { class: 'btn primary', type: 'button', onclick: () => storeItemDialog(x, null, where) }, 'إضافة صنف للمخزن')),
+    h('div', { class: 'grid' },
+      placeBar,
+      items.length ? h('div', { class: 'grid tiles' },
+        tileOf('الأصناف', num(active.length)),
+        place ? tileOf(`في ${place.name}`, num(here.length), here.length ? 'صنفاً فيه الآن' : 'فارغ') : several ? tileOf('المخازن', num(live.length), 'اختر مخزناً لترى ما فيه') : null,
+        tileOf('ناقصة', num(low.length), low.length ? 'أقل من الكمية التي تحتفظ بها (في كل المخازن)' : 'لا شيء ناقص', low.length ? 'alert' : null)) : null,
+      low.length ? h('div', { class: 'alert red' }, h('b', {}, num(low.length)), h('span', {}, `ناقص: ${low.map((i) => i.name).join('، ')}. اشترِ منه وسجّل ما يدخل.`)) : null,
+      place && !place.active ? h('div', { class: 'alert amber' }, h('span', {}, `«${place.name}» موقوف: لا يُدخل فيه ولا يُحوَّل إليه. أعد تشغيله من «تعديل المخزن».`)) : null,
+      items.length === 0
+        ? h('div', { class: 'card empty' }, 'المخزن فارغ. أضف ما تحتفظ به: رز، زيت، سكر، مياه، مشروبات، أكواب وصحون… ثم سجّل ما يدخل وما يخرج.')
+        : h('div', { class: 'tablewrap' }, h('table', {},
+            h('thead', {}, h('tr', {}, head.map((t) => h('th', {}, t)))),
+            h('tbody', {}, items.map((i) => h('tr', {},
+              h('td', {}, h('button', { class: 'linkbtn', type: 'button', onclick: () => itemHistory(x, i, where) }, h('b', {}, i.name)), i.notes ? h('div', { class: 'small muted' }, i.notes) : null),
+              place
+                ? h('td', { class: 'num nowrap' }, h('b', {}, amountText(at(i, place), i.unit)))
+                : h('td', { class: 'num nowrap' }, h('b', { class: i.low ? 'red-text' : '' }, amountText(i.qty, i.unit)), i.low ? h('span', { class: 'tag red', style: 'margin-inline-start:6px' }, 'ناقص') : null),
+              place
+                ? h('td', { class: 'num nowrap small' }, h('span', { class: i.low ? 'red-text' : '' }, amountText(i.qty, i.unit)), i.low ? h('span', { class: 'tag red', style: 'margin-inline-start:6px' }, 'ناقص') : null)
+                : several ? h('td', {}, perPlace(i)) : null,
+              h('td', { class: 'num small' }, i.minQty ? amountText(i.minQty, i.unit) : '—'),
+              h('td', { class: 'nowrap' }, buttons(i))))))),
+      moves.length ? h('section', { class: 'section' }, h('h2', { style: 'margin:0' }, place ? `آخر الحركات في ${place.name}` : 'آخر الحركات'), movesTable(x, moves, true, several && !place)) : null,
+      transfers.length ? h('section', { class: 'section' },
+        h('h2', { style: 'margin:0' }, place ? `التحويلات من ${place.name} وإليه` : 'التحويلات بين المخازن'),
+        transfersTable(x, transfers, true)) : null),
+  ];
+}
+
+/** One store, as it always was: while the app team does not allow more than one. */
+function storeSingle(x, items, moves, active, low) {
   return [
     pageHead('المخزن', 'ما يدخل المخزن وما يخرج منه، وكم بقي من كل صنف',
       h('button', { class: 'btn primary', type: 'button', onclick: () => storeItemDialog(x, null) }, 'إضافة صنف للمخزن')),
@@ -1646,13 +1907,14 @@ async function storePage() {
   ];
 }
 
-/** Movements in and out, newest first; × takes one back. */
-function movesTable(x, moves, withItem) {
+/** Movements in and out, newest first; × takes one back. With several places, the place of each. */
+function movesTable(x, moves, withItem, withPlace = false) {
   return h('div', { class: 'tablewrap' }, h('table', {},
-    h('thead', {}, h('tr', {}, ['التاريخ', ...(withItem ? ['الصنف'] : []), 'الحركة', 'التفاصيل', 'سجّلها', ''].map((t) => h('th', {}, t)))),
+    h('thead', {}, h('tr', {}, ['التاريخ', ...(withItem ? ['الصنف'] : []), ...(withPlace ? ['المخزن'] : []), 'الحركة', 'التفاصيل', 'سجّلها', ''].map((t) => h('th', {}, t)))),
     h('tbody', {}, moves.map((m) => h('tr', {},
       h('td', { class: 'small nowrap' }, dayLabel(m.date)),
       withItem ? h('td', {}, m.itemName) : null,
+      withPlace ? h('td', { class: 'small' }, m.placeName || '—') : null,
       h('td', { class: 'num nowrap' }, h('span', { class: `tag ${m.kind === 'in' ? 'green' : ''}` }, m.kind === 'in' ? 'دخل' : 'خرج'), ' ', amountText(m.qty, m.unit)),
       h('td', { class: 'small' }, [m.party, m.booking ? `مناسبة ${m.booking.customerName}` : '', m.cost !== null ? `دُفع ${money(m.cost)}` : '', m.note].filter(Boolean).join(' · ') || '—'),
       h('td', { class: 'small muted' }, m.byName || '—', h('div', {}, fmtWhen(m.at))),
@@ -1666,34 +1928,79 @@ function undoMove(x, m) {
       h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', `/api/owner/halls/${x.id}/store/moves/${m.id}`), 'أُلغيت الحركة'); c.close(); if (ok) route(); } }, 'إلغاء الحركة')]);
 }
 
-/** One supply: what is left, and everything that came in and went out of it. */
-async function itemHistory(x, i) {
+/** Supplies carried between places, newest first; × carries one back. */
+function transfersTable(x, list, withItem) {
+  return h('div', { class: 'tablewrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['التاريخ', ...(withItem ? ['الصنف'] : []), 'الكمية', 'من ← إلى', 'سجّله', ''].map((t) => h('th', {}, t)))),
+    h('tbody', {}, list.map((t) => h('tr', {},
+      h('td', { class: 'small nowrap' }, dayLabel(t.date)),
+      withItem ? h('td', {}, t.itemName) : null,
+      h('td', { class: 'num nowrap' }, h('span', { class: 'tag brass' }, 'حُوِّل'), ' ', amountText(t.qty, t.unit)),
+      h('td', { class: 'small' }, `من ${t.from.name} إلى ${t.to.name}`, t.note ? h('div', { class: 'muted' }, t.note) : null),
+      h('td', { class: 'small muted' }, t.byName || '—', h('div', {}, fmtWhen(t.at))),
+      h('td', {}, h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `إلغاء تحويل ${amountText(t.qty, t.unit)} من ${t.itemName}`, onclick: () => undoTransfer(x, t) }, '×')))))));
+}
+
+function undoTransfer(x, t) {
+  const c = dialog('إلغاء التحويل؟',
+    h('p', { class: 'muted', style: 'margin:0' }, `${amountText(t.qty, t.unit)} من ${t.itemName}: من «${t.from.name}» إلى «${t.to.name}». عند الإلغاء يرجع إلى «${t.from.name}». للتحويلات المسجّلة خطأً فقط.`),
+    [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+      h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', `/api/owner/halls/${x.id}/store/transfers/${t.id}`), 'أُلغي التحويل'); c.close(); if (ok) route(); } }, 'إلغاء التحويل')]);
+}
+
+/** The places a supply can be in, with what it holds there; null with only one place. */
+function placePick(i, where, current) {
+  const live = (where?.places ?? []).filter((p) => p.active);
+  if (!allowed('multiStore') || live.length < 2) return null;
+  const at = (id) => i?.stock?.find((s) => s.placeId === id)?.qty ?? 0;
+  return h('select', {}, live.map((p) => h('option', { value: p.id, selected: p.id === current }, i ? `${p.name} (${amountText(at(p.id), i.unit)})` : p.name)));
+}
+const placeQty = (i, id) => i.stock?.find((s) => s.placeId === id)?.qty ?? 0;
+const placeName = (where, id) => where?.places?.find((p) => p.id === id)?.name ?? '';
+
+/** One supply: what is left (in each place too), and everything that came in, went out and moved. */
+async function itemHistory(x, i, where) {
+  const several = allowed('multiStore') && (where?.places ?? []).filter((p) => p.active).length > 1;
   const list = h('div', {}, loading());
+  const moved = h('div', {});
   const d = dialog(i.name,
     h('div', { class: 'grid' },
       h('div', { class: 'kvs' },
-        h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'الموجود الآن'), h('b', { class: `num${i.low ? ' red-text' : ''}` }, amountText(i.qty, i.unit))),
+        h('div', { class: 'kv' }, h('span', { class: 'muted small' }, several ? 'الموجود في كل المخازن' : 'الموجود الآن'), h('b', { class: `num${i.low ? ' red-text' : ''}` }, amountText(i.qty, i.unit))),
+        ...(several ? where.places.filter((p) => p.active || placeQty(i, p.id) > 0).map((p) => h('div', { class: 'kv' }, h('span', { class: 'muted small' }, `في ${p.name}`), h('span', { class: 'num' }, amountText(placeQty(i, p.id), i.unit)))) : []),
         h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'أقل كمية نحتفظ بها'), h('span', { class: 'num' }, i.minQty ? amountText(i.minQty, i.unit) : '—')),
         i.notes ? h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'ملاحظات'), h('span', {}, i.notes)) : null),
       h('b', { class: 'small' }, `الحركات (آخر ${num(STORE_HISTORY_DAYS)} يوماً)`),
-      list),
-    [h('button', { class: 'btn', type: 'button', onclick: () => { d.close(); storeItemDialog(x, i); } }, 'تعديل الصنف'),
+      list,
+      moved),
+    [h('button', { class: 'btn', type: 'button', onclick: () => { d.close(); storeItemDialog(x, i, where); } }, 'تعديل الصنف'),
       // Here too, for a phone, where the table's buttons are off to the side.
       ...(i.active ? [
-        h('button', { class: 'btn', type: 'button', onclick: () => { d.close(); countDialog(x, i); } }, 'جرد'),
-        h('button', { class: 'btn', type: 'button', disabled: i.qty <= 0, onclick: () => { d.close(); moveDialog(x, i, 'out'); } }, 'خروج'),
-        h('button', { class: 'btn', type: 'button', onclick: () => { d.close(); moveDialog(x, i, 'in'); } }, 'دخول'),
+        h('button', { class: 'btn', type: 'button', onclick: () => { d.close(); countDialog(x, i, where); } }, 'جرد'),
+        several ? h('button', { class: 'btn', type: 'button', disabled: i.qty <= 0, onclick: () => { d.close(); carryDialog(x, i, where); } }, 'تحويل') : null,
+        h('button', { class: 'btn', type: 'button', disabled: i.qty <= 0, onclick: () => { d.close(); moveDialog(x, i, 'out', where); } }, 'خروج'),
+        h('button', { class: 'btn', type: 'button', onclick: () => { d.close(); moveDialog(x, i, 'in', where); } }, 'دخول'),
       ] : []),
       h('button', { class: 'btn primary', onclick: () => d.close() }, 'إغلاق')]);
   d.style.width = 'min(820px, calc(100vw - 24px))';
-  const moves = await run(() => api('GET', `/api/owner/halls/${x.id}/store/moves?itemId=${i.id}&from=${plusDays(todayLocal(), -STORE_HISTORY_DAYS)}&to=${todayLocal()}`));
-  list.replaceChildren(!moves ? h('p', { class: 'muted small' }, 'تعذّر تحميل الحركات.') : moves.length ? movesTable(x, moves, false) : h('p', { class: 'muted small', style: 'margin:0' }, 'لا حركات بعد.'));
+  const days = `from=${plusDays(todayLocal(), -STORE_HISTORY_DAYS)}&to=${todayLocal()}`;
+  const [moves, transfers] = await Promise.all([
+    run(() => api('GET', `/api/owner/halls/${x.id}/store/moves?itemId=${i.id}&${days}`)),
+    several ? api('GET', `/api/owner/halls/${x.id}/store/transfers?itemId=${i.id}&${days}`).catch(() => null) : null,
+  ]);
+  list.replaceChildren(!moves ? h('p', { class: 'muted small' }, 'تعذّر تحميل الحركات.') : moves.length ? movesTable(x, moves, false, several) : h('p', { class: 'muted small', style: 'margin:0' }, 'لا حركات بعد.'));
+  if (transfers?.length) moved.replaceChildren(h('div', { class: 'grid', style: 'gap:8px' }, h('b', { class: 'small' }, 'التحويلات بين المخازن'), transfersTable(x, transfers, false)));
 }
 
-/** Something comes in (bought, delivered) or goes out (to the kitchen, an event, spoiled). */
-function moveDialog(x, i, kind) {
+/** Something comes in (bought, delivered) or goes out (to the kitchen, an event, spoiled); in one place, when there are several. */
+function moveDialog(x, i, kind, where) {
   const today = todayLocal();
+  const live = (where?.places ?? []).filter((p) => p.active);
+  // Out of the place chosen on the page, or else the first that has some; in to the chosen one, or the main one.
+  const start = where?.placeId && live.some((p) => p.id === where.placeId) ? where.placeId
+    : kind === 'out' ? (live.find((p) => placeQty(i, p.id) > 0) ?? live[0])?.id : live[0]?.id;
   const f = {
+    place: placePick(i, where, start),
     qty: h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', placeholder: '0' }),
     party: h('input', { type: 'text', maxlength: 60, placeholder: kind === 'in' ? 'مثال: محل الحاج سالم' : 'مثال: المطبخ، الضيافة، تالف' }),
     cost: kind === 'in' ? wholeBox('', { placeholder: 'اختياري' }) : null,
@@ -1701,6 +2008,12 @@ function moveDialog(x, i, kind) {
     booking: kind === 'out' ? h('select', {}, h('option', { value: '' }, 'بلا مناسبة')) : null,
     note: h('input', { type: 'text', maxlength: 200, placeholder: 'اختياري' }),
   };
+  const now = h('p', { class: 'small muted', style: 'margin:0' });
+  const drawNow = () => now.replaceChildren(f.place
+    ? `في ${placeName(where, f.place.value)} الآن: ${amountText(placeQty(i, f.place.value), i.unit)} · في كل المخازن ${amountText(i.qty, i.unit)}`
+    : `الموجود الآن: ${amountText(i.qty, i.unit)}`);
+  f.place?.addEventListener('change', drawNow);
+  drawNow();
   // The events of the next two weeks, to say what went out for.
   if (f.booking) {
     api('GET', `/api/owner/halls/${x.id}/food?from=${plusDays(today, -1)}&to=${plusDays(today, 14)}`).then((list) => {
@@ -1709,7 +2022,8 @@ function moveDialog(x, i, kind) {
   }
   const d = dialog(`${kind === 'in' ? 'دخول' : 'خروج'}: ${i.name}`,
     h('div', { class: 'grid' },
-      h('p', { class: 'small muted', style: 'margin:0' }, `الموجود الآن: ${amountText(i.qty, i.unit)}`),
+      now,
+      f.place ? field(kind === 'in' ? 'إلى مخزن' : 'من مخزن', f.place) : null,
       h('div', { class: 'cols' }, field(`الكمية${i.unit ? ` (${i.unit})` : ''}`, f.qty), field('اليوم', f.date)),
       field(kind === 'in' ? 'من أين (اختياري)' : 'لمن أو لماذا (اختياري)', f.party),
       f.cost ? field('المبلغ المدفوع (د.ل، اختياري)', f.cost) : null,
@@ -1720,35 +2034,86 @@ function moveDialog(x, i, kind) {
         const qty = latinDigits(f.qty.value);
         if (!qty) return toast('اكتب الكمية.');
         const out = { itemId: i.id, kind, qty, party: f.party.value, date: f.date.value || today, note: f.note.value };
+        if (f.place) out.placeId = f.place.value;
         if (f.cost) out.cost = wholeOf(f.cost) ?? null;
         if (f.booking?.value) out.bookingId = f.booking.value;
-        if (await run(() => api('POST', `/api/owner/halls/${x.id}/store/moves`, out), kind === 'in' ? 'سُجّل الدخول' : 'سُجّل الخروج')) { d.close(); route(); }
+        const where2 = f.place ? ` ${kind === 'in' ? 'في' : 'من'} ${placeName(where, f.place.value)}` : '';
+        if (await run(() => api('POST', `/api/owner/halls/${x.id}/store/moves`, out), `${kind === 'in' ? 'سُجّل الدخول' : 'سُجّل الخروج'}${where2}`)) { d.close(); route(); }
       } }, kind === 'in' ? 'تسجيل الدخول' : 'تسجيل الخروج')]);
   f.qty.focus();
 }
 
-/** A stock-take: what is really there; the difference is recorded as a movement. */
-function countDialog(x, i) {
-  const found = h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', value: amountText(i.qty).replace(/,/g, '') });
+/** Carries an amount of a supply from one place to another; the total stays as it is. */
+function carryDialog(x, i, where) {
+  const live = where.places.filter((p) => p.active);
+  const from0 = (where.placeId && placeQty(i, where.placeId) > 0 ? where.placeId : live.find((p) => placeQty(i, p.id) > 0)?.id) ?? live[0].id;
+  const f = {
+    from: placePick(i, where, from0),
+    to: h('select', {}, live.map((p) => h('option', { value: p.id, selected: p.id === live.find((q) => q.id !== from0)?.id }, p.name))),
+    qty: h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', placeholder: '0' }),
+    note: h('input', { type: 'text', maxlength: 200, placeholder: 'مثال: لعرس الخميس' }),
+  };
+  const now = h('p', { class: 'small muted', style: 'margin:0' });
+  const drawNow = () => now.replaceChildren(`في ${placeName(where, f.from.value)} الآن ${amountText(placeQty(i, f.from.value), i.unit)}، ولا يُحوَّل أكثر منه.`);
+  f.from.addEventListener('change', () => { drawNow(); if (f.to.value === f.from.value) f.to.value = live.find((p) => p.id !== f.from.value)?.id ?? ''; });
+  drawNow();
+  const all = h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { f.qty.value = String(placeQty(i, f.from.value)); f.qty.focus(); } }, 'الكل');
+  const d = dialog(`تحويل: ${i.name}`,
+    h('div', { class: 'grid' },
+      h('div', { class: 'cols' }, field('من مخزن', f.from), field('إلى مخزن', f.to)),
+      now,
+      h('div', { class: 'cols' },
+        field(`الكمية${i.unit ? ` (${i.unit})` : ''}`, h('div', { class: 'row', style: 'gap:6px;flex-wrap:nowrap' }, f.qty, all)),
+        field('ملاحظة (اختياري)', f.note))),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const qty = decimalOf(f.qty);
+        if (f.from.value === f.to.value) return toast('اختر مخزنين مختلفين.');
+        if (!(Number(qty) > 0)) { f.qty.focus(); return toast('اكتب الكمية.'); }
+        const r = await run(() => api('POST', `/api/owner/halls/${x.id}/store/transfers`, { itemId: i.id, from: f.from.value, to: f.to.value, qty, note: f.note.value }));
+        if (!r) return;
+        d.close();
+        const t = r.transfer;
+        toastUndo(`نُقل ${amountText(t.qty, t.unit)} ${t.itemName} من ${t.from.name} إلى ${t.to.name}، فصار فيه ${amountText(placeQty(r.item, t.to.id), t.unit)}`, async () => {
+          if (await run(() => api('DELETE', `/api/owner/halls/${x.id}/store/transfers/${t.id}`), 'رجع التحويل كما كان')) route();
+        });
+        route();
+      } }, 'تحويل')]);
+  f.qty.focus();
+}
+
+/** A stock-take: what is really there (in one place, when there are several); the difference is recorded as a movement. */
+function countDialog(x, i, where) {
+  const live = (where?.places ?? []).filter((p) => p.active);
+  const pick = placePick(i, where, where?.placeId && live.some((p) => p.id === where.placeId) ? where.placeId : live[0]?.id);
+  const recorded = () => (pick ? placeQty(i, pick.value) : i.qty);
+  const found = h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', value: amountText(recorded()).replace(/,/g, '') });
+  const hint = h('p', { class: 'small muted', style: 'margin:0' });
+  const drawHint = () => hint.replaceChildren(`المسجّل ${pick ? `في ${placeName(where, pick.value)} ` : ''}الآن ${amountText(recorded(), i.unit)}. عُدّ الموجود فعلاً واكتبه؛ الفرق يُسجَّل حركة «جرد».`);
+  pick?.addEventListener('change', () => { found.value = amountText(recorded()).replace(/,/g, ''); drawHint(); });
+  drawHint();
   const d = dialog(`جرد: ${i.name}`,
     h('div', { class: 'grid' },
-      h('p', { class: 'small muted', style: 'margin:0' }, `المسجّل الآن ${amountText(i.qty, i.unit)}. عُدّ الموجود فعلاً واكتبه؛ الفرق يُسجَّل حركة «جرد».`),
+      pick ? field('المخزن', pick) : null,
+      hint,
       field(`الموجود فعلاً${i.unit ? ` (${i.unit})` : ''}`, found)),
     [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
       h('button', { class: 'btn primary', onclick: async () => {
         const v = latinDigits(found.value);
         if (!v) return toast('اكتب الكمية الموجودة.');
-        if (await run(() => api('PATCH', `/api/owner/halls/${x.id}/store/${i.id}`, { count: v }), 'حُفظ الجرد')) { d.close(); route(); }
+        if (await run(() => api('PATCH', `/api/owner/halls/${x.id}/store/${i.id}`, pick ? { count: v, placeId: pick.value } : { count: v }), 'حُفظ الجرد')) { d.close(); route(); }
       } }, 'حفظ الجرد')]);
   found.select();
 }
 
-function storeItemDialog(x, i) {
+function storeItemDialog(x, i, where) {
   const units = h('datalist', { id: 'store-units' }, STORE_UNITS.map((u) => h('option', { value: u })));
+  const live = (where?.places ?? []).filter((p) => p.active);
   const f = {
     name: h('input', { type: 'text', maxlength: 60, value: i?.name ?? '', placeholder: 'مثال: رز' }),
     unit: h('input', { type: 'text', maxlength: 20, value: i?.unit ?? '', list: 'store-units', placeholder: 'كيلو، لتر، كرتونة…' }),
     qty: i ? null : h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', placeholder: '0' }),
+    place: i ? null : placePick(null, where, where?.placeId && live.some((p) => p.id === where.placeId) ? where.placeId : live[0]?.id),
     min: h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', value: i?.minQty ? amountText(i.minQty).replace(/,/g, '') : '', placeholder: '0' }),
     notes: h('textarea', { maxlength: 300, placeholder: 'مثال: المورد المعتاد، مكان التخزين' }, i?.notes ?? ''),
     active: h('input', { type: 'checkbox', checked: i ? i.active : true }),
@@ -1762,8 +2127,8 @@ function storeItemDialog(x, i) {
     h('div', { class: 'grid' },
       units,
       h('div', { class: 'cols' }, field('اسم الصنف', f.name), field('وحدة العدّ', f.unit)),
-      h('div', { class: 'cols' }, f.qty ? field('الموجود الآن', f.qty) : null, field('أقل كمية نحتفظ بها', f.min)),
-      h('p', { class: 'small muted', style: 'margin:0' }, `${f.qty ? 'الموجود الآن يُسجَّل أول دخول للصنف. ' : ''}إذا نزل الموجود إليها يظهر الصنف «ناقص» لتشتري منه. اتركها 0 بلا تنبيه.`),
+      h('div', { class: 'cols' }, f.qty ? field('الموجود الآن', f.qty) : null, f.place ? field('في مخزن', f.place) : null, field('أقل كمية نحتفظ بها', f.min)),
+      h('p', { class: 'small muted', style: 'margin:0' }, `${f.qty ? 'الموجود الآن يُسجَّل أول دخول للصنف. ' : ''}إذا نزل الموجود${f.place || (i && allowed('multiStore') && live.length > 1) ? ' في كل المخازن' : ''} إليها يظهر الصنف «ناقص» لتشتري منه. اتركها 0 بلا تنبيه.`),
       field('ملاحظات', f.notes),
       i ? h('label', { class: 'check' }, f.active, 'مستعمل (الموقوف يبقى في السجل ولا يُسجَّل له دخول أو خروج)') : null),
     [i ? h('button', { class: 'btn sm danger', type: 'button', onclick: remove }, 'حذف') : null,
@@ -1771,10 +2136,42 @@ function storeItemDialog(x, i) {
       h('button', { class: 'btn primary', onclick: async () => {
         const out = { name: f.name.value, unit: f.unit.value.trim(), minQty: latinDigits(f.min.value), notes: f.notes.value };
         if (f.qty) out.qty = latinDigits(f.qty.value);
+        if (f.place) out.placeId = f.place.value;
         if (i) out.active = f.active.checked;
         const ok = await run(() => (i ? api('PATCH', `/api/owner/halls/${x.id}/store/${i.id}`, out) : api('POST', `/api/owner/halls/${x.id}/store`, out)), i ? 'حُفظ الصنف' : 'أُضيف الصنف للمخزن');
         if (ok) { d.close(); route(); }
       } }, i ? 'حفظ' : 'إضافة للمخزن')]);
+}
+
+/** A place of the store: a new one, or one renamed, retired (only once empty) or removed (only if never used). */
+function placeDialog(x, p) {
+  const base = `/api/owner/halls/${x.id}/store/places`;
+  const name = h('input', { type: 'text', maxlength: 60, value: p?.name ?? '', placeholder: 'مثال: مخزن المطبخ، المخزن الخارجي، الثلاجة' });
+  const active = p && !p.main ? h('input', { type: 'checkbox', checked: p.active }) : null;
+  const remove = () => {
+    const c = dialog(`حذف «${p.name}»؟`, h('p', { class: 'muted', style: 'margin:0' }, 'يُحذف المخزن الذي لم يُسجَّل فيه شيء. إن كانت له حركات فأوقفه بدلاً من حذفه حتى يبقى السجل.'),
+      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
+        h('button', { class: 'btn danger', onclick: async () => { const ok = await run(() => api('DELETE', `${base}/${p.id}`), 'حُذف المخزن'); c.close(); if (ok) { d.close(); storeState.place = null; route(); } } }, 'حذف')]);
+  };
+  const d = dialog(p ? p.name : 'مخزن جديد',
+    h('div', { class: 'grid' },
+      field('اسم المخزن', name),
+      p?.main ? h('p', { class: 'small muted', style: 'margin:0' }, 'المخزن الرئيسي: إليه يدخل ما لا يُختار له مخزن، ولا يُوقف.') : null,
+      p ? null : h('p', { class: 'small muted', style: 'margin:0' }, 'بعد إضافته تختاره عند الدخول والخروج والجرد، وتحوّل إليه من المخازن الأخرى.'),
+      active ? h('label', { class: 'check' }, active, 'مستعمل (الموقوف لا يُدخل فيه ولا يُحوَّل إليه، ويبقى في السجل)') : null,
+      active && p.items ? h('p', { class: 'small muted', style: 'margin:0' }, `فيه الآن ${dishesWord(p.items)}: يُوقف بعد تحويلها إلى مخزن آخر.`) : null),
+    [p && !p.main ? h('button', { class: 'btn sm danger', type: 'button', onclick: remove }, 'حذف') : null,
+      h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', onclick: async () => {
+        const out = { name: name.value };
+        if (active) out.active = active.checked;
+        const list = await run(() => (p ? api('PATCH', `${base}/${p.id}`, out) : api('POST', base, out)), p ? 'حُفظ المخزن' : `أُضيف «${name.value.trim()}»`);
+        if (!list) return;
+        d.close();
+        if (!p) storeState.place = list.find((q) => q.name === name.value.trim())?.id ?? null;
+        route();
+      } }, p ? 'حفظ' : 'إضافة المخزن')]);
+  name.focus();
 }
 
 /* ───────────── the accounts: what customers pay, what the hall spends, invoices ───────────── */
