@@ -1040,9 +1040,14 @@ async function hallEditor(id) {
     expenseTypes: ['أنواع مصروفات خاصة', 'تضيف الصالة أنواعاً بنفسها تحت المجموعات الأربع'],
     payroll: ['الرواتب', 'يومية، لكل مناسبة، أو راتب شهري: المستحق والمدفوع والباقي لكل موظف'],
     staffEntries: ['السُّلف والخصومات والمكافآت', 'تسجيلها على أجر الموظف في الشهر (تحتاج الرواتب)'],
+    depositPercent: ['نسبة العربون', 'نسبة المدفوع من المطلوب وأنت تكتب الدفعة، وفي الحساب والبطاقة والأوراق المطبوعة'],
+    hallLogo: ['شعار الصالة', 'يرفعه صاحب الصالة من الإعدادات، ويظهر في الأوراق المطبوعة وأعلى الصفحة وتطبيق الزبائن'],
+    bookingPaper: ['ورقة الحجز', 'طباعة «تأكيد حجز» أو «عقد كامل» بالتوقيعين والختم والشعار'],
+    customerFood: ['أكل من الزبون', 'المناسبة أكلها من الزبون: أصنافه واستلامها والتجهيز والتقديم (والأكل من الصالة يبقى خياراً)'],
+    multiStore: ['أكثر من مخزن', 'مخازن متعددة (المطبخ، الخارجي…)، كمية كل صنف في كل مخزن، والتحويل بينها'],
   };
   // Parts that work as soon as they are allowed: the hall has no switch of its own for them.
-  const SYSTEM = ['erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes', 'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries'];
+  const SYSTEM = ['erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes', 'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries', 'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore'];
   const allowedBoxes = {};
   const onBoxes = {};
   const featureRows = Object.entries(FEATURE_TEXT).map(([k, [title, text]]) => {
