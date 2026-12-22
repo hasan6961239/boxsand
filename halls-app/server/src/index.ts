@@ -11,6 +11,7 @@ import { adminOpsRoutes } from './routes-admin-ops';
 import { ownerRoutes } from './routes-owner';
 import { publicRoutes } from './routes-public';
 import { staffRoutes } from './routes-staff';
+import { suppliersRoutes } from './routes-suppliers';
 import type { Env } from './util';
 
 const app = createApp();
@@ -21,6 +22,7 @@ foodRoutes(app);
 accountsRoutes(app);
 cardRoutes(app);
 ledgerRoutes(app);
+suppliersRoutes(app);
 adminRoutes(app);
 adminOpsRoutes(app);
 publicPages(app);

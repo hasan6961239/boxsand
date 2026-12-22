@@ -55,7 +55,7 @@ export type Move = {
   date: ISO;
   /** Money in is positive, money out negative. */
   amount: number;
-  kind: 'deposit' | 'deposit-back' | 'payment' | 'refund' | 'expense' | 'store' | 'wage' | 'advance' | 'salary' | 'withdrawal' | 'close';
+  kind: 'deposit' | 'deposit-back' | 'payment' | 'refund' | 'expense' | 'store' | 'wage' | 'advance' | 'salary' | 'withdrawal' | 'supplier' | 'close';
   label: string;
   detail: string;
   grp?: Group;
@@ -67,7 +67,7 @@ export type Move = {
 export async function movesOf(env: Env, hallId: string, from: ISO, to: ISO): Promise<Move[]> {
   const db = env.DB;
   const offset = Math.round(localClock(Date.now(), env.TIMEZONE).offsetMs);
-  const [deposits, payments, expenses, store, wages, entries, taken] = await db.batch([
+  const [deposits, payments, expenses, store, wages, entries, taken, suppliers] = await db.batch([
     // Deposits the hall holds or held: each booking once, with the day it came and the day it went back.
     db
       .prepare(
@@ -96,7 +96,7 @@ export async function movesOf(env: Env, hallId: string, from: ISO, to: ISO): Pro
     db
       .prepare(
         `SELECT m.id, m.cost, m.date, m.qty, m.party, i.name, i.unit FROM store_moves m JOIN store_items i ON i.id = m.item_id
-         WHERE m.hall_id = ? AND m.kind = 'in' AND m.cost > 0 AND m.date BETWEEN ? AND ?`,
+         WHERE m.hall_id = ? AND m.kind = 'in' AND m.cost > 0 AND m.invoice_id IS NULL AND m.date BETWEEN ? AND ?`,
       )
       .bind(hallId, from, to),
     db
@@ -114,6 +114,13 @@ export async function movesOf(env: Env, hallId: string, from: ISO, to: ISO): Pro
       )
       .bind(hallId, from, to),
     db.prepare('SELECT id, amount, date, note FROM owner_withdrawals WHERE hall_id = ? AND date BETWEEN ? AND ?').bind(hallId, from, to),
+    // Money paid to suppliers leaves on the day it is paid; an invoice bought on credit moves no money by itself.
+    db
+      .prepare(
+        `SELECT p.id, p.amount, p.date, p.method, p.note, s.name, i.number FROM supplier_payments p JOIN suppliers s ON s.id = p.supplier_id
+         LEFT JOIN supplier_invoices i ON i.id = p.invoice_id WHERE p.hall_id = ? AND p.date BETWEEN ? AND ?`,
+      )
+      .bind(hallId, from, to),
   ]);
   const moves: Move[] = [];
   for (const d of deposits.results as { lead: string; deposit: number; came_at: number; back_at: number | null; code: string; customer: string; source: string }[]) {
@@ -151,6 +158,10 @@ export async function movesOf(env: Env, hallId: string, from: ISO, to: ISO): Pro
   }
   for (const w of taken.results as { id: string; amount: number; date: ISO; note: string }[]) {
     moves.push({ date: w.date, amount: -w.amount, kind: 'withdrawal', label: 'مسحوبات صاحب الصالة', detail: w.note, id: w.id });
+  }
+  for (const p of suppliers.results as { id: string; amount: number; date: ISO; method: string; note: string; name: string; number: string | null }[]) {
+    const bill = p.number === null ? '' : p.number ? `فاتورة رقم ${p.number}` : 'عن فاتورة';
+    moves.push({ date: p.date, amount: -p.amount, kind: 'supplier', label: `دفعة للمورد ${p.name}`, detail: [bill, METHOD_TEXT[p.method] ?? '', p.note].filter(Boolean).join(' · '), id: p.id });
   }
   return moves;
 }

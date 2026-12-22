@@ -172,6 +172,10 @@ const ACTIONS = {
   'accounts.close': 'إقفال يوم', 'accounts.close.remove': 'فتح يوم مقفل', 'accounts.withdrawal': 'سحب صاحب الصالة',
   'accounts.withdrawal.remove': 'حذف سحب', 'accounts.pay_type': 'نوع أجر موظف', 'accounts.pay.remove': 'حذف حركة أجر',
   'accounts.pay.payment': 'صرف أجر', 'accounts.pay.advance': 'سلفة موظف', 'accounts.pay.deduction': 'خصم على موظف', 'accounts.pay.bonus': 'مكافأة موظف',
+  'accounts.supplier': 'مورد جديد', 'accounts.supplier.update': 'تعديل مورد', 'accounts.supplier.remove': 'حذف مورد',
+  'accounts.purchase': 'فاتورة مورد', 'accounts.purchase.update': 'تعديل فاتورة مورد', 'accounts.purchase.remove': 'حذف فاتورة مورد',
+  'accounts.supplier_payment': 'دفعة لمورد', 'accounts.supplier_payment.update': 'تعديل دفعة لمورد', 'accounts.supplier_payment.remove': 'حذف دفعة لمورد',
+  'accounts.damage': 'أضرار في مناسبة', 'accounts.damage.update': 'تعديل أضرار', 'accounts.damage.remove': 'حذف أضرار',
 };
 const AUDIENCES = { all: 'كل الحسابات', customers: 'الزبائن فقط', owners: 'أصحاب الصالات فقط' };
 const num = (n) => Math.round(n ?? 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -1048,9 +1052,11 @@ async function hallEditor(id) {
     bookingPaper: ['ورقة الحجز', 'طباعة «تأكيد حجز» أو «عقد كامل» بالتوقيعين والختم والشعار'],
     customerFood: ['أكل من الزبون', 'المناسبة أكلها من الزبون: أصنافه واستلامها والتجهيز والتقديم (والأكل من الصالة يبقى خياراً)'],
     multiStore: ['أكثر من مخزن', 'مخازن متعددة (المطبخ، الخارجي…)، كمية كل صنف في كل مخزن، والتحويل بينها'],
+    suppliers: ['الموردون والمشتريات', 'الموردون وفواتيرهم بأصنافها: ما يدخل المخزن وما يُحسب مصروفاً، الدفعات والآجل، وكشف حساب كل مورد'],
+    damages: ['الأضرار', 'ما انكسر أو ضاع في مناسبة: نصيب الزبون على فاتورة حجزه، ونصيب الصالة مصروف صيانة'],
   };
   // Parts that work as soon as they are allowed: the hall has no switch of its own for them.
-  const SYSTEM = ['erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes', 'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries', 'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore'];
+  const SYSTEM = ['erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes', 'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries', 'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore', 'suppliers', 'damages'];
   const allowedBoxes = {};
   const onBoxes = {};
   const featureRows = Object.entries(FEATURE_TEXT).map(([k, [title, text]]) => {
