@@ -60,7 +60,7 @@ const FCM_ACCOUNT = JSON.stringify({
   client_email: 'push@test-project.iam.gserviceaccount.com',
   private_key: fcmKeys.privateKey.export({ type: 'pkcs8', format: 'pem' }),
 });
-const fcm = { tokenRequests: 0, badAuth: 0, sent: [] };
+const fcm = { tokenRequests: 0, badAuth: 0, checks: 0, refuse: false, sent: [] };
 
 async function fakeGoogleCloud(request) {
   if (request.url === 'https://oauth2.googleapis.com/token') {
@@ -78,7 +78,11 @@ async function fakeGoogleCloud(request) {
   }
   if (request.url === 'https://fcm.googleapis.com/v1/projects/test-project/messages:send') {
     if (request.headers.get('authorization') !== 'Bearer fake-access-token') return new Response('no', { status: 401 });
-    const { message } = await request.json();
+    const { message, validate_only: only } = await request.json();
+    if (only) {
+      fcm.checks++;
+      return fcm.refuse ? Response.json({ error: { status: 'PERMISSION_DENIED' } }, { status: 403 }) : Response.json({ name: 'projects/test-project/messages/fake' });
+    }
     if (message.token === 'dead-token') return Response.json({ error: { status: 'NOT_FOUND' } }, { status: 404 });
     fcm.sent.push(message);
     return Response.json({ name: 'projects/test-project/messages/1' });
@@ -997,6 +1001,45 @@ await check('a phone hears about an account only while it is signed in', async (
   await good('POST', '/api/auth/logout', { token });
   await good('POST', `/api/owner/bookings/${b2.id}/decision`, { token: sOwner, json: { decision: 'reject' } });
   eq(pushed(), before + 1, 'silent after signing out');
+});
+await check('a trial notification goes to one’s own phones, on either channel, and only so often', async () => {
+  const token = await login('trial.phone@example.com', 'صاحب تجربة');
+  await refused('POST', '/api/devices/test', { json: {} }, 401);
+  eq((await good('POST', '/api/devices/test', { token, json: {} })).sent, 0, 'no phone yet');
+  await good('POST', '/api/devices', { token, json: { installId: 'trial-install-1', platform: 'android', appVersion: '0.6.0', pushToken: 'trial-phone' } });
+  fcm.sent.length = 0;
+  eq((await good('POST', '/api/devices/test', { token, json: {} })).sent, 1, 'one phone');
+  eq((await good('POST', '/api/devices/test', { token, json: { ring: true } })).sent, 1, 'the ring');
+  eq(fcm.sent.map((m) => `${m.token}:${m.android.notification.channel_id}`).join(), 'trial-phone:default,trial-phone:ring', 'to whom, on which channel');
+  for (let i = 0; i < 7; i++) await good('POST', '/api/devices/test', { token, json: {} });
+  await refused('POST', '/api/devices/test', { token, json: {} }, 429, 'TOO_MANY');
+});
+await check('the dashboard says whether notifications can go out, without sending one', async () => {
+  await refused('GET', '/api/admin/push', { token: sOwner }, 403, 'FORBIDDEN');
+  fcm.sent.length = 0;
+  const r = await good('GET', '/api/admin/push', { token: admin });
+  eq(r.state, 'ready', 'state');
+  ok(r.phones >= 1, 'phones that would be reached');
+  ok(!JSON.stringify(r).includes('PRIVATE') && !JSON.stringify(r).includes('iam.gserviceaccount'), 'the key stays on the server');
+  eq(fcm.sent.length, 0, 'nothing sent');
+  fcm.refuse = true;
+  eq((await good('GET', '/api/admin/push', { token: admin })).state, 'refused', 'the project does not allow it');
+  fcm.refuse = false;
+  const cut = JSON.parse(FCM_ACCOUNT);
+  const other = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' });
+  for (const [key, state] of [
+    [undefined, 'off'],
+    ['{"type": "service_account", ', 'bad-key'],
+    [JSON.stringify({ ...cut, private_key: cut.private_key.slice(0, 400) }), 'bad-key'],
+    [JSON.stringify({ ...cut, private_key: other }), 'bad-key'],
+  ]) {
+    const rt = runtime({ DEV_LOGIN: 'true', ADMIN_EMAILS: 'admin@example.com', ...(key ? { FCM_SERVICE_ACCOUNT: key } : {}) });
+    const rtDb = await rt.getD1Database('DB');
+    await rtDb.batch(schema.map((stmt) => rtDb.prepare(stmt)));
+    const { token } = (await call(rt, 'POST', '/api/auth/dev', { json: { email: 'admin@example.com' } })).data;
+    eq((await call(rt, 'GET', '/api/admin/push', { token })).data.state, state, `state for ${String(key).slice(0, 12)}`);
+    await rt.dispose();
+  }
 });
 await check('deleting an account tells the hall about a deposit it now owes back', async () => {
   const leaver = await login('s.leaver@example.com', 'راحل');

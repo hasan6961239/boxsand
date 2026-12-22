@@ -1,7 +1,7 @@
 {
   "name": "salati-demo",
   "productName": "Salati",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "صالتي — نسخة عرض لأصحاب الصالات",
   "author": "Salati",
   "main": "main.js",

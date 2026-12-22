@@ -2,6 +2,7 @@ import { VERSION } from './version';
 import { body, member, readReceipt, serveImage, storeImage, type App, type Ctx } from './app';
 import { matchesHall } from '../../src/data/search';
 import { codesEnabled, sendCode, useCode } from './phonecodes';
+import { sendPush } from './push';
 import { phoneLoginOn, readSettings, themesOffOf } from './settings';
 import { publicMenu } from './routes-food';
 import { refusePhones } from './routes-owner';
@@ -219,6 +220,20 @@ export function publicRoutes(app: App) {
       .bind(installId, str(b.platform, 20), str(b.appVersion, 20), u?.id ?? null, u ? c.get('session') : null, u ? str(b.pushToken, 300) || null : null, now, now)
       .run();
     return c.json({ ok: true });
+  });
+
+  /**
+   * A trial notification to the phones of whoever asks, and to nobody else's:
+   * how someone finds out that theirs arrive before a real booking depends on it.
+   */
+  app.post('/api/devices/test', async (c) => {
+    const u = member(c);
+    const b = await body(c);
+    const key = `push-test:${u.id}`;
+    if (!(await attemptsLeft(c.env, key, 10))) fail(429, 'TOO_MANY', 'أرسلت إشعارات تجريبية كثيرة. انتظر ربع ساعة ثم حاول من جديد.');
+    await countAttempt(c.env, key).run();
+    const sent = await sendPush(c.env, [u.id], { title: 'إشعار تجريبي', body: 'وصل الإشعار، وستصلك تحديثات الحجوزات بالطريقة نفسها.', ring: b.ring === true });
+    return c.json({ sent });
   });
 
   /* ───────────── sign-in ───────────── */

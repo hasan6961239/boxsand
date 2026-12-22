@@ -38,14 +38,26 @@ function serviceAccount(env: Env): ServiceAccount | null {
   }
 }
 
+/** The private key inside the service account's file. Throws if it is cut short or not a key. */
+async function signingKey(sa: ServiceAccount): Promise<CryptoKey> {
+  const pem = sa.private_key.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, '');
+  const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+  return crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+}
+
+/** Google's answer when it will not sign the server in. */
+class Refused extends Error {
+  constructor(readonly status: number) {
+    super(`FCM auth failed: ${status}`);
+  }
+}
+
 /** A short-lived Google access token, signed for with the service account's key. */
 async function accessToken(sa: ServiceAccount): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   if (cachedAccess && cachedAccess.forKey === sa.client_email && cachedAccess.expires > now + 60) return cachedAccess.token;
 
-  const pem = sa.private_key.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, '');
-  const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
-  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const key = await signingKey(sa);
   const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${b64url(
     JSON.stringify({
       iss: sa.client_email,
@@ -62,10 +74,47 @@ async function accessToken(sa: ServiceAccount): Promise<string> {
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${b64url(signature)}` }),
   });
-  if (!res.ok) throw new Error(`FCM auth failed: ${res.status}`);
+  if (!res.ok) throw new Refused(res.status);
   const data = (await res.json()) as { access_token: string; expires_in: number };
   cachedAccess = { token: data.access_token, expires: now + data.expires_in, forKey: sa.client_email };
   return data.access_token;
+}
+
+const sendTo = (sa: ServiceAccount, token: string, body: unknown) =>
+  fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+export type PushState = 'off' | 'bad-key' | 'refused' | 'unreachable' | 'ready';
+
+/**
+ * Whether notifications can go out: the key is there, it reads as a key, Google
+ * signs it in, and Firebase would take a message from it (a trial one, which
+ * Google checks and does not deliver). For the dashboard, where the person who
+ * set the key can see at once if a wrong one was pasted.
+ */
+export async function pushState(env: Env): Promise<{ state: PushState; project: string | null; status?: number }> {
+  if (!env.FCM_SERVICE_ACCOUNT) return { state: 'off', project: null };
+  const sa = serviceAccount(env);
+  if (!sa) return { state: 'bad-key', project: null };
+  const project = sa.project_id;
+  try {
+    await signingKey(sa);
+  } catch {
+    return { state: 'bad-key', project };
+  }
+  try {
+    const token = await accessToken(sa);
+    const res = await sendTo(sa, token, { validate_only: true, message: { topic: 'check', notification: { title: 'check', body: 'check' } } });
+    if (res.ok) return { state: 'ready', project };
+    return { state: res.status >= 500 ? 'unreachable' : 'refused', project, status: res.status };
+  } catch (e) {
+    // A key Google no longer knows (deleted, or of another project) is a wrong key; anything else is the line.
+    if (e instanceof Refused && e.status < 500) return { state: 'bad-key', project, status: e.status };
+    return { state: 'unreachable', project };
+  }
 }
 
 /** Sends one notification to every phone the given accounts are signed in on. */
@@ -92,22 +141,18 @@ export async function sendPush(env: Env, userIds: (string | null)[], push: Push)
     const dead: string[] = [];
     await Promise.all(
       rows.results.map(async (device) => {
-        const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
-          method: 'POST',
-          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-          body: JSON.stringify({
-            message: {
-              token: device.push_token,
-              notification: { title: push.title, body: push.body },
-              data: { kind: push.ring ? 'ring' : 'info', bookingId: push.bookingId ?? '', requestId: push.requestId ?? '' },
-              android: {
-                priority: 'HIGH',
-                // A ring that arrives after its hour is up would only confuse.
-                ttl: push.ring ? '300s' : '86400s',
-                notification: { channel_id: push.ring ? 'ring' : 'default', sound: push.ring ? 'ring' : 'default' },
-              },
+        const res = await sendTo(sa, token, {
+          message: {
+            token: device.push_token,
+            notification: { title: push.title, body: push.body },
+            data: { kind: push.ring ? 'ring' : 'info', bookingId: push.bookingId ?? '', requestId: push.requestId ?? '' },
+            android: {
+              priority: 'HIGH',
+              // A ring that arrives after its hour is up would only confuse.
+              ttl: push.ring ? '300s' : '86400s',
+              notification: { channel_id: push.ring ? 'ring' : 'default', sound: push.ring ? 'ring' : 'default' },
             },
-          }),
+          },
         });
         if (res.ok) sent++;
         else if (res.status === 404 || res.status === 410) dead.push(device.install_id);

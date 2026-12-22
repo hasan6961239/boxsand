@@ -3,6 +3,7 @@ import { hashPassword, validPassword, type User } from './auth';
 import { adminEdit, audit, bookingFull, bookingOut, deleteAccount } from './bookings';
 import { loadHall, openToCustomers, ownerHall, planEnded } from './halls';
 import { codesEnabled } from './phonecodes';
+import { pushState } from './push';
 import { ResalaError, sentView } from './resala';
 import { readSettings, writeSettings } from './settings';
 import { addDays, fail, int, localClock, str, uid } from './util';
@@ -355,6 +356,25 @@ export function adminOpsRoutes(app: App) {
     const stmts = writeSettings(c.env, input);
     if (stmts.length) await c.env.DB.batch([...stmts, audit(c.env, me, 'settings.update', 'app', JSON.stringify(input))]);
     return c.json({ settings: await readSettings(c.env) });
+  });
+
+  /** Whether phone notifications can go out, and how many phones they would reach. */
+  app.get('/api/admin/push', async (c) => {
+    admin(c);
+    const [state, phones] = await Promise.all([
+      pushState(c.env),
+      // The phones sendPush would write to: a live session, and an account that is not blocked.
+      c.env.DB
+        .prepare(
+          `SELECT COUNT(*) AS n FROM devices d
+           JOIN sessions s ON s.token_hash = d.session_hash AND s.user_id = d.user_id AND s.expires_at > ?
+           JOIN users u ON u.id = d.user_id AND u.blocked = 0
+           WHERE d.push_token IS NOT NULL`,
+        )
+        .bind(Date.now())
+        .first<{ n: number }>(),
+    ]);
+    return c.json({ ...state, phones: phones?.n ?? 0 });
   });
 
   /** A city customers can pick (live), or one prepared ahead and kept out of the app. */

@@ -1592,9 +1592,39 @@ async function settings() {
         } }), 'الدخول برقم الهاتف متاح'),
         h('span', { class: 'small muted' }, 'تشغيله يحتاج حساباً صالحاً في «رسالة» لإرسال أكواد التحقق.'))),
     st.phoneLogin !== 'on' ? null : section('رسائل التحقق (SMS)', 'أكواد التحقق للدخول برقم الهاتف، تُرسل عبر «رسالة» بالدينار. الرصيد يُشحن من لوحة «رسالة».', await smsBox()),
+    section('إشعارات الهاتف', 'تصل إلى هواتف أندرويد والتطبيق مغلق. إشعارات الآيفون والتطبيق مغلق تحتاج حساب مطوّر لدى أبل.', pushBox()),
     section('الصالات المميزة', 'تظهر أولاً في التطبيق وعليها شارة «مميزة».',
       allHalls.length ? h('div', { class: 'featured' }, featured) : h('div', { class: 'card empty' }, 'لا صالات بعد.')),
   ];
+}
+
+/** Whether notifications can go out (asked when the button is pressed), and a trial one to one's own phone. */
+function pushBox() {
+  const TEXT = {
+    ready: ['green', 'تعمل', 'قبلت Google المفتاح، والإشعارات جاهزة للإرسال.'],
+    off: ['', 'غير مفعّلة', 'لم يُضبط مفتاح Firebase على الخادم (FCM_SERVICE_ACCOUNT).'],
+    'bad-key': ['red', 'المفتاح غير صالح', 'المفتاح المحفوظ على الخادم ناقص أو ملغى. أنشئ مفتاحاً جديداً من Firebase والصق محتوى الملف كاملاً.'],
+    refused: ['red', 'رفضتها Google', 'المفتاح صحيح، لكن المشروع لا يسمح بالإرسال. تأكد أن Firebase Cloud Messaging API مفعّلة في المشروع.'],
+    unreachable: ['amber', 'تعذّر الاتصال', 'لم تردّ Google الآن. أعد الفحص بعد قليل.'],
+  };
+  const result = h('div', { 'aria-live': 'polite' });
+  const check = async () => {
+    const r = await run(() => api('GET', '/api/admin/push'));
+    if (!r) return;
+    const [tone, label, text] = TEXT[r.state] || TEXT.unreachable;
+    result.replaceChildren(
+      h('span', { class: `tag ${tone}` }, label),
+      h('p', { class: 'small', style: 'margin:8px 0 0' }, text, r.status ? h('span', { class: 'muted' }, ` (${num(r.status)})`) : ''),
+      h('p', { class: 'muted small', style: 'margin:4px 0 0' }, r.phones ? `هواتف مسجّلة للإشعارات: ${num(r.phones)}` : 'لا يوجد هاتف مسجّل للإشعارات بعد. يُسجَّل الهاتف حين يدخل صاحبه إلى التطبيق ويسمح بالإشعارات.'));
+  };
+  const trial = async () => {
+    const r = await run(() => api('POST', '/api/devices/test', {}));
+    if (r) toast(r.sent ? 'أُرسل إشعار تجريبي إلى هاتفك' : 'لا يوجد هاتف أندرويد مسجّل بحسابك هذا');
+  };
+  return h('div', { class: 'card grid' }, result,
+    h('div', { class: 'row' },
+      h('button', { class: 'btn primary', onclick: check }, 'فحص الإشعارات'),
+      h('button', { class: 'btn', onclick: trial }, 'إرسال إشعار تجريبي إلى هاتفي')));
 }
 
 /** Whether verification texts are on, today's count, and the latest messages (codes hidden). */
