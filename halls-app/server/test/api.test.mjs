@@ -1998,6 +1998,239 @@ await check('the store: what comes in and goes out, never below zero, a stock-ta
   await refused('GET', storeUrl, { token: wDesk }, 403, 'NO_PERMISSION');
 });
 
+const F2 = plainAfter(F1);
+const F3 = plainAfter(F2);
+const custUrl = `${foodUrl}/customer-food`;
+
+await check('food from the customer: the usual for a new event, his list with its times, come and served, and nothing on the bill', async () => {
+  food.own = await good('POST', `/api/owner/halls/${wHall.id}/bookings`, { token: wOwner, json: { date: F2, periodId: wHall.periods[0].id, customerName: 'عرس آل خليفة', customerPhone: '0925550007', guests: 250, eventType: 'عرس', status: 'confirmed' } });
+  let e = await good('GET', `${foodUrl}?bookingId=${food.own.id}`, { token: wCook });
+  eq(e.booking.foodSource, 'customer', 'a new event\'s food is from the customer');
+  eq(e.lines.length + e.customerItems.length, 0, 'nothing yet');
+  eq((await good('GET', `${foodUrl}?bookingId=${food.booking.id}`, { token: wCook })).booking.foodSource, 'hall', 'an event given the hall\'s dishes is the hall\'s');
+  e = await good('POST', `${foodUrl}/bookings/${food.own.id}/customer-food`, {
+    token: wCook,
+    json: {
+      arriveMin: 1140,
+      serveMin: 1290,
+      items: [
+        { name: 'كسكسي باللحم', qty: 8, unit: 'صينية', note: 'يحتاج تسخين' },
+        { name: 'حلويات', qty: '300', unit: 'قطعة', serveMin: 1380 },
+        { name: 'عصير', qty: '4,5', unit: 'كرتونة', serveMin: 1230 },
+        { name: 'كيكة العرس', arriveMin: null, serveMin: 30 },
+      ],
+    },
+  });
+  eq(e.customerItems.map((i) => i.name).join('|'), 'عصير|كسكسي باللحم|حلويات|كيكة العرس', 'in the order they go out, after midnight last');
+  const k = e.customerItems.find((i) => i.name === 'كسكسي باللحم');
+  eq(k.qty, 8, 'quantity');
+  eq(k.unit, 'صينية', 'unit');
+  eq(k.arriveMin, 1140, 'the shared arrival time');
+  eq(k.byName, 'سالم الطباخ', 'who wrote it');
+  eq(e.customerItems.find((i) => i.name === 'عصير').qty, 4.5, 'a half counts');
+  eq(e.customerItems.find((i) => i.name === 'كيكة العرس').qty, null, 'not counted');
+  eq(e.customerItems.find((i) => i.name === 'كيكة العرس').arriveMin, null, 'its own empty time');
+  eq(e.totals.price + e.totals.cost, 0, 'preparing and serving it is in the hall\'s price');
+  eq(e.lines.length, 0, 'no dishes from the hall');
+  eq(JSON.stringify(e).includes('0925550007'), false, 'no customer phone for the kitchen');
+  await refused('POST', `${foodUrl}/bookings/${food.own.id}/customer-food`, { token: wCook, json: { items: [] } }, 400, 'BAD_INPUT');
+  await refused('POST', `${foodUrl}/bookings/${food.own.id}/customer-food`, { token: wCook, json: { items: [{ name: 'ر' }] } }, 400, 'BAD_NAME');
+  await refused('POST', `${foodUrl}/bookings/${food.own.id}/customer-food`, { token: wCook, json: { items: [{ name: 'رز', qty: -2 }] } }, 400, 'BAD_INPUT');
+  await refused('POST', `${foodUrl}/bookings/${food.own.id}/customer-food`, { token: wCook, json: { items: [{ name: 'رز', qty: 1.234 }] } }, 400, 'BAD_INPUT');
+  await refused('POST', `${foodUrl}/bookings/${food.own.id}/customer-food`, { token: wCook, json: { items: [{ name: 'رز' }], serveMin: 1500 } }, 400, 'BAD_INPUT');
+  await refused('POST', `${foodUrl}/bookings/${food.own.id}/customer-food`, { token: wDesk, json: { items: [{ name: 'رز' }] } }, 403, 'NO_PERMISSION');
+  await refused('POST', `${foodUrl}/bookings/${food.booking.id}/customer-food`, { token: wCook, json: { items: [{ name: 'رز' }] } }, 409, 'STATE');
+  await refused('GET', `${foodUrl}?bookingId=${food.own.id}`, { token: wDesk }, 403, 'NO_PERMISSION');
+
+  // The night: come, served, and back again by mistake.
+  let i = await good('PATCH', `${custUrl}/${k.id}`, { token: wCook, json: { status: 'arrived' } });
+  ok(i.arrivedAt > 0 && i.servedAt === null, 'come');
+  i = await good('PATCH', `${custUrl}/${k.id}`, { token: wOwner, json: { status: 'served' } });
+  ok(i.servedAt >= i.arrivedAt, 'served after it came');
+  eq(i.byName, 'صاحب صالة الموظفين', 'who marked it');
+  i = await good('PATCH', `${custUrl}/${k.id}`, { token: wCook, json: { status: 'planned' } });
+  eq(i.arrivedAt, null, 'back to not come');
+  const cake = e.customerItems.find((x) => x.name === 'كيكة العرس');
+  i = await good('PATCH', `${custUrl}/${cake.id}`, { token: wCook, json: { status: 'served' } });
+  ok(i.arrivedAt && i.servedAt, 'served at once counts as come too');
+  await refused('PATCH', `${custUrl}/${k.id}`, { token: wCook, json: { status: 'eaten' } }, 400, 'BAD_INPUT');
+  await refused('PATCH', `${custUrl}/${k.id}`, { token: wCook, json: { qty: 0 } }, 400, 'BAD_INPUT');
+  await refused('PATCH', `${custUrl}/${k.id}`, { token: wDesk, json: { status: 'served' } }, 403, 'NO_PERMISSION');
+  await refused('PATCH', `${custUrl}/nope`, { token: wCook, json: { status: 'served' } }, 404, 'NOT_FOUND');
+  i = await good('PATCH', `${custUrl}/${k.id}`, { token: wCook, json: { name: 'كسكسي بالخضار', qty: '', unit: 'قدر', note: '' } });
+  eq(`${i.name}|${i.qty}|${i.unit}|${i.note}`, 'كسكسي بالخضار|null|قدر|', 'edited');
+  const juice = e.customerItems.find((x) => x.name === 'عصير');
+  await good('DELETE', `${custUrl}/${juice.id}`, { token: wCook });
+  e = await good('GET', `${foodUrl}?from=${F2}&to=${F2}`, { token: wCook });
+  eq(e[0].customerItems.length, 3, 'one less');
+  eq((await db.prepare('SELECT COUNT(*) AS n FROM booking_food WHERE booking_id = ?').bind(food.own.id).first()).n, 0, 'nothing from the hall for the bill');
+  // Who prepares and serves: the employees put on the event.
+  const staffed = await good('GET', `${foodUrl}?bookingId=${wStaff.booking.id}`, { token: wCook });
+  eq(staffed.onDuty.map((s) => s.name).sort().join(','), ['سالم الطباخ', 'مراد النادل', 'علي المدير'].sort().join(','), 'on duty');
+  eq(staffed.onDuty.find((s) => s.name === 'سالم الطباخ').job, 'kitchen', 'with their job');
+  eq(JSON.stringify(staffed.onDuty).includes('wage'), false, 'and nothing of their pay');
+});
+
+await check('an event\'s food changes hands: the hall\'s dishes leave the bill only when asked, and the customer\'s list stays', async () => {
+  let e = await good('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wCook, json: { foodSource: 'hall' } });
+  eq(e.booking.foodSource, 'hall', 'now from the hall');
+  eq(e.customerItems.length, 3, 'the customer\'s list is kept');
+  await refused('POST', `${foodUrl}/bookings/${food.own.id}/customer-food`, { token: wCook, json: { items: [{ name: 'تمر' }] } }, 409, 'FOOD_SOURCE');
+  e = await good('POST', `${foodUrl}/bookings/${food.own.id}/lines`, { token: wCook, json: { lines: [{ itemId: food.kuskus.id }] } });
+  eq(e.totals.price, 250 * 30, 'the hall\'s dish on the bill');
+  await refused('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wCook, json: { foodSource: 'customer' } }, 409, 'HAS_HALL_FOOD');
+  eq((await good('GET', `${foodUrl}?bookingId=${food.own.id}`, { token: wCook })).lines.length, 1, 'refused: the dish stays');
+  e = await good('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wCook, json: { foodSource: 'customer', dropHallFood: true, guestsActual: 240 } });
+  eq(e.booking.foodSource, 'customer', 'back to the customer');
+  eq(e.lines.length, 0, 'the hall\'s dish left the bill');
+  eq(e.booking.guestsActual, 240, 'in the same step');
+  eq(e.customerItems.length, 3, 'his list as it was');
+  await refused('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wCook, json: { foodSource: 'pizza' } }, 400, 'BAD_INPUT');
+  await refused('PATCH', `${foodUrl}/bookings/${food.booking.id}`, { token: wCook, json: { foodSource: 'customer', dropHallFood: true } }, 409, 'STATE');
+  await refused('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wDesk, json: { foodSource: 'hall' } }, 403, 'NO_PERMISSION');
+  // An app that knows only the hall's dishes adds one: the event's food becomes the hall's.
+  const other = await good('POST', `/api/owner/halls/${wHall.id}/bookings`, { token: wOwner, json: { date: F3, periodId: wHall.periods[0].id, customerName: 'خطوبة آل نصر', customerPhone: '0925550008', guests: 80, status: 'confirmed' } });
+  e = await good('POST', `${foodUrl}/bookings/${other.id}/lines`, { token: wCook, json: { lines: [{ itemId: food.juice.id }] } });
+  eq(e.booking.foodSource, 'hall', 'switched with the dish');
+  const day = await good('GET', `${foodUrl}?from=${F2}&to=${F3}`, { token: wCook });
+  eq(day.map((x) => x.booking.foodSource).join(','), 'customer,hall', 'each event says where its food comes from');
+});
+
+await check('with food from the customer withheld by the developers, the kitchen is the hall\'s only, as before', async () => {
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { customerFood: false } } });
+  const e = await good('GET', `${foodUrl}?bookingId=${food.own.id}`, { token: wCook });
+  eq(e.booking.foodSource, 'hall', 'every event is the hall\'s');
+  eq(e.customerItems.length, 0, 'no customer\'s list');
+  await refused('POST', `${foodUrl}/bookings/${food.own.id}/customer-food`, { token: wCook, json: { items: [{ name: 'تمر' }] } }, 403, 'NOT_ALLOWED');
+  await refused('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wCook, json: { foodSource: 'customer' } }, 403, 'NOT_ALLOWED');
+  const kept = (await db.prepare('SELECT id FROM customer_food WHERE booking_id = ? LIMIT 1').bind(food.own.id).first()).id;
+  await refused('PATCH', `${custUrl}/${kept}`, { token: wCook, json: { status: 'served' } }, 403, 'NOT_ALLOWED');
+  await refused('DELETE', `${custUrl}/${kept}`, { token: wCook }, 403, 'NOT_ALLOWED');
+  eq((await good('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wCook, json: { foodNotes: 'بدون بصل' } })).booking.foodNotes, 'بدون بصل', 'the rest works');
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { customerFood: true } } });
+  const back = await good('GET', `${foodUrl}?bookingId=${food.own.id}`, { token: wCook });
+  eq(`${back.booking.foodSource}:${back.customerItems.length}`, 'customer:3', 'allowed again, all as it was');
+});
+
+const sumOf = (i) => Math.round(i.stock.reduce((n, s) => n + s.qty, 0) * 100) / 100;
+const inPlace = (i, placeId) => i.stock.find((s) => s.placeId === placeId)?.qty ?? 0;
+
+await check('more than one store: places, what each holds, moving within limits, and the total always the sum of the places', async () => {
+  let s = await good('GET', storeUrl, { token: wCook });
+  eq(s.places.length, 1, 'one place to start');
+  const main = s.places[0];
+  eq(`${main.name}|${main.main}|${main.active}`, 'المخزن الرئيسي|true|true', 'the main one');
+  let rice = s.items.find((i) => i.name === 'رز');
+  eq(inPlace(rice, main.id), 35, 'everything in it');
+  eq(sumOf(rice), rice.qty, 'the total is the sum');
+  // Places: their own names, the kitchen only with the food permission.
+  let places = await good('POST', `${storeUrl}/places`, { token: wCook, json: { name: 'مخزن المطبخ' } });
+  eq(places.map((p) => p.name).join('|'), 'المخزن الرئيسي|مخزن المطبخ', 'the main one first');
+  const kitchen = places[1];
+  eq(kitchen.main, false, 'not the main one');
+  await refused('POST', `${storeUrl}/places`, { token: wCook, json: { name: ' مخزن المطبخ ' } }, 409, 'NAME_TAKEN');
+  await refused('POST', `${storeUrl}/places`, { token: wCook, json: { name: 'م' } }, 400, 'BAD_NAME');
+  await refused('POST', `${storeUrl}/places`, { token: wDesk, json: { name: 'مخزن' } }, 403, 'NO_PERMISSION');
+  await refused('PATCH', `${storeUrl}/places/${kitchen.id}`, { token: wCook, json: { name: 'المخزن الرئيسي' } }, 409, 'NAME_TAKEN');
+
+  // A transfer: never more than the place holds, and the total stays.
+  let t = await good('POST', `${storeUrl}/transfers`, { token: wCook, json: { itemId: rice.id, from: main.id, to: kitchen.id, qty: 10, note: 'لعرس الخميس' } });
+  eq(`${inPlace(t.item, main.id)}|${inPlace(t.item, kitchen.id)}|${t.item.qty}`, '25|10|35', 'carried, the total the same');
+  eq(`${t.transfer.from.name}→${t.transfer.to.name}|${t.transfer.qty}|${t.transfer.byName}`, 'المخزن الرئيسي→مخزن المطبخ|10|سالم الطباخ', 'the transfer');
+  const first = t.transfer;
+  await refused('POST', `${storeUrl}/transfers`, { token: wCook, json: { itemId: rice.id, from: kitchen.id, to: main.id, qty: 10.5 } }, 409, 'NOT_ENOUGH');
+  await refused('POST', `${storeUrl}/transfers`, { token: wCook, json: { itemId: rice.id, from: kitchen.id, to: kitchen.id, qty: 1 } }, 400, 'SAME_PLACE');
+  await refused('POST', `${storeUrl}/transfers`, { token: wCook, json: { itemId: rice.id, from: kitchen.id, to: main.id, qty: 0 } }, 400, 'BAD_INPUT');
+  await refused('POST', `${storeUrl}/transfers`, { token: wCook, json: { itemId: rice.id, to: main.id, qty: 1 } }, 400, 'BAD_INPUT');
+  await refused('POST', `${storeUrl}/transfers`, { token: wCook, json: { itemId: rice.id, from: 'nowhere', to: main.id, qty: 1 } }, 400, 'BAD_INPUT');
+  await refused('POST', `${storeUrl}/transfers`, { token: wCook, json: { itemId: rice.id, from: kitchen.id, to: main.id, qty: 1, date: addDaysIso(today, 5) } }, 400, 'BAD_DATE');
+  await refused('POST', `${storeUrl}/transfers`, { token: wDesk, json: { itemId: rice.id, from: kitchen.id, to: main.id, qty: 1 } }, 403, 'NO_PERMISSION');
+
+  // In and out of one place: what is elsewhere does not count.
+  let r = await good('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'out', qty: 4, placeId: kitchen.id, bookingId: food.own.id } });
+  eq(`${inPlace(r.item, kitchen.id)}|${r.item.qty}|${r.move.placeName}`, '6|31|مخزن المطبخ', 'out of the kitchen');
+  await refused('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'out', qty: 7, placeId: kitchen.id } }, 409, 'NOT_ENOUGH');
+  r = await good('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'in', qty: 2.5, cost: 50, placeId: kitchen.id } });
+  eq(`${inPlace(r.item, kitchen.id)}|${r.item.qty}`, '8.5|33.5', 'into the kitchen');
+  const intoKitchen = r.move;
+  // An app that knows one store: out of the main place when it has enough, else the first that has.
+  await refused('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'out', qty: 30 } }, 409, 'NOT_ENOUGH');
+  r = await good('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'out', qty: 20 } });
+  eq(`${inPlace(r.item, main.id)}|${inPlace(r.item, kitchen.id)}`, '5|8.5', 'from the main place');
+  r = await good('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'out', qty: 7 } });
+  eq(`${inPlace(r.item, main.id)}|${inPlace(r.item, kitchen.id)}|${r.item.qty}`, '5|1.5|6.5', 'from the kitchen, the only one with enough');
+  eq(sumOf(r.item), r.item.qty, 'the total is the sum');
+
+  // A stock-take in one place, and one of the whole store from an older app.
+  rice = await good('PATCH', `${storeUrl}/${rice.id}`, { token: wCook, json: { count: 3, placeId: kitchen.id } });
+  eq(`${inPlace(rice, kitchen.id)}|${rice.qty}`, '3|8', 'the kitchen counted');
+  let moves = await good('GET', `${storeUrl}/moves?itemId=${rice.id}&placeId=${kitchen.id}`, { token: wCook });
+  ok(moves.every((m) => m.placeId === kitchen.id), 'only the kitchen\'s movements');
+  ok(moves.some((m) => m.note.startsWith('جرد') && m.note.includes('في مخزن المطبخ')), 'the stock-take names the place');
+  rice = await good('PATCH', `${storeUrl}/${rice.id}`, { token: wCook, json: { count: 10 } });
+  eq(`${inPlace(rice, main.id)}|${rice.qty}`, '7|10', 'the whole store counted: the difference in the main place');
+  await refused('PATCH', `${storeUrl}/${rice.id}`, { token: wCook, json: { count: 1 } }, 409, 'COUNT_BY_PLACE');
+  eq(sumOf(rice), rice.qty, 'the total is the sum');
+  eq(rice.low, true, 'short on the total');
+
+  // Undoing: a transfer goes back only while what came is still there; a movement in its own place.
+  await refused('DELETE', `${storeUrl}/transfers/${first.id}`, { token: wCook }, 409, 'NOT_ENOUGH');
+  t = await good('POST', `${storeUrl}/transfers`, { token: wCook, json: { itemId: rice.id, from: main.id, to: kitchen.id, qty: 2 } });
+  r = await good('DELETE', `${storeUrl}/transfers/${t.transfer.id}`, { token: wCook });
+  eq(`${inPlace(r.item, main.id)}|${inPlace(r.item, kitchen.id)}|${r.item.qty}`, '7|3|10', 'back as it was');
+  await refused('DELETE', `${storeUrl}/transfers/${t.transfer.id}`, { token: wCook }, 404, 'NOT_FOUND');
+  r = await good('DELETE', `${storeUrl}/moves/${intoKitchen.id}`, { token: wCook });
+  eq(`${inPlace(r.item, kitchen.id)}|${r.item.qty}`, '0.5|7.5', 'what came into the kitchen undone');
+  const list = await good('GET', `${storeUrl}/transfers?itemId=${rice.id}`, { token: wCook });
+  eq(list.map((x) => x.id).join(), first.id, 'the transfers that stand');
+  s = await good('GET', `${storeUrl}?placeId=${kitchen.id}`, { token: wCook });
+  ok(s.moves.length > 0 && s.moves.every((m) => m.placeId === kitchen.id), 'one place\'s latest movements');
+  eq(s.transfers.length, 1, 'and its transfers');
+  eq(s.places.find((p) => p.id === kitchen.id).items, 1, 'one supply in the kitchen');
+  ok(s.items.every((i) => sumOf(i) === i.qty), 'every total is the sum of its places');
+
+  // Retiring: never the main place, never one with something in it.
+  await refused('PATCH', `${storeUrl}/places/${main.id}`, { token: wCook, json: { active: false } }, 409, 'MAIN_PLACE');
+  await refused('PATCH', `${storeUrl}/places/${kitchen.id}`, { token: wCook, json: { active: false } }, 409, 'NOT_EMPTY');
+  await refused('DELETE', `${storeUrl}/places/${kitchen.id}`, { token: wCook }, 409, 'IN_USE');
+  await refused('DELETE', `${storeUrl}/places/${main.id}`, { token: wCook }, 409, 'MAIN_PLACE');
+  places = await good('PATCH', `${storeUrl}/places/${main.id}`, { token: wCook, json: { name: 'المخزن الكبير' } });
+  eq(places[0].name, 'المخزن الكبير', 'the main one renamed');
+  places = await good('POST', `${storeUrl}/places`, { token: wCook, json: { name: 'المخزن الخارجي' } });
+  const outside = places.find((p) => p.name === 'المخزن الخارجي');
+  places = await good('PATCH', `${storeUrl}/places/${outside.id}`, { token: wCook, json: { active: false } });
+  eq(places.find((p) => p.id === outside.id).active, false, 'an empty place retired');
+  await refused('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'in', qty: 1, placeId: outside.id } }, 409, 'PLACE_OFF');
+  await refused('POST', `${storeUrl}/transfers`, { token: wCook, json: { itemId: rice.id, from: main.id, to: outside.id, qty: 1 } }, 409, 'PLACE_OFF');
+  await good('PATCH', `${storeUrl}/places/${outside.id}`, { token: wCook, json: { active: true } });
+  places = await good('DELETE', `${storeUrl}/places/${outside.id}`, { token: wCook });
+  eq(places.length, 2, 'a place never used goes');
+
+  // A new supply straight into a place; once it has moved, it is kept.
+  const plates = await good('POST', storeUrl, { token: wCook, json: { name: 'صحون', unit: 'حبة', qty: 120, placeId: kitchen.id } });
+  eq(`${inPlace(plates, kitchen.id)}|${inPlace(plates, main.id)}|${plates.qty}`, '120|0|120', 'in the kitchen');
+  await good('POST', `${storeUrl}/transfers`, { token: wCook, json: { itemId: plates.id, from: kitchen.id, to: main.id, qty: 20 } });
+  await refused('DELETE', `${storeUrl}/${plates.id}`, { token: wCook }, 409, 'HAS_MOVES');
+  // The rows behind it: the total in store_items is the sum over the places.
+  const drift = await db.prepare('SELECT COUNT(*) AS n FROM store_items i WHERE ABS(i.qty - (SELECT COALESCE(SUM(qty), 0) FROM store_stock s WHERE s.item_id = i.id)) > 0.001').first();
+  eq(drift.n, 0, 'no total apart from its places');
+});
+
+await check('with one store only (the developers\' switch), the store works as before and the places close', async () => {
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { multiStore: false } } });
+  const s = await good('GET', storeUrl, { token: wCook });
+  const [main, kitchen] = s.places;
+  const rice = s.items.find((i) => i.name === 'رز');
+  await refused('POST', `${storeUrl}/places`, { token: wCook, json: { name: 'مخزن ثالث' } }, 403, 'NOT_ALLOWED');
+  await refused('PATCH', `${storeUrl}/places/${kitchen.id}`, { token: wCook, json: { name: 'اسم آخر' } }, 403, 'NOT_ALLOWED');
+  await refused('POST', `${storeUrl}/transfers`, { token: wCook, json: { itemId: rice.id, from: main.id, to: kitchen.id, qty: 1 } }, 403, 'NOT_ALLOWED');
+  await refused('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'in', qty: 1, placeId: kitchen.id } }, 403, 'NOT_ALLOWED');
+  const r = await good('POST', `${storeUrl}/moves`, { token: wCook, json: { itemId: rice.id, kind: 'in', qty: 3 } });
+  eq(`${inPlace(r.item, main.id)}|${r.item.qty}`, `${inPlace(rice, main.id) + 3}|${rice.qty + 3}`, 'into the one store');
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { multiStore: true } } });
+  eq((await good('GET', storeUrl, { token: wCook })).places.length, 2, 'the places back');
+});
+
 await check('with the system withheld by the developers, the kitchen closes and the menu leaves the hall\'s page', async () => {
   await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { erp: false } } });
   await refused('GET', `${foodUrl}/menu`, { token: wOwner }, 403, 'ERP_OFF');
