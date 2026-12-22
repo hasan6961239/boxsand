@@ -2091,29 +2091,35 @@ await check('food from the customer: the usual for a new event, his list with it
   eq(JSON.stringify(staffed.onDuty).includes('wage'), false, 'and nothing of their pay');
 });
 
-await check('an event\'s food changes hands: the hall\'s dishes leave the bill only when asked, and the customer\'s list stays', async () => {
-  let e = await good('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wCook, json: { foodSource: 'hall' } });
-  eq(e.booking.foodSource, 'hall', 'now from the hall');
-  eq(e.customerItems.length, 3, 'the customer\'s list is kept');
-  await refused('POST', `${foodUrl}/bookings/${food.own.id}/customer-food`, { token: wCook, json: { items: [{ name: 'تمر' }] } }, 409, 'FOOD_SOURCE');
-  e = await good('POST', `${foodUrl}/bookings/${food.own.id}/lines`, { token: wCook, json: { lines: [{ itemId: food.kuskus.id }] } });
-  eq(e.totals.price, 250 * 30, 'the hall\'s dish on the bill');
-  await refused('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wCook, json: { foodSource: 'customer' } }, 409, 'HAS_HALL_FOOD');
-  eq((await good('GET', `${foodUrl}?bookingId=${food.own.id}`, { token: wCook })).lines.length, 1, 'refused: the dish stays');
+await check('one event, both kinds: the customer\'s list and the hall\'s dishes side by side, and only the dishes on the bill', async () => {
+  // The hall's coffee and juice next to the dinner the customer brings.
+  let e = await good('POST', `${foodUrl}/bookings/${food.own.id}/lines`, { token: wCook, json: { lines: [{ itemId: food.juice.id }, { itemId: food.cake.id }] } });
+  eq(e.lines.length, 2, 'the hall\'s dishes added');
+  eq(e.customerItems.length, 3, 'the customer\'s list stays');
+  eq(e.booking.foodSource, 'hall', 'labelled by its dishes');
+  eq(e.totals.price, 250 * 3 + 400, 'the bill\'s food: the hall\'s dishes only');
+  e = await good('POST', `${foodUrl}/bookings/${food.own.id}/customer-food`, { token: wCook, json: { items: [{ name: 'تمر', qty: 5, unit: 'صينية' }] } });
+  eq(`${e.lines.length}|${e.customerItems.length}`, '2|4', 'more from the customer, with the dishes still there');
+  const bill = await good('GET', `/api/owner/halls/${wHall.id}/accounts/bookings/${food.own.id}`, { token: wOwner });
+  eq(bill.totals.food, 250 * 3 + 400, 'the account counts the hall\'s dishes');
+  eq(bill.lines.filter((l) => l.kind === 'food').map((l) => l.label).sort().join(','), ['عصير طبيعي', 'كيكة العرس'].sort().join(','), 'and nothing the customer brings');
+  // What the page sent for a while to switch between the two changes nothing now.
   e = await good('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wCook, json: { foodSource: 'customer', dropHallFood: true, guestsActual: 240 } });
-  eq(e.booking.foodSource, 'customer', 'back to the customer');
-  eq(e.lines.length, 0, 'the hall\'s dish left the bill');
-  eq(e.booking.guestsActual, 240, 'in the same step');
-  eq(e.customerItems.length, 3, 'his list as it was');
-  await refused('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wCook, json: { foodSource: 'pizza' } }, 400, 'BAD_INPUT');
-  await refused('PATCH', `${foodUrl}/bookings/${food.booking.id}`, { token: wCook, json: { foodSource: 'customer', dropHallFood: true } }, 409, 'STATE');
-  await refused('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wDesk, json: { foodSource: 'hall' } }, 403, 'NO_PERMISSION');
-  // An app that knows only the hall's dishes adds one: the event's food becomes the hall's.
+  eq(`${e.lines.length}|${e.customerItems.length}|${e.booking.guestsActual}`, '2|4|240', 'no dish removed, the rest saved');
+  await good('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wCook, json: { foodSource: 'pizza' } });
+  await refused('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wDesk, json: { guestsActual: 1 } }, 403, 'NO_PERMISSION');
+  // The dishes gone, the label follows.
+  for (const l of e.lines) await good('DELETE', `${foodUrl}/lines/${l.id}`, { token: wCook });
+  e = await good('GET', `${foodUrl}?bookingId=${food.own.id}`, { token: wCook });
+  eq(`${e.booking.foodSource}|${e.totals.price}|${e.customerItems.length}`, 'customer|0|4', 'only the customer\'s food left');
+  const tamr = e.customerItems.find((i) => i.name === 'تمر');
+  await good('DELETE', `${custUrl}/${tamr.id}`, { token: wCook });
+  // An older app knows only the hall's dishes: it adds and lists them as before.
   const other = await good('POST', `/api/owner/halls/${wHall.id}/bookings`, { token: wOwner, json: { date: F3, periodId: wHall.periods[0].id, customerName: 'خطوبة آل نصر', customerPhone: '0925550008', guests: 80, status: 'confirmed' } });
-  e = await good('POST', `${foodUrl}/bookings/${other.id}/lines`, { token: wCook, json: { lines: [{ itemId: food.juice.id }] } });
-  eq(e.booking.foodSource, 'hall', 'switched with the dish');
+  e = await good('POST', `${foodUrl}/bookings/${other.id}/lines`, { token: wCook, json: { arriveMin: 1200, lines: [{ itemId: food.juice.id }] } });
+  eq(`${e.lines[0].name}|${e.lines[0].qty}|${e.lines[0].arriveMin}|${e.totals.price}`, 'عصير طبيعي|80|1200|240', 'a dish for the guests, as before');
   const day = await good('GET', `${foodUrl}?from=${F2}&to=${F3}`, { token: wCook });
-  eq(day.map((x) => x.booking.foodSource).join(','), 'customer,hall', 'each event says where its food comes from');
+  eq(day.map((x) => `${x.booking.foodSource}:${x.lines.length}:${x.customerItems.length}`).join(','), 'customer:0:3,hall:1:0', 'each event with both lists');
 });
 
 await check('with food from the customer withheld by the developers, the kitchen is the hall\'s only, as before', async () => {
@@ -2122,7 +2128,6 @@ await check('with food from the customer withheld by the developers, the kitchen
   eq(e.booking.foodSource, 'hall', 'every event is the hall\'s');
   eq(e.customerItems.length, 0, 'no customer\'s list');
   await refused('POST', `${foodUrl}/bookings/${food.own.id}/customer-food`, { token: wCook, json: { items: [{ name: 'تمر' }] } }, 403, 'NOT_ALLOWED');
-  await refused('PATCH', `${foodUrl}/bookings/${food.own.id}`, { token: wCook, json: { foodSource: 'customer' } }, 403, 'NOT_ALLOWED');
   const kept = (await db.prepare('SELECT id FROM customer_food WHERE booking_id = ? LIMIT 1').bind(food.own.id).first()).id;
   await refused('PATCH', `${custUrl}/${kept}`, { token: wCook, json: { status: 'served' } }, 403, 'NOT_ALLOWED');
   await refused('DELETE', `${custUrl}/${kept}`, { token: wCook }, 403, 'NOT_ALLOWED');

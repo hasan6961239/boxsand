@@ -10,8 +10,6 @@ export const FOOD_CATEGORIES = ['main', 'starter', 'sweets', 'drinks', 'hospital
 /** What one price is for: a guest, a tray, a piece, a kilo, or the whole event. */
 export const FOOD_UNITS = ['person', 'tray', 'piece', 'kg', 'event'] as const;
 const LINE_STATUS = ['planned', 'arrived', 'served'] as const;
-/** Where an event's food comes from: what the customer brings, or the hall's menu at a price. */
-const FOOD_SOURCES = ['customer', 'hall'] as const;
 const CLOSED = ['rejected', 'cancelled', 'expired'];
 
 const MAX_MENU = 200;
@@ -76,7 +74,6 @@ type FoodBookingRow = {
   guests_actual: number | null;
   customer_name: string;
   food_notes: string;
-  food_source: string;
 };
 /** Something the customer brings for his event. */
 type BroughtRow = {
@@ -173,7 +170,7 @@ const lineOut = (r: LineRow) => ({
 });
 
 // No phone number: the kitchen needs whose event it is, not how to call them.
-const bookingOut = (r: FoodBookingRow, customerFood: boolean) => ({
+const bookingOut = (r: FoodBookingRow, customerFood: boolean, hallDishes: number) => ({
   id: r.id,
   code: r.code,
   date: r.date,
@@ -186,8 +183,13 @@ const bookingOut = (r: FoodBookingRow, customerFood: boolean) => ({
   guestsActual: r.guests_actual,
   customerName: r.customer_name,
   foodNotes: r.food_notes,
-  /** 'customer' or 'hall'; always 'hall' while food from the customer is not allowed for the hall. */
-  foodSource: customerFood && r.food_source === 'customer' ? 'customer' : 'hall',
+  /**
+   * A label, worked out each time: 'hall' when the event has dishes from the
+   * hall (on its bill), else 'customer'; always 'hall' while food from the
+   * customer is not allowed for the hall. One event may have both: what the
+   * customer brings (customerItems) and the hall's dishes (lines).
+   */
+  foodSource: customerFood && hallDishes === 0 ? 'customer' : 'hall',
 });
 
 const broughtOut = (r: BroughtRow) => ({
@@ -311,9 +313,9 @@ async function catererOf(env: Env, hallId: string, v: unknown): Promise<string |
 
 async function bookingOf(env: Env, hallId: string, id: string) {
   const row = await env.DB
-    .prepare('SELECT id, status, guests, code, food_source FROM bookings WHERE id = ? AND hall_id = ?')
+    .prepare('SELECT id, status, guests, code FROM bookings WHERE id = ? AND hall_id = ?')
     .bind(id, hallId)
-    .first<{ id: string; status: string; guests: number; code: string; food_source: string }>();
+    .first<{ id: string; status: string; guests: number; code: string }>();
   return row ?? fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
 }
 
@@ -336,7 +338,7 @@ const broughtQty = (v: unknown, name: string) => {
 
 /* ───────────── what each event is served ───────────── */
 
-const BOOKING_COLS = 'b.id, b.code, b.date, b.slot_label, b.start_min, b.end_min, b.status, b.event_type, b.guests, b.guests_actual, b.customer_name, b.food_notes, b.food_source';
+const BOOKING_COLS = 'b.id, b.code, b.date, b.slot_label, b.start_min, b.end_min, b.status, b.event_type, b.guests, b.guests_actual, b.customer_name, b.food_notes';
 
 const groupBy = <T extends { booking_id: string }>(rows: T[]) => {
   const map = new Map<string, T[]>();
@@ -391,9 +393,9 @@ async function foodOf(env: Env, hall: HallBundle, where: { from: ISO; to: ISO } 
     mine.sort((x, y) => when(x) - when(y) || FOOD_CATEGORIES.indexOf(x.category as never) - FOOD_CATEGORIES.indexOf(y.category as never));
     theirs.sort((x, y) => when(x) - when(y) || x.created_at - y.created_at);
     return {
-      booking: bookingOut(b, customerFood),
+      booking: bookingOut(b, customerFood, mine.length),
       lines: mine.map(lineOut),
-      /** What the customer brings; kept, but not in use, while the event's food is from the hall. */
+      /** What the customer brings: prepared and served in the hall's price, never on the bill. */
       customerItems: theirs.map(broughtOut),
       onDuty: (dutyOf.get(b.id) ?? []).map((d) => ({ name: d.name, job: d.job, task: d.task, status: d.status })),
       totals: {
@@ -685,15 +687,13 @@ export function foodRoutes(app: App) {
   });
 
   /**
-   * How many guests really came, notes for the kitchen, and where the food
-   * comes from (`foodSource`). An event's food goes to «من الزبون» only with
-   * no dishes from the hall on its bill: `dropHallFood` removes them in the
-   * same step, once the page has said which.
+   * How many guests really came, and notes for the kitchen. `foodSource` and
+   * `dropHallFood`, sent by the page for a while, change nothing: an event may
+   * have both kinds of food, and its label is worked out from its dishes.
    */
   app.patch('/api/owner/halls/:id/food/bookings/:booking', async (c) => {
     const { user, hall } = await foodHall(c);
     const b = await body(c);
-    const db = c.env.DB;
     const booking = await bookingOf(c.env, hall.hall.id, c.req.param('booking'));
     const set: string[] = [];
     const binds: unknown[] = [];
@@ -702,31 +702,11 @@ export function foodRoutes(app: App) {
       binds.push(b.guestsActual === null || b.guestsActual === '' ? null : num(b.guestsActual, 0, MAX_QTY, 'عدد الحضور'));
     }
     if (b.foodNotes !== undefined) (set.push('food_notes = ?'), binds.push(str(b.foodNotes, 500)));
-    const stmts: D1PreparedStatement[] = [];
-    if (set.length) stmts.push(db.prepare(`UPDATE bookings SET ${set.join(', ')} WHERE id = ?`).bind(...binds, booking.id));
-    let toCustomer = -1;
-    if (b.foodSource !== undefined) {
-      customerFoodOn(hall);
-      if (!FOOD_SOURCES.includes(b.foodSource as never)) fail(400, 'BAD_INPUT', 'اختر: الأكل من الزبون أو من الصالة.');
-      if (CLOSED.includes(booking.status)) fail(409, 'STATE', 'هذا الحجز مغلق، فلا يتغيّر أكله.');
-      if (b.foodSource === 'hall') stmts.push(db.prepare("UPDATE bookings SET food_source = 'hall' WHERE id = ?").bind(booking.id));
-      else {
-        const lines = await db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(qty * price), 0) AS price FROM booking_food WHERE booking_id = ?').bind(booking.id).first<{ n: number; price: number }>();
-        if (lines?.n && b.dropHallFood !== true) {
-          fail(409, 'HAS_HALL_FOOD', `لهذه المناسبة أصناف من الصالة (${lines.n}) قيمتها ${lines.price} د.ل على الفاتورة. تُحذف عند تحويل الأكل إلى «من الزبون».`);
-        }
-        if (lines?.n) stmts.push(db.prepare('DELETE FROM booking_food WHERE booking_id = ?').bind(booking.id));
-        // Never «من الزبون» with dishes from the hall still on the bill, whatever came in meanwhile.
-        toCustomer = stmts.length;
-        stmts.push(db.prepare("UPDATE bookings SET food_source = 'customer' WHERE id = ? AND NOT EXISTS (SELECT 1 FROM booking_food WHERE booking_id = ?)").bind(booking.id, booking.id));
-      }
-    }
-    if (stmts.length) {
-      stmts.push(audit(c.env, user, b.foodSource !== undefined ? 'food.source' : 'food.booking', hall.hall.id, `${booking.code}: ${b.foodSource ?? Object.keys(b).join(',')}`));
-      const results = await db.batch(stmts);
-      if (toCustomer >= 0 && !results[toCustomer].meta.changes) {
-        fail(409, 'HAS_HALL_FOOD', 'أُضيفت للمناسبة أصناف من الصالة في هذه اللحظة. حدّث الصفحة وحاول مرة أخرى.');
-      }
+    if (set.length) {
+      await c.env.DB.batch([
+        c.env.DB.prepare(`UPDATE bookings SET ${set.join(', ')} WHERE id = ?`).bind(...binds, booking.id),
+        audit(c.env, user, 'food.booking', hall.hall.id, `${booking.code}: ${Object.keys(b).join(',')}`),
+      ]);
     }
     return c.json(await oneBookingFood(c.env, hall, booking.id));
   });
@@ -735,7 +715,8 @@ export function foodRoutes(app: App) {
 
   /**
    * Things the customer brings, written in ({name, qty, unit, note, arriveMin,
-   * serveMin}); the times given once apply to every item without its own.
+   * serveMin}); the times given once apply to every item without its own. The
+   * same event may also have dishes from the hall.
    */
   app.post('/api/owner/halls/:id/food/bookings/:booking/customer-food', async (c) => {
     const { user, hall } = await foodHall(c);
@@ -745,7 +726,6 @@ export function foodRoutes(app: App) {
     const hallId = hall.hall.id;
     const booking = await bookingOf(c.env, hallId, c.req.param('booking'));
     if (CLOSED.includes(booking.status)) fail(409, 'STATE', 'هذا الحجز مغلق، فلا يضاف له أكل.');
-    if (booking.food_source !== 'customer') fail(409, 'FOOD_SOURCE', 'أكل هذه المناسبة من الصالة. اختر «من الزبون» أولاً.');
     const input = (Array.isArray(b.items) ? b.items : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
     if (input.length === 0) fail(400, 'BAD_INPUT', 'اكتب صنفاً واحداً على الأقل.');
     const have = await db.prepare('SELECT COUNT(*) AS n FROM customer_food WHERE booking_id = ?').bind(booking.id).first<{ n: number }>();
@@ -897,8 +877,6 @@ export function foodRoutes(app: App) {
       );
       names.push(name);
     }
-    // Dishes from the hall make the event's food the hall's (an app that knows only these adds them so).
-    if (booking.food_source !== 'hall') stmts.push(db.prepare("UPDATE bookings SET food_source = 'hall' WHERE id = ?").bind(booking.id));
     stmts.push(audit(c.env, user, 'food.add', hallId, `${booking.code}: ${names.join('، ')}`));
     await db.batch(stmts);
     return c.json(await oneBookingFood(c.env, hall, booking.id));

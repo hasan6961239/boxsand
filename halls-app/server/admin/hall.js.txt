@@ -1326,8 +1326,6 @@ function providerSelect(caterers, current) {
     caterers.filter((k) => k.active || k.id === current).map((k) => h('option', { value: k.id, selected: k.id === current }, k.active ? k.name : `${k.name} (موقوف)`)));
 }
 const optionsOf = (words, current) => Object.entries(words).map(([k, label]) => h('option', { value: k, selected: k === current }, label));
-/** Is this event's food what the customer brings? Never while the app team keeps the hall on its own food. */
-const fromCustomer = (e) => allowed('customerFood') && e.booking.foodSource === 'customer';
 /** "8 صينية", or nothing when it is not counted. */
 const broughtQty = (i) => (i.qty === null ? '' : amountText(i.qty, i.unit));
 /** A quantity typed in a box, halves allowed, in Arabic or Latin digits. */
@@ -1350,25 +1348,24 @@ function foodOfBooking(b, closeDialog) {
   const box = h('div', { class: 'grid', style: 'gap:6px' }, h('b', { class: 'small' }, 'الأكل والضيافة'), h('span', { class: 'small muted' }, '…'));
   api('GET', `/api/owner/halls/${hall().id}/food?bookingId=${b.id}`).then((e) => {
     const go = () => { foodState.tab = 'day'; foodState.day = b.date; closeDialog(); location.hash = '#/food'; };
-    if (fromCustomer(e)) {
-      const items = e.customerItems;
-      if (!items.length && !isLive(b)) return box.remove();
-      return box.replaceChildren(
-        h('b', { class: 'small' }, items.length ? `الأكل من الزبون (${dishesWord(items.length)})` : 'الأكل من الزبون'),
-        items.length
-          ? h('div', { class: 'row', style: 'gap:4px' }, items.map((i) => h('span', { class: `tag ${BROUGHT_STATUS[i.status][1]}` }, [i.name, broughtQty(i)].filter(Boolean).join(' · '))))
-          : h('span', { class: 'small muted' }, 'لم يُكتب بعد ما يُحضره الزبون.'),
-        h('span', { class: 'small muted' }, SERVE_NOTE),
-        h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: go }, items.length ? 'أكل اليوم' : 'كتابة ما يُحضره')));
-    }
-    if (!e.lines.length && !isLive(b)) return box.remove();
+    // Both kinds on one event: what the customer brings (in the hall's price), and the hall's dishes (on the bill).
+    const theirs = allowed('customerFood') ? e.customerItems ?? [] : [];
+    const count = e.lines.length + theirs.length;
+    if (!count && !isLive(b)) return box.remove();
     box.replaceChildren(
-      h('b', { class: 'small' }, e.lines.length ? `الأكل والضيافة (${dishesWord(e.lines.length)})` : 'الأكل والضيافة'),
+      h('b', { class: 'small' }, count ? `الأكل والضيافة (${dishesWord(count)})` : 'الأكل والضيافة'),
+      theirs.length
+        ? h('div', { class: 'row', style: 'gap:4px' }, h('span', { class: 'small muted' }, 'يجيبه الزبون:'),
+            theirs.map((i) => h('span', { class: `tag ${BROUGHT_STATUS[i.status][1]}` }, [i.name, broughtQty(i)].filter(Boolean).join(' · '))))
+        : null,
       e.lines.length
-        ? h('div', { class: 'row', style: 'gap:4px' }, e.lines.map((l) => h('span', { class: `tag ${FOOD_STATUS[l.status][1]}` }, `${l.name} · ${qtyText(l.qty, l.unit)}`)))
-        : h('span', { class: 'small muted' }, 'لم يُضَف أكل لهذه المناسبة بعد.'),
+        ? h('div', { class: 'row', style: 'gap:4px' }, theirs.length ? h('span', { class: 'small muted' }, 'من الصالة:') : null,
+            e.lines.map((l) => h('span', { class: `tag ${FOOD_STATUS[l.status][1]}` }, `${l.name} · ${qtyText(l.qty, l.unit)}`)))
+        : null,
+      count ? null : h('span', { class: 'small muted' }, 'لم يُضَف أكل لهذه المناسبة بعد.'),
+      theirs.length ? h('span', { class: 'small muted' }, SERVE_NOTE) : null,
       e.lines.length ? h('span', { class: 'small muted' }, `قيمة الأكل للزبون ${money(e.totals.price)} · التكلفة على الصالة ${money(e.totals.cost)}`) : '',
-      h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: go }, e.lines.length ? 'أكل اليوم' : 'إضافة أكل')));
+      h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: go }, count ? 'أكل اليوم' : 'إضافة أكل')));
   }).catch(() => box.remove());
   return box;
 }
@@ -1389,10 +1386,12 @@ async function foodDay(x, menu) {
   const day = foodState.day;
   const list = await api('GET', `/api/owner/halls/${x.id}/food?from=${day}&to=${day}`);
   // Everything that comes and goes out that day: the hall's dishes, and what customers bring.
-  const lines = list.flatMap((e) => (fromCustomer(e) ? e.customerItems : e.lines));
+  const customerOn = allowed('customerFood');
+  const dishes = list.flatMap((e) => e.lines);
+  const brought = customerOn ? list.flatMap((e) => e.customerItems ?? []) : [];
+  const lines = [...dishes, ...brought];
   const waiting = lines.filter((l) => l.status === 'planned').length;
   const served = lines.filter((l) => l.status === 'served').length;
-  const theirs = list.filter(fromCustomer);
   const caterers = menu.caterers;
 
   const lineRow = (l) => {
@@ -1433,49 +1432,60 @@ async function foodDay(x, menu) {
       h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `تعديل ${i.name}`, onclick: () => broughtDialog(x, i) }, 'تعديل'));
   };
 
-  /** «من الزبون | من الصالة», while the app team allows food from the customer. */
-  const sourceBar = (e, open) => {
-    const b = e.booking;
-    return h('div', { class: 'row', style: 'gap:10px' },
-      h('span', { class: 'small muted' }, 'الأكل'),
-      h('div', { class: 'seg', role: 'group', 'aria-label': `مصدر أكل ${b.customerName}` },
-        [['customer', 'من الزبون'], ['hall', 'من الصالة']].map(([k, label]) =>
-          h('button', { type: 'button', 'aria-pressed': String(b.foodSource === k), disabled: !open, onclick: () => { if (b.foodSource !== k) foodSourceTo(x, e, k); } }, label))),
-      fromCustomer(e) ? h('span', { class: 'dotchip green' }, SERVE_NOTE) : null);
+  /** A part of the event's food: its title, a word beside it, and its add button. */
+  const partHead = (title, aside, add) => h('div', { class: 'row', style: 'justify-content:space-between' },
+    h('div', { class: 'row', style: 'gap:8px' }, h('b', {}, title), aside), add);
+  /** A part with nothing in it yet: one line and its button. */
+  const partEmpty = (title, words, add) => h('div', { class: 'row', style: 'justify-content:space-between' },
+    h('span', { class: 'small' }, h('b', {}, title), h('span', { class: 'muted' }, ` · ${words}`)), add);
+
+  /** «يجيبه الزبون»: his list, come and served; preparing and serving it is in the hall's price. */
+  const theirPart = (e, open) => {
+    const items = e.customerItems ?? [];
+    const add = open ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => broughtAddDialog(x, e.booking) }, items.length ? 'إضافة' : 'كتابة ما يُحضره') : null;
+    if (!items.length) return partEmpty('يجيبه الزبون', open ? 'لم يُكتب شيء بعد' : 'لا شيء', add);
+    const come = items.filter((i) => i.status !== 'planned').length;
+    const out = items.filter((i) => i.status === 'served').length;
+    return h('div', { class: 'grid', style: 'gap:8px' },
+      partHead('يجيبه الزبون', h('span', { class: 'dotchip green' }, SERVE_NOTE), add),
+      h('div', { class: 'shifts' }, items.map(broughtRow)),
+      h('div', { class: 'small muted' }, `${dishesWord(items.length)} · وصل ${num(come)} · قُدِّم ${num(out)}`));
+  };
+
+  /** «من الصالة (على الفاتورة)»: the hall's dishes, as they always were. */
+  const hallPart = (e, open) => {
+    const add = open ? h('button', { class: 'btn sm', type: 'button', onclick: () => addFoodDialog(x, e.booking, menu) }, 'إضافة أصناف') : null;
+    if (!e.lines.length) return partEmpty('من الصالة (على الفاتورة)', open ? 'لا أصناف' : 'لا شيء', add);
+    return h('div', { class: 'grid', style: 'gap:8px' },
+      partHead('من الصالة (على الفاتورة)', null, add),
+      h('div', { class: 'shifts' }, e.lines.map(lineRow)),
+      h('div', { class: 'small muted' }, `${dishesWord(e.lines.length)} · للزبون ${money(e.totals.price)} · التكلفة على الصالة ${money(e.totals.cost)}`));
   };
 
   const card = (e) => {
     const b = e.booking;
     const open = foodLive(b);
-    const own = fromCustomer(e);
-    const items = e.customerItems ?? [];
     const guests = b.guestsActual !== null
       ? (b.guests ? `حضر ${num(b.guestsActual)} من ${num(b.guests)} ضيف` : `حضر ${num(b.guestsActual)} ضيف`)
       : b.guests ? `${num(b.guests)} ضيف متوقع` : 'عدد الضيوف غير مكتوب';
     const duty = (e.onDuty ?? []).filter((s) => s.status !== 'absent');
-    const come = items.filter((i) => i.status !== 'planned').length;
-    const out = items.filter((i) => i.status === 'served').length;
     return h('section', { class: 'card grid' },
       h('div', { class: 'row', style: 'justify-content:space-between' },
         h('div', {}, h('b', {}, `${b.eventType || 'مناسبة'} · ${b.customerName}`),
           h('div', { class: 'small muted' }, `${b.slotLabel ? `${b.slotLabel} · ` : ''}${clock(b.startMin)} – ${clock(b.endMin)} · ${guests}`)),
         h('div', { class: 'row', style: 'gap:6px' }, statusTag(b),
           h('button', { class: 'btn sm', type: 'button', onclick: () => guestsDialog(x, b) }, 'الضيوف والملاحظات'),
-          !open ? null : own
-            ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => broughtAddDialog(x, b) }, 'كتابة ما يُحضره')
-            : h('button', { class: 'btn sm primary', type: 'button', onclick: () => addFoodDialog(x, b, menu) }, 'إضافة أصناف'))),
-      allowed('customerFood') ? sourceBar(e, open) : null,
+          open && !customerOn ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => addFoodDialog(x, b, menu) }, 'إضافة أصناف') : null)),
       b.foodNotes ? h('div', { class: 'foodnote' }, b.foodNotes) : null,
       open ? null : h('p', { class: 'small muted', style: 'margin:0' }, 'هذا الحجز مغلق: يبقى أكله هنا للسجل، ولا تضاف له أصناف.'),
-      ...(own ? [
-        items.length ? h('div', { class: 'shifts' }, items.map(broughtRow))
-          : h('p', { class: 'muted small', style: 'margin:0' }, open ? 'لم يُكتب بعد ما يُحضره الزبون. اكتبه ليعرف المطبخ ماذا يجهّز ومتى.' : 'لم يُكتب ما يُحضره الزبون.'),
-        items.length ? h('div', { class: 'small muted' }, `${dishesWord(items.length)} من الزبون · وصل ${num(come)} · قُدِّم ${num(out)}`) : null,
+      ...(customerOn ? [
+        // Both kinds on one event, each with its own button.
+        theirPart(e, open),
+        h('div', { style: 'border-top:1px solid var(--line);padding-top:12px' }, hallPart(e, open)),
         duty.length ? h('div', { class: 'small' }, h('span', { class: 'muted' }, 'على التجهيز والتقديم: '), duty.map((s) => `${s.name} (${(JOBS[s.job] ?? 'موظف').replace(/\s*\(.*\)$/, '')})`).join('، ')) : null,
       ] : [
         e.lines.length ? h('div', { class: 'shifts' }, e.lines.map(lineRow)) : h('p', { class: 'muted small', style: 'margin:0' }, 'لم يُضَف أكل لهذه المناسبة بعد.'),
         e.lines.length ? h('div', { class: 'small muted' }, `${dishesWord(e.lines.length)} · للزبون ${money(e.totals.price)} · التكلفة على الصالة ${money(e.totals.cost)}`) : null,
-        allowed('customerFood') && items.length ? h('div', { class: 'small muted' }, `قائمة الزبون (${dishesWord(items.length)}) محفوظة، وتعود إن رجع الأكل «من الزبون».`) : null,
       ]));
   };
 
@@ -1484,11 +1494,12 @@ async function foodDay(x, menu) {
     lines.length ? h('div', { class: 'grid tiles' },
       tileOf('الأصناف', num(lines.length), served ? `قُدِّم منها ${num(served)}` : null),
       tileOf('لم يصل بعد', num(waiting)),
-      theirs.length ? tileOf('مناسبات أكلها من الزبون', num(theirs.length), SERVE_NOTE) : null,
-      theirs.length < list.length ? tileOf('قيمة الأكل للزبائن', money(list.reduce((n, e) => n + e.totals.price, 0))) : null,
-      theirs.length < list.length ? tileOf('التكلفة على الصالة', money(list.reduce((n, e) => n + e.totals.cost, 0))) : null) : null,
-    // The menu matters to events whose food is the hall's.
-    !menu.items.some((i) => i.active) && (!allowed('customerFood') || theirs.length < list.length) ? h('div', { class: 'alert amber' },
+      brought.length ? tileOf('يجيبه الزبون', num(brought.length), SERVE_NOTE) : null,
+      // The bill's food: the hall's dishes only.
+      !customerOn || dishes.length ? tileOf('قيمة الأكل للزبائن', money(list.reduce((n, e) => n + e.totals.price, 0))) : null,
+      !customerOn || dishes.length ? tileOf('التكلفة على الصالة', money(list.reduce((n, e) => n + e.totals.cost, 0))) : null) : null,
+    // With food from the customer, an empty menu shows in the hall's part of each event instead.
+    !menu.items.some((i) => i.active) && !customerOn ? h('div', { class: 'alert amber' },
       h('span', {}, 'قائمة الأصناف فارغة. أضف أصناف الصالة وأسعارها مرة واحدة، ثم اخترها لكل مناسبة.'),
       h('button', { class: 'btn sm', type: 'button', onclick: () => { foodState.tab = 'menu'; route(); } }, 'قائمة الأصناف')) : null,
     list.length ? list.map(card) : h('div', { class: 'card empty' }, 'لا مناسبات في هذا اليوم.'));
@@ -1599,30 +1610,6 @@ function guestsDialog(x, b) {
         const out = { guestsActual: wholeOf(guests) ?? null, foodNotes: notes.value.trim() };
         if (await run(() => api('PATCH', `/api/owner/halls/${x.id}/food/bookings/${b.id}`, out), 'حُفظ')) { d.close(); route(); }
       } }, 'حفظ')]);
-}
-
-/**
- * The event's food from the customer or from the hall. Going to the customer
- * takes the hall's dishes off the bill, so the page says which first.
- */
-async function foodSourceTo(x, e, to) {
-  const b = e.booking;
-  const url = `/api/owner/halls/${x.id}/food/bookings/${b.id}`;
-  const word = to === 'customer' ? 'صار الأكل من الزبون' : 'صار الأكل من الصالة';
-  if (to === 'customer' && e.lines.length) {
-    const c = dialog('الأكل من الزبون؟',
-      h('div', { class: 'grid' },
-        h('p', { class: 'muted', style: 'margin:0' }, `يُحذف من هذه المناسبة ${dishesWord(e.lines.length)} من الصالة، وتخرج قيمتها ${money(e.totals.price)} من فاتورة ${b.customerName}. تجهيز ما يُحضره الزبون وتقديمه ضمن سعر الصالة.`),
-        h('div', { class: 'row', style: 'gap:4px' }, e.lines.map((l) => h('span', { class: 'tag' }, `${l.name} · ${qtyText(l.qty, l.unit)}`)))),
-      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
-        h('button', { class: 'btn danger', onclick: async () => {
-          if (await run(() => api('PATCH', url, { foodSource: 'customer', dropHallFood: true }), word)) { c.close(); route(); }
-        } }, 'احذفها، والأكل من الزبون')]);
-    return;
-  }
-  if (!(await run(() => api('PATCH', url, { foodSource: to })))) return;
-  toastUndo(word, async () => { if (await run(() => api('PATCH', url, { foodSource: b.foodSource }), 'رجع كما كان')) route(); });
-  route();
 }
 
 /** What the customer brings: typed in one by one, saved together, with when it comes and goes out. */
