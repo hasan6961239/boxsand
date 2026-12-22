@@ -2,7 +2,7 @@ import { VERSION } from './version';
 import { body, member, readReceipt, serveImage, storeImage, type App, type Ctx } from './app';
 import { matchesHall } from '../../src/data/search';
 import { codesEnabled, sendCode, useCode } from './phonecodes';
-import { readSettings, themesOffOf } from './settings';
+import { phoneLoginOn, readSettings, themesOffOf } from './settings';
 import { publicMenu } from './routes-food';
 import { refusePhones } from './routes-owner';
 import {
@@ -74,6 +74,11 @@ const MAX_SIGNUPS_PER_ADDRESS = 5;
 const MAX_FAILED_PER_PHONE = 5;
 const MAX_FAILED_PER_ADDRESS = 20;
 
+/** Every way in by phone number, while the developers have it switched off: refused, for new accounts and old. */
+async function phoneOpen(c: Ctx) {
+  if (!phoneLoginOn(await readSettings(c.env).catch(() => null))) fail(403, 'PHONE_OFF', 'الدخول برقم الهاتف غير متاح الآن، وسيتوفر قريباً. ادخل بحسابك على Google.');
+}
+
 export function publicRoutes(app: App) {
   /** What a client needs to know before it can offer sign-in. */
   app.get('/api/config', async (c) => {
@@ -82,7 +87,7 @@ export function publicRoutes(app: App) {
     return c.json({
       googleReady: !!c.env.GOOGLE_WEB_CLIENT_ID,
       devLogin: c.env.DEV_LOGIN === 'true',
-      phoneLogin: true,
+      phoneLogin: phoneLoginOn(support),
       phoneCodes: codesEnabled(c.env),
       appleReady: appleAudiences(c.env).length > 0,
       support: support ? { whatsapp: support.supportWhatsapp, phone: support.supportPhone, email: support.supportEmail } : null,
@@ -263,6 +268,7 @@ export function publicRoutes(app: App) {
    */
   /** A verification code by SMS, to make an account or to replace a forgotten password. */
   app.post('/api/auth/phone/code', async (c) => {
+    await phoneOpen(c);
     if (!codesEnabled(c.env)) fail(404, 'NO_CODES', 'رسائل التحقق غير مفعّلة.');
     const b = await body(c);
     const phone = phoneOf(b.phone);
@@ -276,6 +282,7 @@ export function publicRoutes(app: App) {
 
   /** A forgotten password: the code sent to the number, then a new password. Every other session ends. */
   app.post('/api/auth/phone/reset', async (c) => {
+    await phoneOpen(c);
     if (!codesEnabled(c.env)) fail(404, 'NO_CODES', 'رسائل التحقق غير مفعّلة. تواصل مع الدعم لتغيير كلمة السر.');
     const b = await body(c);
     const phone = phoneOf(b.phone);
@@ -296,6 +303,7 @@ export function publicRoutes(app: App) {
   });
 
   app.post('/api/auth/phone/register', async (c) => {
+    await phoneOpen(c);
     const b = await body(c);
     const ip = c.req.header('cf-connecting-ip') ?? 'unknown';
     if (!(await attemptsLeft(c.env, `register:${ip}`, MAX_SIGNUPS_PER_ADDRESS))) {
@@ -329,6 +337,7 @@ export function publicRoutes(app: App) {
   });
 
   app.post('/api/auth/phone/login', async (c) => {
+    await phoneOpen(c);
     const b = await body(c);
     const phone = phoneOf(b.phone);
     const password = typeof b.password === 'string' ? b.password.slice(0, 100) : '';

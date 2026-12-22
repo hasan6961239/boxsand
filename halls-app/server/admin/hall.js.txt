@@ -1154,7 +1154,7 @@ function staffList(x, staff) {
   return h('div', { class: 'grid' },
     h('div', { class: 'card row', style: 'justify-content:space-between' },
       h('p', { class: 'small muted', style: 'margin:0;flex:1;min-width:220px' }, owner
-        ? 'الموظف الذي له حساب يدخل من تطبيق صالتي أو من هذه الصفحة باختيار «دخول الموظفين»، باسم المستخدم وكلمة السر اللذين تحددهما له، ويرى ما سمحت له به فقط.'
+        ? 'الموظف الذي له حساب يدخل من هذه الصفحة باختيار «دخول الموظفين»، باسم المستخدم وكلمة السر اللذين تحددهما له، ويرى ما سمحت له به فقط.'
         : 'حسابات الدخول وصلاحياتها يحدّدها صاحب الصالة. تستطيع إضافة الموظفين الذين بلا حساب وتعديلهم.'),
       h('button', { class: 'btn primary', type: 'button', onclick: () => staffDialog(x, null) }, 'إضافة موظف')),
     staff.length === 0
@@ -1246,10 +1246,10 @@ function staffDialog(x, s) {
 
 /** The username and password to give the employee, with a button to copy them. */
 function handOver(username, password) {
-  const text = `صالتي — دخول الموظفين\nاسم المستخدم: ${username}\nكلمة السر: ${password}`;
+  const text = `صالتي — دخول الموظفين\nالصفحة: ${location.origin}\nاسم المستخدم: ${username}\nكلمة السر: ${password}`;
   const d = dialog('بيانات دخول الموظف',
     h('div', { class: 'grid' },
-      h('p', { class: 'muted', style: 'margin:0' }, 'أعطها للموظف. يختار «دخول الموظفين» في التطبيق أو في هذه الصفحة. لن تظهر كلمة السر مرة أخرى، ويستطيع تغييرها من حسابه.'),
+      h('p', { class: 'muted', style: 'margin:0' }, 'أعطها للموظف. يفتح هذه الصفحة ويختار «دخول الموظفين». لن تظهر كلمة السر مرة أخرى، ويستطيع تغييرها من حسابه.'),
       h('div', { class: 'kvs' },
         h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'اسم المستخدم'), h('b', { class: 'num', dir: 'ltr' }, username)),
         h('div', { class: 'kv' }, h('span', { class: 'muted small' }, 'كلمة السر'), h('b', { class: 'num', dir: 'ltr' }, password)))),
@@ -3806,7 +3806,7 @@ function printDoc(title, ...kids) {
   const logo = x.logo && allowed('hallLogo') ? h('img', { class: 'phlogo', src: x.logo, alt: '' }) : null;
   area.replaceChildren(
     h('div', { class: 'ph' },
-      h('div', { class: 'phwho' }, logo, h('div', {}, h('b', {}, x.name), h('div', {}, [x.area, x.address].filter(Boolean).join(' · ')), x.phone ? h('div', { class: 'num' }, x.phone) : null)),
+      h('div', { class: 'phwho' }, logo, h('div', {}, h('b', {}, x.name), h('div', {}, [x.area, x.address.replace(/https?:\/\/\S+/gi, '').trim()].filter(Boolean).join(' · ')), x.phone ? h('div', { class: 'num' }, x.phone) : null)),
       h('div', { style: 'text-align:left' }, h('div', {}, `طُبع ${fmtWhen(Date.now())}`), store.me.name ? h('div', {}, `بواسطة ${store.me.name}`) : null)),
     h('h1', {}, title),
     ...kids);

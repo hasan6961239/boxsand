@@ -598,7 +598,7 @@ export type ServerConfig = {
   googleReady: boolean;
   /** True only on a local development server: sign-in by e-mail alone, no Google. */
   devLogin: boolean;
-  /** Sign-in with a phone number and a password is offered. */
+  /** Sign-in with a phone number and a password is switched on; the app shows it as "soon" otherwise. */
   phoneLogin?: boolean;
   /** Phone numbers are confirmed by a code sent by SMS. */
   phoneCodes?: boolean;
@@ -701,8 +701,6 @@ export interface Api {
   listContacts(hallId: string): Promise<ContactEvent[]>;
 
   // the hall's employees (the internal system)
-  /** An employee signs in with the username and password the owner gave them. */
-  staffSignIn(username: string, password: string): Promise<User>;
   /** The signed-in employee's own days of work: the last month and what is coming. */
   myShifts(): Promise<Shift[]>;
   listStaff(hallId: string): Promise<StaffMember[]>;

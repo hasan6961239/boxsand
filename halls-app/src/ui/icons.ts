@@ -65,6 +65,7 @@ export { HourglassMediumIcon as HourglassMedium } from 'phosphor-react-native/sr
 export { HouseIcon as House } from 'phosphor-react-native/src/icons/House';
 export { ImageIcon as ImageIcon } from 'phosphor-react-native/src/icons/Image';
 export { ImagesIcon as Images } from 'phosphor-react-native/src/icons/Images';
+export { CornersOutIcon as CornersOut } from 'phosphor-react-native/src/icons/CornersOut';
 export { InfoIcon as Info } from 'phosphor-react-native/src/icons/Info';
 export { KeyIcon as Key } from 'phosphor-react-native/src/icons/Key';
 export { LampPendantIcon as LampPendant } from 'phosphor-react-native/src/icons/LampPendant';

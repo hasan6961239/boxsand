@@ -7,6 +7,7 @@ import { api } from '@/data/api';
 import { isLibyanMobile, money, num } from '@/data/format';
 import { useAct, useOwnerHall, useSession, useStaff } from '@/data/hooks';
 import { messageOf, type Perm, type StaffInput, type StaffJob, type StaffMember } from '@/data/model';
+import { API_URL } from '@/data/remote';
 import { Section, SettingsScreen } from '@/features/settings/SettingsScreen';
 import { JOB_ORDER, JOB_PERMS, JOBS, MIN_PASSWORD, PERM_TEXT, suggestPassword, USERNAME } from '@/features/staff/words';
 import { useOverlays } from '@/state/overlays';
@@ -151,7 +152,7 @@ function StaffForm({ hallId, member: s }: { hallId: string; member: StaffMember 
 
   const share = async () => {
     if (!handOver) return;
-    const text = `صالتي — دخول موظفي الصالات\nاسم المستخدم: ${handOver.username}\nكلمة السر: ${handOver.password}`;
+    const text = `صالتي — دخول الموظفين\nالصفحة: ${API_URL}\nاسم المستخدم: ${handOver.username}\nكلمة السر: ${handOver.password}`;
     try {
       if (Platform.OS === 'web') {
         await Clipboard.setStringAsync(text);
@@ -251,7 +252,7 @@ function StaffForm({ hallId, member: s }: { hallId: string; member: StaffMember 
             <View style={{ flex: 1 }}>
               <T v="bodyM">له حساب دخول لتطبيق صالتي</T>
               <T v="small" color="ink2">
-                {login ? 'يدخل باختيار «دخول موظفي الصالات».' : 'بلا حساب: سجل للحضور والأجور فقط.'}
+                {login ? 'يدخل من صفحة الويب باختيار «دخول الموظفين».' : 'بلا حساب: سجل للحضور والأجور فقط.'}
               </T>
             </View>
             <Toggle value={login} onChange={setLogin} label="له حساب دخول" />
@@ -336,7 +337,7 @@ function StaffForm({ hallId, member: s }: { hallId: string; member: StaffMember 
       <Sheet visible={handOver !== null} onClose={finish} title="بيانات دخول الموظف">
         <View style={{ gap: space.md, paddingBottom: space.md }}>
           <T v="body" color="ink2">
-            أعطها للموظف. يختار «دخول موظفي الصالات» في التطبيق. لن تظهر كلمة السر مرة أخرى، ويستطيع تغييرها من حسابه.
+            أعطها للموظف. يفتح صفحة الويب {API_URL.replace('https://', '')} ويختار «دخول الموظفين». لن تظهر كلمة السر مرة أخرى، ويستطيع تغييرها من حسابه.
           </T>
           <View style={styles.group}>
             <View style={[styles.permRow, styles.line]}>

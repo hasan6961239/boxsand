@@ -1,26 +1,27 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { useEffect, useState } from 'react';
-import { Platform, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 
 import { appleAvailable } from '@/data/appleAuth';
 import { useAuth, useConfig } from '@/data/hooks';
-import { messageOf, type User } from '@/data/model';
+import { messageOf, type User as Account } from '@/data/model';
+import { useOverlays } from '@/state/overlays';
 import { radius, space, useColors, useScheme } from '@/theme';
 import { Button } from '@/ui/Button';
-import { Envelope, GoogleLogo, IdentificationCard, Info, Phone } from '@/ui/icons';
-import { Field, Note } from '@/ui/kit';
+import { Envelope, GoogleLogo, Info, Phone, User } from '@/ui/icons';
+import { Field, Note, Tag } from '@/ui/kit';
 import { T } from '@/ui/T';
 import { PhoneSignIn } from './PhoneSignIn';
-import { StaffSignIn } from './StaffSignIn';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /**
  * The ways into an account: Apple (on iPhones, once it is set up), Google (a
- * verified e-mail, no password in the app), or a Libyan phone number with a password. (A local development server
- * also lets a developer in by e-mail alone.)
+ * verified e-mail, no password in the app), a Libyan phone number with a password (while the app team has it
+ * switched on; "soon" otherwise), or no account at all, to look around. A hall's employees sign in on the web
+ * page, not here. (A local development server also lets a developer in by e-mail alone.)
  */
-export function SignInOptions({ onDone }: { onDone: (user: User) => void }) {
+export function SignInOptions({ onDone, onGuest }: { onDone: (user: Account) => void; onGuest?: () => void }) {
   const colors = useColors();
   const scheme = useScheme();
   const auth = useAuth();
@@ -38,9 +39,8 @@ export function SignInOptions({ onDone }: { onDone: (user: User) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [phoneOpen, setPhoneOpen] = useState(false);
-  const [staffOpen, setStaffOpen] = useState(false);
 
-  const run = async (key: 'google' | 'dev' | 'apple', start: () => Promise<User | null>) => {
+  const run = async (key: 'google' | 'dev' | 'apple', start: () => Promise<Account | null>) => {
     setError(null);
     setBusy(key);
     try {
@@ -57,8 +57,7 @@ export function SignInOptions({ onDone }: { onDone: (user: User) => void }) {
   const devLogin = config.data?.devLogin === true;
   const googleOff = config.data?.googleReady === false;
   const onWeb = Platform.OS === 'web';
-  // Until the configuration has answered, the phone option is offered (an older server simply refuses it).
-  const phoneLogin = config.data?.phoneLogin !== false;
+  const phoneLogin = config.data?.phoneLogin === true;
 
   const apple = appleHere && config.data?.appleReady === true;
 
@@ -84,62 +83,44 @@ export function SignInOptions({ onDone }: { onDone: (user: User) => void }) {
         />
       )}
       {googleOff && !onWeb ? <Note icon={Info} text="تسجيل الدخول عبر Google لم يُفعَّل على الخادم بعد." /> : null}
-      {onWeb && !devLogin && !phoneLogin ? <Note icon={Info} text="تسجيل الدخول متاح في تطبيق الهاتف." /> : null}
+      {onWeb && !devLogin ? <Note icon={Info} text="تسجيل الدخول متاح في تطبيق الهاتف." /> : null}
 
-      {phoneLogin ? (
-        phoneOpen ? (
-          <View style={{ gap: space.md }}>
-            {onWeb ? null : (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-                <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
-                <T v="caption" color="ink3">
-                  أو برقم الهاتف
-                </T>
-                <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
-              </View>
-            )}
-            <PhoneSignIn onDone={onDone} />
-          </View>
-        ) : (
-          <Button
-            label="الدخول برقم الهاتف"
-            variant="outline"
-            icon={Phone}
-            disabled={busy !== null}
-            onPress={() => {
-              setError(null);
-              setStaffOpen(false);
-              setPhoneOpen(true);
-            }}
-          />
-        )
-      ) : null}
-
-      {staffOpen ? (
+      {phoneLogin && phoneOpen ? (
         <View style={{ gap: space.md }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-            <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
-            <T v="caption" color="ink3">
-              دخول موظفي الصالات
-            </T>
-            <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
-          </View>
-          <StaffSignIn onDone={onDone} />
+          {onWeb ? null : (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+              <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
+              <T v="caption" color="ink3">
+                أو برقم الهاتف
+              </T>
+              <View style={{ flex: 1, height: 1, backgroundColor: colors.line }} />
+            </View>
+          )}
+          <PhoneSignIn onDone={onDone} />
         </View>
-      ) : (
-        // Last and quiet: most people are customers, a few work at a hall.
+      ) : phoneLogin ? (
         <Button
-          label="دخول موظفي الصالات"
-          variant="ghost"
-          icon={IdentificationCard}
+          label="الدخول برقم الهاتف"
+          variant="outline"
+          icon={Phone}
           disabled={busy !== null}
           onPress={() => {
             setError(null);
-            setPhoneOpen(false);
-            setStaffOpen(true);
+            setPhoneOpen(true);
           }}
         />
+      ) : (
+        <PhoneSoon />
       )}
+
+      {onGuest ? (
+        <View style={{ gap: 6 }}>
+          <Button label="الدخول كضيف" variant="soft" icon={User} disabled={busy !== null} onPress={onGuest} />
+          <T v="caption" color="ink3" center>
+            تصفّح الصالات ومواعيدها بدون حساب. الحجز يحتاج تسجيل الدخول.
+          </T>
+        </View>
+      ) : null}
 
       {devLogin ? (
         <View style={{ gap: space.sm }}>
@@ -169,5 +150,36 @@ export function SignInOptions({ onDone }: { onDone: (user: User) => void }) {
 
       {error ? <Note text={error} tone="red" icon={Info} /> : null}
     </View>
+  );
+}
+
+/** Phone sign-in while it is switched off: seen, but no way in. A press says so. */
+function PhoneSoon() {
+  const colors = useColors();
+  const { toast } = useOverlays();
+  return (
+    <Pressable
+      onPress={() => toast('الدخول برقم الهاتف سيتوفر قريباً')}
+      accessibilityRole="button"
+      accessibilityLabel="الدخول برقم الهاتف، قريباً"
+      accessibilityState={{ disabled: true }}
+      style={{
+        height: 54,
+        borderRadius: radius.md,
+        borderWidth: 1,
+        borderStyle: 'dashed',
+        borderColor: colors.line,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 9,
+      }}
+    >
+      <Phone size={20} color={colors.ink3} weight="bold" />
+      <T v="btn" color="ink3">
+        الدخول برقم الهاتف
+      </T>
+      <Tag label="قريباً" tone="primary" />
+    </Pressable>
   );
 }

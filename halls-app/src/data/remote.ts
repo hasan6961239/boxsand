@@ -288,7 +288,6 @@ export const remoteApi: Api = {
   },
   listContacts: (hallId) => get(`/api/owner/halls/${hallId}/contacts`),
 
-  staffSignIn: async (username, password) => openSession(await post('/api/auth/staff', { username, password })),
   myShifts: () => get('/api/staff/shifts'),
   listStaff: (hallId) => get(`/api/owner/halls/${hallId}/staff`),
   addStaff: (hallId, input) => post(`/api/owner/halls/${hallId}/staff`, input),

@@ -16,6 +16,9 @@ export default function SignIn() {
   // An employee's account is for the hall only, so it goes straight there.
   const done = (user: User) => (user.staff ? router.replace('/owner') : router.canGoBack() ? router.back() : router.replace('/'));
 
+  // Looking around needs no account: back to where the person was.
+  const guest = () => (router.canGoBack() ? router.back() : router.replace('/(tabs)'));
+
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding">
       <Header />
@@ -24,11 +27,11 @@ export default function SignIn() {
         <View style={{ gap: 4 }}>
           <T v="h1">تسجيل الدخول</T>
           <T v="body" color="ink2">
-            حساب واحد لحجز الصالات، حفظ ما أعجبك، ومتابعة مواعيدك. ادخل بحسابك على Google، أو برقم هاتفك.
+            حساب واحد لحجز الصالات، حفظ ما أعجبك، ومتابعة مواعيدك.
           </T>
         </View>
 
-        <SignInOptions onDone={done} />
+        <SignInOptions onDone={done} onGuest={guest} />
 
         <T v="caption" color="ink3">
           بمتابعتك أنت توافق على{' '}

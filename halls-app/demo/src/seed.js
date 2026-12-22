@@ -493,7 +493,7 @@ async function plant({ call, sql, today }, clock) {
   clock.present();
   const admin = (await call('POST', '/api/auth/dev', ACCOUNTS.admin)).token;
   at(-150, 11);
-  await call('PUT', '/api/admin/settings', { supportWhatsapp: '0913330110', supportPhone: '0913330110', supportEmail: 'support@salati.ly' }, admin);
+  await call('PUT', '/api/admin/settings', { supportWhatsapp: '0913330110', supportPhone: '0913330110', supportEmail: 'support@salati.ly', phoneLogin: true }, admin);
 
   /** The developers add a hall and link its owner's account to it. */
   async function openHall(spec) {

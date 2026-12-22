@@ -1213,6 +1213,8 @@ await check('a message to hall owners reaches owners only', async () => {
 });
 
 console.log('\nSign-in with a phone number and a password');
+// Off until the developers switch it on.
+await good('PUT', '/api/admin/settings', { token: admin, json: { phoneLogin: true } });
 const reg = (json, ip = '10.0.0.1') => api('POST', '/api/auth/phone/register', { json, ip });
 const signInPhone = (json, ip = '10.0.0.2') => api('POST', '/api/auth/phone/login', { json, ip });
 let phoneToken;
@@ -1269,8 +1271,20 @@ await check('an admin gives a forgotten phone account a new password; its sessio
   eq((await signInPhone({ phone: '0915550001', password: 'Reset-pass-1' }, '10.0.0.9')).status, 200, 'the new password works');
   await refused('POST', `/api/admin/users/${await idOf(googleUser)}/password`, { token: admin, json: { password: 'Reset-pass-1' } }, 400, 'NOT_PHONE');
 });
-await check('the app is told phone sign-in is available', async () => {
-  eq((await good('GET', '/api/config')).phoneLogin, true, 'phoneLogin');
+await check('the developers switch phone sign-in off for everyone: no way in, no new account, the app is told', async () => {
+  eq((await good('GET', '/api/config')).phoneLogin, true, 'on, as switched on for the tests above');
+  await refused('PUT', '/api/admin/settings', { token: googleUser, json: { phoneLogin: false } }, 403, 'FORBIDDEN');
+  eq((await good('PUT', '/api/admin/settings', { token: admin, json: { phoneLogin: false } })).settings.phoneLogin, '', 'off');
+  eq((await good('GET', '/api/config')).phoneLogin, false, 'the app shows it as soon');
+  const known = { phone: '0915550001', password: 'Reset-pass-1' };
+  await refused('POST', '/api/auth/phone/login', { json: known, ip: '10.0.7.1' }, 403, 'PHONE_OFF');
+  await refused('POST', '/api/auth/phone/register', { json: { name: 'سالم القاضي', phone: '0915550077', password: 'Good-pass-1' }, ip: '10.0.7.1' }, 403, 'PHONE_OFF');
+  await refused('POST', '/api/auth/phone/code', { json: { phone: '0915550077', purpose: 'register' }, ip: '10.0.7.1' }, 403, 'PHONE_OFF');
+  await refused('POST', '/api/auth/phone/reset', { json: { ...known, code: '123456' }, ip: '10.0.7.1' }, 403, 'PHONE_OFF');
+  await good('PUT', '/api/admin/settings', { token: admin, json: { supportEmail: '' } });
+  eq((await good('GET', '/api/config')).phoneLogin, false, 'still off after another setting is saved');
+  await good('PUT', '/api/admin/settings', { token: admin, json: { phoneLogin: true } });
+  eq((await signInPhone(known, '10.0.7.2')).status, 200, 'back when switched on');
 });
 
 console.log('\nSign in with Apple');
@@ -1300,6 +1314,7 @@ console.log('\nVerification codes by SMS (Resala)');
 const codesRt = runtime({ DEV_LOGIN: 'true', ADMIN_EMAILS: 'admin@example.com', PASSWORD_PEPPER: 'pepper', RESALA_API_KEY: 'rsl_test' });
 const codesDb = await codesRt.getD1Database('DB');
 for (const stmt of schema) await codesDb.prepare(stmt).run();
+await codesDb.prepare("INSERT INTO app_settings (key, value, updated_at) VALUES ('phoneLogin', '\"on\"', 0)").run();
 const capi = (method, path, opts) => call(codesRt, method, path, opts);
 const cgood = async (method, path, opts) => {
   const r = await capi(method, path, opts);
@@ -3074,6 +3089,12 @@ console.log('\nProduction configuration');
 const prod = runtime({});
 const prodDb = await prod.getD1Database('DB');
 for (const stmt of schema) await prodDb.prepare(stmt).run();
+await check('a new server lets nobody in by phone number until the developers switch it on', async () => {
+  eq((await call(prod, 'GET', '/api/config')).data.phoneLogin, false, 'told');
+  const r = await call(prod, 'POST', '/api/auth/phone/register', { json: { name: 'سالم القاضي', phone: '0915550077', password: 'Good-pass-1' } });
+  eq(r.status, 403, 'refused');
+  eq(r.data.error.code, 'PHONE_OFF', 'why');
+});
 await check('the development sign-in does not exist unless switched on', async () => {
   const r = await call(prod, 'POST', '/api/auth/dev', { json: { email: 'admin@example.com' } });
   eq(r.status, 404, 'status');

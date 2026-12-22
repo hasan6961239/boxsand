@@ -8,7 +8,6 @@ import { BrandRow } from '@/features/Brand';
 import { PhotoView } from '@/features/hall';
 import { SignInOptions } from '@/features/SignInOptions';
 import { makeStyles, radius, space, useColors } from '@/theme';
-import { Button } from '@/ui/Button';
 import { T } from '@/ui/T';
 
 // Photos that ship with the app, so the first screen never waits on the network.
@@ -50,10 +49,7 @@ export default function Welcome() {
         </T>
       </View>
 
-      <View style={{ gap: space.sm }}>
-        <SignInOptions onDone={enter} />
-        <Button label="تصفّح بدون حساب" variant="ghost" onPress={enter} />
-      </View>
+      <SignInOptions onDone={enter} onGuest={enter} />
 
       <T v="caption" color="ink3" center>
         بمتابعتك أنت توافق على{' '}

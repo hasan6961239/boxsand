@@ -12,9 +12,11 @@ export type AppSettings = {
   supportEmail: string;
   /** The families of looks switched off for everyone, comma-separated (Soft Teal is never among them). */
   themesOff: string;
+  /** 'on' while people may sign in with a phone number; anything else and nobody can (the app shows "soon"). */
+  phoneLogin: string;
 };
 
-const DEFAULTS: AppSettings = { supportWhatsapp: '', supportPhone: '', supportEmail: '', themesOff: '' };
+const DEFAULTS: AppSettings = { supportWhatsapp: '', supportPhone: '', supportEmail: '', themesOff: '', phoneLogin: '' };
 const KEYS = Object.keys(DEFAULTS) as (keyof AppSettings)[];
 
 export async function readSettings(env: Env): Promise<AppSettings> {
@@ -58,6 +60,7 @@ export function writeSettings(env: Env, input: Record<string, unknown>): D1Prepa
     if (bad) fail(400, 'BAD_INPUT', `مظهر غير معروف: ${bad}`);
     next.themesOff = off.join(',');
   }
+  if (input.phoneLogin !== undefined) next.phoneLogin = input.phoneLogin === true || input.phoneLogin === 'on' ? 'on' : '';
   return Object.entries(next).map(([k, v]) =>
     env.DB.prepare('INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at').bind(k, JSON.stringify(v), now),
   );
@@ -65,3 +68,6 @@ export function writeSettings(env: Env, input: Record<string, unknown>): D1Prepa
 
 /** The families switched off, as a list. */
 export const themesOffOf = (s: AppSettings | null): string[] => (s?.themesOff ? s.themesOff.split(',').filter(Boolean) : []);
+
+/** Signing in with a phone number: off until the developers switch it on, and off when it cannot be told. */
+export const phoneLoginOn = (s: AppSettings | null): boolean => s?.phoneLogin === 'on';

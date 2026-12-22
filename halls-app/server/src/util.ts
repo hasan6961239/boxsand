@@ -233,3 +233,7 @@ export const csv = (s: string | undefined) =>
     .split(',')
     .map((x) => x.trim())
     .filter(Boolean);
+
+/** A hall's address in words, for paper: without the map link often pasted in it. */
+export const addressWords = (address: string): string =>
+  address.replace(/https?:\/\/[^\s،]+/gi, ' ').replace(/\s+/g, ' ').replace(/^[\s،,·:–-]+|[\s،,·:–-]+$/g, '');

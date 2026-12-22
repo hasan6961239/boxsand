@@ -10,6 +10,7 @@ import { addMonths, monthStart, openingMonth, todayISO } from '@/data/dates';
 import { audienceLabel, fmtDate, fmtRange, money, num } from '@/data/format';
 import { useCities, useHall, useMonthAvailability, useOwnedHalls, useSession } from '@/data/hooks';
 import { ApiError, messageOf, type DayAvailability, type Hall, type ISO, type SlotChoice } from '@/data/model';
+import { addressText, mapLink } from '@/data/place';
 import { choiceParams, endsFor, isPeriodChoice, isSpecialDay, priceOf } from '@/data/slots';
 import { AMENITIES, HeartButton, Rating } from '@/features/hall';
 import { HallContact } from '@/features/HallContact';
@@ -164,8 +165,7 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
     setPicked(null);
   };
 
-  const share = async () => {
-    const message = `${hall.name} — ${place}. شاهد الأيام المتاحة واحجز عبر تطبيق ${APP.name}.`;
+  const send = async (message: string) => {
     try {
       await Share.share({ message });
     } catch (e) {
@@ -177,10 +177,11 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
     }
   };
 
-  const openMap = () =>
-    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${hall.name} ${hall.address} ${city ?? ''}`.trim())}`).catch(() =>
-      toast('تعذّر فتح الخرائط على هذا الجهاز.'),
-    );
+  const share = () => send(`${hall.name} — ${place}. شاهد الأيام المتاحة واحجز عبر تطبيق ${APP.name}.`);
+
+  const openMap = () => Linking.openURL(mapLink(hall, city)).catch(() => toast('تعذّر فتح الخرائط على هذا الجهاز.'));
+  /** The hall's place, to send to family and guests: its name, its address in words, and the map link. */
+  const sharePlace = () => send(`موقع ${hall.name} — ${addressText(hall, city)}\n${mapLink(hall, city)}`);
 
   const book = () => {
     if (!date || !choice) return;
@@ -353,9 +354,12 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
     <Section title="العنوان">
       <View style={{ gap: space.md }}>
         <T v="body" color="ink2">
-          {city ? `${hall.address}، ${city}` : hall.address}
+          {addressText(hall, city)}
         </T>
-        <Button label="فتح في الخرائط" variant="outline" size="md" full={false} icon={NavigationArrow} onPress={openMap} />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+          <Button label="فتح في الخرائط" variant="outline" size="md" full={false} icon={NavigationArrow} onPress={openMap} />
+          <Button label="مشاركة الموقع" variant="outline" size="md" full={false} icon={ShareNetwork} onPress={() => void sharePlace()} />
+        </View>
       </View>
     </Section>,
   );

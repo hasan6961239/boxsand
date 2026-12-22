@@ -1,6 +1,6 @@
 import { allowedFeatures, photoUrl, type HallBundle } from './halls';
 import type { Account } from './routes-accounts';
-import { arDate, type ISO } from './util';
+import { addressWords, arDate, type ISO } from './util';
 
 /*
  * The booking's printed papers: the invoice, a one-page booking confirmation and
@@ -188,7 +188,7 @@ const headerOf = (b: HallBundle, a: Account, kind: string, issued: ISO) => {
   const k = a.booking;
   const s = statusOf(k);
   return `<header>
-  <div class="who">${logoMark(b)}<div><h1>${escape(h.name)}</h1><div class="muted">${escape([h.area, h.address].filter(Boolean).join(' · '))}</div>${h.phone ? `<div class="muted"><span class="ltr">${escape(h.phone)}</span></div>` : ''}</div></div>
+  <div class="who">${logoMark(b)}<div><h1>${escape(h.name)}</h1><div class="muted">${escape([h.area, addressWords(h.address)].filter(Boolean).join(' · '))}</div>${h.phone ? `<div class="muted"><span class="ltr">${escape(h.phone)}</span></div>` : ''}</div></div>
   <div class="doc"><span class="kind">${escape(kind)}</span><div class="muted">رقم الحجز <span class="ltr">${escape(k.code)}</span> · صدر ${escape(longDate(issued))}</div><span class="state ${s.tone}">${escape(s.text)}</span></div>
 </header>${k.live ? '' : '<div class="void" aria-hidden="true">ملغى</div>'}`;
 };
@@ -262,7 +262,7 @@ function contractPage(b: HallBundle, a: Account, issued: ISO, nonce: string) {
 ${headerOf(b, a, 'عقد حجز قاعة', issued)}
 <p style="margin:16px 0 0">حُرّر هذا العقد بتاريخ ${escape(longDate(issued))} بين:</p>
 <div class="parties">
-  <div class="party"><span class="k">الطرف الأول (الصالة)</span><b>${escape(h.name)}</b><div class="muted">${escape([h.area, h.address].filter(Boolean).join(' · '))}</div>${h.phone ? `<div class="muted"><span class="ltr">${escape(h.phone)}</span></div>` : ''}</div>
+  <div class="party"><span class="k">الطرف الأول (الصالة)</span><b>${escape(h.name)}</b><div class="muted">${escape([h.area, addressWords(h.address)].filter(Boolean).join(' · '))}</div>${h.phone ? `<div class="muted"><span class="ltr">${escape(h.phone)}</span></div>` : ''}</div>
   <div class="party"><span class="k">الطرف الثاني (الزبون)</span><b>${escape(k.customerName)}</b>${k.customerPhone ? `<div class="muted"><span class="ltr">${escape(k.customerPhone)}</span></div>` : ''}${k.contacts.length ? `<div class="muted">${k.contacts.map((x) => escape(x.name)).join(' · ')}</div>` : ''}</div>
 </div>
 ${clauses.map(([title, body], i) => `<div class="clause"><h3>البند ${ORDINAL[i] ?? i + 1}: ${escape(title)}</h3>${body}</div>`).join('')}

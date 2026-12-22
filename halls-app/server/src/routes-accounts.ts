@@ -7,7 +7,7 @@ import { wagesOwed } from './routes-ledger';
 import { hallOf } from './routes-owner';
 import { PAPER_KINDS, clockText, escape, logoMark, longDate, moneyText, paidPercent, paperPage, paperPolicy, type PaperKind } from './papers';
 import { erpOn } from './routes-staff';
-import { addDays, arDate, fail, isISO, localClock, num, str, uid, type Env, type ISO } from './util';
+import { addDays, addressWords, arDate, fail, isISO, localClock, num, str, uid, type Env, type ISO } from './util';
 
 /** What the hall spends on, in the order a statement lists it. */
 export const EXPENSE_CATEGORIES = ['food', 'supplies', 'utilities', 'maintenance', 'rent', 'wages', 'marketing', 'other'] as const;
@@ -610,7 +610,7 @@ export function invoicePage(b: HallBundle, a: Account, issued: ISO, nonce: strin
 <div class="bar"><button type="button" id="print">طباعة أو حفظ PDF</button><span>اختر «حفظ بصيغة PDF» من نافذة الطباعة لتحفظ نسخة.</span></div>
 <main class="sheet">
 <header>
-  <div class="who">${logoMark(b, 60)}<div><h1>${escape(h.name)}</h1><div class="muted">${escape([h.area, h.address].filter(Boolean).join(' · '))}</div>${h.phone ? `<div class="muted"><span class="ltr">${escape(h.phone)}</span></div>` : ''}</div></div>
+  <div class="who">${logoMark(b, 60)}<div><h1>${escape(h.name)}</h1><div class="muted">${escape([h.area, addressWords(h.address)].filter(Boolean).join(' · '))}</div>${h.phone ? `<div class="muted"><span class="ltr">${escape(h.phone)}</span></div>` : ''}</div></div>
   <div class="doc"><b>${allowedFeatures(h).bookingPaper ? 'فاتورة' : 'فاتورة وعقد حجز'}</b><div class="muted">رقم الحجز ${escape(k.code)}</div><div class="muted">أُصدرت ${escape(longDate(issued))}</div></div>
 </header>
 <table class="info">

@@ -110,8 +110,6 @@ export function useAuth() {
     phoneRegister: (name: string, phone: string, password: string, code?: string) => enter(api.phoneRegister(name, phone, password, code)),
     phoneReset: (phone: string, code: string, password: string) => enter(api.phoneReset(phone, code, password)),
     phoneSignIn: (phone: string, password: string) => enter(api.phoneSignIn(phone, password)),
-    /** A hall employee, with the username and password their owner made for them. */
-    staffSignIn: (username: string, password: string) => enter(api.staffSignIn(username, password)),
     apple: () =>
       enter(
         startAppleSignIn().then((grant) => (grant ? api.signInApple(grant.idToken, grant.nonce, grant.name) : null)),

@@ -3,6 +3,7 @@ import { Linking, Pressable, View } from 'react-native';
 
 import { useCities } from '@/data/hooks';
 import type { Hall } from '@/data/model';
+import { mapLink } from '@/data/place';
 import { PhotoView } from '@/features/hall';
 import { HallContact } from '@/features/HallContact';
 import { useOverlays } from '@/state/overlays';
@@ -41,10 +42,7 @@ export function BookingHall({ hall, hallId, bookingId, contact, directions }: Pr
 
   const openMap = () => {
     if (!hall) return;
-    const place = [hall.name, hall.address || hall.area, city].filter(Boolean).join(' ');
-    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`).catch(() =>
-      toast('تعذّر فتح الخرائط على هذا الجهاز.'),
-    );
+    Linking.openURL(mapLink(hall, city)).catch(() => toast('تعذّر فتح الخرائط على هذا الجهاز.'));
   };
 
   return (

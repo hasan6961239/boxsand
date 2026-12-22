@@ -1497,7 +1497,16 @@ async function settings() {
       h('div', { class: 'grid' }, cityRows),
       h('div', { class: 'card newcity' }, field('مدينة جديدة', newCity.name), field('المعرّف بالإنجليزية', newCity.id),
         h('button', { class: 'btn sm primary', onclick: async () => { if (await run(() => api('POST', '/api/admin/cities', { name: newCity.name.value, id: newCity.id.value }), 'أُضيفت المدينة (مخفية)')) route(); } }, 'إضافة مدينة'))),
-    section('رسائل التحقق (SMS)', 'أكواد التحقق للدخول برقم الهاتف، تُرسل عبر «رسالة» بالدينار. الرصيد يُشحن من لوحة «رسالة».', await smsBox()),
+    section('الدخول برقم الهاتف', 'للزبائن في التطبيق ولأصحاب الصالات في صفحة الويب. وهو مطفأ يظهر زره في التطبيق وعليه «قريباً»، ولا يدخل به أحد ولا يُنشأ به حساب.',
+      h('div', { class: 'card row', style: 'justify-content:space-between' },
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.phoneLogin === 'on', onchange: async (e) => {
+          const on = e.target.checked;
+          const saved = await run(() => api('PUT', '/api/admin/settings', { phoneLogin: on }), on ? 'صار الدخول برقم الهاتف متاحاً' : 'توقّف الدخول برقم الهاتف');
+          if (saved) store.config = { ...store.config, phoneLogin: on };
+          route();
+        } }), 'الدخول برقم الهاتف متاح'),
+        h('span', { class: 'small muted' }, 'تشغيله يحتاج حساباً صالحاً في «رسالة» لإرسال أكواد التحقق.'))),
+    st.phoneLogin !== 'on' ? null : section('رسائل التحقق (SMS)', 'أكواد التحقق للدخول برقم الهاتف، تُرسل عبر «رسالة» بالدينار. الرصيد يُشحن من لوحة «رسالة».', await smsBox()),
     section('الصالات المميزة', 'تظهر أولاً في التطبيق وعليها شارة «مميزة».',
       allHalls.length ? h('div', { class: 'featured' }, featured) : h('div', { class: 'card empty' }, 'لا صالات بعد.')),
   ];
