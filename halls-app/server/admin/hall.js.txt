@@ -3408,7 +3408,7 @@ function cardData(ctx) {
               ? h('span', { class: 'row', style: 'gap:6px;justify-content:flex-end' }, rentBox, h('span', { class: 'small muted' }, 'د.ل'), h('button', { class: 'btn sm', type: 'button', onclick: saveRent }, 'حفظ'))
               : h('b', { class: 'amt' }, money(rentOf(b)))),
             account ? kvRow('نوع الدفع', methods.join('، ') || 'لم يُدفع شيء بعد') : null,
-            account ? kvRow('القيمة المدفوعة', h('b', { class: 'amt' }, money(account.totals.paid))) : null,
+            account ? kvRow('القيمة المدفوعة', h('b', { class: 'amt' }, money(account.totals.paid), pctChip(account.totals.paid, account.totals.bill))) : null,
             account ? kvRow(leftOf(account.totals.remaining)[0], h('b', { class: `amt ${leftOf(account.totals.remaining)[2]}` }, leftOf(account.totals.remaining)[1])) : null),
           account && account.payments.length ? h('div', { class: 'minilist', style: 'max-height:none' }, account.payments.map((p) => h('div', { class: 'mini', style: 'cursor:default;grid-template-columns:1fr auto' },
             h('span', { class: 'small' }, h('b', {}, paymentTitle(p)), h('div', { class: 'muted' }, [dayLabel(p.date), PAY_METHODS[p.method], p.transfer ? transferText({ ...p.transfer, date: '' }) : ''].filter(Boolean).join(' · '))),
@@ -3663,7 +3663,7 @@ function cardInvoice(ctx) {
       : h('p', { class: 'small muted', style: 'margin:0' }, 'لا بنود: الحجز منتهٍ فلا إيجار عليه.'),
     h('div', { class: 'sumbar' },
       h('span', {}, 'إجمالي القيمة المطلوبة', h('b', { class: 'amt' }, money(a.totals.bill))),
-      h('span', {}, 'القيمة المدفوعة', h('b', { class: 'amt' }, money(a.totals.paid))),
+      h('span', {}, 'القيمة المدفوعة', h('b', { class: 'amt' }, money(a.totals.paid)), pctChip(a.totals.paid, a.totals.bill)),
       h('span', {}, leftLabel, h('b', { class: `amt ${leftTone}` }, leftValue))),
     h('p', { class: 'small muted', style: 'margin:0' }, 'تُفتح الفاتورة في صفحة للطباعة أو الحفظ PDF، فيها شروط الحجز وتوقيع الطرفين.'));
 }

@@ -1,4 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
+import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Fragment, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Linking, ScrollView, Share, useWindowDimensions, View } from 'react-native';
@@ -406,6 +407,11 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
 
           <View style={{ gap: 6 }}>
             <View style={styles.titleRow}>
+              {hall.logo ? (
+                <View style={styles.logo}>
+                  <Image source={{ uri: hall.logo }} style={styles.logoImage} contentFit="contain" transition={180} accessibilityIgnoresInvertColors />
+                </View>
+              ) : null}
               <T v="h1" style={{ flex: 1 }}>
                 {hall.name}
               </T>
@@ -539,6 +545,9 @@ const useStyles = makeStyles((colors) => ({
     gap: space.xl,
   },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  // A logo is drawn for a light page: it keeps its own white tile in every look.
+  logo: { width: 52, height: 52, borderRadius: 14, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.line, overflow: 'hidden', padding: 4 },
+  logoImage: { width: '100%', height: '100%' },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   facts: {
     flexDirection: 'row',

@@ -149,7 +149,11 @@ const query = (params: Record<string, string | undefined>) => {
 
 /** Photo paths come back relative to the server. */
 const absolute = (p: HallPhoto): HallPhoto => ({ id: p.id, url: p.url.startsWith('http') ? p.url : `${API_URL}${p.url}` });
-const withPhotos = <H extends Hall>(h: H): H => ({ ...h, photos: h.photos.map(absolute) });
+const withPhotos = <H extends Hall>(h: H): H => ({
+  ...h,
+  photos: h.photos.map(absolute),
+  logo: h.logo ? (h.logo.startsWith('http') ? h.logo : `${API_URL}${h.logo}`) : null,
+});
 
 /**
  * Picked photos are often 4000 px wide and several megabytes. Shrinking them

@@ -108,6 +108,8 @@ export type Hall = {
   /** Amenities the hall wrote in its own words, beside the fixed list. */
   extraAmenities: string[];
   photos: HallPhoto[];
+  /** The hall's own logo (a full address once read), where the app team allows logos; older servers send none. */
+  logo?: string | null;
   bookingMode: BookingMode;
   periods: Period[];
   hourly: HourlyRules;
