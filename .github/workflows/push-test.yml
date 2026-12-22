@@ -1,0 +1,90 @@
+# Tries the released Android app («صالتي») on an emulator: it installs, signs in,
+# and a notification sent through Firebase arrives while the app is closed.
+#
+# It signs in as a trial account made for the occasion on the server. The code
+# in halls-app/tools/push-test-request.txt is worth nothing by itself: the server
+# takes it only together with a secret the app on this emulator made up.
+name: Android notifications (صالتي)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/wedding-hall-booking-app-q7b595]
+    paths: [halls-app/tools/push-test-request.txt]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: push-test
+  cancel-in-progress: true
+
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: halls-app
+    env:
+      IMAGE: system-images;android-34;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Let the emulator use the machine's virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Get the phone
+        run: |
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$SDK/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$SDK/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_6
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Start it
+        run: |
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > /tmp/emulator.log 2>&1 &
+          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          sleep 20
+          "$ANDROID_HOME/platform-tools/adb" shell 'settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; input keyevent 82'
+
+      - name: Install the app and start signing in
+        id: signin
+        run: python3 -u tools/push-test.py signin builds/salati-0.6.0.apk
+
+      # The name of this file tells which attempt is waiting on the server.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: challenge.${{ steps.signin.outputs.challenge }}
+          path: halls-app/out/
+
+      - name: The trial account is tied to the attempt
+        run: sleep 100
+
+      - name: Finish signing in
+        run: |
+          python3 -u tools/push-test.py finish "$(grep -m1 '^code: ' tools/push-test-request.txt | cut -c7-)"
+
+      - name: Close the app
+        run: python3 -u tools/push-test.py close
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: closed
+          path: halls-app/out/
+
+      - name: Notifications arrive
+        run: python3 -u tools/push-test.py wait
+
+      - if: always()
+        run: |
+          adb logcat -d | grep -iE "firebase|fcm|gcm|ly.salati|ReactNativeJS" | tail -400 > out/logcat.txt || true
+          tail -50 /tmp/emulator.log > out/emulator.txt || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result
+          path: halls-app/out/
