@@ -168,6 +168,46 @@ html[data-theme] .logoprev.empty { background: var(--primary); color: var(--on-p
 html[data-theme] .hallogo { width: 30px; height: 30px; flex: none; object-fit: contain; border-radius: 9px; background: #fff; box-shadow: 0 0 0 1px var(--line); }
 @media print { #print .phwho { display: flex; align-items: center; gap: 12px; } #print .phlogo { width: 54px; height: 54px; object-fit: contain; } }
 
+/* Suppliers: a card for each with what was bought, paid and is left; an invoice's lines; the supplier's statement. */
+html[data-theme] .supgrid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); }
+html[data-theme] .supcard { display: grid; gap: 10px; align-content: start; }
+html[data-theme] .supcard.off { opacity: .72; }
+html[data-theme] .supcard .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; min-width: 0; }
+html[data-theme] .supcard .figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+html[data-theme] .supcard .figs > div { display: grid; gap: 0; padding: 8px 10px; min-width: 0; }
+html[data-theme] .supcard .figs > div + div { border-inline-start: 1px solid var(--line); }
+html[data-theme] .supcard .figs .left { background: color-mix(in srgb, var(--amber-soft) 55%, transparent); }
+html[data-theme] .supcard .figs b { font-size: 15px; white-space: nowrap; }
+html[data-theme] .supbar { height: 6px; border-radius: 99px; overflow: hidden; background: color-mix(in srgb, var(--amber) 26%, transparent); }
+html[data-theme] .supbar i { display: block; height: 100%; border-radius: 99px; background: var(--green); transition: width .5s var(--ease-out); }
+html[data-theme] .pline { display: grid; gap: 10px; padding: 12px 14px; border-radius: 16px; background: var(--surface-2); border: 1px dashed var(--line); }
+html[data-theme] .pline .ptop { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+html[data-theme] .pline .pwhat { display: grid; gap: 10px; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: end; }
+html[data-theme] .pline .pwhat.three { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); }
+html[data-theme] .pline .pnums { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(96px, .8fr); align-items: end; }
+html[data-theme] .pline .ptotal { display: grid; justify-items: end; align-content: end; min-height: 42px; padding-bottom: 6px; }
+html[data-theme] .pline .ptotal b { font-size: 17px; }
+@media (max-width: 720px) {
+  html[data-theme] .pline .pwhat, html[data-theme] .pline .pwhat.three, html[data-theme] .pline .pnums { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  html[data-theme] .pline .pwhat > :first-child { grid-column: 1 / -1; }
+  html[data-theme] .supcard .figs b { font-size: 14px; }
+}
+html[data-theme] table.stmt tbody tr.carry td { background: color-mix(in srgb, var(--ink3) 9%, transparent); font-style: italic; }
+html[data-theme] table.stmt tfoot td { border-top: 2px solid var(--ink3); padding-top: 8px; }
+html[data-theme] table.stmt td.amt { text-align: end; }
+
+/* Damage at an event: the cost split between the customer and the hall. */
+html[data-theme] .dmg { display: grid; gap: 10px; padding: 12px 14px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); }
+html[data-theme] .dmg .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 14px; }
+html[data-theme] .splitbar { display: grid; gap: 6px; }
+html[data-theme] .splitbar .track { display: flex; height: 10px; border-radius: 99px; overflow: hidden; background: color-mix(in srgb, var(--ink3) 20%, transparent); }
+html[data-theme] .splitbar .track i { display: block; height: 100%; transition: width .4s var(--ease-out); }
+html[data-theme] .splitbar i.cust { background: var(--primary); }
+html[data-theme] .splitbar i.hall { background: var(--amber); }
+html[data-theme] .splitbar .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--ink2); }
+html[data-theme] .splitbar .legend span { display: inline-flex; align-items: center; gap: 6px; }
+html[data-theme] .splitbar .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+
 /* Pills and dots shared by the new lists. */
 html[data-theme] .dotchip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--sand); color: var(--ink2); white-space: nowrap; }
 html[data-theme] .dotchip::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }

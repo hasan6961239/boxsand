@@ -68,7 +68,9 @@ jobs:
               return 0
             fi
             git add docs/data || return 1
-            git commit -q -m "data: rates at $(date -u '+%Y-%m-%d %H:%M UTC')" || return 1
+            # [skip render] stops Render from starting a build (and mailing a
+            # failure) for every data commit; the site is static and lives on Netlify.
+            git commit -q -m "data: rates at $(date -u '+%Y-%m-%d %H:%M UTC') [skip render]" || return 1
             git push
           }
 

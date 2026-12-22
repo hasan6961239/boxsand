@@ -87,12 +87,14 @@ export const FEATURES = [
   'eventPricing', 'offers', 'multiDay', 'erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes',
   'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries',
   'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore',
+  'suppliers', 'damages',
 ] as const;
 /** Parts that work as soon as the developers allow them: the hall has no switch of its own for these. */
 export const SYSTEM_FEATURES: readonly Feature[] = [
   'erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes',
   'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries',
   'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore',
+  'suppliers', 'damages',
 ];
 export type Feature = (typeof FEATURES)[number];
 
@@ -136,6 +138,8 @@ export function hallFeatures(h: Pick<HallRow, 'features' | 'options'>): Record<F
     bookingPaper: allowed.bookingPaper,
     customerFood: allowed.customerFood,
     multiStore: allowed.multiStore,
+    suppliers: allowed.suppliers,
+    damages: allowed.damages,
   };
 }
 

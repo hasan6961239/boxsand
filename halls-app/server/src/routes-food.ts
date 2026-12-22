@@ -436,11 +436,11 @@ async function storeItemFull(env: Env, hallId: string, id: string) {
 const qtyText = (n: number, unit: string) => `${Number.isInteger(n) ? n : n.toFixed(2).replace(/0$/, '')}${unit ? ` ${unit}` : ''}`;
 
 /** The main place of a hall's store: there from the start, never retired. */
-const mainOf = (hallId: string) => `main-${hallId}`;
+export const mainOf = (hallId: string) => `main-${hallId}`;
 const MAIN_NAME = 'المخزن الرئيسي';
 
 /** The hall's store places, the main one first; a hall made after the stores came gets its main one here. */
-async function placesOf(env: Env, hallId: string): Promise<PlaceRow[]> {
+export async function placesOf(env: Env, hallId: string): Promise<PlaceRow[]> {
   const list = async () => (await env.DB.prepare('SELECT * FROM store_places WHERE hall_id = ? ORDER BY position, created_at').bind(hallId).all<PlaceRow>()).results;
   let rows = await list();
   if (!rows.some((p) => p.id === mainOf(hallId))) {
@@ -466,7 +466,7 @@ const placeIn = (places: PlaceRow[], id: string) => places.find((p) => p.id === 
  * The place a movement is in: the one asked for (while the hall may have more
  * than one), or the main one. A retired place takes nothing.
  */
-function placeFor(hall: HallBundle, places: PlaceRow[], v: unknown): PlaceRow {
+export function placeFor(hall: HallBundle, places: PlaceRow[], v: unknown): PlaceRow {
   const id = str(v, 80) || mainOf(hall.hall.id);
   const p = places.find((x) => x.id === id) ?? fail(400, 'BAD_INPUT', 'المخزن المختار غير موجود.');
   if (p.id !== mainOf(hall.hall.id)) multiStoreOn(hall);
@@ -475,11 +475,11 @@ function placeFor(hall: HallBundle, places: PlaceRow[], v: unknown): PlaceRow {
 }
 
 /** The item's total is always the sum of its places, so the two never drift apart. */
-const totalStatement = (db: D1Database, itemId: string) =>
+export const totalStatement = (db: D1Database, itemId: string) =>
   db.prepare('UPDATE store_items SET qty = (SELECT ROUND(COALESCE(SUM(qty), 0), 2) FROM store_stock WHERE item_id = ?) WHERE id = ?').bind(itemId, itemId);
 
 /** Adds `delta` (taken away when negative) to what one place holds, only when `guard` (SQL) holds. */
-const stockStatement = (db: D1Database, s: { hallId: string; itemId: string; placeId: string; delta: number }, guard: string, guardBinds: unknown[] = []) =>
+export const stockStatement = (db: D1Database, s: { hallId: string; itemId: string; placeId: string; delta: number }, guard: string, guardBinds: unknown[] = []) =>
   db
     .prepare(
       `INSERT INTO store_stock (item_id, place_id, hall_id, qty) SELECT ?, ?, ?, MAX(0, ?) WHERE ${guard}
@@ -1143,6 +1143,7 @@ export function foodRoutes(app: App) {
     const hallId = hall.hall.id;
     const m = await db.prepare(`${MOVE_SELECT} WHERE m.id = ? AND m.hall_id = ?`).bind(c.req.param('move'), hallId).first<MoveRow>();
     if (!m) fail(404, 'NOT_FOUND', 'هذه الحركة غير موجودة.');
+    if ((m as MoveRow & { invoice_id?: string | null }).invoice_id) fail(409, 'FROM_INVOICE', 'دخلت هذه الحركة مع فاتورة مورد. عدّل الفاتورة أو احذفها من «الحسابات» ← «الموردون والمشتريات».');
     const placeId = m!.place_id ?? mainOf(hallId);
     const where = placeId === mainOf(hallId) ? 'المخزن' : `«${m!.place_name ?? ''}»`;
     // What went out goes back into its place: not into one retired since.

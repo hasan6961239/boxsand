@@ -2794,6 +2794,282 @@ await check('pay: a monthly salary, wages by the event and by the day; advances,
   await good('PATCH', `/api/admin/halls/${lHall.id}`, { token: admin, json: { features: { payroll: true, staffEntries: true } } });
 });
 
+console.log('\nThe hall\'s accounts, second part: suppliers and what is bought from them, damage at events');
+const sStoreUrl = `/api/owner/halls/${lHall.id}/store`;
+const S = {};
+const stockAt = (item, placeId) => item.stock.find((x) => x.placeId === placeId)?.qty ?? 0;
+const storeItemOf = async (id) => (await good('GET', sStoreUrl, { token: lOwner })).items.find((i) => i.id === id);
+
+await check('suppliers: added, changed and retired, with the accounts permission only', async () => {
+  S.desk = await staffLogin('mona.desk', 'mona-desk-1');
+  await refused('GET', `${lUrl}/suppliers`, { token: S.desk }, 403, 'NO_PERMISSION');
+  await refused('GET', `${lUrl}/suppliers`, { token: owner }, 404, 'NOT_FOUND');
+  S.a = await good('POST', `${lUrl}/suppliers`, { token: L.acc, json: { name: 'مخازن الواحة للمواد الغذائية', phone: '091 333 4455', supplies: 'رز، زيت، سكر', notes: 'يورّد يوم الأحد' } });
+  eq(`${S.a.phone}|${S.a.supplies}|${S.a.active}|${S.a.left}`, '0913334455|رز، زيت، سكر|true|0', 'kept, its number tidied');
+  S.b = await good('POST', `${lUrl}/suppliers`, { token: lOwner, json: { name: 'ورشة التبريد الحديثة', phone: '021-444 1122' } });
+  eq(S.b.phone, '0214441122', 'a landline with its code');
+  await refused('POST', `${lUrl}/suppliers`, { token: lOwner, json: { name: 'مورد', phone: '12345' } }, 400, 'BAD_PHONE');
+  await refused('POST', `${lUrl}/suppliers`, { token: lOwner, json: { name: 'م' } }, 400, 'BAD_NAME');
+  await refused('POST', `${lUrl}/suppliers`, { token: lOwner, json: { name: ' ورشة التبريد الحديثة ' } }, 409, 'NAME_TAKEN');
+  const changed = await good('PATCH', `${lUrl}/suppliers/${S.b.id}`, { token: lOwner, json: { supplies: 'صيانة التكييف والثلاجات', active: false } });
+  eq(`${changed.supplies}|${changed.active}`, 'صيانة التكييف والثلاجات|false', 'changed and retired');
+  const list = await good('GET', `${lUrl}/suppliers`, { token: L.acc });
+  eq(list.suppliers.map((s) => s.name).join('|'), 'مخازن الواحة للمواد الغذائية|ورشة التبريد الحديثة', 'the active first');
+  const gone = await good('POST', `${lUrl}/suppliers`, { token: lOwner, json: { name: 'مورد بالخطأ' } });
+  await good('DELETE', `${lUrl}/suppliers/${gone.id}`, { token: lOwner });
+  await refused('PATCH', `${lUrl}/suppliers/${gone.id}`, { token: lOwner, json: { notes: 'x' } }, 404, 'NOT_FOUND');
+});
+
+await check('a supplier\'s invoice: supplies into the place chosen for each line at their cost, the other lines as expenses, part paid at once', async () => {
+  S.rice = await good('POST', sStoreUrl, { token: lOwner, json: { name: 'رز بسمتي', unit: 'كيلو', minQty: 10 } });
+  S.oil = await good('POST', sStoreUrl, { token: lOwner, json: { name: 'زيت ذرة', unit: 'لتر' } });
+  const places = await good('POST', `${sStoreUrl}/places`, { token: lOwner, json: { name: 'مخزن المطبخ' } });
+  S.main = places.find((p) => p.main).id;
+  S.kitchen = places.find((p) => !p.main).id;
+  const form = await good('GET', `${lUrl}/purchases/form`, { token: L.acc });
+  ok(form.items.some((i) => i.id === S.rice.id && i.unit === 'كيلو'), 'the store\'s supplies, for an accountant without the kitchen\'s permission');
+  eq(form.places.map((p) => p.name).join('|'), 'المخزن الرئيسي|مخزن المطبخ', 'its places');
+  ok(form.types.presets.some((t) => t.key === 'maintenance'), 'the types of expense');
+  S.D2 = addDaysIso(today, -2);
+  const before = await good('GET', `${lUrl}/report?from=${S.D2}&to=${S.D2}`, { token: lOwner });
+  S.reportBefore = before;
+  const body = {
+    supplierId: S.a.id, number: 'F-1001', date: S.D2, note: 'توريد أول الشهر',
+    lines: [
+      { itemId: S.rice.id, qty: 50, unitPrice: 3.5 },
+      { itemId: S.oil.id, name: 'زيت ذرة 1.5 لتر', qty: '٢٠', unit: 'لتر', unitPrice: '12.25', placeId: S.kitchen },
+      { name: 'صيانة الثلاجة', qty: 1, unit: 'خدمة', unitPrice: 150, grp: 'other', type: 'maintenance' },
+    ],
+    payment: { amount: 200, method: 'cash' },
+  };
+  // What is refused first.
+  await refused('POST', `${lUrl}/purchases`, { token: L.acc, json: { ...body, lines: [] } }, 400, 'NO_LINES');
+  await refused('POST', `${lUrl}/purchases`, { token: L.acc, json: { ...body, lines: [{ name: 'شيء', qty: 1, unitPrice: 5 }] } }, 400, 'BAD_INPUT');
+  await refused('POST', `${lUrl}/purchases`, { token: L.acc, json: { ...body, lines: [{ itemId: S.rice.id, qty: 2.555, unitPrice: 1 }] } }, 400, 'BAD_INPUT');
+  await refused('POST', `${lUrl}/purchases`, { token: L.acc, json: { ...body, lines: [{ itemId: 'nope', qty: 1, unitPrice: 1 }] } }, 400, 'BAD_INPUT');
+  await refused('POST', `${lUrl}/purchases`, { token: L.acc, json: { ...body, lines: [{ itemId: S.rice.id, qty: 1, unitPrice: 0 }] } }, 400, 'BAD_INPUT');
+  await refused('POST', `${lUrl}/purchases`, { token: L.acc, json: { ...body, date: addDaysIso(today, 3) } }, 400, 'BAD_DATE');
+  await refused('POST', `${lUrl}/purchases`, { token: L.acc, json: { ...body, payment: { amount: 9999 } } }, 400, 'BAD_INPUT');
+  await refused('POST', `${lUrl}/purchases`, { token: L.acc, json: { ...body, supplierId: S.b.id } }, 409, 'SUPPLIER_OFF');
+  await refused('POST', `${lUrl}/purchases`, { token: S.desk, json: body }, 403, 'NO_PERMISSION');
+  eq((await storeItemOf(S.rice.id)).qty, 0, 'nothing entered the store meanwhile');
+  const inv = await good('POST', `${lUrl}/purchases`, { token: L.acc, json: body });
+  S.inv1 = inv;
+  eq(inv.lines.map((l) => `${l.name}:${l.qty}:${l.unit}:${l.unitPrice}:${l.total}`).join('|'), 'رز بسمتي:50:كيلو:3.5:175|زيت ذرة 1.5 لتر:20:لتر:12.25:245|صيانة الثلاجة:1:خدمة:150:150', 'the lines, names and units from the store unless written');
+  eq(`${inv.total}|${inv.paid}|${inv.left}|${inv.status}`, '570|200|370|part', 'the total, what was paid at once and what is left');
+  eq(inv.lines.map((l) => l.placeName ?? l.typeName).join('|'), 'المخزن الرئيسي|مخزن المطبخ|صيانة', 'each line where it went');
+  eq(`${inv.payments.length}|${inv.payments[0].date}|${inv.payments[0].byName}`, `1|${S.D2}|سعاد المحاسبة`, 'paid on the invoice\'s day');
+  const rice = await storeItemOf(S.rice.id);
+  const oil = await storeItemOf(S.oil.id);
+  eq(`${stockAt(rice, S.main)}|${stockAt(oil, S.kitchen)}|${oil.qty}`, '50|20|20', 'into the store, each in its place');
+  const moves = await good('GET', `${sStoreUrl}/moves?itemId=${S.rice.id}&from=${addDaysIso(today, -10)}&to=${today}`, { token: lOwner });
+  eq(moves.map((m) => `${m.kind}:${m.qty}:${m.cost}:${m.date}:${m.party}:${m.note}`).join('|'), `in:50:175:${S.D2}:مخازن الواحة للمواد الغذائية:فاتورة مورد رقم F-1001`, 'on the invoice\'s day, at its cost, from the supplier');
+  // A movement an invoice made is changed with the invoice, not from the store.
+  await refused('DELETE', `${sStoreUrl}/moves/${moves[0].id}`, { token: lOwner }, 409, 'FROM_INVOICE');
+});
+
+await check('the statement counts each purchase once: an invoice\'s store movements are not store purchases again', async () => {
+  // A plain purchase written on the store, the same day: counted as it always was.
+  await good('POST', `${sStoreUrl}/moves`, { token: lOwner, json: { itemId: S.oil.id, kind: 'in', qty: 5, cost: 100, party: 'محل الحي', date: S.D2 } });
+  const r = await good('GET', `${lUrl}/report?from=${S.D2}&to=${S.D2}`, { token: lOwner });
+  const b = S.reportBefore;
+  eq(r.spent.total - b.spent.total, 570 + 100, 'the invoice once, and the plain purchase');
+  eq(r.spent.store - b.spent.store, 100, 'store purchases: only the one written on the store');
+  eq(r.spent.purchases - (b.spent.purchases ?? 0), 570, 'suppliers\' invoices, whole, on their date');
+  eq(r.spent.byGroup.products - b.spent.byGroup.products, 175 + 245 + 100, 'supplies under products');
+  eq(r.spent.byGroup.other - b.spent.byGroup.other, 150, 'the repair under other expenses');
+  eq(r.spent.byType.find((t) => t.type === 'auto:store').amount, 175 + 245 + 100, 'all store purchases together, each once');
+  eq(r.net, r.received.total - r.spent.total, 'the net');
+  const e = await good('GET', `${lUrl}/expenses?from=${S.D2}&to=${S.D2}`, { token: lOwner });
+  eq(`${e.store.amount}|${e.store.moves}|${e.purchases.amount}|${e.purchases.invoices}`, '100|1|570|1', 'the expenses page: store purchases and invoices apart');
+  eq(`${e.purchases.byGroup.products}|${e.purchases.byGroup.other}`, '420|150', 'by group');
+  eq(e.total, e.items.reduce((n, x) => n + x.amount, 0) + e.wages.amount + e.store.amount + e.payroll.amount + e.purchases.amount, 'the total');
+  eq(r.dues.suppliers.total, 370, 'what the hall owes its suppliers');
+  eq(r.dues.suppliers.list.map((s) => `${s.name}:${s.owed}`).join(), 'مخازن الواحة للمواد الغذائية:370', 'who');
+});
+
+await check('bought on credit: the money leaves the register only on the days it is paid, for what is paid', async () => {
+  let g = await good('GET', `${lUrl}/ledger?from=${S.D2}&to=${today}`, { token: lOwner });
+  let d2 = g.days.find((d) => d.date === S.D2);
+  eq(d2.lines.filter((l) => l.kind === 'supplier').map((l) => `${l.label}:${l.amount}`).join(), 'دفعة للمورد مخازن الواحة للمواد الغذائية:-200', 'what was paid at once');
+  eq(d2.lines.filter((l) => l.kind === 'store').map((l) => l.amount).join(), '-100', 'the plain store purchase; none for the invoice\'s supplies');
+  ok(!d2.lines.some((l) => l.amount === -570 || l.amount === -175), 'the invoice itself moves no money');
+  const balance = g.balance;
+  // A payment on the account today.
+  const p = await good('POST', `${lUrl}/suppliers/${S.a.id}/payments`, { token: L.acc, json: { amount: 100, method: 'transfer', note: 'تحويل من حساب الصالة' } });
+  eq(`${p.payment.date}|${p.payment.invoiceId}|${p.supplier.left}`, `${today}|null|270`, 'on the account, today');
+  S.pay100 = p.payment;
+  g = await good('GET', `${lUrl}/ledger?from=${S.D2}&to=${today}`, { token: lOwner });
+  eq(g.balance, balance - 100, 'out of the register today');
+  ok(g.days[0].lines.some((l) => l.kind === 'supplier' && l.amount === -100 && l.detail.includes('تحويل')), 'with its way');
+  // Taken back: the money is back.
+  await good('DELETE', `${lUrl}/supplier-payments/${S.pay100.id}`, { token: L.acc });
+  eq((await good('GET', `${lUrl}/ledger?from=${S.D2}&to=${today}`, { token: lOwner })).balance, balance, 'a payment taken back returns to the register');
+  await refused('DELETE', `${lUrl}/supplier-payments/${S.pay100.id}`, { token: L.acc }, 404, 'NOT_FOUND');
+  S.pay100 = (await good('POST', `${lUrl}/suppliers/${S.a.id}/payments`, { token: L.acc, json: { amount: 100 } })).payment;
+});
+
+await check('payments: any amount, any day, for an invoice or on the account (oldest first), never more than is left', async () => {
+  S.D1 = addDaysIso(today, -1);
+  S.inv2 = await good('POST', `${lUrl}/purchases`, { token: lOwner, json: { supplierId: S.a.id, number: 'F-1002', date: S.D1, lines: [{ itemId: S.rice.id, qty: 30, unitPrice: 3.5, placeId: S.kitchen }] } });
+  eq(`${S.inv2.total}|${S.inv2.status}`, '105|credit', 'all on credit');
+  await refused('POST', `${lUrl}/suppliers/${S.a.id}/payments`, { token: L.acc, json: { amount: 376 } }, 409, 'TOO_MUCH');
+  await refused('POST', `${lUrl}/suppliers/${S.a.id}/payments`, { token: L.acc, json: { amount: 10, date: addDaysIso(today, 4) } }, 400, 'BAD_DATE');
+  await refused('POST', `${lUrl}/suppliers/${S.a.id}/payments`, { token: L.acc, json: { amount: 0 } }, 400, 'BAD_INPUT');
+  const onAccount = await good('POST', `${lUrl}/suppliers/${S.a.id}/payments`, { token: L.acc, json: { amount: 300, date: S.D1, method: 'cheque' } });
+  S.pay300 = onAccount.payment;
+  eq(onAccount.supplier.left, 75, 'left for the supplier');
+  let one = await good('GET', `${lUrl}/purchases/${S.inv1.id}`, { token: L.acc });
+  let two = await good('GET', `${lUrl}/purchases/${S.inv2.id}`, { token: L.acc });
+  eq(`${one.left}|${one.status}|${two.left}|${two.status}`, '0|paid|75|part', 'the oldest invoice settled first');
+  await refused('POST', `${lUrl}/suppliers/${S.a.id}/payments`, { token: L.acc, json: { amount: 76, invoiceId: S.inv2.id } }, 409, 'TOO_MUCH');
+  await refused('POST', `${lUrl}/suppliers/${S.a.id}/payments`, { token: L.acc, json: { amount: 1, invoiceId: S.inv1.id } }, 409, 'NOTHING_LEFT');
+  await refused('POST', `${lUrl}/suppliers/${S.b.id}/payments`, { token: L.acc, json: { amount: 1, invoiceId: S.inv2.id } }, 400, 'BAD_INPUT');
+  S.pay75 = (await good('POST', `${lUrl}/suppliers/${S.a.id}/payments`, { token: L.acc, json: { amount: 75, invoiceId: S.inv2.id } })).payment;
+  two = await good('GET', `${lUrl}/purchases/${S.inv2.id}`, { token: L.acc });
+  eq(`${two.left}|${two.status}|${two.payments.length}`, '0|paid|1', 'paid in full');
+  await refused('POST', `${lUrl}/suppliers/${S.a.id}/payments`, { token: L.acc, json: { amount: 1 } }, 409, 'NOTHING_LEFT');
+  // A payment corrected: never above what is left.
+  await refused('PATCH', `${lUrl}/supplier-payments/${S.pay75.id}`, { token: L.acc, json: { amount: 80 } }, 409, 'TOO_MUCH');
+  const fixed = await good('PATCH', `${lUrl}/supplier-payments/${S.pay75.id}`, { token: L.acc, json: { amount: 70, method: 'transfer', note: 'صُحّح' } });
+  eq(`${fixed.amount}|${fixed.method}|${fixed.note}`, '70|transfer|صُحّح', 'corrected');
+  const sup = await good('GET', `${lUrl}/suppliers/${S.a.id}`, { token: L.acc });
+  eq(`${sup.supplier.invoiced}|${sup.supplier.paid}|${sup.supplier.left}|${sup.supplier.invoices}|${sup.supplier.open}`, '675|670|5|2|1', 'the supplier at a glance');
+  eq(sup.invoices.map((i) => i.number).join(), 'F-1002,F-1001', 'newest first');
+  const list = await good('GET', `${lUrl}/purchases?from=${S.D2}&to=${today}`, { token: L.acc });
+  eq(`${list.invoices.length}|${list.total}|${list.left}|${list.paid.amount}`, '2|675|5|670', 'the invoices of these days, what is left of them and what was paid');
+});
+
+await check('the supplier\'s statement: invoices and payments in order, the balance after each, from a day on', async () => {
+  const st = await good('GET', `${lUrl}/suppliers/${S.a.id}/statement`, { token: L.acc });
+  eq(st.rows.map((r) => `${r.kind}:${r.debit || -r.credit}:${r.balance}`).join('|'), 'invoice:570:570|payment:-200:370|invoice:105:475|payment:-300:175|payment:-100:75|payment:-70:5', 'in order (by day, then as written), with the running balance');
+  eq(`${st.opening}|${st.closing}|${st.totals.invoiced}|${st.totals.paid}`, '0|5|675|670', 'opening and closing');
+  eq(st.rows[0].label, 'فاتورة رقم F-1001', 'named by number');
+  eq(st.rows[0].detail, 'رز بسمتي، زيت ذرة 1.5 لتر، صيانة الثلاجة', 'with what it was');
+  eq(st.rows[3].label, 'دفعة على الحساب', 'a payment on the account');
+  const later = await good('GET', `${lUrl}/suppliers/${S.a.id}/statement?from=${S.D1}`, { token: L.acc });
+  eq(`${later.opening}|${later.rows.length}|${later.closing}`, '370|4|5', 'from a day on: the balance of the day before');
+  await refused('GET', `${lUrl}/suppliers/${S.a.id}/statement?from=${today}&to=${S.D2}`, { token: L.acc }, 400, 'BAD_DATE');
+});
+
+await check('an invoice changed or removed: its supplies follow; refused when they were used, or while payments cover it', async () => {
+  // Removing: its own payments first, then what the account's payments cover.
+  await refused('DELETE', `${lUrl}/purchases/${S.inv2.id}`, { token: lOwner }, 409, 'HAS_PAYMENTS');
+  await good('DELETE', `${lUrl}/supplier-payments/${S.pay75.id}`, { token: lOwner });
+  await refused('DELETE', `${lUrl}/purchases/${S.inv2.id}`, { token: lOwner }, 409, 'PAID_OVER');
+  await good('PATCH', `${lUrl}/supplier-payments/${S.pay300.id}`, { token: lOwner, json: { amount: 200 } });
+  // Rice from the kitchen went out since: the invoice that brought it cannot be taken back.
+  const out = await good('POST', `${sStoreUrl}/moves`, { token: lOwner, json: { itemId: S.rice.id, kind: 'out', qty: 10, placeId: S.kitchen, party: 'المطبخ' } });
+  await refused('DELETE', `${lUrl}/purchases/${S.inv2.id}`, { token: lOwner }, 409, 'STOCK_USED');
+  eq(stockAt(await storeItemOf(S.rice.id), S.kitchen), 20, 'the store untouched');
+  await good('DELETE', `${sStoreUrl}/moves/${out.move.id}`, { token: lOwner });
+  await good('DELETE', `${lUrl}/purchases/${S.inv2.id}`, { token: lOwner });
+  let rice = await storeItemOf(S.rice.id);
+  eq(`${stockAt(rice, S.kitchen)}|${stockAt(rice, S.main)}|${rice.qty}`, '0|50|50', 'its supplies went back out');
+  await refused('GET', `${lUrl}/purchases/${S.inv2.id}`, { token: lOwner }, 404, 'NOT_FOUND');
+  // Changing: the store follows the difference only.
+  const lines = S.inv1.lines.map((l) => ({ itemId: l.itemId, placeId: l.placeId, name: l.name, qty: l.qty, unit: l.unit, unitPrice: l.unitPrice, grp: l.grp, type: l.type }));
+  lines[0].qty = 45;
+  const changed = await good('PATCH', `${lUrl}/purchases/${S.inv1.id}`, { token: L.acc, json: { lines, number: 'F-1001A' } });
+  eq(`${changed.total}|${changed.number}|${changed.lines[0].total}`, '553|F-1001A|158', 'the new total, rounded to the dinar');
+  rice = await storeItemOf(S.rice.id);
+  eq(`${stockAt(rice, S.main)}|${rice.qty}`, '45|45', 'five kilos less');
+  const moves = await good('GET', `${sStoreUrl}/moves?itemId=${S.rice.id}&from=${addDaysIso(today, -10)}&to=${today}`, { token: lOwner });
+  eq(moves.filter((m) => m.note.includes('F-1001')).map((m) => `${m.qty}:${m.cost}:${m.note}`).join(), '45:158:فاتورة مورد رقم F-1001A', 'one movement, as the invoice is now');
+  // Below what is paid on it: refused.
+  await refused('PATCH', `${lUrl}/purchases/${S.inv1.id}`, { token: L.acc, json: { lines: [{ name: 'صيانة', qty: 1, unitPrice: 150, grp: 'other', type: 'maintenance' }] } }, 409, 'PAID_OVER');
+  // Taking back supplies already used: refused, and nothing changes.
+  await good('POST', `${sStoreUrl}/moves`, { token: lOwner, json: { itemId: S.rice.id, kind: 'out', qty: 40, placeId: S.main, party: 'المطبخ' } });
+  lines[0].qty = 30;
+  await refused('PATCH', `${lUrl}/purchases/${S.inv1.id}`, { token: L.acc, json: { lines } }, 409, 'STOCK_USED');
+  eq((await good('GET', `${lUrl}/purchases/${S.inv1.id}`, { token: L.acc })).total, 553, 'the invoice as it was');
+  // A date moved: its supplies' movement moves with it.
+  const moved = await good('PATCH', `${lUrl}/purchases/${S.inv1.id}`, { token: L.acc, json: { date: S.D1 } });
+  eq(`${moved.date}|${moved.total}`, `${S.D1}|553`, 'a new date, the same lines');
+  const m2 = await good('GET', `${sStoreUrl}/moves?itemId=${S.oil.id}&from=${addDaysIso(today, -10)}&to=${today}`, { token: lOwner });
+  eq(m2.find((m) => m.note.includes('F-1001')).date, S.D1, 'the movement on the new date');
+  const audit = await good('GET', '/api/admin/audit', { token: admin });
+  ok(['accounts.purchase', 'accounts.purchase.update', 'accounts.purchase.remove', 'accounts.supplier_payment', 'accounts.supplier_payment.update', 'accounts.supplier_payment.remove'].every((a) => audit.some((x) => x.action === a)), 'every change in the log');
+});
+
+await check('damage at an event: the customer\'s share on the bill and the papers, the hall\'s a maintenance expense that follows it', async () => {
+  S.past = await good('POST', `/api/owner/halls/${lHall.id}/bookings`, { token: lOwner, json: { date: addDaysIso(today, -3), periodId: lHall.periods[0].id, customerName: 'عرس آل الفيتوري', customerPhone: '0925557788', guests: 250, eventType: 'عرس', status: 'confirmed' } });
+  const dUrl = `${lUrl}/bookings/${S.past.id}/damages`;
+  const before = await good('GET', `${lUrl}/bookings/${S.past.id}`, { token: L.acc });
+  await refused('POST', `${lUrl}/bookings/${L.booking.id}/damages`, { token: L.acc, json: { what: 'كسر', cost: 100 } }, 409, 'NOT_YET');
+  await refused('POST', dUrl, { token: L.acc, json: { what: 'كسر كراسي', cost: 600, customerShare: 601 } }, 400, 'BAD_INPUT');
+  await refused('POST', dUrl, { token: L.acc, json: { what: 'كسر كراسي', cost: 0 } }, 400, 'BAD_INPUT');
+  await refused('POST', dUrl, { token: L.acc, json: { what: 'ك', cost: 100 } }, 400, 'BAD_NAME');
+  await refused('POST', dUrl, { token: L.acc, json: { what: 'كسر كراسي', cost: 100, date: today } }, 400, 'BAD_DATE');
+  await refused('POST', dUrl, { token: S.desk, json: { what: 'كسر كراسي', cost: 100 } }, 403, 'NO_PERMISSION');
+  let a = await good('POST', dUrl, { token: L.acc, json: { what: 'كسر 3 كراسي ذهبية', cost: 600, customerShare: 400, note: 'اتفقنا مع العريس' } });
+  const line = a.lines.find((l) => l.kind === 'damage');
+  eq(`${line.label}|${line.amount}|${line.detail}`, 'أضرار: كسر 3 كراسي ذهبية|400|من كلفة 600 د.ل', 'its own line on the bill');
+  eq(`${a.totals.damages}|${a.totals.bill - before.totals.bill}|${a.totals.remaining - before.totals.remaining}`, '400|400|400', 'on the bill and what is left');
+  const dmg = a.damages[0];
+  eq(`${dmg.cost}|${dmg.customerShare}|${dmg.hallShare}|${dmg.date}|${dmg.byName}`, `600|400|200|${S.past.date}|سعاد المحاسبة`, 'the split, on the day of the event');
+  // The hall's share: an expense of maintenance on that day, changed only from the damage.
+  let e = await good('GET', `${lUrl}/expenses?from=${S.past.date}&to=${S.past.date}`, { token: lOwner });
+  let mine = e.items.find((x) => x.damageId === dmg.id);
+  eq(`${mine.amount}|${mine.grp}|${mine.typeName}|${mine.bookingId}|${mine.note}`, `200|other|صيانة|${S.past.id}|أضرار: كسر 3 كراسي ذهبية`, 'the hall\'s share');
+  await refused('PATCH', `${lUrl}/expenses/${mine.id}`, { token: lOwner, json: { amount: 1 } }, 409, 'FROM_DAMAGE');
+  await refused('DELETE', `${lUrl}/expenses/${mine.id}`, { token: lOwner }, 409, 'FROM_DAMAGE');
+  // The statement: the customer's share with the events' value, the hall's with what was spent.
+  const r = await good('GET', `${lUrl}/report?from=${S.past.date}&to=${S.past.date}`, { token: lOwner });
+  eq(r.sales.damages, 400, 'the customer\'s share');
+  eq(r.sales.total, r.sales.rent + r.sales.food + r.sales.extras + r.sales.charges + r.sales.damages, 'in the total');
+  ok(r.spent.byType.some((t) => t.type === 'maintenance' && t.amount >= 200), 'the hall\'s share, as maintenance');
+  const owing = r.dues.customers.find((x) => x.bookingId === S.past.id);
+  eq(owing.remaining, a.totals.remaining, 'what the customer owes, with the damage');
+  const g = await good('GET', `${lUrl}/ledger?from=${S.past.date}&to=${S.past.date}`, { token: lOwner });
+  ok(g.days[0].lines.some((l) => l.kind === 'expense' && l.amount === -200 && l.label === 'صيانة'), 'the hall\'s share in the register');
+  // The invoice and the contract print it.
+  for (const kind of ['invoice', 'contract', 'confirm']) {
+    const link = await good('POST', `${lUrl}/bookings/${S.past.id}/invoice`, { token: L.acc, json: { kind } });
+    const html = htmlOf(await api('GET', link.path));
+    if (kind === 'confirm') ok(html.includes(String(a.totals.bill.toLocaleString('en-US'))), 'the confirmation\'s value includes it');
+    else ok(html.includes('أضرار: كسر 3 كراسي ذهبية'), `the ${kind} lists it`);
+  }
+  // Changed: all on the customer, then all on the hall.
+  a = await good('PATCH', `${lUrl}/damages/${dmg.id}`, { token: L.acc, json: { customerShare: 600 } });
+  eq(a.lines.find((l) => l.kind === 'damage').amount, 600, 'all on the customer');
+  e = await good('GET', `${lUrl}/expenses?from=${S.past.date}&to=${S.past.date}`, { token: lOwner });
+  eq(e.items.some((x) => x.damageId === dmg.id), false, 'nothing is the hall\'s');
+  a = await good('PATCH', `${lUrl}/damages/${dmg.id}`, { token: L.acc, json: { cost: 450, customerShare: 0, what: 'كسر كرسيين' } });
+  eq(a.lines.some((l) => l.kind === 'damage'), false, 'nothing on the bill');
+  e = await good('GET', `${lUrl}/expenses?from=${S.past.date}&to=${S.past.date}`, { token: lOwner });
+  mine = e.items.find((x) => x.damageId === dmg.id);
+  eq(`${mine.amount}|${mine.note}`, '450|أضرار: كسر كرسيين', 'all the hall\'s');
+  await refused('PATCH', `${lUrl}/damages/${dmg.id}`, { token: L.acc, json: { customerShare: 451 } }, 400, 'BAD_INPUT');
+  // Removed: off the bill and off the expenses.
+  a = await good('DELETE', `${lUrl}/damages/${dmg.id}`, { token: L.acc });
+  eq(`${a.damages.length}|${a.totals.bill}`, `0|${before.totals.bill}`, 'gone from the account');
+  e = await good('GET', `${lUrl}/expenses?from=${S.past.date}&to=${S.past.date}`, { token: lOwner });
+  eq(e.items.some((x) => x.damageId === dmg.id), false, 'and the hall\'s share with it');
+  await refused('DELETE', `${lUrl}/damages/${dmg.id}`, { token: L.acc }, 404, 'NOT_FOUND');
+  S.damage = (await good('POST', dUrl, { token: lOwner, json: { what: 'ضياع مفرش طاولة', cost: 80, customerShare: 80 } })).damages[0];
+});
+
+await check('with suppliers or damage withheld by the developers, they are refused and hidden; the hall works as before', async () => {
+  await good('PATCH', `/api/admin/halls/${lHall.id}`, { token: admin, json: { features: { suppliers: false, damages: false } } });
+  const mineHall = (await good('GET', '/api/owner/halls', { token: lOwner })).find((x) => x.id === lHall.id);
+  eq(`${mineHall.allowed.suppliers}|${mineHall.allowed.damages}`, 'false|false', 'the page is told');
+  await refused('GET', `${lUrl}/suppliers`, { token: lOwner }, 403, 'NOT_ALLOWED');
+  await refused('GET', `${lUrl}/purchases/form`, { token: lOwner }, 403, 'NOT_ALLOWED');
+  await refused('POST', `${lUrl}/purchases`, { token: lOwner, json: { supplierId: S.a.id, lines: [{ itemId: S.rice.id, qty: 1, unitPrice: 1 }] } }, 403, 'NOT_ALLOWED');
+  await refused('POST', `${lUrl}/suppliers/${S.a.id}/payments`, { token: lOwner, json: { amount: 1 } }, 403, 'NOT_ALLOWED');
+  await refused('DELETE', `${lUrl}/supplier-payments/${S.pay100.id}`, { token: lOwner }, 403, 'NOT_ALLOWED');
+  await refused('POST', `${lUrl}/bookings/${S.past.id}/damages`, { token: lOwner, json: { what: 'كسر', cost: 10 } }, 403, 'NOT_ALLOWED');
+  await refused('PATCH', `${lUrl}/damages/${S.damage.id}`, { token: lOwner, json: { cost: 10 } }, 403, 'NOT_ALLOWED');
+  const r = await good('GET', `${lUrl}/report?from=${S.D2}&to=${today}`, { token: lOwner });
+  eq(r.dues.suppliers, null, 'no suppliers among what is owed');
+  // What was already bought or damaged stays in the money: it was real.
+  ok(r.spent.purchases > 0, 'the invoices still counted once');
+  eq((await good('GET', `${lUrl}/bookings/${S.past.id}`, { token: lOwner })).totals.damages, 80, 'and the damage still on the bill');
+  await good('PATCH', `/api/admin/halls/${lHall.id}`, { token: admin, json: { features: { suppliers: true, damages: true } } });
+  eq((await good('GET', `${lUrl}/suppliers`, { token: lOwner })).suppliers.length, 2, 'back');
+});
+
 console.log('\nProduction configuration');
 const prod = runtime({});
 const prodDb = await prod.getD1Database('DB');
