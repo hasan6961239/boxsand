@@ -2182,7 +2182,7 @@ const PAY_METHODS = { cash: 'نقداً', transfer: 'تحويل', card: 'بطا�
 const GROUPS = { equipment: 'معدات', products: 'منتجات', staff: 'عمال وموظفين', other: 'مصاريف أخرى' };
 const GROUP_HINT = {
   equipment: 'تُسجَّل مصروفاً يوم شرائها.',
-  products: 'مشتريات المخزن المكتوب مبلغها تُحسب وحدها، فلا تسجّلها هنا مرة ثانية.',
+  products: 'مشتريات المخزن المكتوب مبلغها وفواتير الموردين تُحسب وحدها، فلا تسجّلها هنا مرة ثانية.',
   staff: 'أجور الحضور والرواتب المصروفة من «الرواتب» تُحسب وحدها. سجّل هنا ما سواها، كعمال اليومية من خارج الصالة.',
   other: '',
 };
@@ -2276,7 +2276,7 @@ const pctChip = (paid, bill) => {
 async function accountsPage() {
   const x = hall();
   // A part switched off while its tab was open: back to the summary.
-  if ((accountsState.tab === 'ledger' && !allowed('ledger')) || (accountsState.tab === 'payroll' && !allowed('payroll'))) accountsState.tab = 'summary';
+  if ((accountsState.tab === 'ledger' && !allowed('ledger')) || (accountsState.tab === 'payroll' && !allowed('payroll')) || (accountsState.tab === 'suppliers' && !allowed('suppliers'))) accountsState.tab = 'summary';
   const { tab, span } = accountsState;
   const { from, to } = spanDays(span);
   const base = `/api/owner/halls/${x.id}/accounts`;
@@ -2284,21 +2284,24 @@ async function accountsPage() {
   accountsState.ledgerTo ??= t;
   accountsState.month ??= t.slice(0, 7);
   const ledgerFrom = plusDays(accountsState.ledgerTo, -13);
-  const [report, expenses, types, settings, ledger, payroll] = await Promise.all([
+  const [report, expenses, types, settings, ledger, payroll, suppliers, purchases] = await Promise.all([
     api('GET', `${base}/report?from=${from}&to=${to}`),
     tab === 'expenses' ? api('GET', `${base}/expenses?from=${from}&to=${to}`) : null,
     tab === 'expenses' ? api('GET', `${base}/expense-types`) : null,
     tab === 'summary' || tab === 'ledger' ? api('GET', `${base}/settings`) : null,
     tab === 'ledger' && allowed('ledger') ? api('GET', `${base}/ledger?from=${ledgerFrom}&to=${accountsState.ledgerTo}`) : null,
     tab === 'payroll' && allowed('payroll') ? api('GET', `${base}/payroll?month=${accountsState.month}`) : null,
+    tab === 'suppliers' ? api('GET', `${base}/suppliers`) : null,
+    tab === 'suppliers' ? api('GET', `${base}/purchases?from=${from}&to=${to}`) : null,
   ]);
   const dues = report.dues;
-  const duesCount = dues.customers.length + dues.refunds.length + (dues.wages ? 1 : 0);
+  const duesCount = dues.customers.length + dues.refunds.length + (dues.wages ? 1 : 0) + (dues.suppliers?.list.length ?? 0);
   const TABS = [
     ['summary', 'الملخص'],
     allowed('ledger') ? ['ledger', 'دفتر اليومية'] : null,
     ['expenses', 'المصروفات'],
     allowed('payroll') ? ['payroll', 'الرواتب'] : null,
+    allowed('suppliers') ? ['suppliers', 'الموردون والمشتريات'] : null,
     ['dues', duesCount ? `المستحقات (${num(duesCount)})` : 'المستحقات'],
   ].filter(Boolean);
   const tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'العرض' },
@@ -2313,15 +2316,19 @@ async function accountsPage() {
     ledger: 'كل ما دخل وما خرج، يوماً بيوم، والرصيد آخر كل يوم',
     expenses: 'المصروفات التشغيلية: معدات، منتجات، عمال وموظفين، ومصاريف أخرى',
     payroll: 'أجر كل موظف في الشهر: المستحق والمدفوع والباقي',
+    suppliers: 'من تشتري منهم الصالة: فواتيرهم بأصنافها، ما دُفع وما بقي، وكشف حساب كل مورد',
     dues: 'ما بقي على الزبائن، وما على الصالة إرجاعه أو دفعه',
   };
-  const add = tab === 'expenses' ? h('button', { class: 'btn primary', type: 'button', onclick: () => expenseDialog(x, null, types) }, icon('plus'), 'مصروف جديد') : null;
+  const add = tab === 'expenses' ? h('button', { class: 'btn primary', type: 'button', onclick: () => expenseDialog(x, null, types) }, icon('plus'), 'مصروف جديد')
+    : tab === 'suppliers' ? [h('button', { class: 'btn', type: 'button', onclick: () => supplierDialog(x, null) }, 'مورد جديد'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => purchaseDialog(x, null) }, icon('plus'), 'فاتورة مورد')] : null;
   const body = tab === 'expenses' ? expensesView(x, expenses, types)
+    : tab === 'suppliers' ? suppliersView(x, suppliers, purchases)
     : tab === 'dues' ? duesView(x, report)
     : tab === 'ledger' ? (ledger ? ledgerView(x, ledger, settings) : null)
     : tab === 'payroll' ? (payroll ? payrollView(x, payroll) : null)
     : summaryView(x, report, settings.contractTerms);
-  return [pageHead('الحسابات', subs[tab], tabs, add), h('div', { class: 'grid' }, spans, body)];
+  return [pageHead('الحسابات', subs[tab], tabs, ...[add].flat()), h('div', { class: 'grid' }, spans, body)];
 }
 
 function summaryView(x, r, terms) {
@@ -2338,13 +2345,15 @@ function summaryView(x, r, terms) {
       tileOf('دخل الصالة من الحجوزات', money(r.received.total), r.received.refunds ? `بعد إرجاع ${money(r.received.refunds)}` : 'عربون ودفعات'),
       tileOf('المصروفات التشغيلية', money(r.spent.total)),
       tileOf('قيمة المناسبات المؤكدة', money(r.sales.total), r.sales.events ? eventsText(r.sales.events) : 'لا مناسبات'),
-      tileOf('على الزبائن الآن', money(r.dues.customersTotal), r.dues.customers.length ? bookingsText(r.dues.customers.length) : 'لا أحد')),
+      tileOf('على الزبائن الآن', money(r.dues.customersTotal), r.dues.customers.length ? bookingsText(r.dues.customers.length) : 'لا أحد'),
+      r.dues.suppliers ? tileOf('علينا للموردين', money(r.dues.suppliers.total), r.dues.suppliers.list.length ? suppliersText(r.dues.suppliers.list.length) : 'لا شيء علينا') : null),
     empty ? h('div', { class: 'card empty' }, 'لا حركة في هذه المدة. اختر مدة أخرى من الأعلى.') : null,
     r.sales.total || r.received.total || r.received.refunds ? h('div', { class: 'cols', style: 'align-items:start;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr))' },
       r.sales.total ? h('section', { class: 'card grid', style: 'gap:8px' }, h('h2', { style: 'margin:0' }, 'قيمة المناسبات المؤكدة'),
         h('div', { class: 'kvs' }, kvLine('إيجار القاعة', money(r.sales.rent)), r.sales.food ? kvLine('الأكل المبيع', money(r.sales.food)) : null,
           r.sales.extras ? kvLine('متطلبات من الصالة', money(r.sales.extras)) : null,
-          r.sales.charges ? kvLine('إضافات وخصومات', signed(r.sales.charges)) : null, total('المجموع', money(r.sales.total))),
+          r.sales.charges ? kvLine('إضافات وخصومات', signed(r.sales.charges)) : null,
+          r.sales.damages ? kvLine('أضرار على الزبائن', money(r.sales.damages)) : null, total('المجموع', money(r.sales.total))),
         h('span', { class: 'small muted' }, 'حسب يوم المناسبة، ما دُفع منه وما لم يُدفع.')) : null,
       r.received.total || r.received.refunds ? h('section', { class: 'card grid', style: 'gap:8px' }, h('h2', { style: 'margin:0' }, 'ما دخل الصالة'),
         h('div', { class: 'kvs' }, kvLine('عربون', money(r.received.deposits)), kvLine('دفعات', money(r.received.payments)),
@@ -2520,10 +2529,10 @@ function typesOf(types, grp, current) {
 function expensesView(x, e, types) {
   const grp = accountsState.grp;
   const items = grp === 'all' ? e.items : e.items.filter((it) => it.grp === grp);
-  const sum = (g) => e.items.filter((it) => it.grp === g).reduce((n, it) => n + it.amount, 0) + (g === 'staff' ? e.wages.amount + (e.payroll?.amount ?? 0) : g === 'products' ? e.store.amount : 0);
+  const sum = (g) => e.items.filter((it) => it.grp === g).reduce((n, it) => n + it.amount, 0) + (g === 'staff' ? e.wages.amount + (e.payroll?.amount ?? 0) : g === 'products' ? e.store.amount : 0) + (e.purchases?.byGroup?.[g] ?? 0);
   return h('div', { class: 'grid' },
     h('div', { class: 'grid tiles' },
-      tileOf('مجموع المصروفات', money(e.total), e.items.length ? expensesText(e.items.length) + (e.wages.amount || e.store.amount || e.payroll?.amount ? ' وما يُحسب وحده' : '') : 'لا مصروفات مسجّلة'),
+      tileOf('مجموع المصروفات', money(e.total), e.items.length ? expensesText(e.items.length) + (e.wages.amount || e.store.amount || e.payroll?.amount || e.purchases?.amount ? ' وما يُحسب وحده' : '') : 'لا مصروفات مسجّلة'),
       ...Object.entries(GROUPS).map(([k, name]) => tileOf(name, money(sum(k))))),
     h('div', { class: 'card row', style: 'justify-content:space-between' },
       h('div', { class: 'seg', role: 'group', 'aria-label': 'المجموعة' }, [['all', 'الكل'], ...Object.entries(GROUPS)].map(([k, label]) =>
@@ -2533,17 +2542,31 @@ function expensesView(x, e, types) {
       h('b', {}, '↺'), h('span', {}, [e.wages.amount ? `أجور الحضور المدفوعة ${money(e.wages.amount)} (${workDaysText(e.wages.shifts)})` : '', e.payroll?.amount ? `رواتب وسُلف مصروفة ${money(e.payroll.amount)}` : ''].filter(Boolean).join(' · '), ' — تُحسب من «الرواتب» و«الموظفون والحضور».')) : null,
     (grp === 'all' || grp === 'products') && e.store.amount ? h('div', { class: 'alert', style: 'display:flex' },
       h('b', {}, '↺'), h('span', {}, `مشتريات المخزن ${money(e.store.amount)} (${countTimes(e.store.moves)}) — تُحسب من «المخزن».`)) : null,
+    e.purchases?.amount && (grp === 'all' || e.purchases.byGroup[grp]) ? h('div', { class: 'alert', style: 'display:flex;flex-wrap:wrap' },
+      h('b', {}, '↺'), h('span', { style: 'flex:1 1 240px' }, `فواتير الموردين ${money(grp === 'all' ? e.purchases.amount : e.purchases.byGroup[grp])} (${invoicesText(e.purchases.invoices)}، كلها يوم تاريخها مدفوعة أو آجلة) — تُحسب من «الموردون والمشتريات».`),
+      allowed('suppliers') ? h('button', { class: 'btn sm', type: 'button', onclick: () => { accountsState.tab = 'suppliers'; route(); } }, 'الموردون') : null) : null,
     items.length
       ? h('div', { class: 'tablewrap' }, h('table', {},
           h('thead', {}, h('tr', {}, ['اليوم', 'النوع', 'المبلغ', 'التفاصيل', ''].map((tt) => h('th', {}, tt)))),
-          h('tbody', {}, items.map((it) => h('tr', { class: 'click', onclick: () => expenseDialog(x, it, types) },
+          h('tbody', {}, items.map((it) => h('tr', { class: 'click', onclick: () => (it.damageId ? damageExpense(it) : expenseDialog(x, it, types)) },
             h('td', { class: 'small nowrap' }, dayLabel(it.date)),
             h('td', {}, h('b', {}, it.typeName), h('div', { class: 'small muted' }, GROUPS[it.grp] ?? '')),
             h('td', { class: 'amt nowrap' }, h('b', {}, money(it.amount))),
             h('td', { class: 'small' }, [it.party, it.note, it.booking ? `لمناسبة ${it.booking.customerName}` : ''].filter(Boolean).join(' · ') || '—',
               it.byName ? h('div', { class: 'muted' }, `سجّله ${it.byName}`) : null),
-            h('td', {}, h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `تعديل مصروف ${money(it.amount)} يوم ${dayLabel(it.date)}`, onclick: (ev) => { ev.stopPropagation(); expenseDialog(x, it, types); } }, 'تعديل')))))))
+            h('td', {}, it.damageId
+              ? h('span', { class: 'tag amber', title: 'نصيب الصالة من أضرار مناسبة: يُعدَّل من بطاقة الحجز' }, 'أضرار')
+              : h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `تعديل مصروف ${money(it.amount)} يوم ${dayLabel(it.date)}`, onclick: (ev) => { ev.stopPropagation(); expenseDialog(x, it, types); } }, 'تعديل')))))))
       : h('div', { class: 'card empty' }, grp === 'all' ? 'لا مصروفات مسجّلة في هذه المدة. سجّل ما تدفعه الصالة: وقود المولّد، الكهرباء، الصيانة، المتعهدين، مواد النظافة، الرواتب الشهرية…' : `لا مصروفات في «${GROUPS[grp]}» في هذه المدة.`));
+}
+
+/** The hall's share of a damage: it follows the damage, which is changed from the booking's card. */
+function damageExpense(it) {
+  const c = dialog('نصيب الصالة من أضرار', h('div', { class: 'grid' },
+    h('p', { class: 'muted', style: 'margin:0' }, `${money(it.amount)} مصروف صيانة يوم ${fmtDay(it.date)}${it.booking ? `، من أضرار مناسبة ${it.booking.customerName}` : ''}.`),
+    h('p', { class: 'small muted', style: 'margin:0' }, 'يتغيّر مع الأضرار ويُحذف معها: عدّلها من بطاقة الحجز ← «الأضرار».')),
+    [h('button', { class: 'btn', type: 'button', onclick: () => c.close() }, 'إغلاق'),
+      it.bookingId && can('bookings') ? h('a', { class: 'btn primary', href: `#/card/${it.bookingId}`, onclick: () => { cardState.id = it.bookingId; cardState.tab = 'damage'; c.close(); } }, 'بطاقة الحجز') : null].filter(Boolean));
 }
 
 /** One expense, new or recorded: its group and type, amount, day and whom it was paid to. */
@@ -2757,9 +2780,420 @@ function payTypeDialog(x, r) {
       } }, 'حفظ')]);
 }
 
+/* ── suppliers and purchases ── */
+
+/** An invoice's state: [words, tag colour]. */
+const INVOICE_STATE = { paid: ['مدفوعة', 'green'], part: ['مدفوعة جزئياً', 'amber'], credit: ['آجل', 'brass'] };
+const invoicesText = (n) => (n === 1 ? 'فاتورة واحدة' : n === 2 ? 'فاتورتان' : n <= 10 ? `${num(n)} فواتير` : `${num(n)} فاتورة`);
+const paymentsText = (n) => (n === 1 ? 'دفعة واحدة' : n === 2 ? 'دفعتان' : n <= 10 ? `${num(n)} دفعات` : `${num(n)} دفعة`);
+const suppliersText = (n) => (n === 1 ? 'مورد واحد' : n === 2 ? 'موردان' : n <= 10 ? `${num(n)} موردين` : `${num(n)} مورداً`);
+/** A number typed with a decimal point or comma, in Arabic or Latin digits; null when empty or not a number. */
+const decOf = (v) => { const t = latinDigits(v).replace(/[٫,]/, '.').replace(/\s/g, ''); return t === '' || !/^\d*\.?\d*$/.test(t) || Number.isNaN(Number(t)) ? null : Number(t); };
+/** A unit price, which may have dirhams: "3.5 د.ل", "12.250 د.ل". */
+const unitPriceText = (n) => (Number.isInteger(n) ? money(n) : `${n.toFixed(3).replace(/0+$/, '')} د.ل`);
+const invoiceTag = (v) => { const [label, tone] = INVOICE_STATE[v.status] ?? INVOICE_STATE.credit; return h('span', { class: `tag ${tone}` }, label); };
+
+function suppliersView(x, s, p) {
+  const owing = s.suppliers.filter((v) => v.left > 0);
+  const card = (v) => h('article', { class: `card supcard${v.active ? '' : ' off'}` },
+    h('div', { class: 'top' },
+      h('div', { style: 'min-width:0' },
+        h('button', { class: 'linkbtn', type: 'button', onclick: () => supplierAccount(x, v.id, () => route()) }, h('b', {}, v.name)),
+        v.supplies ? h('div', { class: 'small muted ellipsis' }, v.supplies) : null),
+      v.active ? (v.phone ? h('span', { class: 'small num muted' }, v.phone) : null) : h('span', { class: 'tag red' }, 'موقوف')),
+    h('div', { class: 'figs' },
+      h('div', {}, h('span', { class: 'small muted' }, 'اشترينا'), h('b', { class: 'amt' }, money(v.invoiced))),
+      h('div', {}, h('span', { class: 'small muted' }, 'دفعنا'), h('b', { class: 'amt' }, money(v.paid))),
+      h('div', { class: 'left' }, h('span', { class: 'small muted' }, 'الباقي علينا'), h('b', { class: `amt ${v.left > 0 ? 'amber-text' : v.invoices ? 'green-text' : ''}` }, money(Math.max(0, v.left))))),
+    v.invoiced ? h('div', { class: 'supbar', title: 'المدفوع من المشتريات', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.min(100, Math.round((v.paid / v.invoiced) * 100))}%` })) : null,
+    h('div', { class: 'small muted' }, v.invoices ? `${invoicesText(v.invoices)}${v.open ? ` · ${v.open === 1 ? 'واحدة' : num(v.open)} لم تُسدَّد كاملة` : ' · كلها مسدَّدة'}${v.lastInvoice ? ` · آخرها ${dayLabel(v.lastInvoice)}` : ''}` : 'لا فواتير بعد'),
+    h('div', { class: 'row', style: 'gap:6px' },
+      v.active ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => purchaseDialog(x, null, v.id) }, '+ فاتورة') : null,
+      h('button', { class: 'btn sm', type: 'button', disabled: v.left <= 0, onclick: () => supplierPayDialog(x, v, null, () => route()) }, 'دفعة'),
+      h('button', { class: 'btn sm', type: 'button', onclick: () => supplierAccount(x, v.id, () => route()) }, 'كشف الحساب'),
+      h('button', { class: 'btn sm ghost', type: 'button', onclick: () => supplierDialog(x, v) }, 'تعديل')));
+  return h('div', { class: 'grid' },
+    h('div', { class: 'grid tiles' },
+      tileOf('علينا للموردين', money(s.owed), owing.length ? suppliersText(owing.length) : 'لا شيء علينا'),
+      tileOf('مشتريات المدة', money(p.total), p.invoices.length ? invoicesText(p.invoices.length) : 'لا فواتير'),
+      tileOf('دُفع للموردين في المدة', money(p.paid.amount), p.paid.payments ? paymentsText(p.paid.payments) : 'لا دفعات'),
+      tileOf('باقٍ من فواتير المدة', money(p.left), p.left ? 'آجل لم يُدفع بعد' : 'كلها مدفوعة')),
+    s.suppliers.length
+      ? h('section', { class: 'section' }, h('h2', { style: 'margin:0' }, 'الموردون'), h('div', { class: 'supgrid' }, s.suppliers.map(card)))
+      : h('div', { class: 'card empty' }, 'لا موردين بعد. أضف من تشتري منهم الصالة: مخازن المواد الغذائية، محل المياه والمشروبات، ورشة الصيانة… ثم سجّل فواتيرهم.',
+          h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn primary', type: 'button', onclick: () => supplierDialog(x, null) }, 'مورد جديد'))),
+    s.suppliers.length ? h('section', { class: 'section' }, h('h2', { style: 'margin:0' }, 'فواتير المدة'),
+      p.invoices.length
+        ? h('div', { class: 'tablewrap' }, h('table', {},
+            h('thead', {}, h('tr', {}, ['اليوم', 'المورد', 'رقم الفاتورة', 'المجموع', 'المدفوع', 'الباقي', ''].map((t) => h('th', {}, t)))),
+            h('tbody', {}, p.invoices.map((v) => h('tr', { class: 'click', onclick: () => invoiceDialog(x, v.id, () => route()) },
+              h('td', { class: 'small nowrap' }, dayLabel(v.date)),
+              h('td', {}, h('b', {}, v.supplierName)),
+              h('td', { class: 'num small' }, v.number || '—'),
+              h('td', { class: 'amt nowrap' }, money(v.total)),
+              h('td', { class: 'amt nowrap' }, money(v.paid)),
+              h('td', { class: `amt nowrap ${v.left > 0 ? 'amber-text' : ''}` }, h('b', {}, money(v.left))),
+              h('td', { class: 'nowrap' }, invoiceTag(v)))))))
+        : h('div', { class: 'card empty' }, 'لا فواتير موردين في هذه المدة.')) : null,
+    s.suppliers.length ? h('p', { class: 'small muted', style: 'margin:0' }, 'الفاتورة كلها تُحسب مصروفاً يوم تاريخها، مدفوعة أو آجلة. والمال يخرج من دفتر اليومية يوم كل دفعة فقط، بقدر ما دُفع.') : null);
+}
+
+/** A supplier, new or kept: name, number, what they supply, notes; retired and back, or removed if added by mistake. */
+function supplierDialog(x, v, done) {
+  const url = `/api/owner/halls/${x.id}/accounts/suppliers`;
+  const f = {
+    name: h('input', { type: 'text', maxlength: 80, value: v?.name ?? '', placeholder: 'مثال: مخازن الواحة للمواد الغذائية' }),
+    phone: h('input', { type: 'text', dir: 'ltr', maxlength: 20, value: v?.phone ?? '', placeholder: '0912345678' }),
+    supplies: h('input', { type: 'text', maxlength: 120, value: v?.supplies ?? '', placeholder: 'مثال: رز، زيت، سكر، مياه' }),
+    notes: h('input', { type: 'text', maxlength: 300, value: v?.notes ?? '', placeholder: 'اختياري، مثلاً: يورّد يوم الأحد' }),
+  };
+  const toggle = v ? h('button', { class: `btn sm ${v.active ? 'ghost' : ''}`, type: 'button', onclick: async () => {
+    const r = await run(() => api('PATCH', `${url}/${v.id}`, { active: !v.active }), v.active ? `أُوقف «${v.name}»` : `عاد «${v.name}»`);
+    if (r) { d.close(); done ? done(r) : route(); }
+  } }, v.active ? 'إيقاف المورد' : 'إعادة تشغيله') : null;
+  const remove = v && !v.invoices && !v.paid ? h('button', { class: 'btn sm danger', type: 'button', onclick: async () => {
+    if (await run(() => api('DELETE', `${url}/${v.id}`), 'حُذف المورد')) { d.close(); route(); }
+  } }, 'حذف') : null;
+  const d = dialog(v ? `تعديل: ${v.name}` : 'مورد جديد',
+    h('div', { class: 'grid' },
+      field('اسم المورد', f.name),
+      h('div', { class: 'cols' }, field('الهاتف (اختياري)', f.phone), field('ما يورّده', f.supplies)),
+      field('ملاحظات', f.notes),
+      v && v.active && (v.invoices || v.paid) ? h('p', { class: 'small muted', style: 'margin:0' }, 'المورد الموقوف يبقى بكشف حسابه ودفعاته، ولا تُسجَّل له فواتير جديدة.') : null),
+    [remove, toggle, h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        const name = f.name.value.trim();
+        if (name.length < 2) return toast('اكتب اسم المورد.');
+        const out = { name, phone: f.phone.value.trim(), supplies: f.supplies.value.trim(), notes: f.notes.value.trim() };
+        const r = await run(() => (v ? api('PATCH', `${url}/${v.id}`, out) : api('POST', url, out)), v ? 'حُفظ المورد' : `أُضيف «${name}»`);
+        if (r) { d.close(); done ? done(r) : route(); }
+      } }, v ? 'حفظ' : 'إضافة المورد')].filter(Boolean));
+  f.name.focus();
+}
+
+/**
+ * A supplier's invoice, new or changed: its supplier, number and day, and its
+ * lines. A line is a supply that enters a place of the store, or an expense of
+ * a group and type. A new one can be paid at once, whole or in part.
+ */
+async function purchaseDialog(x, inv, supplierId, done) {
+  const url = `/api/owner/halls/${x.id}/accounts`;
+  const form = await run(() => api('GET', `${url}/purchases/form`));
+  if (!form) return;
+  const suppliers = form.suppliers.filter((s) => s.active || s.id === inv?.supplierId);
+  if (!suppliers.length) {
+    toast('أضف المورد أولاً، ثم سجّل فاتورته.');
+    return supplierDialog(x, null, (s) => purchaseDialog(x, null, s.id, done));
+  }
+  const items = form.items.filter((i) => i.active || inv?.lines.some((l) => l.itemId === i.id));
+  const places = form.places.filter((p) => p.active || inv?.lines.some((l) => l.placeId === p.id));
+  const mainId = form.places.find((p) => p.main)?.id ?? '';
+  const f = {
+    supplier: h('select', {}, suppliers.map((s) => h('option', { value: s.id, selected: s.id === (inv?.supplierId ?? supplierId) }, s.active ? s.name : `${s.name} (موقوف)`))),
+    number: h('input', { type: 'text', maxlength: 40, dir: 'auto', value: inv?.number ?? '', placeholder: 'اختياري' }),
+    date: dayBox(inv?.date),
+    note: h('input', { type: 'text', maxlength: 200, value: inv?.note ?? '', placeholder: 'اختياري' }),
+  };
+  const rows = [];
+  const list = h('div', { class: 'grid', style: 'gap:10px' });
+  const sum = h('b', { class: 'amt' }, money(0));
+  const count = h('span', {});
+  const totalOf = () => rows.reduce((n, r) => n + (r.total() ?? 0), 0);
+  // Paid at once: nothing (on credit), all of it, or a part.
+  let pay = 'credit';
+  const payAmount = moneyBox('');
+  const payMethod = h('select', { 'aria-label': 'طريقة الدفع' }, optionsOf(PAY_METHODS, 'cash'));
+  const paySeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'الدفع' });
+  const payRow = h('div', { class: 'cols' });
+  const drawPay = () => {
+    paySeg.replaceChildren(...[['credit', 'آجل كلها'], ['full', 'دُفعت كاملة'], ['part', 'دُفع جزء منها']].map(([k, label]) =>
+      h('button', { type: 'button', 'aria-pressed': String(pay === k), onclick: () => { pay = k; drawPay(); if (k === 'part') payAmount.focus(); } }, label)));
+    payRow.replaceChildren(...(pay === 'credit' ? [h('p', { class: 'small muted', style: 'margin:0' }, 'تبقى الفاتورة كلها على الحساب، وتُسجَّل الدفعات يوم تُدفع.')]
+      : [pay === 'part' ? field('المدفوع الآن (د.ل)', payAmount) : h('div', { class: 'kv', style: 'align-self:end' }, h('span', { class: 'muted small' }, 'المدفوع الآن'), h('b', { class: 'amt' }, money(totalOf()))),
+        field('طريقة الدفع', payMethod)]));
+  };
+  const update = () => {
+    const t = totalOf();
+    sum.textContent = money(t);
+    count.textContent = rows.length === 1 ? 'سطر واحد' : rows.length === 2 ? 'سطران' : `${num(rows.length)} أسطر`;
+    if (pay === 'full') drawPay();
+  };
+  const lineRow = (l) => {
+    let kind = l ? (l.itemId ? 'store' : 'expense') : items.length ? 'store' : 'expense';
+    const el = h('div', { class: 'pline' });
+    const item = h('select', { 'aria-label': 'الصنف' }, h('option', { value: '' }, 'اختر صنفاً من المخزن'),
+      items.map((i) => h('option', { value: i.id, selected: i.id === l?.itemId }, i.unit ? `${i.name} (${i.unit})` : i.name)));
+    const place = places.length > 1 ? h('select', { 'aria-label': 'إلى مخزن' }, places.map((p) => h('option', { value: p.id, selected: p.id === (l?.placeId ?? mainId) }, p.name))) : null;
+    const name = h('input', { type: 'text', maxlength: 80, value: l?.name ?? '' });
+    const group = h('select', { 'aria-label': 'المجموعة' }, optionsOf(GROUPS, l && !l.itemId ? l.grp : 'other'));
+    const type = h('select', { 'aria-label': 'نوع المصروف' });
+    const drawTypes = (keep) => type.replaceChildren(...typesOf(form.types, group.value, keep).map((t) => h('option', { value: t.value, selected: t.value === keep }, t.name)));
+    drawTypes(l && !l.itemId ? l.type : group.value === 'other' ? 'maintenance' : undefined);
+    group.addEventListener('change', () => drawTypes());
+    const qty = h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', value: l ? String(l.qty) : '', placeholder: '0' });
+    const unit = h('input', { type: 'text', maxlength: 20, value: l?.unit ?? '', placeholder: 'كيلو، كرتونة…' });
+    const price = h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', value: l ? String(l.unitPrice) : '', placeholder: '0' });
+    const lineTotal = h('b', { class: 'amt' }, '—');
+    const total = () => { const q = decOf(qty.value); const pr = decOf(price.value); return q !== null && pr !== null ? Math.round(q * pr) : null; };
+    const drawTotal = () => { const t = total(); lineTotal.textContent = t === null ? '—' : money(t); update(); };
+    [qty, price].forEach((i) => i.addEventListener('input', drawTotal));
+    // A supply's unit comes with it, unless one was written.
+    let autoUnit = !l?.unit;
+    unit.addEventListener('input', () => { autoUnit = !unit.value.trim(); });
+    item.addEventListener('change', () => {
+      const it = items.find((i) => i.id === item.value);
+      if (it && (autoUnit || !unit.value.trim())) { unit.value = it.unit; autoUnit = true; }
+      name.placeholder = it ? `${it.name} (أو الاسم كما في الفاتورة)` : 'الاسم كما في الفاتورة (اختياري)';
+    });
+    const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'السطر' });
+    const top = h('div', { class: 'ptop' });
+    const what = h('div', { class: 'pwhat' });
+    const draw = () => {
+      seg.replaceChildren(...[['store', 'يدخل المخزن'], ['expense', 'مصروف (خدمة، صيانة…)']].map(([k, label]) =>
+        h('button', { type: 'button', 'aria-pressed': String(kind === k), disabled: k === 'store' && !items.length, onclick: () => { kind = k; draw(); } }, label)));
+      const it = items.find((i) => i.id === item.value);
+      name.placeholder = kind === 'store' ? (it ? `${it.name} (أو الاسم كما في الفاتورة)` : 'الاسم كما في الفاتورة (اختياري)') : 'مثال: صيانة الثلاجة، نقل البضاعة';
+      what.replaceChildren(...(kind === 'store'
+        ? [field('الصنف', item), place ? field('إلى مخزن', place) : null, field('الاسم في الفاتورة', name)]
+        : [field('البيان', name), field('المجموعة', group), field('نوع المصروف', type)]).filter(Boolean));
+      what.classList.toggle('three', kind === 'expense' || !!place);
+    };
+    const remove = h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'حذف السطر', onclick: () => {
+      if (rows.length === 1) return toast('في الفاتورة سطر واحد على الأقل.');
+      rows.splice(rows.indexOf(row), 1);
+      el.remove();
+      update();
+    } }, '×');
+    top.append(seg, remove);
+    el.append(top, what,
+      h('div', { class: 'pnums' }, field('الكمية', qty), field('الوحدة', unit), field('سعر الوحدة (د.ل)', price),
+        h('div', { class: 'ptotal' }, h('span', { class: 'small muted' }, 'الإجمالي'), lineTotal)));
+    draw();
+    drawTotal();
+    const row = {
+      el,
+      total,
+      /** The line as the server takes it, or why it will not do. */
+      read: (n) => {
+        const q = decOf(qty.value);
+        const pr = decOf(price.value);
+        if (kind === 'store' && !item.value) return { error: `السطر ${n}: اختر الصنف من المخزن.` };
+        if (kind === 'expense' && name.value.trim().length < 2) return { error: `السطر ${n}: اكتب البيان.` };
+        const places2 = (v, k) => Math.abs(Math.round(v * k) - v * k) < 1e-6;
+        if (q === null || q <= 0 || !places2(q, 100)) return { error: `السطر ${n}: اكتب الكمية، ويجوز كسر بخانتين مثل 2.5` };
+        if (pr === null || !places2(pr, 1000)) return { error: `السطر ${n}: اكتب سعر الوحدة، ويجوز كسر بثلاث خانات مثل 3.750` };
+        const out = { name: name.value.trim(), qty: q, unit: unit.value.trim(), unitPrice: pr };
+        if (kind === 'store') return { ...out, itemId: item.value, placeId: place ? place.value : mainId };
+        return { ...out, grp: group.value, type: type.value };
+      },
+    };
+    return row;
+  };
+  const addLine = (l) => { const r = lineRow(l); rows.push(r); list.append(r.el); update(); return r; };
+  (inv?.lines.length ? inv.lines : [null]).forEach(addLine);
+  drawPay();
+  const save = async () => {
+    const lines = rows.map((r, i) => r.read(i + 1));
+    const bad = lines.find((l) => l.error)?.error ?? dayError(f.date, 'فاتورة');
+    if (bad) return toast(bad);
+    const t = totalOf();
+    if (t < 1) return toast('مجموع الفاتورة صفر. اكتب أسعار الأصناف.');
+    const out = { supplierId: f.supplier.value, number: f.number.value.trim(), date: f.date.value, note: f.note.value.trim(), lines };
+    if (!inv && pay !== 'credit') {
+      const n = pay === 'full' ? t : amountOf(payAmount).n;
+      if (!n) return toast(amountOf(payAmount).error);
+      if (n > t) return toast(`المدفوع أكثر من مجموع الفاتورة (${money(t)}).`);
+      out.payment = { amount: n, method: payMethod.value };
+    }
+    const saved = await run(() => (inv ? api('PATCH', `${url}/purchases/${inv.id}`, out) : api('POST', `${url}/purchases`, out)), inv ? 'حُفظت الفاتورة' : `سُجّلت فاتورة ${money(t)}`);
+    if (saved) { d.close(); done ? done(saved) : route(); }
+  };
+  const d = dialog(inv ? `تعديل فاتورة ${inv.supplierName}` : 'فاتورة مورد جديدة',
+    h('div', { class: 'grid' },
+      h('div', { class: 'cols' }, field('المورد', f.supplier), field('رقم الفاتورة', f.number), field('تاريخ الفاتورة', f.date)),
+      h('div', { class: 'grid', style: 'gap:8px' },
+        h('div', { class: 'row', style: 'justify-content:space-between' }, h('h3', { style: 'margin:0' }, 'أصناف الفاتورة'),
+          h('span', { class: 'small muted' }, 'الصنف المربوط بالمخزن يدخله يوم الفاتورة بسعره؛ وغيره يُحسب مصروفاً من نوعه.')),
+        list,
+        h('div', { class: 'row', style: 'justify-content:space-between' },
+          h('button', { class: 'btn sm', type: 'button', onclick: () => addLine(null).el.querySelector('select, input')?.focus() }, '+ سطر'),
+          h('div', { class: 'sumbar', style: 'padding:8px 14px' }, h('span', {}, count), h('span', {}, 'مجموع الفاتورة', sum)))),
+      field('ملاحظة', f.note),
+      inv ? (inv.paid ? h('p', { class: 'small muted', style: 'margin:0' }, `دُفع منها ${money(inv.paid)}. تعديل الأصناف يغيّر ما في المخزن بالفرق فقط.`) : null)
+        : h('div', { class: 'grid', style: 'gap:8px' }, h('b', { class: 'small' }, 'الدفع'), paySeg, payRow)),
+    [h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', type: 'button', onclick: save }, inv ? 'حفظ التعديلات' : 'تسجيل الفاتورة')]);
+  d.style.width = 'min(900px, calc(100vw - 24px))';
+}
+
+/** One invoice: its lines and where each went, what was paid for it and what is left; paid, changed or removed from here. */
+async function invoiceDialog(x, id, after) {
+  const url = `/api/owner/halls/${x.id}/accounts`;
+  let changed = false;
+  const body = h('div', { class: 'grid' }, loading());
+  const d = dialog('فاتورة مورد', body, [h('button', { class: 'btn primary', type: 'button', onclick: () => d.close() }, 'إغلاق')]);
+  d.style.width = 'min(820px, calc(100vw - 24px))';
+  d.addEventListener('close', () => { if (changed) after?.(); });
+  const title = d.querySelector('h2');
+  const load = async () => { const v = await run(() => api('GET', `${url}/purchases/${id}`)); if (v) draw(v); else body.replaceChildren(h('p', { class: 'muted' }, 'تعذّر تحميل الفاتورة.')); };
+  const again = () => { changed = true; load(); };
+  const draw = (v) => {
+    title.textContent = `${v.supplierName}${v.number ? ` · فاتورة ${v.number}` : ''}`;
+    const pinned = v.payments.reduce((n, p) => n + p.amount, 0);
+    const remove = () => {
+      const c = dialog('حذف الفاتورة؟', h('p', { class: 'muted', style: 'margin:0' }, `فاتورة ${money(v.total)} يوم ${fmtDay(v.date)}. ما أدخلته المخزن يخرج منه، وتخرج من المصروفات. للفاتورة المسجّلة خطأً فقط.`),
+        [h('button', { class: 'btn', type: 'button', onclick: () => c.close() }, 'تراجع'),
+          h('button', { class: 'btn danger', type: 'button', onclick: async () => { const ok = await run(() => api('DELETE', `${url}/purchases/${v.id}`), 'حُذفت الفاتورة'); c.close(); if (ok) { changed = true; d.close(); } } }, 'حذف الفاتورة')]);
+    };
+    body.replaceChildren(
+      h('div', { class: 'row', style: 'gap:8px' }, invoiceTag(v), h('span', { class: 'small muted' }, [`${fmtDay(v.date)} ${v.date.slice(0, 4)}`, v.byName ? `سجّلها ${v.byName}` : '', v.note].filter(Boolean).join(' · '))),
+      h('div', { class: 'tablewrap' }, h('table', { class: 'compact items' },
+        h('thead', {}, h('tr', {}, ['ت', 'الصنف أو البيان', 'الكمية', 'سعر الوحدة', 'الإجمالي', 'إلى'].map((t, i) => h('th', { class: i === 0 ? 'n' : null }, t)))),
+        h('tbody', {}, v.lines.map((l, i) => h('tr', {},
+          h('td', { class: 'n' }, String(i + 1)),
+          h('td', {}, h('b', {}, l.name), l.itemId && l.itemName && l.itemName !== l.name ? h('div', { class: 'small muted' }, l.itemName) : null),
+          h('td', { class: 'num nowrap' }, amountText(l.qty, l.unit)),
+          h('td', { class: 'amt nowrap' }, unitPriceText(l.unitPrice)),
+          h('td', { class: 'amt nowrap' }, h('b', {}, money(l.total))),
+          h('td', { class: 'small' }, l.itemId ? h('span', { class: 'tag green' }, l.placeName ? `المخزن: ${l.placeName}` : 'المخزن') : h('span', {}, l.typeName, h('div', { class: 'muted' }, GROUPS[l.grp] ?? '')))))))),
+      h('div', { class: 'sumbar' },
+        h('span', {}, 'المجموع', h('b', { class: 'amt' }, money(v.total))),
+        h('span', {}, 'المدفوع', h('b', { class: 'amt' }, money(v.paid))),
+        h('span', {}, 'الباقي', h('b', { class: `amt ${v.left > 0 ? 'amber-text' : 'green-text'}` }, money(v.left)))),
+      v.paid > pinned ? h('p', { class: 'small muted', style: 'margin:0' }, `منها ${money(v.paid - pinned)} من دفعات على حساب المورد (تُسدَّد أقدم الفواتير أولاً).`) : null,
+      h('div', { class: 'grid', style: 'gap:6px' },
+        h('h3', { style: 'margin:0' }, 'الدفعات على هذه الفاتورة'),
+        v.payments.length ? h('div', { class: 'tablewrap' }, h('table', { class: 'compact' }, h('tbody', {}, v.payments.map((p) => h('tr', {},
+          h('td', {}, h('b', {}, p.note || 'دفعة'), h('div', { class: 'small muted' }, [`${dayLabel(p.date)} ${p.date.slice(0, 4)}`, PAY_METHODS[p.method], p.byName].filter(Boolean).join(' · '))),
+          h('td', { class: 'amt nowrap', style: 'text-align:end;width:1%' }, money(p.amount)),
+          h('td', { class: 'nowrap', style: 'width:1%' }, h('button', { class: 'btn sm ghost', type: 'button', onclick: () => supplierPayDialog(x, { id: v.supplierId, name: v.supplierName }, { invoice: v, payment: p }, again) }, 'تعديل'))))))) : h('p', { class: 'small muted', style: 'margin:0' }, 'لا دفعات مسجّلة عليها وحدها.')),
+      h('div', { class: 'row', style: 'gap:6px' },
+        v.left > 0 ? h('button', { class: 'btn primary', type: 'button', onclick: () => supplierPayDialog(x, { id: v.supplierId, name: v.supplierName }, { invoice: v }, again) }, 'دفعة على الفاتورة') : null,
+        h('button', { class: 'btn', type: 'button', onclick: () => { d.close(); purchaseDialog(x, v, v.supplierId, () => { after?.(); invoiceDialog(x, v.id, after); }); } }, 'تعديل الفاتورة'),
+        h('button', { class: 'btn', type: 'button', onclick: () => supplierAccount(x, v.supplierId, after) }, 'كشف حساب المورد'),
+        h('button', { class: 'btn danger ghost', type: 'button', onclick: remove }, 'حذف')));
+  };
+  load();
+}
+
+/**
+ * Money paid to a supplier, or one payment corrected: for one invoice, or on
+ * the supplier's account (the oldest invoices are settled first).
+ */
+async function supplierPayDialog(x, s, { invoice = null, payment = null } = {}, done) {
+  const url = `/api/owner/halls/${x.id}/accounts`;
+  const left = invoice ? invoice.left : s.left ?? 0;
+  const f = {
+    amount: moneyBox(payment ? payment.amount : left || ''),
+    method: h('select', {}, optionsOf(PAY_METHODS, payment?.method ?? 'cash')),
+    date: dayBox(payment?.date),
+    note: h('input', { type: 'text', maxlength: 200, value: payment?.note ?? '', placeholder: 'اختياري، مثلاً: رقم الصك' }),
+  };
+  const where = invoice ? `على الفاتورة${invoice.number ? ` رقم ${invoice.number}` : ''} (${money(invoice.total)} يوم ${dayLabel(invoice.date)})` : 'على حساب المورد: تُسدَّد بها أقدم الفواتير أولاً';
+  const remove = payment ? h('button', { class: 'btn sm danger', type: 'button', onclick: async () => {
+    if (await run(() => api('DELETE', `${url}/supplier-payments/${payment.id}`), 'حُذفت الدفعة، ورجع مالها إلى دفتر اليومية')) { d.close(); done?.(); }
+  } }, 'حذف الدفعة') : null;
+  const d = dialog(payment ? `دفعة لـ${s.name}` : `دفعة إلى ${s.name}`,
+    h('div', { class: 'grid' },
+      h('p', { class: 'small muted', style: 'margin:0' }, payment ? `${where}. تُعدَّل ما دامت لا تزيد على الباقي.` : `${where}. الباقي ${money(left)}.`),
+      h('div', { class: 'cols' }, field('المبلغ (د.ل)', f.amount), field('طريقة الدفع', f.method), field('يوم الدفع', f.date)),
+      field('ملاحظة', f.note),
+      h('p', { class: 'small muted', style: 'margin:0' }, 'يخرج المبلغ من دفتر اليومية في يوم الدفع.')),
+    [remove, h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        const { n, error } = amountOf(f.amount);
+        const bad = error ?? (!payment && n > left ? `الباقي ${money(left)} فقط.` : null) ?? dayError(f.date, 'دفعة');
+        if (bad) return toast(bad);
+        const out = { amount: n, method: f.method.value, date: f.date.value, note: f.note.value.trim() };
+        const r = await run(() => (payment ? api('PATCH', `${url}/supplier-payments/${payment.id}`, out)
+          : api('POST', `${url}/suppliers/${s.id}/payments`, { ...out, invoiceId: invoice?.id })), payment ? 'حُفظت الدفعة' : `سُجّلت دفعة ${money(n)} لـ${s.name}`);
+        if (r) { d.close(); done?.(r); }
+      } }, payment ? 'حفظ' : 'تسجيل الدفعة')].filter(Boolean));
+  f.amount.focus();
+  f.amount.select();
+}
+
+/**
+ * The supplier's account (كشف حساب): what was bought and paid, line by line in
+ * order, with what the hall owed after each; for any days, and printable.
+ */
+async function supplierAccount(x, supplierId, after) {
+  const url = `/api/owner/halls/${x.id}/accounts/suppliers/${supplierId}`;
+  let changed = false;
+  let from = '';
+  let to = todayLocal();
+  const body = h('div', { class: 'grid' }, loading());
+  const d = dialog('كشف حساب مورد', body, [h('button', { class: 'btn primary', type: 'button', onclick: () => d.close() }, 'إغلاق')]);
+  d.style.width = 'min(900px, calc(100vw - 24px))';
+  d.addEventListener('close', () => { if (changed) after?.(); });
+  const title = d.querySelector('h2');
+  const again = () => { changed = true; load(); };
+  const load = async () => {
+    const q = new URLSearchParams({ to, ...(from ? { from } : {}) });
+    const [st, full] = await Promise.all([run(() => api('GET', `${url}/statement?${q}`)), run(() => api('GET', url))]);
+    if (st && full) draw(st, full);
+    else body.replaceChildren(h('p', { class: 'muted' }, 'تعذّر تحميل كشف الحساب.'));
+  };
+  const head = ['التاريخ', 'البيان', 'فاتورة (علينا)', 'دفعة (منّا)', 'الرصيد'];
+  const draw = (st, full) => {
+    const s = st.supplier;
+    title.textContent = `كشف حساب: ${s.name}`;
+    const fromBox = h('input', { type: 'date', value: from, max: todayLocal(), 'aria-label': 'من يوم', style: 'width:auto' });
+    const toBox = h('input', { type: 'date', value: to, max: todayLocal(), 'aria-label': 'إلى يوم', style: 'width:auto' });
+    const set = () => { from = fromBox.value; to = toBox.value || todayLocal(); if (from && from > to) [from, to] = [to, from]; load(); };
+    fromBox.addEventListener('change', set);
+    toBox.addEventListener('change', set);
+    const open = (r) => {
+      if (r.kind === 'invoice') return invoiceDialog(x, r.id, again);
+      const p = full.payments.find((v) => v.id === r.id);
+      if (p) supplierPayDialog(x, s, { payment: p, invoice: p.invoiceId ? full.invoices.find((v) => v.id === p.invoiceId) ?? null : null }, again);
+    };
+    const balanceCell = (n) => h('td', { class: `amt nowrap ${n > 0 ? 'amber-text' : n < 0 ? 'green-text' : ''}` }, h('b', {}, signed(n)));
+    const table = (forPrint) => h('table', { class: forPrint ? '' : 'stmt' },
+      h('thead', {}, h('tr', {}, head.map((t) => h('th', {}, t)))),
+      h('tbody', {},
+        st.from ? h('tr', { class: 'carry' }, h('td', { class: 'small nowrap' }, dayLabel(st.from)), h('td', {}, 'رصيد سابق'), h('td', {}), h('td', {}), balanceCell(st.opening)) : null,
+        st.rows.map((r) => h('tr', forPrint ? {} : { class: 'click', onclick: () => open(r) },
+          h('td', { class: 'small nowrap' }, `${dayLabel(r.date)} ${r.date.slice(0, 4)}`),
+          h('td', {}, h('b', {}, r.label), r.detail ? h('div', { class: 'small muted' }, r.detail) : null),
+          h('td', { class: 'amt nowrap' }, r.debit ? money(r.debit) : ''),
+          h('td', { class: 'amt nowrap green-text' }, r.credit ? money(r.credit) : ''),
+          balanceCell(r.balance)))),
+      h('tfoot', {}, h('tr', {}, h('td', {}), h('td', {}, h('b', {}, 'المجموع والرصيد')), h('td', { class: 'amt nowrap' }, h('b', {}, money(st.totals.invoiced))),
+        h('td', { class: 'amt nowrap' }, h('b', {}, money(st.totals.paid))), balanceCell(st.closing))));
+    const print = () => printDoc(`كشف حساب المورد: ${s.name}`,
+      h('div', { class: 'meta' },
+        h('div', {}, h('span', {}, 'المورد: '), s.name),
+        h('div', {}, h('span', {}, 'الهاتف: '), h('span', { class: 'num' }, s.phone || '—')),
+        s.supplies ? h('div', {}, h('span', {}, 'ما يورّده: '), s.supplies) : null,
+        h('div', {}, h('span', {}, 'المدة: '), st.from ? `من ${fmtDay(st.from)} إلى ${fmtDay(st.to)}` : `حتى ${fmtDay(st.to)}`)),
+      table(true),
+      h('p', { class: 'letter' }, st.closing > 0 ? `الباقي للمورد على الصالة: ${money(st.closing)}.` : st.closing < 0 ? `للصالة عند المورد: ${money(-st.closing)}.` : 'الحساب مسدَّد.'),
+      h('div', { class: 'signs' }, h('div', { class: 'sig' }, 'توقيع الصالة'), h('div', { class: 'sig' }, 'توقيع المورد')));
+    body.replaceChildren(
+      h('div', { class: 'small muted' }, [s.phone, s.supplies, s.active ? '' : 'موقوف'].filter(Boolean).join(' · ')),
+      h('div', { class: 'grid tiles' },
+        tileOf('اشترينا', money(s.invoiced), invoicesText(s.invoices || 0)),
+        tileOf('دفعنا', money(s.paid), full.payments.length ? paymentsText(full.payments.length) : 'لا دفعات'),
+        tileOf('الباقي علينا', money(Math.max(0, s.left)), s.open ? `${s.open === 1 ? 'فاتورة واحدة' : invoicesText(s.open)} لم تُسدَّد` : 'لا شيء')),
+      h('div', { class: 'row', style: 'justify-content:space-between' },
+        h('div', { class: 'row' }, h('label', { class: 'f inline' }, 'من يوم', fromBox), h('label', { class: 'f inline' }, 'إلى يوم', toBox),
+          from ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { from = ''; to = todayLocal(); load(); } }, 'من البداية') : null),
+        h('button', { class: 'btn sm', type: 'button', disabled: !st.rows.length && !st.opening, onclick: print }, icon('print'), 'طباعة الكشف')),
+      st.rows.length || st.opening ? h('div', { class: 'tablewrap' }, table(false)) : h('div', { class: 'card empty' }, 'لا فواتير ولا دفعات في هذه المدة.'),
+      h('p', { class: 'small muted', style: 'margin:0' }, 'اضغط على فاتورة لتفتحها، أو على دفعة لتعدّلها أو تحذفها. الرصيد: ما على الصالة للمورد بعد كل حركة.'),
+      h('div', { class: 'row', style: 'gap:6px' },
+        s.active ? h('button', { class: 'btn primary', type: 'button', onclick: () => purchaseDialog(x, null, s.id, again) }, '+ فاتورة') : null,
+        h('button', { class: 'btn', type: 'button', disabled: s.left <= 0, onclick: () => supplierPayDialog(x, s, {}, again) }, 'دفعة على الحساب'),
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => supplierDialog(x, { ...s }, again) }, 'تعديل المورد')));
+  };
+  load();
+}
+
 function duesView(x, r) {
   const { customers, refunds, wages, wageShifts } = r.dues;
-  if (!customers.length && !refunds.length && !wages) return h('div', { class: 'card empty' }, 'لا مستحقات: لا باقي على الزبائن، ولا عربون للإرجاع، ولا أجور غير مدفوعة.');
+  const owed = r.dues.suppliers?.list ?? [];
+  if (!customers.length && !refunds.length && !wages && !owed.length) return h('div', { class: 'card empty' }, 'لا مستحقات: لا باقي على الزبائن، ولا عربون للإرجاع، ولا أجور غير مدفوعة، ولا شيء للموردين.');
   const open = (id) => accountDialog(x, id, () => route());
   const openBtn = (row) => h('button', { class: 'btn sm', type: 'button', onclick: () => open(row.bookingId) }, 'الحساب');
   const who = (row) => h('td', {}, h('button', { class: 'linkbtn', type: 'button', onclick: () => open(row.bookingId) }, h('b', {}, row.customerName)), h('div', { class: 'small muted num' }, row.code));
@@ -2767,7 +3201,8 @@ function duesView(x, r) {
     h('div', { class: 'grid tiles' },
       tileOf('على الزبائن', money(r.dues.customersTotal), customers.length ? bookingsText(customers.length) : 'لا أحد'),
       refunds.length ? tileOf('عربون على الصالة إرجاعه', money(refunds.reduce((n, b) => n + b.amount, 0)), bookingsText(refunds.length), 'alert') : null,
-      wages ? tileOf('أجور لم تُدفع', money(wages), workDaysText(wageShifts)) : null),
+      wages ? tileOf('أجور لم تُدفع', money(wages), workDaysText(wageShifts)) : null,
+      owed.length ? tileOf('علينا للموردين', money(r.dues.suppliers.total), suppliersText(owed.length)) : null),
     refunds.length ? h('section', { class: 'section', style: 'margin-top:8px' }, h('h2', { style: 'margin:0' }, 'عربون على الصالة إرجاعه'),
       h('div', { class: 'tablewrap' }, h('table', {},
         h('thead', {}, h('tr', {}, ['الزبون', 'العربون', 'يوم المناسبة', ''].map((t) => h('th', {}, t)))),
@@ -2791,7 +3226,15 @@ function duesView(x, r) {
         h('div', {}, h('b', {}, `أجور ${workDaysText(wageShifts)}`),
           h('div', { class: 'small muted' }, can('staff') ? 'لمن حضر ولم تُسجَّل أجرته مدفوعة. تُدفع وتُسجَّل من «الموظفون والحضور».' : 'لمن حضر ولم تُسجَّل أجرته مدفوعة. تُسجَّل مدفوعة من «الموظفون والحضور».')),
         h('div', { class: 'row' }, h('b', { class: 'amt', style: 'font-size:20px' }, money(wages)),
-          can('staff') ? h('a', { class: 'btn sm', href: '#/staff' }, 'الموظفون والحضور') : null))) : null);
+          can('staff') ? h('a', { class: 'btn sm', href: '#/staff' }, 'الموظفون والحضور') : null))) : null,
+    owed.length ? h('section', { class: 'section', style: 'margin-top:8px' }, h('h2', { style: 'margin:0' }, 'علينا للموردين'),
+      h('p', { class: 'small muted', style: 'margin:0' }, 'ما بقي من فواتير الموردين بعد ما دُفع لهم، الأكبر أولاً.'),
+      h('div', { class: 'tablewrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['المورد', 'الباقي علينا', ''].map((t) => h('th', {}, t)))),
+        h('tbody', {}, owed.map((row) => h('tr', {},
+          h('td', {}, h('button', { class: 'linkbtn', type: 'button', onclick: () => supplierAccount(x, row.supplierId, () => route()) }, h('b', {}, row.name))),
+          h('td', { class: 'amt nowrap' }, h('b', { class: 'amber-text' }, money(row.owed))),
+          h('td', { class: 'nowrap' }, h('button', { class: 'btn sm', type: 'button', onclick: () => supplierAccount(x, row.supplierId, () => route()) }, 'كشف الحساب')))))))) : null);
 }
 
 /** A booking's account at a glance, inside its dialog: the bill, what was paid, what is left. */
@@ -2804,7 +3247,7 @@ function accountOfBooking(b) {
     box.replaceChildren(
       h('b', { class: 'small' }, 'الحساب'),
       h('div', { class: 'kvs' },
-        kvLine(a.totals.food || a.totals.charges ? 'المجموع مع الأكل والإضافات' : 'المجموع', money(a.totals.bill)),
+        kvLine(a.totals.food || a.totals.charges || a.totals.damages ? 'المجموع مع الأكل والإضافات' : 'المجموع', money(a.totals.bill)),
         kvLine('المدفوع', money(a.totals.paid)),
         h('div', { class: 'kv' }, h('b', { class: 'small' }, label), h('b', { class: `amt ${tone}` }, value))),
       paidMeter(a.totals.paid, a.totals.bill) ?? '',
@@ -2860,7 +3303,8 @@ async function accountDialog(x, bookingId, after) {
     title.textContent = k.customerName;
     const [leftLabel, leftValue, leftTone] = leftOf(a.totals.remaining);
     const lineRow = (l) => h('tr', {},
-      h('td', {}, l.label, l.detail ? h('div', { class: 'small muted' }, l.kind === 'charge' ? `سجّله ${l.detail}` : l.detail) : null),
+      h('td', {}, l.label, l.detail ? h('div', { class: 'small muted' }, l.kind === 'charge' ? `سجّله ${l.detail}` : l.detail) : null,
+        l.kind === 'damage' ? h('div', { class: 'small muted' }, 'يُعدَّل من بطاقة الحجز ← «الأضرار»') : null),
       h('td', { class: `amt nowrap ${l.amount < 0 ? 'green-text' : ''}`, style: 'text-align:end;width:1%' }, signed(l.amount)),
       h('td', { class: 'nowrap', style: 'width:1%' }, l.kind === 'charge' && l.id
         ? h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `حذف ${l.label}`, onclick: () => remove(`«${l.label}» (${signed(l.amount)})`, `${url}/charges/${l.id}`, 'حذف البند؟', 'حُذف البند') }, '×')
@@ -2878,7 +3322,7 @@ async function accountDialog(x, bookingId, after) {
         k.customerPhone ? h('div', { class: 'small' }, 'هاتف الزبون: ', h('span', { class: 'num' }, k.customerPhone)) : null,
         k.days.map((dd, i) => h('div', { class: 'small' }, `${k.days.length > 1 ? `اليوم ${i + 1}: ` : ''}${fmtDay(dd.date)} · ${dd.slotLabel ? `${dd.slotLabel} · ` : ''}${clock(dd.startMin)} – ${clock(dd.endMin)}`))),
       h('div', { class: 'kvs' },
-        kvLine(a.totals.food || a.totals.charges ? 'المجموع مع الأكل والإضافات' : 'المجموع', money(a.totals.bill)),
+        kvLine(a.totals.food || a.totals.charges || a.totals.damages ? 'المجموع مع الأكل والإضافات' : 'المجموع', money(a.totals.bill)),
         kvLine('المدفوع', money(a.totals.paid)),
         h('div', { class: 'kv' }, h('b', {}, leftLabel), h('b', { class: `amt ${leftTone}`, style: 'font-size:20px' }, leftValue))),
       paidMeter(a.totals.paid, a.totals.bill),
@@ -3680,19 +4124,21 @@ async function cardPage(arg) {
     api('GET', `/api/owner/halls/${x.id}/card/${b.id}`),
     withAccount ? api('GET', `/api/owner/halls/${x.id}/accounts/bookings/${b.id}`).catch(() => null) : null,
   ]);
-  const ctx = { x, b, card, account, list };
+  const ctx = { x, b, card, account, list, tabs: null };
   const tabs = [
     ['data', 'بيانات الحجز', 0],
     allowed('requirements') ? ['req', 'متطلبات من الصالة', card.requirements.length] : null,
     allowed('goods') ? ['in', 'استلام أصناف من الزبون', card.goods.items.length] : null,
     allowed('goods') ? ['out', 'ترجيع أصناف إلى الزبون', card.goods.held] : null,
     account ? ['invoice', 'الفاتورة', 0] : null,
+    account && allowed('damages') ? ['damage', 'الأضرار', account.damages?.length ?? 0] : null,
     allowed('workOrder') ? ['order', 'أمر عمل', card.workOrders.length] : null,
   ].filter(Boolean);
   if (!tabs.some(([k]) => k === cardState.tab)) cardState.tab = 'data';
+  ctx.tabs = tabs;
   const bar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'أقسام البطاقة' });
   const body = h('div', { class: 'grid' });
-  const views = { data: cardData, req: cardRequirements, in: cardGoodsIn, out: cardGoodsOut, invoice: cardInvoice, order: cardOrder };
+  const views = { data: cardData, req: cardRequirements, in: cardGoodsIn, out: cardGoodsOut, invoice: cardInvoice, damage: cardDamages, order: cardOrder };
   const days = b.group ? b.group.days : [b];
   // The booking at a glance, with its money as it stands after every change on the card.
   const head = h('div', { class: 'card cardhead', style: 'justify-content:space-between' });
@@ -3728,6 +4174,7 @@ async function cardPage(arg) {
       if (t[0] === 'in') t[2] = c2.goods.items.length;
       if (t[0] === 'out') t[2] = c2.goods.held;
       if (t[0] === 'order') t[2] = c2.workOrders.length;
+      if (t[0] === 'damage') t[2] = a2?.damages?.length ?? 0;
     }
     ctx.draw();
   };
@@ -4063,6 +4510,113 @@ function cardInvoice(ctx) {
       h('span', {}, 'القيمة المدفوعة', h('b', { class: 'amt' }, money(a.totals.paid)), pctChip(a.totals.paid, a.totals.bill)),
       h('span', {}, leftLabel, h('b', { class: `amt ${leftTone}` }, leftValue))),
     h('p', { class: 'small muted', style: 'margin:0' }, 'تُفتح الفاتورة في صفحة للطباعة أو الحفظ PDF، فيها شروط الحجز وتوقيع الطرفين.'));
+}
+
+/* ── damage at the event ── */
+
+/** What is often damaged or lost at a hall, offered as suggestions. */
+const DAMAGE_HINTS = ['كراسي', 'طاولات', 'صحون وكاسات', 'مفارش', 'إضاءة', 'ديكور الكوشة', 'مرايا', 'سجاد'];
+
+/** The cost split as one bar: the customer's part, then the hall's. */
+const splitBar = (cost, share) => {
+  const pct = cost > 0 ? Math.round((share / cost) * 100) : 0;
+  return h('div', { class: 'splitbar' },
+    h('div', { class: 'track', 'aria-hidden': 'true' }, h('i', { class: 'cust', style: `width:${pct}%` }), h('i', { class: 'hall', style: `width:${100 - pct}%` })),
+    h('div', { class: 'legend small' },
+      h('span', {}, h('i', { class: 'cust' }), 'على الزبون ', h('b', { class: 'amt' }, money(share))),
+      h('span', {}, h('i', { class: 'hall' }), 'على الصالة ', h('b', { class: 'amt' }, money(cost - share)))));
+};
+
+/** What was damaged or lost at the event: the customer's share on his bill, the hall's an expense of maintenance on that day. */
+function cardDamages(ctx) {
+  const { account: a } = ctx;
+  const list = a.damages ?? [];
+  const days = a.booking.days;
+  const came = days.some((d) => d.date <= todayLocal());
+  const confirmed = days.some((d) => d.status === 'confirmed');
+  const why = !confirmed ? 'تُسجَّل الأضرار على حجز مؤكد.' : !came ? 'تُسجَّل الأضرار يوم المناسبة أو بعده.' : null;
+  const cost = list.reduce((n, d) => n + d.cost, 0);
+  const share = list.reduce((n, d) => n + d.customerShare, 0);
+  return h('section', { class: 'card grid', style: 'gap:16px' },
+    h('div', { class: 'savebar' },
+      h('div', {}, h('h2', { style: 'margin:0' }, 'الأضرار'),
+        h('p', { class: 'small muted', style: 'margin:2px 0 0' }, 'ما انكسر أو ضاع في المناسبة: نصيب الزبون يُضاف على فاتورته، ونصيب الصالة يُسجَّل مصروف صيانة يوم المناسبة.')),
+      h('button', { class: 'btn primary', type: 'button', disabled: !!why, title: why ?? '', onclick: () => damageDialog(ctx, null) }, '+ تسجيل أضرار')),
+    why && !list.length ? h('div', { class: 'card empty' }, why) : null,
+    !why && !list.length ? h('div', { class: 'card empty' }, 'لم يُسجَّل شيء. إن انكسر شيء أو ضاع، سجّله هنا بكلفته وما يدفعه الزبون منها.') : null,
+    list.length ? h('div', { class: 'grid', style: 'gap:10px' }, list.map((d) => h('article', { class: 'dmg' },
+      h('div', { class: 'top' },
+        h('div', { style: 'min-width:0' }, h('b', {}, d.what),
+          h('div', { class: 'small muted' }, [fmtDay(d.date), d.note, d.byName ? `سجّله ${d.byName}` : ''].filter(Boolean).join(' · '))),
+        h('div', { class: 'row', style: 'gap:6px' },
+          h('span', {}, h('span', { class: 'small muted' }, 'الكلفة '), h('b', { class: 'amt' }, money(d.cost))),
+          h('button', { class: 'btn sm', type: 'button', onclick: () => damageDialog(ctx, d) }, 'تعديل'))),
+      splitBar(d.cost, d.customerShare)))) : null,
+    list.length ? h('div', { class: 'sumbar' },
+      h('span', {}, 'مجموع الكلفة', h('b', { class: 'amt' }, money(cost))),
+      h('span', {}, 'على فاتورة الزبون', h('b', { class: 'amt' }, money(share))),
+      h('span', {}, 'مصروف صيانة على الصالة', h('b', { class: 'amt' }, money(cost - share)))) : null);
+}
+
+/** One damage, new or recorded: what it was, its whole cost, and how much of it the customer pays. */
+function damageDialog(ctx, d) {
+  const { x, b } = ctx;
+  const url = `/api/owner/halls/${x.id}/accounts`;
+  const days = ctx.account.booking.days.filter((v) => v.date <= todayLocal());
+  const f = {
+    what: h('input', { type: 'text', maxlength: 120, value: d?.what ?? '', placeholder: 'مثال: كسر 3 كراسي ذهبية' }),
+    cost: moneyBox(d?.cost),
+    share: moneyBox(d ? d.customerShare : ''),
+    day: days.length > 1 ? h('select', {}, days.map((v, i) => h('option', { value: v.date, selected: v.date === (d?.date ?? days.at(-1).date) }, `اليوم ${i + 1}: ${fmtDay(v.date)}`))) : null,
+    note: h('input', { type: 'text', maxlength: 200, value: d?.note ?? '', placeholder: 'اختياري، مثلاً: اتفقنا مع العريس' }),
+  };
+  const read = () => {
+    const cost = amountOf(f.cost).n ?? 0;
+    const v = latinDigits(f.share.value).replace(/[,،٬\s]/g, '');
+    const share = /^\d+$/.test(v) ? Number(v) : 0;
+    return { cost, share };
+  };
+  const live = h('div', {});
+  const draw = () => {
+    const { cost, share } = read();
+    live.replaceChildren(cost ? (share > cost ? h('p', { class: 'small red-text', style: 'margin:0' }, 'نصيب الزبون أكثر من الكلفة.') : splitBar(cost, share)) : h('p', { class: 'small muted', style: 'margin:0' }, 'اكتب الكلفة كاملة، ثم ما يدفعه الزبون منها.'));
+  };
+  const quick = h('div', { class: 'row', style: 'gap:6px' }, [['كلها على الزبون', 1], ['النصف', 0.5], ['كلها على الصالة', 0]].map(([label, part]) =>
+    h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { const { cost } = read(); if (!cost) { toast('اكتب الكلفة أولاً.'); return f.cost.focus(); } f.share.value = String(Math.round(cost * part)); draw(); } }, label)));
+  [f.cost, f.share].forEach((i) => i.addEventListener('input', draw));
+  draw();
+  const done = (a) => {
+    ctx.account = a;
+    const t = ctx.tabs?.find((tt) => tt[0] === 'damage');
+    if (t) t[2] = a.damages.length;
+    ctx.draw();
+  };
+  const remove = d ? h('button', { class: 'btn sm danger', type: 'button', onclick: async () => {
+    const a = await run(() => api('DELETE', `${url}/damages/${d.id}`), 'حُذفت الأضرار من الفاتورة والمصروفات');
+    if (a) { dd.close(); done(a); }
+  } }, 'حذف') : null;
+  const dd = dialog(d ? 'تعديل الأضرار' : 'تسجيل أضرار',
+    h('div', { class: 'grid' },
+      field('ما الذي انكسر أو ضاع', f.what),
+      h('div', { class: 'row', style: 'gap:6px' }, DAMAGE_HINTS.map((t) => h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { f.what.value = f.what.value.trim() ? `${f.what.value.trim()}، ${t}` : `كسر ${t}`; f.what.focus(); } }, t))),
+      h('div', { class: 'cols' }, field('الكلفة كاملة (د.ل)', f.cost), field('يدفع الزبون منها (د.ل)', f.share), f.day ? field('يوم المناسبة', f.day) : null),
+      quick,
+      live,
+      field('ملاحظة', f.note),
+      h('p', { class: 'small muted', style: 'margin:0' }, 'نصيب الزبون بند «أضرار» على فاتورته وأوراق الحجز. ونصيب الصالة مصروف «صيانة» يوم المناسبة، يتغيّر مع الأضرار ويُحذف معها.')),
+    [remove, h('button', { class: 'btn', type: 'button', onclick: () => dd.close() }, 'تراجع'),
+      h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        const what = f.what.value.trim();
+        if (what.length < 2) return toast('اكتب ما انكسر أو ضاع.');
+        const { n: cost, error } = amountOf(f.cost);
+        if (error) return toast(error);
+        const { share } = read();
+        if (share > cost) return toast('نصيب الزبون أكثر من الكلفة.');
+        const out = { what, cost, customerShare: share, note: f.note.value.trim(), ...(f.day ? { date: f.day.value } : {}) };
+        const a = await run(() => (d ? api('PATCH', `${url}/damages/${d.id}`, out) : api('POST', `${url}/bookings/${b.id}/damages`, out)), d ? 'حُفظت الأضرار' : share ? `أُضيف ${money(share)} على فاتورة الزبون` : 'سُجّلت الأضرار على الصالة');
+        if (a) { dd.close(); done(a); }
+      } }, d ? 'حفظ' : 'تسجيل')].filter(Boolean));
+  f.what.focus();
 }
 
 /** A work order to the hall's supervisor, printed with the event's details. */
