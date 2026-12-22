@@ -323,7 +323,13 @@ const BOOKINGS = [
   {
     key: 'tomorrow', near: 1, span: 0, P: 'E', src: 'app', type: 'عرس', guests: 380, who: 5, created: -30,
     contacts: [['خالد السويحلي', '0915551220'], ['نادية السويحلي', '0925551221']],
-    food: [['coffee'], ['juice'], ['sweets', 20]], crew: 'wedding', pays: [[-8, 3000, 'transfer', 'دفعة ثانية', 'مصرف الصحاري']],
+    // The food comes from the family; the hall's kitchen heats, plates and serves it.
+    brings: [
+      [1110, 1260, [['عشاء: كسكسي ورز باللحم', 14, 'صينية', 'يحتاج تسخين قبل التقديم'], ['سلطات ومقبلات', 40, 'صحن', '']]],
+      [1110, 1200, [['عصير طبيعي', 8, 'كرتونة', ''], ['مياه', 12, 'كرتونة', ''], ['حلويات ليبية', 450, 'قطعة', 'تُرتَّب على صواني الصالة']]],
+      [1200, 1350, [['كيكة العرس', null, '', 'تُقدَّم بعد الزفة مباشرة']]],
+    ],
+    crew: 'wedding', pays: [[-8, 3000, 'transfer', 'دفعة ثانية', 'مصرف الصحاري']],
   },
 
   // Past events, last month and this month.
@@ -405,7 +411,7 @@ const BOOKINGS = [
 
   // Coming events.
   { key: 'u3', near: 3, span: 1, P: 'M', prefer: [0, 1, 2, 3], src: 'manual', type: 'تخرّج', guests: 160, who: ['نجاة الزوي', '0915551215'], created: -6, notes: 'حفل تخرّج روضة الأزهار.' },
-  { key: 'u4', near: 3, span: 1, P: 'E', src: 'app', type: 'خطوبة', guests: 260, who: 6, created: -21 },
+  { key: 'u4', near: 3, span: 1, P: 'E', src: 'app', type: 'خطوبة', guests: 260, who: 6, created: -21, brings: [[1140, 1230, [['حلويات وبسكويت', 300, 'قطعة', ''], ['عصير', 5, 'كرتونة', ''], ['قهوة عربية', 3, 'ترمس', '']]]] },
   {
     key: 'u5', near: 5, P: 'E', src: 'manual', type: 'عرس', guests: 450, who: ['حمزة الشامي', '0925551216'], created: -40,
     card: { amount: 3000, method: 'transfer', day: -40, from: 'مصرف الوحدة' }, contacts: [['بشير الشامي', '0915551217']],
@@ -627,6 +633,15 @@ async function plant({ call, sql, today }, clock) {
     await call('POST', `${url}/store/moves`, { itemId: store[key], kind: 'in', qty, cost, party, date: iso(day), note: 'شراء' }, owner);
   }
 
+  /* ── a second store by the kitchen, stocked from the main one ── */
+  at(-3, 9, 20);
+  const places = await call('POST', `${url}/store/places`, { name: 'مخزن المطبخ' }, owner);
+  const main = places.find((p) => p.main).id;
+  const kitchen = places.find((p) => p.name === 'مخزن المطبخ').id;
+  for (const [key, qty, note] of [['rice', 10, 'لعشاء نهاية الأسبوع'], ['oil', 5, ''], ['coffee', 2, ''], ['sugar', 5, ''], ['tea', 3, '']]) {
+    await call('POST', `${url}/store/transfers`, { itemId: store[key], from: main, to: kitchen, qty, note }, owner);
+  }
+
   /* ── the daily register starts with the cash counted that day ── */
   at(-35, 9);
   await call('PATCH', `${url}/accounts/settings`, { cashOpening: 35000, cashOpeningDate: iso(-35) }, owner);
@@ -737,6 +752,12 @@ async function plant({ call, sql, today }, clock) {
       const shift = spec.P === 'M' ? start - 1080 : 0;
       const lines = spec.food.map(([key, qty]) => ({ itemId: menu[key], ...(qty ? { qty } : {}), arriveMin: SERVE[key][0] + shift, serveMin: SERVE[key][1] + shift }));
       food = await call('POST', `${url}/food/bookings/${b.id}/lines`, { lines }, owner);
+    }
+    if (spec.brings) {
+      at(before(Math.max(day - 5, spec.created + 1)), 13, 40);
+      for (const [arriveMin, serveMin, items] of spec.brings) {
+        await call('POST', `${url}/food/bookings/${b.id}/customer-food`, { arriveMin, serveMin, items: items.map(([name, qty, unit, note]) => ({ name, qty, unit, note })) }, owner);
+      }
     }
     let shifts = null;
     if (spec.crew) {
