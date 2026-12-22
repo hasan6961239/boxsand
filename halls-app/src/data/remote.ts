@@ -239,7 +239,6 @@ export const remoteApi: Api = {
   },
   getHall: async (id) => withPhotos(await get<Hall>(`/api/halls/${id}`)),
   getAvailability: (hallId, from, to) => get(`/api/halls/${hallId}/availability${query({ from, to })}`),
-  countFreeHalls: (cityId, dates) => get(`/api/free-counts${query({ city: cityId, dates: dates.join(',') })}`),
   revealContact: (hallId, kind, bookingId) => post(`/api/halls/${hallId}/contact`, { kind, bookingId }),
 
   listFavorites: () => get('/api/favorites'),

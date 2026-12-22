@@ -215,9 +215,6 @@ export const useMonthAvailability = (hallId: string | undefined, month: ISO) => 
   });
 };
 
-export const useFreeCounts = (cityId: string | undefined, dates: ISO[]) =>
-  useQuery({ queryKey: ['counts', cityId, dates], queryFn: () => api.countFreeHalls(cityId!, dates), enabled: !!cityId && dates.length > 0 });
-
 /** Ids of the halls this account saved. Empty for visitors. */
 export function useFavorites() {
   const { isMember } = useSession();

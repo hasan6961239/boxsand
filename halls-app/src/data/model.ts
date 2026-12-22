@@ -667,7 +667,6 @@ export interface Api {
   listHalls(q: HallQuery): Promise<HallSummary[]>;
   getHall(id: string): Promise<Hall>;
   getAvailability(hallId: string, from: ISO, to: ISO): Promise<DayAvailability[]>;
-  countFreeHalls(cityId: string, dates: ISO[]): Promise<Record<ISO, number>>;
   /** The only way to get a hall's number; every use is recorded for the hall. */
   revealContact(hallId: string, kind: ContactEvent['kind'], bookingId?: string): Promise<Contact>;
 

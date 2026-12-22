@@ -1,19 +1,12 @@
 import { router } from "expo-router";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import {
-  addMonths,
-  openingMonth,
-  todayISO,
-  upcomingPeakDays,
-} from "@/data/dates";
-import { dayName, dayNum, freeHallsText, monthName } from "@/data/format";
+import { addMonths, openingMonth, todayISO } from "@/data/dates";
 import {
   useCities,
   useCity,
-  useFreeCounts,
   useHalls,
   useNotices,
   useSession,
@@ -22,7 +15,7 @@ import type { Audience, ISO } from "@/data/model";
 import { HallArch, HallCard } from "@/features/hall";
 import { MonthCalendar } from "@/features/MonthCalendar";
 import { useOverlays } from "@/state/overlays";
-import { fonts, makeStyles, radius, space, useColors } from "@/theme";
+import { makeStyles, radius, space, useColors } from "@/theme";
 import { Button } from "@/ui/Button";
 import {
   Bell,
@@ -59,8 +52,6 @@ export default function Home() {
   const cities = useCities();
   const city = useCity();
   const halls = useHalls({ cityId: city.id, audience });
-  const peak = useMemo(() => upcomingPeakDays(6), []);
-  const counts = useFreeCounts(city.id, peak);
   const notices = useNotices();
   const unread = notices.data?.filter((n) => !n.read).length ?? 0;
 
@@ -72,7 +63,7 @@ export default function Home() {
 
   const refresh = async () => {
     setRefreshing(true);
-    await Promise.all([halls.refetch(), counts.refetch()]);
+    await halls.refetch();
     setRefreshing(false);
   };
 
@@ -166,61 +157,6 @@ export default function Home() {
             <CaretLeft size={16} color={colors.ink3} weight="bold" />
           </Pressable>
         </View>
-
-        {/* Peak nights at a glance (not for a city with no halls yet: every night would read "full") */}
-        {halls.data?.length === 0 ? null : (
-          <View style={{ marginTop: space.xl }}>
-            <SectionTitle title="أقرب ليالي الخميس والجمعة" />
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.rail}
-            >
-              {peak.map((d) => {
-                const n = counts.data?.[d];
-                const none = n === 0;
-                return (
-                  <Pressable
-                    key={d}
-                    onPress={() => openDate(d)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${dayName(d)} ${dayNum(d)} ${monthName(d)}${n !== undefined ? `، ${none ? "لا صالات متاحة" : freeHallsText(n)}` : ""}`}
-                    style={({ pressed }) => [
-                      styles.night,
-                      { opacity: pressed ? 0.8 : 1 },
-                    ]}
-                  >
-                    <T v="caption" color="ink2">
-                      {dayName(d)}
-                    </T>
-                    <T style={styles.nightNum}>{dayNum(d)}</T>
-                    <T v="caption" color="ink2">
-                      {monthName(d)}
-                    </T>
-                    <View
-                      style={[
-                        styles.nightFoot,
-                        {
-                          backgroundColor: none
-                            ? colors.sand
-                            : colors.greenSoft,
-                        },
-                      ]}
-                    >
-                      <T v="caption" color={none ? "ink3" : "green"} center>
-                        {n === undefined
-                          ? "…"
-                          : none
-                            ? "مكتملة"
-                            : freeHallsText(n)}
-                      </T>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        )}
 
         {/* Featured */}
         {featured.length > 0 ? (
@@ -410,23 +346,6 @@ const useStyles = makeStyles((colors) => ({
     justifyContent: "center",
   },
   rail: { paddingHorizontal: space.xl, gap: 12 },
-  night: {
-    width: 104,
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.line,
-    paddingTop: 12,
-    alignItems: "center",
-    overflow: "hidden",
-  },
-  nightNum: {
-    fontFamily: fonts.display,
-    fontSize: 28,
-    lineHeight: 38,
-    color: colors.ink,
-  },
-  nightFoot: { alignSelf: "stretch", marginTop: 10, paddingVertical: 6 },
   list: { paddingHorizontal: space.xl, gap: space.xxl, marginTop: space.lg },
   cityRow: {
     flexDirection: "row",
