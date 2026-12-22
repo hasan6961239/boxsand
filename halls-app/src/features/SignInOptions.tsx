@@ -179,7 +179,9 @@ function PhoneSoon() {
       <T v="btn" color="ink3">
         الدخول برقم الهاتف
       </T>
-      <Tag label="قريباً" tone="primary" />
+      <View>
+        <Tag label="قريباً" tone="primary" />
+      </View>
     </Pressable>
   );
 }
