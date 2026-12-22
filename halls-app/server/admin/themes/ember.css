@@ -1,0 +1,410 @@
+/*
+ * Ember Linen (family "ember": ember light, ember-dark dark), after the "hearth" spec.
+ *   A beige linen page with a peach glow in its far top corner (an ember glow at night),
+ *   a fixed espresso sidebar on the right in both modes whose open section has a warm
+ *   dark gradient and a glowing burnt-orange edge, near-white cards with a hairline and a
+ *   warm two-layer shadow, KPI tiles with a footer strip that lift 3px, and orange
+ *   gradient buttons with an inset highlight.
+ * Shared rules live under html[data-family="ember"]; the night side changes tokens and a
+ * few surfaces under [data-mode="dark"]. This file is appended after hall.css, so its
+ * own phone block (at the end) replaces the shared one where they meet.
+ */
+
+/* ───────────── tokens ───────────── */
+
+html[data-family="ember"] {
+  --side: #181612;
+  --side-2: #221f1b;
+  --side-ln: #2c2824;
+  --side-tx: #bdb8b0;
+  --side-mu: #8f8a83;
+  --side-hd: #77726b;
+  --bg: #f3f1ea;
+  --bg-2: #efe9e1;
+  --peach: #f1d9cb;
+  --surface: #fdfcf8;
+  --surface-2: #f2f0ea;
+  --raised: #ffffff;
+  --field: #ffffff;
+  --sand: #ecebe5;
+  --sand-deep: #e0ddd4;
+  --line: rgba(40, 30, 20, .085);
+  --line-2: rgba(40, 30, 20, .14);
+  --ink: #1b1916;
+  --ink2: #4f4b45;
+  --ink3: #736f67;
+  --primary: #e2552c;
+  --primary-600: #c6402a;
+  --primary-soft: #fbe5dc;
+  --on-primary: #fff;
+  --or-tx: #c6402a;
+  --or-icon: #f07150;
+  --glow: 0 0 10px 1px rgba(226, 85, 44, .7);
+  --brass: #5b4bdb;
+  --brass-soft: #e8e5fb;
+  --green: #17735a;
+  --green-fill: #1e9073;
+  --green-soft: #dcefe6;
+  --amber: #8f5e06;
+  --honey: #d4900f;
+  --amber-soft: #fbefd6;
+  --red: #b8342c;
+  --red-soft: #fbe3df;
+  --bar: #3a3833;
+  --track: #ecebe5;
+  --radius: 14px;
+  --toast: #181612;
+  --sh: 0 1px 2px rgba(40, 30, 20, .04), 0 8px 22px -14px rgba(40, 30, 20, .18);
+  --sh-2: 0 2px 4px rgba(40, 30, 20, .05), 0 16px 32px -16px rgba(40, 30, 20, .28);
+  --sh-btn: 0 1px 2px rgba(40, 30, 20, .06), 0 4px 12px -7px rgba(40, 30, 20, .3);
+  --sh-btn-2: 0 1px 2px rgba(40, 30, 20, .06), 0 9px 18px -9px rgba(40, 30, 20, .38);
+  --btn-grad: linear-gradient(180deg, #ec6a45, #d84e29);
+  --btn-sh: 0 7px 16px -8px rgba(214, 74, 36, .8), inset 0 1px 0 rgba(255, 255, 255, .28);
+  --btn-glow: 0 11px 20px -9px rgba(214, 74, 36, .9), inset 0 1px 0 rgba(255, 255, 255, .28);
+  --press: .98;
+  --ease-em: cubic-bezier(.2, .7, .2, 1);
+  --spring-em: cubic-bezier(.34, 1.4, .64, 1);
+  color-scheme: light;
+}
+html[data-family="ember"][data-mode="dark"] {
+  --side: #0f0d0b;
+  --side-2: #1b1815;
+  --side-ln: #29251f;
+  --bg: #13110f;
+  --bg-2: #181512;
+  --peach: #3a2219;
+  --surface: #1c1916;
+  --surface-2: #221e1a;
+  --raised: #25211c;
+  --field: #171411;
+  --sand: #2a2622;
+  --sand-deep: #36312b;
+  --line: rgba(255, 240, 225, .075);
+  --line-2: rgba(255, 240, 225, .14);
+  --ink: #f3efe8;
+  --ink2: #c9c3ba;
+  --ink3: #9a948b;
+  --primary: #ea5c33;
+  --primary-600: #ff8a63;
+  --primary-soft: #3b1f15;
+  --or-tx: #ff8a63;
+  --brass: #b3a9ff;
+  --brass-soft: #26224a;
+  --green: #5fd1ac;
+  --green-fill: #1e9073;
+  --green-soft: #16332a;
+  --amber: #f0b545;
+  --amber-soft: #3a2d12;
+  --red: #ff8f84;
+  --red-soft: #3a1916;
+  --bar: #d9d3c9;
+  --track: #2a2622;
+  --toast: #26221d;
+  --sh: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 22px -14px rgba(0, 0, 0, .6);
+  --sh-2: 0 2px 4px rgba(0, 0, 0, .35), 0 18px 34px -16px rgba(0, 0, 0, .8);
+  --sh-btn: 0 1px 2px rgba(0, 0, 0, .35), 0 4px 12px -7px rgba(0, 0, 0, .7), inset 0 1px 0 rgba(255, 240, 225, .05);
+  --sh-btn-2: 0 1px 2px rgba(0, 0, 0, .35), 0 9px 18px -9px rgba(0, 0, 0, .8), inset 0 1px 0 rgba(255, 240, 225, .06);
+  --btn-sh: 0 7px 16px -8px rgba(234, 92, 51, .7), inset 0 1px 0 rgba(255, 255, 255, .24);
+  --btn-glow: 0 11px 22px -9px rgba(234, 92, 51, .85), inset 0 1px 0 rgba(255, 255, 255, .24);
+  color-scheme: dark;
+}
+
+/* ───────────── page ───────────── */
+
+html[data-family="ember"] body {
+  color: var(--ink);
+  font-weight: 400;
+  background:
+    radial-gradient(760px 420px at 8% -6%, var(--peach), transparent 70%),
+    radial-gradient(600px 380px at 45% 0%, color-mix(in srgb, var(--peach) 45%, transparent), transparent 70%),
+    linear-gradient(180deg, var(--bg-2), var(--bg) 340px),
+    var(--bg);
+  background-attachment: fixed;
+}
+html[data-family="ember"] ::selection { background: rgba(226, 85, 44, .22); }
+html[data-family="ember"] .muted { color: var(--ink2); }
+html[data-family="ember"] h1, html[data-family="ember"] h2, html[data-family="ember"] h3 { color: var(--ink); }
+html[data-family="ember"] h2 { font-size: 17px; font-weight: 700; }
+html[data-family="ember"] h3 { font-size: 15px; font-weight: 700; }
+html[data-family="ember"] .main a:not([class]), html[data-family="ember"] dialog a:not([class]) { color: var(--or-tx); font-weight: 500; }
+html[data-family="ember"] :focus-visible { outline-color: var(--primary); }
+
+/* ───────────── shell: espresso sidebar on the right, the bar over the page ───────────── */
+
+@media (min-width: 821px) {
+  html[data-family="ember"] .shell { grid-template-columns: 214px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "side top" "side main"; min-height: 100vh; }
+  html[data-family="ember"] .side { grid-area: side; position: sticky; top: 0; align-self: start; height: 100vh; display: flex; flex-direction: column; padding: 14px 10px 12px; }
+  html[data-family="ember"] .topbar { grid-area: top; position: sticky; top: 0; z-index: 20; height: 64px; padding: 0 30px; }
+  html[data-family="ember"] .main { grid-area: main; padding: 6px 30px 64px; }
+  html[data-family="ember"] .nav { flex: 1; min-height: 0; display: block; overflow-y: auto; overflow-x: hidden; margin-inline: -4px; padding-inline: 4px; scrollbar-width: thin; scrollbar-color: #3a352f transparent; }
+}
+/* The bar turns to frosted linen once the page scrolls under it. */
+@keyframes em-stuck { to { background: color-mix(in srgb, var(--bg) 80%, transparent); box-shadow: 0 1px 0 var(--line); -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); } }
+@supports (animation-timeline: scroll()) {
+  @media (min-width: 821px) {
+    html[data-family="ember"] .topbar { animation: em-stuck linear both; animation-timeline: scroll(root); animation-range: 0 56px; }
+  }
+}
+
+html[data-family="ember"] .side { background: var(--side); color: var(--side-tx); gap: 0; }
+html[data-family="ember"][data-mode="dark"] .side { box-shadow: inset 1px 0 0 var(--side-ln); }
+html[data-family="ember"] .brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 14px; margin-bottom: 12px; border-bottom: 1px solid var(--side-ln); line-height: 1.3; color: #f6f2ec; }
+html[data-family="ember"] .brand svg { width: 34px; height: 34px; border-radius: 10px; filter: drop-shadow(0 6px 10px rgba(226, 85, 44, .35)); }
+html[data-family="ember"] .brand b { display: block; font-size: 16px; font-weight: 700; color: #f6f2ec; }
+html[data-family="ember"] .brand .small { display: block; font-size: 12px; font-weight: 500; color: var(--side-mu); }
+
+html[data-family="ember"] .navgroup { display: flex; flex-direction: column; gap: 2px; position: relative; }
+html[data-family="ember"] .navgroup::before { content: 'القائمة الرئيسية' / ''; display: block; padding: 0 12px 6px; font-size: 11.5px; font-weight: 600; color: var(--side-hd); }
+html[data-family="ember"] .nav a { position: relative; display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 0 12px; border-radius: 9px; color: var(--side-tx); font-size: 14px; font-weight: 450; line-height: 1.35; background: none; transition: background .2s, color .2s; }
+html[data-family="ember"] .nav a span:not(.badge) { flex: 1; min-width: 0; padding-block: 8px; }
+html[data-family="ember"] .nav a svg { width: 18px; height: 18px; flex: none; color: var(--side-mu); opacity: 1; transition: color .2s; }
+html[data-family="ember"] .nav a:hover { background: #1f1c18; color: #fff; }
+html[data-family="ember"][data-mode="dark"] .nav a:hover { background: #1a1714; }
+html[data-family="ember"] .nav a:hover svg { color: #d8d2c9; }
+html[data-family="ember"] .nav a[aria-current="page"] { background: linear-gradient(270deg, #2e2722, #231f1b); color: #fff; font-weight: 600; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .03); }
+html[data-family="ember"] .nav a[aria-current="page"] svg { color: var(--or-icon); }
+html[data-family="ember"] .nav a[aria-current="page"]::before { content: ''; position: absolute; inset-inline-start: 0; top: 8px; bottom: 8px; width: 2.5px; border-radius: 3px; background: #e2552c; box-shadow: var(--glow); }
+html[data-family="ember"] .nav a:focus-visible { outline: 2px solid #f07150; outline-offset: -2px; }
+html[data-family="ember"] .badge { min-width: 21px; height: 19px; padding: 0 6px; border-radius: 10px; background: #e2552c; color: #fff; font-size: 11.5px; font-weight: 700; box-shadow: 0 0 0 2px rgba(226, 85, 44, .2); }
+html[data-family="ember"] .nav .badge { margin-inline-start: auto; flex: none; }
+
+/* The top bar: the hall's name as a breadcrumb, square white buttons. */
+html[data-family="ember"] .hallpick { gap: 0; font-size: 13.5px; }
+html[data-family="ember"] .hallpick > .muted { font-size: 13.5px; font-weight: 500; color: var(--ink3); display: inline-flex; align-items: center; white-space: nowrap; }
+/* A chevron pointing to the next level (the page is right to left, so it points left). */
+html[data-family="ember"] .hallpick > .muted::after { content: ''; width: 6px; height: 6px; margin-inline: 10px 9px; border-left: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(45deg); opacity: .7; }
+html[data-family="ember"] .hallpick b { font-size: 15px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html[data-family="ember"] .hallpick select { min-height: 36px; border: 0; border-radius: 10px; background-color: var(--raised); box-shadow: var(--sh-btn); font-weight: 600; padding-block: 4px; }
+html[data-family="ember"] .topbar .tools { gap: 10px; }
+html[data-family="ember"] .iconbtn { width: 36px; height: 36px; border-radius: 10px; border: 0; background: var(--raised); color: #45413b; box-shadow: var(--sh-btn); transition: transform .2s var(--ease-em), box-shadow .2s, color .15s; }
+html[data-family="ember"][data-mode="dark"] .iconbtn { color: var(--ink2); }
+html[data-family="ember"] .iconbtn:hover { transform: translateY(-1px); box-shadow: var(--sh-btn-2); color: var(--ink); }
+html[data-family="ember"] .iconbtn:active { transform: scale(.94); }
+html[data-family="ember"] .modebtn svg { transition: transform .5s var(--ease-inout); }
+html[data-family="ember"] .modebtn:hover svg { transform: rotate(-20deg); }
+html[data-family="ember"] .who { gap: 10px; }
+html[data-family="ember"] .who .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--primary-soft); color: var(--or-tx); font-weight: 700; box-shadow: 0 0 0 2px var(--raised), 0 0 0 3px var(--line-2); }
+html[data-family="ember"] .who .whoname .small { font-size: 13px; font-weight: 600; color: var(--ink); }
+html[data-family="ember"] .who .whoname .muted { font-weight: 400; color: var(--ink3); }
+
+/* ───────────── content ───────────── */
+
+html[data-family="ember"] .head { margin-bottom: 22px; align-items: flex-end; }
+html[data-family="ember"] .head h1 { font-size: 31px; font-weight: 700; line-height: 1.3; letter-spacing: 0; }
+html[data-family="ember"] .head p { margin: 4px 0 0; font-size: 14px; color: var(--ink3); }
+html[data-family="ember"] .head .muted { color: var(--ink3); }
+
+html[data-family="ember"] .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--sh); padding: 18px 20px; }
+html[data-family="ember"] .card .card { background: var(--surface-2); box-shadow: none; }
+html[data-family="ember"] .card h2 { font-size: 16.5px; }
+html[data-family="ember"] .grid { gap: 14px; }
+html[data-family="ember"] .cols { gap: 14px; }
+
+/* KPI tiles: a coloured mark, a big tight number, and a darker strip for the small line. */
+html[data-family="ember"] .tiles { gap: 14px; }
+html[data-family="ember"] .tile { display: flex; flex-direction: column; gap: 2px; padding: 16px 18px 0; overflow: hidden; --k: #e2552c; transition: transform .25s var(--ease-em), box-shadow .25s var(--ease-em); }
+html[data-family="ember"] .tile:nth-child(4n + 2) { --k: var(--green-fill); }
+html[data-family="ember"] .tile:nth-child(4n + 3) { --k: #5b4bdb; }
+html[data-family="ember"] .tile:nth-child(4n + 4) { --k: var(--honey); }
+html[data-family="ember"] .tile:hover { transform: translateY(-3px); box-shadow: var(--sh-2); }
+html[data-family="ember"] .tile > .muted:first-child { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 500; color: var(--ink2); }
+html[data-family="ember"] .tile > .muted:first-child::before { content: ''; width: 8px; height: 8px; border-radius: 2.5px; background: var(--k); flex: none; }
+html[data-family="ember"] .tile b { font-size: 28px; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; margin: 4px 0 14px; color: var(--ink); }
+html[data-family="ember"] .tile > b + span, html[data-family="ember"] .tile:not(:has(> b + span))::after { margin: auto -18px 0; padding: 7px 18px; min-height: 36px; background: var(--surface-2); border-top: 1px solid var(--line); font-size: 13px; color: var(--ink3); }
+html[data-family="ember"] .tile:not(:has(> b + span))::after { content: ''; }
+html[data-family="ember"] .tile.alert { display: flex; align-items: stretch; background: var(--primary-soft); color: var(--ink); border-color: rgba(226, 85, 44, .22); }
+html[data-family="ember"] .tile.alert .muted { color: var(--or-tx); opacity: 1; }
+html[data-family="ember"] .tile.alert b { display: block; height: auto; padding: 0; background: none; color: var(--or-tx); }
+html[data-family="ember"] .tile.alert > b + span, html[data-family="ember"] .tile.alert:not(:has(> b + span))::after { background: color-mix(in srgb, var(--primary) 12%, var(--primary-soft)); border-top-color: rgba(226, 85, 44, .18); color: var(--or-tx); }
+
+/* Buttons: white ones lift, the main one is the orange gradient with its inset light. */
+html[data-family="ember"] .btn { height: 38px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--raised); color: var(--ink); font-size: 14px; font-weight: 600; box-shadow: var(--sh-btn); }
+html[data-family="ember"] .btn:hover { background: var(--raised); transform: translateY(-1px); box-shadow: var(--sh-btn-2); }
+html[data-family="ember"] .btn.sm { height: 32px; padding: 0 12px; font-size: 13px; border-radius: 9px; }
+html[data-family="ember"] .btn.primary { background: var(--btn-grad); color: #fff; box-shadow: var(--btn-sh); text-shadow: 0 1px 0 rgba(140, 40, 12, .25); }
+html[data-family="ember"] .btn.primary:hover { background: var(--btn-grad); filter: saturate(1.1) brightness(1.03); }
+html[data-family="ember"] .btn.ghost { background: transparent; color: var(--ink2); box-shadow: inset 0 0 0 1px var(--line-2); }
+html[data-family="ember"] .btn.ghost:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); color: var(--ink); transform: none; box-shadow: inset 0 0 0 1px var(--line-2); }
+html[data-family="ember"] .btn.danger { background: var(--red-soft); color: var(--red); box-shadow: none; }
+html[data-family="ember"] .btn.danger:hover { background: var(--red-soft); filter: saturate(1.2); box-shadow: 0 6px 14px -9px color-mix(in srgb, var(--red) 70%, transparent); }
+html[data-family="ember"] .btn[disabled] { transform: none; box-shadow: none; filter: grayscale(.3); }
+
+/* Fields */
+html[data-family="ember"] :is(input[type="text"], input[type="number"], input[type="search"], input[type="date"], input[type="time"], input[type="email"], input[type="password"], input:not([type]), select, textarea) { background-color: var(--field); color: var(--ink); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 1px 2px rgba(40, 30, 20, .04); transition: border-color .15s, box-shadow .15s; }
+html[data-family="ember"] :is(input, select, textarea):hover:not(:focus) { border-color: color-mix(in srgb, var(--ink) 24%, transparent); }
+html[data-family="ember"] :is(input, select, textarea):focus-visible { outline: 0; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(226, 85, 44, .16); }
+html[data-family="ember"] ::placeholder { color: var(--ink3); opacity: .8; }
+html[data-family="ember"] label.f { color: var(--ink2); font-size: 13.5px; font-weight: 500; }
+html[data-family="ember"] .check input { accent-color: var(--primary); }
+
+/* Tables */
+html[data-family="ember"] .tablewrap { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--sh); }
+html[data-family="ember"] .card .tablewrap { box-shadow: none; }
+html[data-family="ember"] th { background: var(--surface-2); color: var(--ink3); font-size: 12.5px; font-weight: 600; border-bottom: 1px solid var(--line); padding-block: 10px; }
+html[data-family="ember"] td { border-bottom-color: var(--line); padding-block: 12px; }
+html[data-family="ember"] tbody tr { transition: background .15s; }
+html[data-family="ember"] tbody tr.click:hover { background: color-mix(in srgb, var(--primary-soft) 55%, transparent); }
+
+/* Tags, alerts, banners, details */
+html[data-family="ember"] .tag { border-radius: 7px; padding: 2px 9px; font-size: 12px; font-weight: 600; }
+html[data-family="ember"] .tag.primary { background: var(--primary-soft); color: var(--or-tx); }
+html[data-family="ember"] .dotchip { border-radius: 7px; }
+html[data-family="ember"] .dotchip.green::before { box-shadow: 0 0 0 3px color-mix(in srgb, var(--green-fill) 20%, transparent); }
+html[data-family="ember"] .alerts { gap: 10px; }
+html[data-family="ember"] .alert { color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--sh); padding: 9px 14px; transition: transform .2s var(--ease-em), box-shadow .2s; }
+html[data-family="ember"] .alert b { min-width: 30px; height: 30px; border-radius: 8px; font-weight: 700; }
+html[data-family="ember"] :is(a.alert, button.alert):hover { transform: translateY(-2px); box-shadow: var(--sh-2); border-color: var(--line-2); }
+html[data-family="ember"] .alert .go { color: var(--or-tx); }
+html[data-family="ember"] .banner { border-radius: 14px; border: 1px solid var(--line); }
+html[data-family="ember"] .banner.red { border-color: color-mix(in srgb, var(--red) 22%, transparent); }
+html[data-family="ember"] .banner.amber { border-color: color-mix(in srgb, var(--amber) 22%, transparent); }
+html[data-family="ember"] .kvs { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 6px 14px; }
+html[data-family="ember"] .kv { border-bottom-color: var(--line); }
+html[data-family="ember"] .mini { background: var(--raised); border: 1px solid var(--line); border-radius: 10px; transition: border-color .15s, transform .2s var(--ease-em), box-shadow .2s; }
+html[data-family="ember"] .mini:hover { background: var(--raised); border-color: rgba(226, 85, 44, .35); box-shadow: var(--sh); transform: translateY(-1px); }
+html[data-family="ember"] .transferchip { border: 1px solid rgba(226, 85, 44, .18); border-radius: 12px; }
+html[data-family="ember"] .sumbar { border-radius: 12px; border: 1px solid var(--line); }
+html[data-family="ember"] .sumbar b { font-weight: 700; }
+html[data-family="ember"] .insertrow { border-radius: 14px; border-color: var(--line-2); }
+html[data-family="ember"] .handover { border-radius: 12px; background: var(--surface-2); }
+html[data-family="ember"] :is(.shift, .pickrow) { background: var(--raised); border-color: var(--line); border-radius: 10px; }
+html[data-family="ember"] .group > .gt .n { background: var(--btn-grad); color: #fff; border-radius: 7px; box-shadow: 0 4px 10px -5px rgba(214, 74, 36, .7), inset 0 1px 0 rgba(255, 255, 255, .25); }
+html[data-family="ember"] .foodnote { border: 1px solid color-mix(in srgb, var(--amber) 18%, transparent); }
+html[data-family="ember"] .switch .slider { background: var(--sand-deep); }
+html[data-family="ember"] .switch input:checked + .slider { background: var(--green-fill); }
+html[data-family="ember"] .days span { background: var(--raised); border-color: var(--line-2); }
+html[data-family="ember"] .days input:checked + span { background: var(--side); color: #fff; border-color: var(--side); box-shadow: inset 0 -2px 0 #e2552c; }
+html[data-family="ember"] .spinner { border-color: var(--line-2); border-top-color: var(--primary); }
+
+/* Choices and tabs: a quiet track with a white thumb that glides. */
+html[data-family="ember"] .seg, html[data-family="ember"] .tabs { gap: 2px; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+html[data-family="ember"] .seg button, html[data-family="ember"] .tabs button { border-radius: 8px; padding: 6px 13px; font-size: 13.5px; font-weight: 500; color: var(--ink2); transition: color .25s, background .2s; }
+html[data-family="ember"] .seg button:hover:not([aria-pressed="true"]), html[data-family="ember"] .tabs button:hover:not([aria-selected="true"]) { color: var(--ink); }
+html[data-family="ember"] .seg button[aria-pressed="true"], html[data-family="ember"] .tabs button[aria-selected="true"] { background: var(--raised); color: var(--ink); font-weight: 700; box-shadow: 0 1px 2px rgba(40, 30, 20, .08), 0 3px 8px -4px rgba(40, 30, 20, .3); }
+html[data-family="ember"] .seg .segghost { box-shadow: 0 1px 2px rgba(40, 30, 20, .08), 0 3px 8px -4px rgba(40, 30, 20, .3); transition-timing-function: var(--spring-em); }
+
+/* Calendar */
+html[data-family="ember"] .calday { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 1px 2px rgba(40, 30, 20, .04); transition: border-color .15s, transform .2s var(--ease-em), box-shadow .2s; }
+html[data-family="ember"] .calday:hover { border-color: var(--line-2); transform: translateY(-1px); box-shadow: var(--sh); }
+html[data-family="ember"] .calday.today { background: color-mix(in srgb, var(--primary-soft) 60%, var(--surface)); border-color: transparent; box-shadow: inset 0 0 0 1.5px var(--primary); }
+html[data-family="ember"] .calhead { color: var(--ink3); font-size: 13px; }
+html[data-family="ember"] .pmark { border-radius: 2px; }
+html[data-family="ember"] .pmark.booked { background: var(--primary); }
+html[data-family="ember"] .pmark.pending { background: var(--honey); }
+html[data-family="ember"] .pmark.blocked { background: var(--ink3); }
+html[data-family="ember"] .pmark.free { background: var(--green-soft); box-shadow: inset 0 0 0 1px var(--green-fill); }
+
+/* A request waiting for an answer carries the glowing edge of the open section. */
+html[data-family="ember"] .req { position: relative; overflow: hidden; border: 1px solid var(--line); box-shadow: var(--sh); }
+html[data-family="ember"] .req::before { content: ''; position: absolute; inset-inline-start: 0; top: 14px; bottom: 14px; width: 2.5px; border-radius: 3px; background: #e2552c; box-shadow: var(--glow); }
+html[data-family="ember"] .leaf { background: var(--primary-soft); color: var(--or-tx); border-radius: 10px; }
+
+/* Charts: dark columns on the page, the newest one in orange; a line with a knob. */
+html[data-family="ember"] .chartcard h2 { font-size: 16px; }
+html[data-family="ember"] .chart .grid { stroke: var(--line-2); stroke-dasharray: 3 4; }
+html[data-family="ember"] .chart .base { stroke: var(--line-2); }
+html[data-family="ember"] .chart .tick { fill: var(--ink3); font-size: 11.5px; }
+html[data-family="ember"] .chart .bar { fill: var(--bar); }
+html[data-family="ember"] .chart path.bar:last-of-type { fill: var(--primary); }
+html[data-family="ember"] .chart .line { stroke: var(--primary); stroke-width: 2.4; }
+html[data-family="ember"] .chart .area { fill: var(--primary); opacity: .12; }
+html[data-family="ember"] .chart .dot { fill: var(--surface); stroke: var(--primary); stroke-width: 3; }
+html[data-family="ember"] .chart .endlabel { fill: var(--ink); font-weight: 700; }
+html[data-family="ember"] .chart .hit:hover, html[data-family="ember"] .chart .hit:focus { fill: var(--ink); fill-opacity: .045; }
+html[data-family="ember"] .bartrack { height: 12px; border-radius: 5px; background: var(--track); overflow: hidden; }
+html[data-family="ember"] .barfill { border-radius: 5px; background: var(--bar); }
+html[data-family="ember"] .barrow:first-child .barfill { background: var(--primary); }
+html[data-family="ember"] .barrow:hover, html[data-family="ember"] .barrow:focus { background: var(--surface-2); }
+html[data-family="ember"] #tip { border-radius: 8px; font-weight: 500; box-shadow: var(--sh-2); }
+
+/* Dialogs rise from .97 with a small spring. */
+@keyframes em-pop { from { opacity: 0; transform: translateY(8px) scale(.97); } to { opacity: 1; transform: none; } }
+html[data-family="ember"] dialog { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 2px 6px rgba(40, 30, 20, .08), 0 34px 80px -24px rgba(40, 30, 20, .5); }
+html[data-family="ember"] dialog[open] { animation: em-pop .34s var(--spring-em) both; }
+html[data-family="ember"] dialog::backdrop { background: rgba(27, 25, 22, .42); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+html[data-family="ember"][data-mode="dark"] dialog { box-shadow: 0 0 0 1px rgba(255, 240, 225, .04), 0 34px 80px -20px rgba(0, 0, 0, .8); }
+html[data-family="ember"][data-mode="dark"] dialog::backdrop { background: rgba(5, 4, 3, .6); }
+html[data-family="ember"] dialog .in { padding: 22px; }
+
+/* The toast is a piece of the espresso sidebar. */
+html[data-family="ember"] #toast { background: var(--toast); color: #f3efe8; border: 1px solid var(--side-ln); border-radius: 12px; box-shadow: 0 18px 36px -16px rgba(20, 16, 12, .6); }
+html[data-family="ember"] #toast .tick { background: var(--green-fill); }
+html[data-family="ember"] #toast .tick i { background: #5fd1ac; }
+html[data-family="ember"] #toast button { background: rgba(226, 85, 44, .18); color: #ff9a76; }
+html[data-family="ember"] #toast button:hover { background: rgba(226, 85, 44, .28); }
+
+/* The appearance page */
+html[data-family="ember"] .themecard { background: var(--surface); border: 1.5px solid var(--line); border-radius: 16px; box-shadow: var(--sh); transition: border-color .2s, transform .25s var(--ease-em), box-shadow .25s; }
+html[data-family="ember"] .themecard:hover { transform: translateY(-3px); box-shadow: var(--sh-2); }
+html[data-family="ember"] .themecard[aria-checked="true"] { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(226, 85, 44, .14), var(--sh); }
+html[data-family="ember"] .themecard .pv { border-radius: 11px; box-shadow: inset 0 0 0 1px var(--line); }
+html[data-family="ember"] .themecard b { font-weight: 700; }
+
+/* Page entry, as in the source: each block rises 8px out of a blur. */
+@keyframes em-rise { from { opacity: 0; transform: translateY(8px); filter: blur(8px); } to { opacity: 1; transform: none; filter: none; } }
+html[data-family="ember"] .reveal { animation-name: em-rise; animation-duration: 500ms; animation-timing-function: var(--ease-em); animation-delay: calc(var(--i, 0) * 55ms + 120ms); }
+
+/* ───────────── the first page: the month card and the next event ───────────── */
+
+html[data-family="ember"] .spot { gap: 14px; }
+html[data-family="ember"] .hero { display: flex; flex-direction: column; align-items: flex-start; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--sh); padding: 20px 24px 0; gap: 4px; min-height: 246px; }
+html[data-family="ember"] .hero::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(420px 260px at 0% 0%, color-mix(in srgb, var(--peach) 75%, transparent), transparent 70%); }
+html[data-family="ember"] .hero > * { position: relative; }
+html[data-family="ember"] .hero > .muted:first-child { font-size: 14px; font-weight: 600; color: var(--ink2); }
+html[data-family="ember"] .hero .big { font-size: 76px; font-weight: 700; letter-spacing: -.035em; color: var(--ink); margin: 2px 0 6px; }
+html[data-family="ember"] .hero .chipglass { display: inline-flex; align-items: center; gap: 7px; width: fit-content; padding: 2px 11px 2px 10px; border-radius: 999px; background: var(--green-soft); color: var(--green); font-size: 12.5px; font-weight: 600; }
+html[data-family="ember"] .hero .chipglass::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--green-fill); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green-fill) 20%, transparent); }
+html[data-family="ember"] .hero .stats { align-self: stretch; margin: auto -24px 0; padding: 12px 24px; gap: 10px 32px; background: var(--surface-2); border-top: 1px solid var(--line); z-index: 1; }
+html[data-family="ember"] .hero .stat i { width: 34px; height: 34px; border-radius: 9px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--or-tx); }
+html[data-family="ember"] .hero .stat + .stat i { color: var(--brass); }
+html[data-family="ember"] .hero .stat b { font-size: 16px; font-weight: 700; }
+html[data-family="ember"] .hero .art { position: absolute; inset-inline-end: 22px; bottom: 75px; width: 184px; height: 160px; color: var(--or-tx); opacity: .42; }
+
+/* The next event is the ember: espresso, with a glow in its far corner and a glowing bar. */
+html[data-family="ember"] .next { position: relative; overflow: hidden; background: radial-gradient(380px 240px at 0% 0%, rgba(226, 85, 44, .26), transparent 68%), #181612; color: #f3efe8; border: 1px solid #2a2622; border-radius: 14px; box-shadow: 0 1px 2px rgba(24, 22, 18, .2), 0 18px 34px -18px rgba(24, 22, 18, .65); }
+html[data-family="ember"][data-mode="dark"] .next { background: radial-gradient(380px 240px at 0% 0%, rgba(234, 92, 51, .3), transparent 68%), #0f0d0b; border-color: rgba(255, 138, 99, .14); }
+html[data-family="ember"] .next b { color: #fff; }
+html[data-family="ember"] .next .muted { color: #a8a299; }
+html[data-family="ember"] .next .av { border-radius: 12px; background: var(--btn-grad); color: #fff; box-shadow: 0 6px 14px -6px rgba(226, 85, 44, .8), inset 0 1px 0 rgba(255, 255, 255, .3); }
+html[data-family="ember"] .next .inner { background: #221f1b; border: 1px solid #2c2824; border-radius: 10px; }
+html[data-family="ember"] .next .inner i { color: #f07150; display: grid; }
+html[data-family="ember"] .next .bar { background: #2c2824; height: 3px; overflow: visible; }
+html[data-family="ember"] .next .bar span { background: #e2552c; border-radius: 3px; box-shadow: var(--glow); }
+html[data-family="ember"] .next .btn:not(.primary) { background: #221f1b; color: #f3efe8; box-shadow: inset 0 0 0 1px #2c2824; }
+
+/* ───────────── sign-in ───────────── */
+
+html[data-family="ember"] .login .card { position: relative; padding: 34px 30px 30px; border-radius: 18px; box-shadow: var(--sh-2); overflow: visible; }
+html[data-family="ember"] .login .card::before { content: ''; position: absolute; top: -1px; inset-inline: 30%; height: 2.5px; border-radius: 3px; background: #e2552c; box-shadow: var(--glow); }
+html[data-family="ember"] .login svg { filter: drop-shadow(0 8px 14px rgba(226, 85, 44, .3)); }
+html[data-family="ember"] .login h1 { font-size: 25px; font-weight: 700; }
+
+/* ───────────── a phone ───────────── */
+
+@media (max-width: 820px) {
+  html[data-family="ember"] .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; grid-template-areas: "side" "top" "main"; padding: 0; }
+  html[data-family="ember"] .side { grid-area: side; display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; position: static; height: auto; padding: 10px 14px 0; min-width: 0; }
+  html[data-family="ember"] .brand { grid-area: auto; padding: 2px 2px 10px; margin-bottom: 8px; }
+  html[data-family="ember"] .brand svg { width: 30px; height: 30px; }
+  html[data-family="ember"] .brand .small { display: none; }
+  html[data-family="ember"] .nav { display: block; overflow-x: auto; overflow-y: hidden; margin: 0 -14px; padding: 0 14px 10px; scrollbar-width: none; }
+  html[data-family="ember"] .nav::-webkit-scrollbar { display: none; }
+  html[data-family="ember"] .navgroup { flex-direction: row; flex-wrap: nowrap; gap: 4px; }
+  html[data-family="ember"] .navgroup::before { display: none; }
+  html[data-family="ember"] .nav a { flex: none; min-height: 36px; padding: 0 12px; font-size: 13.5px; }
+  html[data-family="ember"] .nav a span:not(.badge) { white-space: nowrap; padding-block: 0; }
+  /* On a phone the glowing edge sits under the open section. */
+  html[data-family="ember"] .nav a[aria-current="page"] { background: linear-gradient(180deg, #2e2722, #231f1b); }
+  html[data-family="ember"] .nav a[aria-current="page"]::before { inset-inline: 12px; top: auto; bottom: 0; width: auto; height: 2.5px; }
+  html[data-family="ember"] .nav .badge { margin-inline-start: 6px; }
+  html[data-family="ember"] .topbar { grid-area: top; position: static; height: auto; padding: 12px 14px 4px; flex-wrap: wrap; animation: none; }
+  html[data-family="ember"] .hallpick { min-width: 0; }
+  html[data-family="ember"] .main { grid-area: main; margin: 0; padding: 10px 14px 50px; border-radius: 0; }
+  html[data-family="ember"] .head h1 { font-size: 26px; }
+  html[data-family="ember"] .tile b { font-size: 23px; }
+  html[data-family="ember"] .tile { padding: 14px 14px 0; }
+  html[data-family="ember"] .tile > b + span, html[data-family="ember"] .tile:not(:has(> b + span))::after { margin-inline: -14px; padding-inline: 14px; }
+  html[data-family="ember"] .hero { padding: 18px 18px 0; }
+  html[data-family="ember"] .hero .stats { margin-inline: -18px; padding-inline: 18px; }
+  html[data-family="ember"] .hero .big { font-size: 58px; }
+}

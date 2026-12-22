@@ -1,0 +1,38 @@
+{
+  "name": "salati-demo",
+  "productName": "Salati",
+  "version": "1.0.0",
+  "description": "صالتي — نسخة عرض لأصحاب الصالات",
+  "author": "Salati",
+  "main": "main.js",
+  "build": {
+    "appId": "ly.salati.demo",
+    "productName": "Salati",
+    "electronVersion": "45.6.1",
+    "copyright": "© 2026 صالتي",
+    "directories": { "output": "../out/win", "buildResources": "build" },
+    "files": ["main.js", "app/**", "build/icon.png", "package.json"],
+    "asar": true,
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
+      "artifactName": "Salati-Demo-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "صالتي",
+      "uninstallDisplayName": "صالتي — نسخة العرض",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "runAfterFinish": true,
+      "language": "1025",
+      "unicode": true
+    }
+  }
+}

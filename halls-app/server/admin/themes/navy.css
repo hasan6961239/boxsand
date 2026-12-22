@@ -1,0 +1,595 @@
+/*
+ * Navy Notch (navy, navy-dark).
+ * A navy rail on the right, rounded, with a navy circle above it; the open section
+ * is a mint knob set into the rail's edge (the rail bends around it) that slides
+ * along the rail. A pale page, white cards, pastel tiles (peach, aqua, blue, lime),
+ * pill buttons with a springy press, navy main buttons with a navy shadow.
+ * Every rule is under html[data-family="navy"]; the shell's desktop rules sit in
+ * (min-width: 821px), so the shared phone layout keeps working below it.
+ */
+
+/* ───────────── tokens ───────────── */
+
+html[data-family="navy"] {
+  --page: #F1F2ED;
+  --panel: #FDFDFB;
+  --card: #FFFFFF;
+  --soft: #F3F4F0;
+  --rail: #1F2637;
+  --rail-ink: #C9CFDB;
+  --navy: #1F2637;
+  --navy-btn: #1F2637;
+  --mint: #86D9C9;
+  --mint-soft: #DDF4EC;
+  --teal: #2A9D7F;
+  --bars: #4A9A96;
+  --t-peach: #FBE8BE;
+  --t-aqua: #CEF2F0;
+  --t-blue: #D8E5F6;
+  --t-lime: #E8F3C9;
+  --t-grey: #E6E8E5;
+  --t-coral: #FBDCCF;
+  --shadow: 0 1px 2px rgba(20, 24, 30, .04), 0 14px 34px -20px rgba(20, 24, 30, .18);
+  --shadow-lift: 0 2px 4px rgba(20, 24, 30, .05), 0 20px 38px -18px rgba(20, 24, 30, .26);
+  --scrim: rgba(240, 241, 236, .55);
+
+  --bg: #F1F2ED;
+  --surface: #FDFDFB;
+  --surface-2: #FFFFFF;
+  --sand: #F3F4F0;
+  --sand-deep: #E6E8E5;
+  --line: #EBECE7;
+  --line-2: #DFE2DC;
+  --ink: #15171C;
+  --ink2: #4A4F58;
+  --ink3: #686D76;
+  --primary: #1F2637;
+  --primary-600: #2B3550;
+  --primary-soft: #DDF4EC;
+  --on-primary: #FFFFFF;
+  --brass: #7F5C14;
+  --brass-soft: #FBE8BE;
+  --green: #1B735C;
+  --green-soft: #DDF4EC;
+  --amber: #8A5A10;
+  --amber-soft: #FBECCC;
+  --red: #B23B2E;
+  --red-soft: #FBE0DC;
+  --radius: 22px;
+  --toast: #1F2637;
+  --btn-shadow: 0 8px 18px -8px rgba(31, 38, 55, .7);
+  --btn-glow: 0 12px 22px -9px rgba(31, 38, 55, .72);
+  --press: .96;
+
+  /* The rail: its width, and one section's height, icon centre, knob scale and label. */
+  --rail-w: 104px;
+  --ih: 58px;
+  --ic: 22px;
+  --ks: 1;
+  --lf: 11px;
+  --ll: 15px;
+  --logo: 60px;
+  --rail-r: 26px;
+  --rail-pad: 30px;
+  color-scheme: light;
+}
+html[data-family="navy"][data-mode="dark"] {
+  --page: #12151C;
+  --panel: #191D26;
+  --card: #1E232D;
+  --soft: #252A35;
+  --rail: #232B40;
+  --navy-btn: #2B3550;
+  --mint-soft: #1D3A34;
+  --t-peach: #3B3324;
+  --t-aqua: #1D3A3A;
+  --t-blue: #24304A;
+  --t-lime: #2E3A22;
+  --t-grey: #2A2E30;
+  --t-coral: #3D2A26;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .25), 0 14px 34px -20px rgba(0, 0, 0, .6);
+  --shadow-lift: 0 2px 4px rgba(0, 0, 0, .3), 0 20px 40px -18px rgba(0, 0, 0, .7);
+  --scrim: rgba(10, 12, 16, .55);
+
+  --bg: #12151C;
+  --surface: #191D26;
+  --surface-2: #1E232D;
+  --sand: #252A35;
+  --sand-deep: #303644;
+  --line: #2B313C;
+  --line-2: #373E4B;
+  --ink: #EEF0F3;
+  --ink2: #B9BEC8;
+  --ink3: #8E949F;
+  --primary: #86D9C9;
+  --primary-600: #A3E5D8;
+  --primary-soft: #1D3A34;
+  --on-primary: #1F2637;
+  --brass: #E8C27A;
+  --brass-soft: #3B3324;
+  --green: #7FD9B6;
+  --green-soft: #183A2F;
+  --amber: #F0C070;
+  --amber-soft: #3B3020;
+  --red: #F09486;
+  --red-soft: #3E2422;
+  --toast: #2B3550;
+  --btn-shadow: 0 8px 18px -8px rgba(0, 0, 0, .75);
+  --btn-glow: 0 12px 24px -10px rgba(0, 0, 0, .85);
+  color-scheme: dark;
+}
+
+html[data-family="navy"] body { background: var(--page); color: var(--ink); }
+html[data-family="navy"] ::selection { background: var(--mint); color: var(--navy); }
+html[data-family="navy"] :focus-visible { outline-color: var(--teal); }
+html[data-family="navy"][data-mode="dark"] :focus-visible { outline-color: var(--mint); }
+html[data-family="navy"] a:focus-visible { border-radius: 6px; }
+
+/* ───────────── the shell: a rail with a sliding notch (desktop) ───────────── */
+
+@media (min-width: 821px) {
+  html[data-family="navy"] .shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "top" "main";
+    padding-inline: calc(var(--rail-w) + 50px) 30px;
+    column-gap: 0;
+  }
+
+  /* The side: the logo, then the rail. Its outer strip (30px) gives the knob room to bulge. */
+  html[data-family="navy"] .side {
+    position: fixed;
+    top: 14px;
+    bottom: 14px;
+    inset-inline-start: 16px;
+    width: calc(var(--rail-w) + 30px);
+    height: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    z-index: 30;
+  }
+  html[data-family="navy"] .side::after {
+    content: '';
+    position: absolute;
+    top: calc(var(--logo) + 10px);
+    bottom: 0;
+    inset-inline-start: 0;
+    width: var(--rail-w);
+    border-radius: var(--rail-r);
+    background: var(--rail);
+    box-shadow: 0 18px 40px -22px rgba(20, 24, 30, .55);
+    z-index: -1;
+  }
+
+  /* The logo: a navy circle, the hall's arch in mint. */
+  html[data-family="navy"] .brand { width: var(--rail-w); height: var(--logo); padding: 0; justify-content: center; flex: none; }
+  html[data-family="navy"] .brand > div { display: none; }
+  html[data-family="navy"] .brand svg {
+    width: var(--logo);
+    height: var(--logo);
+    padding: calc(var(--logo) * .14);
+    border-radius: 50%;
+    background: var(--rail);
+    box-shadow: 0 10px 22px -12px rgba(20, 24, 30, .6);
+  }
+
+  html[data-family="navy"] .nav {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    display: block;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding-block: var(--rail-pad) 12px;
+    padding-inline: 0 30px;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--rail) 35%, transparent) transparent;
+    overscroll-behavior: contain;
+    /* On a short screen the sections slide under the rail's ends instead of being cut off. */
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+    mask-image: linear-gradient(to bottom, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+  }
+  html[data-family="navy"] .navgroup { position: relative; display: flex; flex-direction: column; gap: 0; width: var(--rail-w); }
+  html[data-family="navy"] .navtitle { display: none; }
+
+  /* One section: its icon, and its short name under it. */
+  html[data-family="navy"] .nav a {
+    position: relative;
+    z-index: 1;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0;
+    width: var(--rail-w);
+    height: var(--ih);
+    padding: 0 2px;
+    border-radius: 0;
+    background: none;
+    color: var(--rail-ink);
+    font-size: var(--lf);
+    font-weight: 400;
+    line-height: var(--ll);
+    text-align: center;
+    transition: color .25s;
+  }
+  html[data-family="navy"] .nav a svg {
+    width: 20px;
+    height: 20px;
+    margin-top: calc(var(--ic) - 10px);
+    margin-bottom: calc(var(--ih) - var(--ic) - 10px - var(--ll) - 1px);
+    opacity: 1;
+    position: relative;
+    z-index: 1;
+    transition: transform .45s var(--ease-spring), color .25s;
+  }
+  html[data-family="navy"] .nav a span:not(.badge) { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; position: relative; z-index: 1; }
+  /* A soft ring behind the icon of the section under the pointer. */
+  html[data-family="navy"] .nav a::before {
+    content: '';
+    position: absolute;
+    top: calc(var(--ic) - 18px);
+    inset-inline-start: calc(50% - 18px);
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, .09);
+    opacity: 0;
+    transform: scale(.7);
+    transition: opacity .2s, transform .3s var(--ease-spring);
+  }
+  html[data-family="navy"] .nav a:hover { color: #fff; background: none; }
+  html[data-family="navy"] .nav a:hover::before { opacity: 1; transform: none; }
+  html[data-family="navy"] .nav a:focus-visible { outline: 2px solid var(--mint); outline-offset: -4px; border-radius: 16px; }
+
+  /* The open section: its icon moves out into the knob, navy on mint; its name stays, brighter. */
+  html[data-family="navy"] .nav a[aria-current="page"] { color: #fff; font-weight: 500; background: none; }
+  html[data-family="navy"] .nav a[aria-current="page"]::before { display: none; }
+  html[data-family="navy"] .nav a[aria-current="page"] svg { color: var(--navy); }
+  html[data-family="navy"] .nav.sliding a[aria-current="page"] svg { transform: translateX(calc(13px * var(--ks) - var(--rail-w) / 2)); }
+  html[data-family="navy"] .nav.sliding a[aria-current="page"] { background: transparent; }
+  /* Without the knob (it comes from the page's script), the open section still shows. */
+  html[data-family="navy"] .nav:not(.sliding) a[aria-current="page"]::before { display: block; opacity: 1; transform: none; background: var(--mint); }
+
+  /*
+   * The knob. JS sets the box to the open section's (and, while it moves, to both
+   * sections'); the mint circle (::after) keeps to the icon's row at the box's two
+   * ends, so it stretches into a capsule on the way and settles back to a circle.
+   * Its navy ring is the rail bending around it; ::before rounds the two corners
+   * where that bend meets the rail's straight edge.
+   */
+  html[data-family="navy"] .navpill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 0;
+    pointer-events: none;
+    background: none;
+    transition: transform .46s cubic-bezier(.34, 1.36, .64, 1), height .46s var(--ease-out), width .3s var(--ease-out);
+  }
+  html[data-family="navy"] .navpill::after {
+    content: '';
+    position: absolute;
+    top: calc(var(--ic) - 21px * var(--ks));
+    bottom: calc(var(--ih) - var(--ic) - 21px * var(--ks));
+    inset-inline-end: calc(-8px * var(--ks));
+    width: calc(42px * var(--ks));
+    border-radius: 999px;
+    background: var(--mint);
+    box-shadow: 0 0 0 calc(7px * var(--ks)) var(--rail), inset 0 -3px 6px rgba(31, 38, 55, .12), inset 0 2px 3px rgba(255, 255, 255, .35);
+  }
+  html[data-family="navy"] .navpill::before {
+    content: '';
+    position: absolute;
+    top: calc(var(--ic) - 31.2px * var(--ks));
+    bottom: calc(var(--ih) - var(--ic) - 31.2px * var(--ks));
+    inset-inline-end: calc(-4.5px * var(--ks) - .5px);
+    width: calc(4.5px * var(--ks) + 1.5px);
+    background:
+      radial-gradient(circle calc(12px * var(--ks)) at calc(.5px - 7.5px * var(--ks)) 0, transparent calc(12px * var(--ks) - .6px), var(--rail) calc(12px * var(--ks))) top / 100% calc(9.6px * var(--ks)) no-repeat,
+      radial-gradient(circle calc(12px * var(--ks)) at calc(.5px - 7.5px * var(--ks)) 100%, transparent calc(12px * var(--ks) - .6px), var(--rail) calc(12px * var(--ks))) bottom / 100% calc(9.6px * var(--ks)) no-repeat;
+  }
+
+  /* A count on a section: a mint bead at the icon's outer corner. */
+  html[data-family="navy"] .nav .badge {
+    position: absolute;
+    z-index: 2;
+    top: calc(var(--ic) - 21px);
+    inset-inline-start: calc(50% + 5px);
+    margin: 0;
+    min-width: 19px;
+    height: 19px;
+    padding: 0 5px;
+    border-radius: 10px;
+    background: var(--mint);
+    color: var(--navy);
+    font-size: 11px;
+    font-weight: 700;
+    box-shadow: 0 0 0 2px var(--rail);
+  }
+  html[data-family="navy"] .nav a[aria-current="page"] .badge { background: #fff; }
+  html[data-family="navy"] .nav.sliding a[aria-current="page"] .badge { transform: translate(calc(13px * var(--ks) - var(--rail-w) / 2 - 4px), -3px); }
+
+  /* The top bar: where you are (a live dot and the hall), then the round tools. */
+  html[data-family="navy"] .topbar { grid-area: top; padding: 16px 0 10px; min-height: 70px; }
+  html[data-family="navy"] .main { grid-area: main; padding: 12px 0 64px; }
+
+  /* Shorter screens: smaller sections, so all thirteen still fit (the rail scrolls below ~700px). */
+  @media (max-height: 899px) {
+    html[data-family="navy"] { --ih: 50px; --ic: 19px; --ks: .86; --lf: 10.5px; --ll: 13.5px; --logo: 50px; --rail-r: 24px; --rail-pad: 26px; }
+    html[data-family="navy"] .side { top: 10px; bottom: 10px; gap: 8px; }
+    html[data-family="navy"] .side::after { top: calc(var(--logo) + 8px); }
+  }
+  @media (max-height: 769px) {
+    html[data-family="navy"] { --ih: 46px; --ic: 17.5px; --ks: .78; --ll: 13px; --logo: 44px; --rail-r: 22px; --rail-pad: 22px; }
+    html[data-family="navy"] .nav a svg { width: 18px; height: 18px; margin-top: calc(var(--ic) - 9px); margin-bottom: calc(var(--ih) - var(--ic) - 9px - var(--ll) - 1px); }
+  }
+}
+
+/* ───────────── top bar ───────────── */
+
+html[data-family="navy"] .hallpick { gap: 8px; }
+html[data-family="navy"] .hallpick::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 0 4px color-mix(in srgb, var(--teal) 18%, transparent); flex: none; }
+html[data-family="navy"] .hallpick .muted { color: var(--ink3); }
+html[data-family="navy"] .hallpick b { font-size: 15.5px; font-weight: 600; color: var(--ink); }
+html[data-family="navy"] .hallpick select { min-height: 38px; border-radius: 999px; border: 0; background: var(--card); box-shadow: var(--shadow); padding-inline: 16px 12px; font-weight: 500; }
+html[data-family="navy"] .iconbtn { width: 38px; height: 38px; border: 0; background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
+html[data-family="navy"] .iconbtn:hover { color: var(--ink); background: var(--card); box-shadow: var(--shadow-lift); }
+html[data-family="navy"] .modebtn svg { transition: transform .5s var(--ease-spring); }
+html[data-family="navy"] .modebtn:hover svg { transform: rotate(-18deg); }
+html[data-family="navy"] .who { background: var(--card); border-radius: 999px; padding: 4px 6px 4px 4px; padding-inline: 4px 6px; box-shadow: var(--shadow); gap: 10px; }
+html[data-family="navy"] .who .avatar { width: 34px; height: 34px; background: #C9B9A6; color: #3D2F22; border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--line); font-weight: 600; font-size: 14px; }
+html[data-family="navy"][data-mode="dark"] .who .avatar { background: #8C7B68; color: #fff; }
+html[data-family="navy"] .who .whoname .small { font-size: 13px; }
+html[data-family="navy"] .who .whoname .muted { color: var(--ink3); font-size: 12px; }
+html[data-family="navy"] .who .btn { height: 30px; padding: 0 12px; color: var(--ink2); font-size: 13px; }
+html[data-family="navy"] .who .btn:hover { background: var(--soft); color: var(--ink); }
+
+/* ───────────── page head ───────────── */
+
+html[data-family="navy"] .head { margin-bottom: 22px; align-items: flex-end; }
+html[data-family="navy"] .head h1 { font-size: 30px; font-weight: 500; line-height: 1.35; color: var(--ink); }
+html[data-family="navy"] .head .muted { color: var(--ink3); font-size: 14px; }
+
+/* ───────────── cards, tiles, tables ───────────── */
+
+html[data-family="navy"] .card { background: var(--card); border: 0; border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px 20px; }
+html[data-family="navy"] .card .card,
+html[data-family="navy"] .card .kvs,
+html[data-family="navy"] dialog .kvs,
+html[data-family="navy"] dialog .card { background: var(--soft); box-shadow: none; border-radius: 16px; }
+html[data-family="navy"] .card .tablewrap, html[data-family="navy"] dialog .tablewrap { box-shadow: none; border: 1px solid var(--line); border-radius: 16px; }
+html[data-family="navy"] .grid { gap: 14px; }
+html[data-family="navy"] .section { margin-top: 28px; }
+html[data-family="navy"] .empty { color: var(--ink3); }
+
+/* Tiles: flat pastels in turn — peach, aqua, blue, lime — that lift a little under the pointer. */
+html[data-family="navy"] .tiles { gap: 12px; }
+html[data-family="navy"] .tile { border-radius: 18px; padding: 16px 18px; box-shadow: none; gap: 3px; transition: transform .22s var(--ease-spring), box-shadow .22s; }
+html[data-family="navy"] .tiles > .tile:nth-child(4n+1) { background: var(--t-peach); }
+html[data-family="navy"] .tiles > .tile:nth-child(4n+2) { background: var(--t-aqua); }
+html[data-family="navy"] .tiles > .tile:nth-child(4n+3) { background: var(--t-blue); }
+html[data-family="navy"] .tiles > .tile:nth-child(4n+4) { background: var(--t-lime); }
+html[data-family="navy"] .tile:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+html[data-family="navy"] .tile .muted { color: var(--ink2); }
+html[data-family="navy"] .tile b { font-size: 28px; font-weight: 500; line-height: 1.3; color: var(--ink); }
+html[data-family="navy"] .tiles > .tile.alert, html[data-family="navy"] .tile.alert { background: var(--navy-btn); color: #fff; box-shadow: 0 14px 30px -16px rgba(31, 38, 55, .75); }
+html[data-family="navy"] .tile.alert b { color: var(--mint); }
+html[data-family="navy"] .tile.alert .muted { color: rgba(255, 255, 255, .78); opacity: 1; }
+
+html[data-family="navy"] .tablewrap { border: 0; border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); }
+html[data-family="navy"] th { background: transparent; color: var(--ink3); font-size: 12.5px; font-weight: 500; border-bottom: 1px solid var(--line); padding-top: 13px; padding-bottom: 11px; }
+html[data-family="navy"] td { border-bottom-color: var(--line); padding-top: 12px; padding-bottom: 12px; }
+html[data-family="navy"] tbody tr { transition: background .15s; }
+html[data-family="navy"] tbody tr.click:hover, html[data-family="navy"] tbody tr:hover { background: var(--soft); }
+
+/* ───────────── buttons and fields ───────────── */
+
+html[data-family="navy"] .btn { height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--card); color: var(--ink); font-size: 13.5px; font-weight: 500; gap: 7px; }
+html[data-family="navy"] a.btn { color: var(--ink); }
+html[data-family="navy"] .btn:hover { background: var(--card); border-color: #C8CCC4; box-shadow: var(--shadow); }
+html[data-family="navy"][data-mode="dark"] .btn:hover { border-color: #4A5263; }
+html[data-family="navy"] .btn.sm { height: 31px; padding: 0 13px; font-size: 13px; }
+html[data-family="navy"] .btn.primary, html[data-family="navy"] a.btn.primary { background: var(--navy-btn); border-color: transparent; color: #fff; box-shadow: var(--btn-shadow); }
+html[data-family="navy"] .btn.primary:hover { background: var(--navy-btn); filter: brightness(1.22); }
+html[data-family="navy"][data-mode="dark"] .btn.primary { border-color: #3D4868; }
+html[data-family="navy"] .btn.ghost { background: transparent; border-color: transparent; box-shadow: none; }
+html[data-family="navy"] .btn.ghost:hover { background: var(--soft); box-shadow: none; }
+html[data-family="navy"] .btn.danger { background: var(--red-soft); color: var(--red); border-color: transparent; box-shadow: none; }
+html[data-family="navy"] .btn.danger:hover { filter: brightness(.97); box-shadow: none; }
+html[data-family="navy"] .btn[disabled] { box-shadow: none; filter: none; }
+html[data-family="navy"] .linkbtn { color: inherit; }
+
+html[data-family="navy"] :is(input[type="text"], input[type="number"], input[type="search"], input[type="date"], input[type="time"], input[type="email"], input[type="password"], input:not([type]), select, textarea) {
+  background: var(--card);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  color: var(--ink);
+  transition: border-color .2s, box-shadow .2s;
+}
+html[data-family="navy"] :is(input, select, textarea):hover { border-color: #C8CCC4; }
+html[data-family="navy"][data-mode="dark"] :is(input, select, textarea):hover { border-color: #4A5263; }
+html[data-family="navy"] :is(input, select, textarea):focus-visible { outline: 0; border-color: var(--navy); box-shadow: 0 0 0 4px color-mix(in srgb, var(--mint) 38%, transparent); }
+html[data-family="navy"][data-mode="dark"] :is(input, select, textarea):focus-visible { border-color: var(--mint); box-shadow: 0 0 0 4px rgba(134, 217, 201, .16); }
+html[data-family="navy"] ::placeholder { color: var(--ink3); opacity: .8; }
+html[data-family="navy"] label.f { color: var(--ink2); font-size: 13px; }
+html[data-family="navy"] .check input { accent-color: var(--teal); }
+html[data-family="navy"] .switch .slider { background: #D3D6CF; }
+html[data-family="navy"][data-mode="dark"] .switch .slider { background: #3A414D; }
+html[data-family="navy"] .switch input:checked + .slider { background: var(--teal); }
+html[data-family="navy"] .switch .slider::after { transition: transform .3s var(--ease-spring); }
+
+/* Rows of choices: pills, the chosen one mint (as the source's filters). */
+html[data-family="navy"] .seg { gap: 8px; padding: 0; background: transparent; border-radius: 0; }
+html[data-family="navy"] .seg button {
+  height: 34px;
+  padding: 0 15px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: var(--card);
+  color: var(--ink2);
+  font-size: 13.5px;
+  font-weight: 500;
+  transition: background .2s, border-color .2s, color .2s, transform .18s var(--ease-spring);
+}
+html[data-family="navy"] .seg button:hover { border-color: #C8CCC4; color: var(--ink); }
+html[data-family="navy"] .seg button:active { transform: scale(.95); }
+html[data-family="navy"] .seg button[aria-pressed="true"] { background: var(--mint); border-color: var(--mint); color: var(--navy); font-weight: 600; box-shadow: none; }
+html[data-family="navy"] .seg .segghost { border-radius: 999px; }
+html[data-family="navy"] .days span { border-color: var(--line-2); background: var(--card); transition: background .2s, color .2s; }
+html[data-family="navy"] .days input:checked + span { background: var(--navy-btn); border-color: var(--navy-btn); color: #fff; }
+
+/* Tabs: words on a line, the chosen one underlined in mint. */
+html[data-family="navy"] .tabs { background: transparent; padding: 0; border-radius: 0; gap: 24px; border-bottom: 1px solid var(--line); width: 100%; }
+html[data-family="navy"] .tabs button { position: relative; padding: 9px 2px 10px; border-radius: 0; color: var(--ink2); font-weight: 500; background: none; }
+html[data-family="navy"] .tabs button:hover { color: var(--ink); }
+html[data-family="navy"] .tabs button::after { content: ''; position: absolute; inset-inline: 0; bottom: -1px; height: 2.5px; border-radius: 2px; background: var(--mint); transform: scaleX(0); transition: transform .3s var(--ease-spring); }
+html[data-family="navy"] .tabs button[aria-selected="true"] { background: none; color: var(--ink); font-weight: 600; }
+html[data-family="navy"] .tabs button[aria-selected="true"]::after { transform: none; }
+html[data-family="navy"] .tabs button .cnt { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--soft); color: var(--ink2); font-size: 11.5px; opacity: 1; }
+
+/* ───────────── small pieces ───────────── */
+
+html[data-family="navy"] .tag { border-radius: 999px; padding: 1px 10px; font-size: 12px; font-weight: 500; }
+html[data-family="navy"] .tag.primary { background: var(--mint-soft); color: var(--green); }
+html[data-family="navy"] .badge { background: var(--red); }
+html[data-family="navy"] .alert { border: 0; background: var(--card); border-radius: 16px; box-shadow: var(--shadow); padding: 10px 14px; transition: transform .2s var(--ease-spring), box-shadow .2s; }
+html[data-family="navy"] a.alert:hover, html[data-family="navy"] button.alert:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
+html[data-family="navy"] .alert b { border-radius: 10px; }
+html[data-family="navy"] .banner { border-radius: 18px; padding: 16px 18px; }
+html[data-family="navy"] .kvs { border: 0; background: var(--card); border-radius: 16px; padding: 6px 14px; box-shadow: var(--shadow); }
+html[data-family="navy"] .kv { border-bottom-color: var(--line); padding: 6px 0; }
+html[data-family="navy"] .mini { border: 1px solid var(--line); background: var(--card); border-radius: 14px; transition: background .15s, transform .2s var(--ease-spring); }
+html[data-family="navy"] .mini:hover { background: var(--mint-soft); border-color: transparent; }
+html[data-family="navy"] .chip { background: var(--soft); }
+html[data-family="navy"] .photo { background: var(--soft); border-radius: 14px; }
+html[data-family="navy"] .foodnote { background: var(--t-peach); color: var(--amber); border-radius: 12px; }
+html[data-family="navy"][data-mode="dark"] .foodnote { color: var(--amber); }
+html[data-family="navy"] .spinner { border-color: var(--line); border-top-color: var(--teal); }
+html[data-family="navy"] .shift, html[data-family="navy"] .pickrow { border-color: var(--line); background: var(--card); border-radius: 14px; }
+html[data-family="navy"] .notice-preview { background: var(--soft); border: 0; border-radius: 14px; }
+html[data-family="navy"] .insertrow { background: var(--soft); border-color: var(--line-2); }
+html[data-family="navy"] .sumbar { background: var(--mint-soft); }
+html[data-family="navy"] .handover { background: var(--card); border-color: var(--line); }
+html[data-family="navy"] .transferchip { background: var(--mint-soft); }
+html[data-family="navy"] .group > .gt .n { background: var(--navy-btn); color: #fff; border-radius: 50%; }
+html[data-family="navy"][data-mode="dark"] .group > .gt .n { background: var(--mint); color: var(--navy); }
+html[data-family="navy"] .unsaved { color: var(--amber); }
+
+/* Booking requests: a warm stripe on the leading side, the date on a mint leaf. */
+html[data-family="navy"] .req { border: 0; box-shadow: var(--shadow), inset -4px 0 0 #E9B949; }
+html[data-family="navy"] .leaf { background: var(--mint-soft); color: var(--navy); border-radius: 14px; }
+html[data-family="navy"][data-mode="dark"] .leaf { color: var(--mint); }
+
+/* The calendar: white days, today in navy. */
+html[data-family="navy"] .calday { border: 0; background: var(--soft); border-radius: 14px; box-shadow: none; transition: transform .2s var(--ease-spring), box-shadow .2s; }
+html[data-family="navy"] .calday:hover { transform: translateY(-2px); background: var(--card); box-shadow: var(--shadow-lift); }
+html[data-family="navy"] .calday.today { background: var(--navy-btn); color: #fff; box-shadow: 0 10px 22px -12px rgba(31, 38, 55, .7); }
+html[data-family="navy"][data-mode="dark"] .calday.today { box-shadow: inset 0 0 0 1.5px #4A5677; }
+html[data-family="navy"] .calday.closed { background: repeating-linear-gradient(45deg, var(--soft), var(--soft) 6px, var(--sand-deep) 6px, var(--sand-deep) 12px); }
+html[data-family="navy"] .pmark { background: var(--line-2); }
+html[data-family="navy"] .pmark.booked { background: var(--bars); }
+html[data-family="navy"] .pmark.pending { background: #E0A92C; }
+html[data-family="navy"] .pmark.free { background: var(--mint-soft); box-shadow: inset 0 0 0 1px var(--teal); }
+html[data-family="navy"] .calday.today .pmark.free { background: rgba(134, 217, 201, .25); box-shadow: inset 0 0 0 1px var(--mint); }
+html[data-family="navy"] .calday.today .pmark.booked { background: var(--mint); }
+
+/* Charts in the source's teal. */
+html[data-family="navy"] .chart .bar { fill: var(--bars); }
+html[data-family="navy"] .chart .line { stroke: var(--teal); stroke-width: 2.2; }
+html[data-family="navy"] .chart .area { fill: var(--teal); opacity: .12; }
+html[data-family="navy"] .chart .dot { fill: var(--teal); stroke: var(--card); }
+html[data-family="navy"] .chart .grid { stroke: var(--line); }
+html[data-family="navy"] .barfill { background: var(--bars); }
+html[data-family="navy"] .barrow:hover, html[data-family="navy"] .barrow:focus { background: var(--soft); }
+html[data-family="navy"] #tip { background: var(--navy-btn); color: #fff; border-radius: 10px; box-shadow: 0 12px 26px -12px rgba(20, 24, 30, .5); }
+html[data-family="navy"] #tip .muted { color: #C9CFDB; }
+
+/* ───────────── the first page: the month, and the next event ───────────── */
+
+html[data-family="navy"] .spot { gap: 18px; }
+html[data-family="navy"] .hero { background: var(--t-blue); color: var(--ink); border-radius: 24px; box-shadow: var(--shadow); padding: 24px 26px; }
+html[data-family="navy"] .hero > .muted { color: var(--ink2); font-weight: 500; }
+html[data-family="navy"] .hero .big { font-weight: 300; color: var(--navy); }
+html[data-family="navy"][data-mode="dark"] .hero .big { color: #fff; }
+html[data-family="navy"] .hero .chipglass { background: var(--mint); color: var(--navy); padding: 2px 12px; border-radius: 999px; font-size: 13px; font-weight: 500; width: fit-content; }
+html[data-family="navy"] .hero .stat i { background: var(--card); color: var(--navy); border-radius: 50%; box-shadow: 0 1px 2px rgba(20, 24, 30, .06); }
+html[data-family="navy"][data-mode="dark"] .hero .stat i { background: rgba(255, 255, 255, .08); color: var(--mint); box-shadow: none; }
+html[data-family="navy"] .hero .stat .muted { color: var(--ink2); }
+html[data-family="navy"] .hero .art { color: var(--navy); opacity: .5; }
+html[data-family="navy"][data-mode="dark"] .hero .art { color: var(--mint); opacity: .45; }
+html[data-family="navy"] .next { background: var(--mint-soft); color: var(--ink); border-radius: 24px; padding: 22px; }
+html[data-family="navy"] .next .muted { color: var(--ink2); }
+html[data-family="navy"] .next .av { background: var(--card); color: var(--navy); border: 3px solid var(--card); box-shadow: 0 2px 6px rgba(0, 0, 0, .08); }
+html[data-family="navy"][data-mode="dark"] .next .av { color: var(--mint); }
+html[data-family="navy"] .next .inner { background: var(--card); border-radius: 16px; }
+html[data-family="navy"] .next .inner i { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-style: normal; background: var(--navy-btn); color: #fff; flex: none; }
+html[data-family="navy"] .next .bar { background: color-mix(in srgb, var(--navy) 12%, transparent); height: 4px; }
+html[data-family="navy"][data-mode="dark"] .next .bar { background: rgba(255, 255, 255, .1); }
+html[data-family="navy"] .next .bar span { background: var(--teal); border-radius: 2px; }
+
+/* ───────────── the appearance page ───────────── */
+
+html[data-family="navy"] .themecard { background: var(--card); box-shadow: var(--shadow); border: 2px solid transparent; border-radius: 24px; transition: border-color .2s, box-shadow .25s, transform .25s var(--ease-spring); }
+html[data-family="navy"] .themecard:hover { box-shadow: var(--shadow-lift); }
+html[data-family="navy"] .themecard[aria-checked="true"] { border-color: var(--navy); box-shadow: 0 0 0 4px color-mix(in srgb, var(--mint) 40%, transparent), var(--shadow); }
+html[data-family="navy"][data-mode="dark"] .themecard[aria-checked="true"] { border-color: var(--mint); box-shadow: 0 0 0 4px rgba(134, 217, 201, .16), var(--shadow); }
+html[data-family="navy"] .swatch.on { border-color: var(--navy); }
+html[data-family="navy"][data-mode="dark"] .swatch.on { border-color: var(--mint); }
+
+/* ───────────── dialogs, toast, sign-in ───────────── */
+
+@keyframes navy-modal { from { opacity: 0; transform: translateY(12px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes navy-scrim { from { opacity: 0; } to { opacity: 1; } }
+html[data-family="navy"] dialog { background: var(--panel); color: var(--ink); border-radius: 22px; box-shadow: 0 30px 60px -20px rgba(20, 24, 30, .35), 0 0 0 1px rgba(20, 24, 30, .03); }
+html[data-family="navy"][data-mode="dark"] dialog { box-shadow: 0 30px 70px -20px rgba(0, 0, 0, .7), 0 0 0 1px var(--line); }
+html[data-family="navy"] dialog[open] { animation: navy-modal .32s var(--ease-spring) both; }
+html[data-family="navy"] dialog::backdrop { background: var(--scrim); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); animation: navy-scrim .25s ease both; }
+html[data-family="navy"] dialog .in { padding: 22px 22px 20px; }
+html[data-family="navy"] dialog h2 { font-size: 18px; font-weight: 600; }
+html[data-family="navy"] dialog :is(input[type="text"], input[type="number"], input[type="search"], input[type="date"], input[type="time"], select, textarea) { background: var(--card); }
+
+html[data-family="navy"] #toast { background: var(--toast); color: #fff; border-radius: 14px; padding: 10px 10px 10px 16px; padding-inline: 12px 10px; box-shadow: 0 16px 30px -12px rgba(20, 24, 30, .5); }
+html[data-family="navy"] #toast .tick { background: var(--mint); color: var(--navy); }
+html[data-family="navy"] #toast .tick i { background: var(--mint); }
+html[data-family="navy"] #toast button { background: rgba(255, 255, 255, .12); border-radius: 9px; }
+html[data-family="navy"] .stamppop .stamp { border-color: var(--teal); color: var(--teal); }
+html[data-family="navy"][data-mode="dark"] .stamppop .stamp { background: rgba(25, 29, 38, .96); border-color: var(--mint); color: var(--mint); }
+
+html[data-family="navy"] .login { background: var(--page); }
+html[data-family="navy"] .login .card { background: var(--panel); border-radius: 28px; padding: 34px 30px 30px; box-shadow: 0 1px 2px rgba(20, 24, 30, .04), 0 30px 60px -30px rgba(20, 24, 30, .28); gap: 14px; }
+html[data-family="navy"] .login .card > svg { width: 76px; height: 76px; padding: 11px; border-radius: 50%; background: var(--rail); box-shadow: 0 12px 24px -12px rgba(20, 24, 30, .6); }
+html[data-family="navy"] .login h1 { font-size: 26px; font-weight: 500; }
+html[data-family="navy"] .login .btn { height: 40px; }
+
+/* The logo's drawing, wherever it sits on navy: no square, the arch in mint, the star in white. */
+html[data-family="navy"] :is(.brand, .login) svg > path:nth-child(1) { fill: transparent; }
+html[data-family="navy"] :is(.brand, .login) svg > path:nth-child(2) { fill: var(--mint); }
+html[data-family="navy"] :is(.brand, .login) svg > path:nth-child(3) { fill: #fff; }
+
+/* ───────────── a phone ───────────── */
+
+@media (max-width: 820px) {
+  /* The rail lies down: a navy capsule of sections, the open one in mint. */
+  html[data-family="navy"] .brand { gap: 10px; align-items: center; }
+  html[data-family="navy"] .brand svg { width: 40px; height: 40px; padding: 9px; border-radius: 50%; background: var(--rail); }
+  html[data-family="navy"] .brand b { font-size: 18px; font-weight: 600; color: var(--ink); }
+  html[data-family="navy"] .nav { margin: 0; padding: 5px; border-radius: 999px; background: var(--rail); scrollbar-width: none; margin-bottom: 4px; }
+  html[data-family="navy"] .nav::-webkit-scrollbar { display: none; }
+  html[data-family="navy"] .navgroup { gap: 2px; }
+  html[data-family="navy"] .nav a { border-radius: 999px; padding: 7px 14px; color: var(--rail-ink); font-weight: 500; background: none; }
+  html[data-family="navy"] .nav a:hover { color: #fff; background: rgba(255, 255, 255, .08); }
+  html[data-family="navy"] .nav a[aria-current="page"] { background: var(--mint); color: var(--navy); font-weight: 600; }
+  html[data-family="navy"] .nav .badge { background: var(--mint); color: var(--navy); }
+  html[data-family="navy"] .nav a[aria-current="page"] .badge { background: var(--navy); color: #fff; }
+  html[data-family="navy"] .navpill { display: none; }
+  html[data-family="navy"] .topbar { padding-top: 6px; }
+  html[data-family="navy"] .who { padding: 3px 5px 3px 3px; }
+  html[data-family="navy"] .main { background: transparent; padding-top: 14px; }
+  html[data-family="navy"] .head h1 { font-size: 26px; }
+  html[data-family="navy"] .card { padding: 16px; }
+  html[data-family="navy"] .hero { padding: 20px; }
+}

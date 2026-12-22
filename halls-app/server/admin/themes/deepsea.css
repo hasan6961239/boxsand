@@ -1,0 +1,438 @@
+/* ───────────── Deep Sea Gold (dark only) ─────────────
+ * A near-black sea with a deep teal glow and a warm gold one; plastic cards with a
+ * 1px light along their top edge; a slim frosted list of sections on the right, the
+ * open one lit in gold. Gold is the main colour, coral the second; statuses keep their own.
+ * Borrowed from the "ledra" design (its turquoise swapped for gold).
+ */
+
+html[data-family="deepsea"] {
+  --bg: #060d0f;
+  --surface: #0f1b1c;
+  --surface-2: #142122;
+  --sand: #172122;
+  --sand-deep: #1f2b2c;
+  --line: rgba(255, 255, 255, .075);
+  --ink: #e7efee;
+  --ink2: #b9c6c5;
+  --ink3: #8c9b9a;
+  --ink4: #6c7c7b;
+  --primary: #d9b45a;
+  --primary-600: #c99a3c;
+  --primary-soft: rgba(217, 180, 90, .15);
+  --on-primary: #1d1606;
+  --gold-tx: #e8c979;
+  --coral: #e88c67;
+  --coral-tx: #f0a585;
+  --brass: #f0a585;
+  --brass-soft: rgba(232, 140, 103, .15);
+  --green: #62c99c;
+  --green-soft: rgba(98, 201, 156, .13);
+  --amber: #e3b45a;
+  --amber-soft: rgba(227, 180, 90, .14);
+  --red: #e5808f;
+  --red-soft: rgba(229, 128, 143, .13);
+  --blue: #8fb2e3;
+  --blue-soft: rgba(143, 178, 227, .13);
+  --radius: 14px;
+  --toast: #e7eeec;
+  /* the sea's own surfaces */
+  --card-t: #142424;
+  --card-b: #0d1819;
+  --card-line: rgba(178, 232, 222, .065);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, .035), 0 18px 40px -24px rgba(0, 0, 0, .7);
+  --row: rgba(255, 255, 255, .028);
+  --row-h: rgba(255, 255, 255, .05);
+  --row-line: rgba(255, 255, 255, .055);
+  --tline: rgba(255, 255, 255, .075);
+  --field: #111b1c;
+  --field-line: #22302f;
+  --btn-bg: #182223;
+  --btn-line: #253132;
+  --btn-h: #1f2b2c;
+  --gold-grad: linear-gradient(180deg, #e3c06a, #c99a3c);
+  --btn-glow: 0 12px 26px -10px rgba(217, 180, 90, .9), inset 0 1px 0 rgba(255, 255, 255, .3);
+  --press: .97;
+  --ease-sea: cubic-bezier(.2, .7, .2, 1);
+  --spring-sea: cubic-bezier(.34, 1.4, .64, 1);
+  --shadow: var(--card-shadow);
+  --shadow-up: 0 22px 46px -16px rgba(0, 0, 0, .75);
+  color-scheme: dark;
+  scrollbar-color: rgba(255, 255, 255, .14) transparent;
+}
+html[data-family="deepsea"] body {
+  color: var(--ink);
+  min-height: 100vh;
+  background:
+    radial-gradient(1000px 720px at 66% -20%, rgba(22, 96, 86, .45), transparent 64%),
+    radial-gradient(560px 340px at 0% -2%, rgba(201, 162, 77, .25), transparent 66%),
+    radial-gradient(760px 620px at 100% 108%, rgba(22, 96, 86, .34), transparent 64%),
+    #060d0f;
+  background-attachment: fixed;
+}
+html[data-family="deepsea"] ::selection { background: rgba(217, 180, 90, .32); color: #fff; }
+html[data-family="deepsea"] ::-webkit-scrollbar { width: 10px; height: 10px; }
+html[data-family="deepsea"] ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .11); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+html[data-family="deepsea"] ::-webkit-scrollbar-track { background: transparent; }
+html[data-family="deepsea"] a { color: var(--gold-tx); }
+html[data-family="deepsea"] .muted { color: var(--ink3); }
+html[data-family="deepsea"] .small.muted, html[data-family="deepsea"] .muted.small { color: var(--ink3); }
+
+/* ── the shell: a frosted column of sections on the right, a thin bar above the page ── */
+html[data-family="deepsea"] .shell { grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: 62px minmax(0, 1fr); grid-template-areas: "side top" "side main"; }
+html[data-family="deepsea"] .side {
+  grid-area: side;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 0 12px 18px;
+  background: linear-gradient(180deg, rgba(15, 33, 34, .74), rgba(10, 20, 21, .58) 26%, rgba(9, 18, 19, .42));
+  border-inline-end: 1px solid rgba(178, 232, 222, .07);
+  box-shadow: 0 0 60px -20px rgba(0, 0, 0, .6);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  scrollbar-width: none;
+  z-index: 35;
+}
+html[data-family="deepsea"] .side::-webkit-scrollbar { display: none; }
+html[data-family="deepsea"] .brand { flex: none; display: flex; align-items: center; gap: 10px; height: 62px; margin: 0 -12px 14px; padding: 0 18px; border-bottom: 1px solid var(--line); line-height: 1.3; }
+html[data-family="deepsea"] :is(.brand, .login) svg { border-radius: 25%; box-shadow: 0 6px 16px -6px rgba(217, 180, 90, .65), inset 0 1px 0 rgba(255, 255, 255, .3); }
+html[data-family="deepsea"] :is(.brand, .login) svg path:nth-child(1) { fill: #d9b45a; }
+html[data-family="deepsea"] :is(.brand, .login) svg path:nth-child(2) { fill: #10201f; }
+html[data-family="deepsea"] :is(.brand, .login) svg path:nth-child(3) { fill: #10201f; }
+html[data-family="deepsea"] .brand svg { width: 34px; height: 34px; }
+html[data-family="deepsea"] .brand b { display: block; font-size: 17px; font-weight: 600; line-height: 1.45; color: var(--ink); }
+html[data-family="deepsea"] .brand .small { display: block; font-size: 12.5px; line-height: 1.45; color: var(--ink3); }
+html[data-family="deepsea"] .nav { display: block; overflow: visible; }
+html[data-family="deepsea"] .navgroup { display: grid; gap: 3px; }
+html[data-family="deepsea"] .nav a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 40px;
+  padding: 7px 11px;
+  border-radius: 11px;
+  color: var(--ink2);
+  font-size: 14px;
+  font-weight: 450;
+  line-height: 1.4;
+  background: none;
+  transition: background .2s, color .2s, box-shadow .2s;
+}
+html[data-family="deepsea"] .nav a svg { width: 19px; height: 19px; color: var(--ink3); opacity: 1; transition: color .2s; }
+html[data-family="deepsea"] .nav a:hover { background: rgba(255, 255, 255, .045); color: var(--ink); }
+html[data-family="deepsea"] .nav a:hover svg { color: var(--ink2); }
+html[data-family="deepsea"] .nav a[aria-current="page"] {
+  background: linear-gradient(180deg, rgba(217, 180, 90, .22), rgba(217, 180, 90, .1));
+  color: var(--gold-tx);
+  font-weight: 550;
+  box-shadow: inset 0 0 0 1px rgba(217, 180, 90, .2), 0 10px 22px -16px rgba(217, 180, 90, .7);
+}
+html[data-family="deepsea"] .nav a[aria-current="page"] svg { color: var(--primary); }
+html[data-family="deepsea"] .nav a[aria-current="page"]::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -12px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-start-end-radius: 3px;
+  border-end-end-radius: 3px;
+  background: var(--primary);
+  box-shadow: 0 0 12px rgba(217, 180, 90, .8);
+}
+html[data-family="deepsea"] .nav .badge { position: static; margin: 0; margin-inline-start: auto; min-width: 22px; height: 20px; border-radius: 10px; background: var(--coral); color: #2a1208; font-size: 12px; box-shadow: 0 0 0 2px rgba(10, 20, 21, .9), 0 4px 12px -4px rgba(232, 140, 103, .7); }
+html[data-family="deepsea"] .navpill { display: none; }
+
+html[data-family="deepsea"] .topbar {
+  grid-area: top;
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  height: 62px;
+  padding: 0 26px;
+  background: linear-gradient(180deg, rgba(6, 13, 15, .6), rgba(6, 13, 15, .32));
+  border-bottom: 1px solid var(--line);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+html[data-family="deepsea"] .hallpick { gap: 8px; font-size: 14px; }
+html[data-family="deepsea"] .hallpick > .muted { color: var(--ink3); font-size: 13.5px; }
+html[data-family="deepsea"] .hallpick > .muted::after { content: '/'; margin-inline-start: 8px; color: var(--ink4); }
+html[data-family="deepsea"] .hallpick b { font-size: 15px; font-weight: 550; color: var(--ink); }
+html[data-family="deepsea"] .hallpick select { min-height: 36px; border-radius: 10px; padding-inline: 12px; background: var(--field); border: 1px solid var(--field-line); color: var(--ink); font-weight: 500; }
+html[data-family="deepsea"] select option { background: #0f1a1b; color: var(--ink); }
+html[data-family="deepsea"] .iconbtn { width: 36px; height: 36px; border-radius: 10px; background: var(--btn-bg); border: 1px solid var(--btn-line); color: var(--ink2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .03); }
+html[data-family="deepsea"] .iconbtn:hover { background: var(--btn-h); color: var(--ink); }
+html[data-family="deepsea"] .iconbtn[aria-pressed="true"] { color: var(--gold-tx); }
+html[data-family="deepsea"] .who { gap: 10px; padding-inline-start: 12px; border-inline-start: 1px solid var(--line); }
+html[data-family="deepsea"] .who .avatar { position: relative; width: 34px; height: 34px; background: #e9dfc8; color: #1c2a2c; font-weight: 700; font-size: 14px; }
+html[data-family="deepsea"] .who .avatar::after { content: ''; position: absolute; bottom: -1px; inset-inline-end: -1px; width: 10px; height: 10px; border-radius: 50%; background: #74c799; box-shadow: 0 0 0 2px #081214; }
+html[data-family="deepsea"] .who .whoname { color: var(--ink); }
+html[data-family="deepsea"] .who .whoname .muted { color: var(--ink3); }
+html[data-family="deepsea"] .who .btn { color: var(--ink2); }
+html[data-family="deepsea"] .main { grid-area: main; padding: 24px 28px 70px; }
+html[data-family="deepsea"] .rail { display: none; }
+
+/* ── page heading ── */
+html[data-family="deepsea"] .head { margin-bottom: 22px; align-items: flex-end; }
+html[data-family="deepsea"] .head h1 { font-size: 30px; font-weight: 500; line-height: 1.4; color: var(--ink); }
+html[data-family="deepsea"] .head p, html[data-family="deepsea"] .head .muted { color: var(--ink3); margin: 2px 0 0; }
+html[data-family="deepsea"] h2, html[data-family="deepsea"] h3 { color: var(--ink); font-weight: 550; }
+
+/* ── plastic cards: a deep gradient, a faint rim, a line of light along the top ── */
+html[data-family="deepsea"] :is(.card, .tablewrap, .alert, .hero) {
+  background: linear-gradient(180deg, var(--card-t), var(--card-b) 46%);
+  border: 1px solid var(--card-line);
+  box-shadow: var(--card-shadow);
+}
+html[data-family="deepsea"] .card { border-radius: 14px; padding: 18px 20px; }
+html[data-family="deepsea"] :is(.card .card, .card .kvs, .card .tablewrap, dialog .card, dialog .kvs, dialog .tablewrap) { background: var(--row); border: 1px solid var(--row-line); box-shadow: none; }
+html[data-family="deepsea"] .card .card { border-radius: 12px; }
+
+/* The number tiles: premium plastic, each a different deep tint, lifting a little on hover. */
+html[data-family="deepsea"] .tile { position: relative; overflow: hidden; padding: 16px 18px; gap: 4px; border-color: rgba(178, 232, 222, .08); background: linear-gradient(150deg, #183230, #0d1d1c 70%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 18px 34px -22px rgba(0, 0, 0, .85); transition: transform .25s var(--ease-sea), box-shadow .25s; }
+html[data-family="deepsea"] .tiles > .tile:nth-child(4n+2) { background: linear-gradient(150deg, #16243a, #0d1622 70%); }
+html[data-family="deepsea"] .tiles > .tile:nth-child(4n+3) { background: linear-gradient(150deg, #2a2918, #16160e 70%); }
+html[data-family="deepsea"] .tiles > .tile:nth-child(4n+4) { background: linear-gradient(150deg, #30221a, #191210 70%); }
+html[data-family="deepsea"] .tile::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; background: linear-gradient(115deg, rgba(255, 255, 255, .055), transparent 38%); }
+html[data-family="deepsea"] .tile:hover { transform: translateY(-2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 18px 30px -16px rgba(0, 0, 0, .9); }
+html[data-family="deepsea"] .tile > .muted:first-child { color: var(--ink2); }
+html[data-family="deepsea"] .tile b { font-size: 28px; font-weight: 500; line-height: 1.3; color: var(--ink); }
+html[data-family="deepsea"] .tile.alert:nth-child(n) { background: linear-gradient(135deg, #e7c77e, #c9a35a 55%, #b8914a); color: var(--on-primary); border-color: rgba(255, 236, 190, .35); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 18px 34px -18px rgba(217, 180, 90, .55); }
+html[data-family="deepsea"] .tile.alert b, html[data-family="deepsea"] .tile.alert > .muted:first-child { color: var(--on-primary); }
+html[data-family="deepsea"] .tile.alert::after { background: linear-gradient(115deg, rgba(255, 255, 255, .28), transparent 42%); }
+
+/* ── buttons: plastic, 1px lift; the main one is gold with a glow ── */
+html[data-family="deepsea"] .btn { height: 38px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--btn-line); background: var(--btn-bg); color: var(--ink); font-weight: 500; font-size: 14px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035); }
+html[data-family="deepsea"] a.btn { color: var(--ink); }
+html[data-family="deepsea"] .btn:hover { background: var(--btn-h); border-color: #2f3d3e; }
+html[data-family="deepsea"] .btn:hover:not([disabled]):not(:active):not(.ghost) { transform: translateY(-1px); }
+html[data-family="deepsea"] .btn.sm { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13.5px; }
+html[data-family="deepsea"] .btn.primary, html[data-family="deepsea"] a.btn.primary { background: var(--gold-grad); border-color: rgba(255, 228, 160, .25); color: var(--on-primary); font-weight: 600; box-shadow: 0 8px 20px -9px rgba(217, 180, 90, .75), inset 0 1px 0 rgba(255, 255, 255, .3); }
+html[data-family="deepsea"] .btn.primary:hover { background: linear-gradient(180deg, #e8c776, #cfa244); filter: none; }
+html[data-family="deepsea"] .btn.ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--ink2); }
+html[data-family="deepsea"] .btn.ghost:hover { background: rgba(255, 255, 255, .05); color: var(--ink); }
+html[data-family="deepsea"] .btn.danger { background: var(--red-soft); color: #f2a3ae; border-color: rgba(229, 128, 143, .22); box-shadow: none; }
+html[data-family="deepsea"] .btn.danger:hover { background: rgba(229, 128, 143, .2); }
+html[data-family="deepsea"] .btn[disabled] { opacity: .45; }
+html[data-family="deepsea"] .btn.busy::before { background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .22) 50%, transparent 70%); }
+
+/* ── fields ── */
+html[data-family="deepsea"] :is(input[type="text"], input[type="number"], input[type="search"], input[type="date"], input[type="time"], input[type="email"], input[type="password"], input[type="tel"], select, textarea) {
+  background: var(--field);
+  border: 1px solid var(--field-line);
+  border-radius: 10px;
+  color: var(--ink);
+  transition: border-color .2s, box-shadow .2s;
+}
+html[data-family="deepsea"] :is(input, select, textarea):hover { border-color: #2d3d3c; }
+html[data-family="deepsea"] :is(input, select, textarea):focus-visible { outline: 0; border-color: rgba(217, 180, 90, .75); box-shadow: 0 0 0 3px rgba(217, 180, 90, .16); }
+html[data-family="deepsea"] ::placeholder { color: var(--ink4); }
+html[data-family="deepsea"] label.f { color: var(--ink2); font-size: 13.5px; }
+html[data-family="deepsea"] .check { color: var(--ink); }
+html[data-family="deepsea"] dialog :is(input[type="text"], input[type="number"], input[type="search"], input[type="date"], input[type="time"], input[type="email"], input[type="password"], select, textarea) { background: #0e1819; }
+
+/* ── tables: lines that fade out at both ends ── */
+html[data-family="deepsea"] .tablewrap { border-radius: 14px; }
+html[data-family="deepsea"] th { background: transparent; color: var(--ink3); font-size: 13px; font-weight: 500; border-bottom: 1px solid var(--line); padding-top: 12px; padding-bottom: 11px; }
+html[data-family="deepsea"] td { border-bottom: 0; background: linear-gradient(var(--tline), var(--tline)) left bottom / 100% 1px no-repeat; }
+html[data-family="deepsea"] td:first-child { background-image: linear-gradient(to left, transparent, var(--tline) 64px); }
+html[data-family="deepsea"] td:last-child { background-image: linear-gradient(to right, transparent, var(--tline) 64px); }
+html[data-family="deepsea"] tr:last-child td { background-image: none; }
+html[data-family="deepsea"] tbody tr { transition: background-color .2s; }
+html[data-family="deepsea"] tbody tr:hover { background-color: rgba(255, 255, 255, .022); }
+html[data-family="deepsea"] tbody tr.click:hover { background-color: rgba(217, 180, 90, .055); }
+html[data-family="deepsea"] table.items th.n, html[data-family="deepsea"] table.items td.n { color: var(--ink4); }
+
+/* ── choices: a row with a raised thumb, tabs with a gold underline ── */
+html[data-family="deepsea"] .seg { background: rgba(0, 0, 0, .22); border-radius: 10px; padding: 3px; gap: 2px; box-shadow: inset 0 0 0 1px var(--row-line); }
+html[data-family="deepsea"] .seg button { border-radius: 7px; padding: 5px 13px; color: var(--ink2); font-size: 13.5px; transition: color .2s; }
+html[data-family="deepsea"] .seg button:hover { color: var(--ink); }
+html[data-family="deepsea"] .seg button[aria-pressed="true"] { background: linear-gradient(180deg, #2b3736, #222d2d); color: #f4f7f6; font-weight: 550; box-shadow: 0 1px 3px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .07), inset 0 0 0 1px rgba(217, 180, 90, .14); }
+html[data-family="deepsea"] .seg .segghost { transition-timing-function: var(--spring-sea); }
+html[data-family="deepsea"] .tabs { background: transparent; border-radius: 0; padding: 0; gap: 2px; width: 100%; box-shadow: inset 0 -1px 0 var(--line); }
+html[data-family="deepsea"] .tabs button { position: relative; border-radius: 0; padding: 9px 14px 10px; color: var(--ink2); font-weight: 500; }
+html[data-family="deepsea"] .tabs button:hover { color: var(--ink); }
+html[data-family="deepsea"] .tabs button[aria-selected="true"] { background: transparent; color: var(--ink); }
+html[data-family="deepsea"] .tabs button[aria-selected="true"]::after { content: ''; position: absolute; inset-inline: 10px; bottom: 0; height: 2px; border-radius: 2px; background: var(--primary); box-shadow: 0 0 10px rgba(217, 180, 90, .65); animation: ds-underline .35s var(--spring-sea) both; }
+@keyframes ds-underline { from { transform: scaleX(.3); opacity: 0; } }
+html[data-family="deepsea"] .tabs button .cnt { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: rgba(255, 255, 255, .07); color: var(--ink2); font-size: 12px; font-weight: 600; opacity: 1; }
+html[data-family="deepsea"] .tabs button[aria-selected="true"] .cnt { background: var(--primary-soft); color: var(--gold-tx); }
+
+/* ── pills ── */
+html[data-family="deepsea"] .tag { border-radius: 999px; padding: 1px 10px; background: rgba(255, 255, 255, .07); color: var(--ink2); font-weight: 550; }
+html[data-family="deepsea"] .tag.green { background: var(--green-soft); color: var(--green); box-shadow: 0 0 12px -2px var(--green-soft); }
+html[data-family="deepsea"] .tag.amber { background: var(--amber-soft); color: var(--amber); }
+html[data-family="deepsea"] .tag.red { background: var(--red-soft); color: var(--red); box-shadow: 0 0 12px -2px var(--red-soft); }
+html[data-family="deepsea"] .tag.brass { background: var(--brass-soft); color: var(--coral-tx); }
+html[data-family="deepsea"] .tag.primary { background: var(--primary-soft); color: var(--gold-tx); }
+html[data-family="deepsea"] .dotchip { background: rgba(255, 255, 255, .07); color: var(--ink2); }
+html[data-family="deepsea"] .dotchip.brass { background: var(--brass-soft); color: var(--coral-tx); }
+html[data-family="deepsea"] .badge { background: var(--coral); color: #2a1208; }
+html[data-family="deepsea"] .chip { background: rgba(255, 255, 255, .06); color: var(--ink); box-shadow: inset 0 0 0 1px var(--row-line); }
+html[data-family="deepsea"] .chip button { color: var(--ink3); }
+html[data-family="deepsea"] .days span { background: var(--field); border-color: var(--field-line); color: var(--ink2); }
+html[data-family="deepsea"] .days input:checked + span { background: var(--gold-grad); border-color: transparent; color: var(--on-primary); font-weight: 600; }
+html[data-family="deepsea"] .swatch { color: var(--ink2); }
+html[data-family="deepsea"] .swatch.on { border-color: rgba(217, 180, 90, .6); color: var(--ink); }
+
+/* ── what needs attention ── */
+html[data-family="deepsea"] .alert { border-radius: 12px; color: var(--ink); }
+html[data-family="deepsea"] a.alert:hover, html[data-family="deepsea"] button.alert:hover { border-color: rgba(217, 180, 90, .35); }
+html[data-family="deepsea"] .alert .go { color: var(--ink3); }
+html[data-family="deepsea"] .alert.brass b { color: var(--coral-tx); }
+html[data-family="deepsea"] .banner { border: 1px solid var(--card-line); background: linear-gradient(180deg, var(--card-t), var(--card-b)); border-radius: 14px; }
+html[data-family="deepsea"] .banner p { color: var(--ink2); }
+html[data-family="deepsea"] .banner.red { background: var(--red-soft); border-color: rgba(229, 128, 143, .28); }
+html[data-family="deepsea"] .banner.amber { background: var(--amber-soft); border-color: rgba(227, 180, 90, .28); }
+html[data-family="deepsea"] .foodnote { background: var(--amber-soft); color: var(--amber); box-shadow: inset 0 0 0 1px rgba(227, 180, 90, .2); }
+html[data-family="deepsea"] .unsaved { color: var(--amber); }
+
+/* ── lists of facts and small rows ── */
+html[data-family="deepsea"] .kvs { background: var(--row); border: 1px solid var(--row-line); border-radius: 12px; }
+html[data-family="deepsea"] .kv { border-bottom-color: var(--row-line); }
+html[data-family="deepsea"] .mini { background: var(--row); border: 1px solid var(--row-line); border-radius: 10px; color: var(--ink); transition: background .2s, border-color .2s; }
+html[data-family="deepsea"] .mini:hover { background: var(--row-h); border-color: rgba(217, 180, 90, .25); }
+html[data-family="deepsea"] :is(.shift, .pickrow, .notice-preview) { background: var(--row); border-color: var(--row-line); }
+html[data-family="deepsea"] :is(.insertrow, .sumbar, .handover) { background: var(--row); border-color: rgba(255, 255, 255, .08); }
+html[data-family="deepsea"] .sumbar { box-shadow: inset 0 0 0 1px var(--row-line); }
+html[data-family="deepsea"] .sumbar span { color: var(--ink3); }
+html[data-family="deepsea"] .sumbar b { color: var(--ink); }
+html[data-family="deepsea"] .transferchip { background: rgba(217, 180, 90, .1); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(217, 180, 90, .2); }
+html[data-family="deepsea"] .group > .gt { color: var(--ink); }
+html[data-family="deepsea"] .group > .gt .n { background: var(--gold-grad); color: var(--on-primary); box-shadow: 0 4px 10px -4px rgba(217, 180, 90, .6); }
+html[data-family="deepsea"] .empty { color: var(--ink3); }
+html[data-family="deepsea"] .linkbtn { color: var(--ink); }
+html[data-family="deepsea"] .datatable summary { color: var(--ink2); }
+html[data-family="deepsea"] .photo { background: #101b1c; }
+html[data-family="deepsea"] .switch .slider { background: #2a3637; }
+html[data-family="deepsea"] .switch input:checked + .slider { background: var(--primary); box-shadow: 0 0 12px -2px rgba(217, 180, 90, .55); }
+html[data-family="deepsea"] .spinner { border-color: rgba(255, 255, 255, .12); border-top-color: var(--primary); }
+html[data-family="deepsea"] .red-text { color: var(--red); }
+html[data-family="deepsea"] .green-text { color: var(--green); }
+html[data-family="deepsea"] .amber-text { color: var(--amber); }
+
+/* ── the booking requests and the calendar ── */
+html[data-family="deepsea"] .req { border-color: var(--card-line); border-inline-start: 3px solid var(--coral); box-shadow: var(--card-shadow); }
+html[data-family="deepsea"] .leaf { background: var(--primary-soft); color: var(--gold-tx); box-shadow: inset 0 0 0 1px rgba(217, 180, 90, .22); }
+html[data-family="deepsea"] .calhead { color: var(--ink3); font-weight: 500; }
+html[data-family="deepsea"] .calday { background: linear-gradient(180deg, #121e1f, #0d1718); border: 1px solid var(--row-line); border-radius: 11px; color: var(--ink); transition: border-color .2s, transform .2s var(--ease-sea); }
+html[data-family="deepsea"] .calday:hover { border-color: rgba(217, 180, 90, .4); transform: translateY(-1px); }
+html[data-family="deepsea"] .calday.today { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary), 0 0 20px -6px rgba(217, 180, 90, .6); }
+html[data-family="deepsea"] .calday.closed { background: repeating-linear-gradient(45deg, #0f1a1b 0 6px, #152122 6px 12px); }
+html[data-family="deepsea"] .pmark { background: rgba(255, 255, 255, .12); }
+html[data-family="deepsea"] .pmark.booked { background: var(--primary); box-shadow: 0 0 6px rgba(217, 180, 90, .5); }
+html[data-family="deepsea"] .pmark.pending { background: var(--coral); }
+html[data-family="deepsea"] .pmark.blocked { background: #5d6d6c; }
+html[data-family="deepsea"] .pmark.free { background: var(--green-soft); box-shadow: inset 0 0 0 1px var(--green); }
+
+/* ── the first page's spotlight: the month in gold, the next event on graphite ── */
+html[data-family="deepsea"] .hero {
+  border-radius: 14px;
+  background:
+    radial-gradient(520px 300px at 0% 0%, rgba(217, 180, 90, .14), transparent 62%),
+    radial-gradient(460px 260px at 100% 100%, rgba(22, 96, 86, .28), transparent 62%),
+    linear-gradient(180deg, var(--card-t), var(--card-b) 46%);
+}
+html[data-family="deepsea"] .hero .big { font-size: 66px; font-weight: 300; background: linear-gradient(180deg, #f6e2a6, #d2a646); -webkit-background-clip: text; background-clip: text; color: transparent; width: fit-content; padding-inline-end: 4px; }
+html[data-family="deepsea"] .hero .muted { color: var(--ink3); }
+html[data-family="deepsea"] .hero .chipglass { width: fit-content; padding: 2px 12px; border-radius: 999px; font-size: 13px; font-weight: 500; background: var(--primary-soft); color: var(--gold-tx); box-shadow: inset 0 0 0 1px rgba(217, 180, 90, .22); }
+html[data-family="deepsea"] .hero .stat i { background: rgba(255, 255, 255, .04); color: var(--gold-tx); box-shadow: inset 0 0 0 1px var(--row-line); }
+html[data-family="deepsea"] .hero .stat b { color: var(--ink); font-weight: 550; }
+html[data-family="deepsea"] .hero .art { color: var(--primary); opacity: .5; }
+html[data-family="deepsea"] .next {
+  border-radius: 14px;
+  color: var(--ink);
+  background:
+    radial-gradient(380px 200px at 100% 0%, rgba(217, 180, 90, .16), transparent 62%),
+    linear-gradient(160deg, #1c2929, #121c1d 55%, #0d1617);
+  border: 1px solid rgba(217, 180, 90, .24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 20px 44px -24px rgba(0, 0, 0, .8);
+}
+html[data-family="deepsea"] .next .muted { color: var(--ink3); }
+html[data-family="deepsea"] .next .av { background: #e9dfc8; color: #1c2a2c; }
+html[data-family="deepsea"] .next .inner { background: rgba(255, 255, 255, .035); box-shadow: inset 0 0 0 1px var(--row-line); border-radius: 11px; }
+html[data-family="deepsea"] .next .inner i { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex: none; font-style: normal; background: var(--primary-soft); color: var(--gold-tx); }
+html[data-family="deepsea"] .next .bar { background: rgba(255, 255, 255, .08); }
+html[data-family="deepsea"] .next .bar span { background: linear-gradient(to left, #c99a3c, #e3c06a); box-shadow: 0 0 10px rgba(217, 180, 90, .55); }
+
+/* ── charts read on the dark page ── */
+html[data-family="deepsea"] .chart .grid { stroke: rgba(255, 255, 255, .08); }
+html[data-family="deepsea"] .chart .base { stroke: rgba(255, 255, 255, .24); }
+html[data-family="deepsea"] .chart .tick { fill: var(--ink3); font-size: 11.5px; }
+html[data-family="deepsea"] .chart .area { opacity: .16; }
+html[data-family="deepsea"] .chart .line { stroke-width: 2.25; filter: drop-shadow(0 2px 6px rgba(217, 180, 90, .45)); }
+html[data-family="deepsea"] .chart .dot { stroke: var(--card-b); }
+html[data-family="deepsea"] .chart .endlabel { fill: var(--gold-tx); }
+html[data-family="deepsea"] .chart .hit:hover, html[data-family="deepsea"] .chart .hit:focus { fill: #fff; fill-opacity: .04; }
+html[data-family="deepsea"] #tip { background: #e9f0ee; color: #0c1716; box-shadow: 0 12px 30px -10px rgba(0, 0, 0, .6); border-radius: 9px; }
+html[data-family="deepsea"] #tip .muted { color: #4a5958; }
+html[data-family="deepsea"] .barrow:hover, html[data-family="deepsea"] .barrow:focus { background: var(--row); }
+html[data-family="deepsea"] .barfill { background: linear-gradient(to left, #c99a3c, #e3c06a); }
+
+/* ── dialogs, the message, the sign-in, the looks ── */
+html[data-family="deepsea"] dialog { background: linear-gradient(180deg, #152525, #0f1a1b 40%); color: var(--ink); border-radius: 16px; box-shadow: 0 0 0 1px rgba(178, 232, 222, .09), 0 30px 70px -20px rgba(0, 0, 0, .85); }
+html[data-family="deepsea"] dialog[open] { animation: ds-modal .32s var(--spring-sea) both; }
+@keyframes ds-modal { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+html[data-family="deepsea"] dialog::backdrop { background: rgba(2, 6, 7, .62); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+html[data-family="deepsea"] #toast { background: var(--toast); color: #0f1a19; box-shadow: 0 18px 40px -14px rgba(0, 0, 0, .8); border-radius: 999px; }
+html[data-family="deepsea"] #toast button { background: #d3dcda; color: #0f1a19; }
+html[data-family="deepsea"] #toast .tick { background: #23866a; color: #fff; }
+html[data-family="deepsea"] #toast .tick i { background: #23866a; }
+html[data-family="deepsea"] .login .card { padding: 34px 30px; border-radius: 18px; background: radial-gradient(360px 200px at 50% 0%, rgba(217, 180, 90, .16), transparent 70%), linear-gradient(180deg, var(--card-t), var(--card-b) 46%); box-shadow: var(--card-shadow), 0 40px 80px -30px rgba(0, 0, 0, .8); }
+html[data-family="deepsea"] .login svg { width: 58px; height: 58px; }
+html[data-family="deepsea"] .login h1 { font-size: 26px; font-weight: 500; }
+html[data-family="deepsea"] .themecard { background: linear-gradient(180deg, var(--card-t), var(--card-b) 46%); border: 2px solid var(--card-line); border-radius: 16px; color: var(--ink); box-shadow: var(--card-shadow); }
+html[data-family="deepsea"] .themecard:hover { border-color: rgba(217, 180, 90, .3); }
+html[data-family="deepsea"] .themecard[aria-checked="true"] { border-color: var(--primary); box-shadow: 0 0 0 4px rgba(217, 180, 90, .12), var(--card-shadow); }
+html[data-family="deepsea"] .themecard .pv { border-radius: 12px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); }
+html[data-family="deepsea"] .docprev { box-shadow: 0 24px 50px -20px rgba(0, 0, 0, .8); }
+
+/* A page coming in: each block from a little blur, one after another. */
+@keyframes ds-enter { from { opacity: 0; transform: translateY(6px); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+html[data-family="deepsea"] .reveal { animation-name: ds-enter; animation-duration: 420ms; animation-timing-function: var(--ease-sea); animation-delay: calc(min(var(--i, 0), 10) * 55ms + 110ms); }
+
+/* A booking confirmed: a gold seal slams onto the page (scale 1.9 and 22° to rest at 12°). */
+@keyframes ds-slam { 0% { opacity: 0; transform: translate(-50%, -50%) scale(1.9) rotate(22deg); } 100% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(12deg); } }
+html[data-family="deepsea"] .stamppop .stamp { border: 3px solid #d9b45a; color: #e8c979; border-radius: 12px; background: rgba(10, 20, 21, .95); box-shadow: inset 0 0 0 3px rgba(10, 20, 21, .95), inset 0 0 0 4.5px #d9b45a, 0 24px 60px -10px rgba(0, 0, 0, .7), 0 0 50px -12px rgba(217, 180, 90, .6); animation-name: ds-slam; animation-duration: .42s; }
+
+/* ── a narrower screen: a slimmer column ── */
+@media (max-width: 1200px) and (min-width: 821px) {
+  html[data-family="deepsea"] .shell { grid-template-columns: 196px minmax(0, 1fr); }
+  html[data-family="deepsea"] .side { padding-inline: 10px; }
+  html[data-family="deepsea"] .brand { margin-inline: -10px; padding-inline: 14px; }
+  html[data-family="deepsea"] .nav a { gap: 9px; padding-inline: 9px; font-size: 13.5px; }
+  html[data-family="deepsea"] .nav a[aria-current="page"]::before { inset-inline-start: -10px; }
+  html[data-family="deepsea"] .main { padding-inline: 22px; }
+  html[data-family="deepsea"] .topbar { padding-inline: 22px; }
+}
+
+/* ── a phone: the sections become a frosted row that stays on top ── */
+@media (max-width: 820px) {
+  html[data-family="deepsea"] .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; grid-template-areas: "side" "top" "nav" "main"; padding: 0 14px; }
+  html[data-family="deepsea"] .side { display: contents; }
+  html[data-family="deepsea"] .brand { grid-area: side; height: auto; margin: 0; padding: 14px 0 4px; border: 0; }
+  html[data-family="deepsea"] .brand .small { display: none; }
+  html[data-family="deepsea"] .topbar { position: static; height: auto; padding: 4px 0 10px; background: none; border: 0; backdrop-filter: none; -webkit-backdrop-filter: none; flex-wrap: wrap; }
+  html[data-family="deepsea"] .who { padding-inline-start: 0; border: 0; }
+  html[data-family="deepsea"] .nav { grid-area: nav; position: sticky; top: 0; z-index: 30; overflow-x: auto; width: auto; margin: 0 -14px; padding: 8px 14px; background: rgba(8, 16, 18, .84); border-block: 1px solid var(--line); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); scrollbar-width: none; }
+  html[data-family="deepsea"] .navgroup { display: flex; gap: 6px; flex-wrap: nowrap; }
+  html[data-family="deepsea"] .nav a { flex: none; min-height: 36px; padding: 6px 13px; font-size: 13.5px; border-radius: 10px; background: rgba(255, 255, 255, .04); box-shadow: inset 0 0 0 1px var(--row-line); }
+  html[data-family="deepsea"] .nav a[aria-current="page"]::before { display: none; }
+  html[data-family="deepsea"] .nav .badge { margin-inline-start: 6px; }
+  html[data-family="deepsea"] .main { margin: 0; padding: 18px 0 56px; }
+  html[data-family="deepsea"] .head h1 { font-size: 26px; }
+  html[data-family="deepsea"] .card { padding: 16px; }
+  html[data-family="deepsea"] .tile b { font-size: 23px; white-space: nowrap; }
+  html[data-family="deepsea"] .hero .big { font-size: 52px; }
+}
+
+/* Without a frosting filter, the column and the bar stay solid enough to read. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-family="deepsea"] .side { background: linear-gradient(180deg, #0f2122, #0a1415 26%); }
+  html[data-family="deepsea"] .topbar { background: rgba(6, 13, 15, .94); }
+}

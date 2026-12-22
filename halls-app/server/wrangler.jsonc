@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "farahna",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  // Served on https://farahna.<account>.workers.dev, the address the app is built with.
+  "workers_dev": true,
+  // No extra preview addresses per upload: there is one server, and it is this one.
+  "preview_urls": false,
+  // The developers' dashboard (admin/) is bundled into the Worker as text and
+  // served next to the API (src/dashboard.ts).
+  "rules": [
+    { "type": "Text", "globs": ["**/*.html", "**/*.css", "**/*.js.txt"], "fallthrough": false },
+    { "type": "Data", "globs": ["**/*.woff2", "**/*.png"], "fallthrough": false }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "farahna",
+      "database_id": "2fbba7e2-f8a2-48b0-a182-0ffb5457f85e",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Photos and receipts. KV needs no payment method on the free plan (R2 does).
+  "kv_namespaces": [{ "binding": "FILES", "id": "756be9ffdb4345738e4bace21853330d" }],
+  // Every minute: close lapsed holds and unanswered requests, and ring again
+  // for requests still waiting on a hall.
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": {
+    "TIMEZONE": "Africa/Tripoli"
+    // Set as secrets (`npx wrangler secret put NAME`), never in this file, so that
+    // no e-mail or key ends up in the repository and a deploy does not wipe them:
+    //   ADMIN_EMAILS          comma-separated e-mails that get the admin role
+    //   GOOGLE_WEB_CLIENT_ID  Google "Web application" client id; enables Google sign-in
+    //   FCM_SERVICE_ACCOUNT   Firebase service-account JSON; enables phone notifications
+  },
+  // Variables added in the Cloudflare dashboard survive a deploy instead of being removed.
+  "keep_vars": true,
+  "observability": { "enabled": true }
+}
