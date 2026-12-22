@@ -155,7 +155,7 @@ const dayText = (iso) => {
 async function main() {
   const again = sessionStorage.getItem(AGAIN_KEY);
   sessionStorage.removeItem(AGAIN_KEY);
-  if (again) ui.showSplash(again === 'admin' ? 'نفتح لوحة المطوّر…' : 'نفتح صفحة قاعة النخيل…');
+  if (again) ui.showSplash(again === 'admin' ? 'جارٍ فتح لوحة المطوّر…' : 'جارٍ فتح صفحة قاعة النخيل…');
   else ui.showWelcome();
   const started = Date.now();
 
@@ -164,7 +164,7 @@ async function main() {
   let engine = await startEngine({ load: () => stored(SCHEMA), save: (bytes) => store(SCHEMA, bytes) });
   // The demo's days are counted from the day it was made: opened on another day, it is made again for today.
   if (!engine.fresh && state?.seededOn && state.seededOn !== today) {
-    ui.setStatus('نجدّد قاعة النخيل لليوم…');
+    ui.setStatus('جارٍ تحديث قاعة النخيل لليوم…');
     engine.close();
     await store(null, null);
     localStorage.removeItem(STATE_KEY);
@@ -182,7 +182,7 @@ async function main() {
   const tools = () => ({ call, sql: engine.sql, rows: engine.rows, today: todayHere() });
 
   if (engine.fresh || !state) {
-    ui.setStatus('نجهّز الحجوزات والموظفين والحسابات…');
+    ui.setStatus('جارٍ تجهيز الحجوزات والموظفين والحسابات…');
     state = await seed(tools());
     writeState(state);
     await engine.flush();
@@ -237,11 +237,11 @@ async function main() {
         else location.hash = '#/today';
       } catch (e) {
         console.error(e);
-        ui.ping('ما قدرناش نرسل طلب جديد', 'كل المواعيد القريبة محجوزة. جرّب «إعادة البيانات».');
+        ui.ping('تعذّر إرسال طلب جديد', 'كل المواعيد القريبة محجوزة. جرّب «إعادة البيانات».');
       }
     },
     onReset: async () => {
-      if (!(await ui.confirmBox('إعادة البيانات التجريبية؟', 'كل اللي غيرته في نسخة العرض يرجع لأوله: الحجوزات والموظفين والحسابات وغيرها.', 'إعادة البيانات'))) return;
+      if (!(await ui.confirmBox('إعادة البيانات التجريبية؟', 'كل ما غيّرته في نسخة العرض يعود كما كان: الحجوزات والموظفون والحسابات وغيرها.', 'إعادة البيانات'))) return;
       await engine.flush();
       await store(null, null);
       localStorage.removeItem(STATE_KEY);
@@ -258,5 +258,5 @@ async function main() {
 
 main().catch((e) => {
   console.error(e);
-  ui.setStatus('صار خطأ أثناء التجهيز. أعد فتح الصفحة.');
+  ui.setStatus('حدث خطأ أثناء التجهيز. أعد فتح الصفحة.');
 });

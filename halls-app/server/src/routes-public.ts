@@ -1,3 +1,4 @@
+import { VERSION } from './version';
 import { body, member, readReceipt, serveImage, storeImage, type App, type Ctx } from './app';
 import { matchesHall } from '../../src/data/search';
 import { codesEnabled, sendCode, useCode } from './phonecodes';
@@ -87,6 +88,7 @@ export function publicRoutes(app: App) {
       support: support ? { whatsapp: support.supportWhatsapp, phone: support.supportPhone, email: support.supportEmail } : null,
       // The looks the developers switched off for everyone (the web pages and the app hide them).
       themesOff: themesOffOf(support),
+      version: VERSION,
     });
   });
 

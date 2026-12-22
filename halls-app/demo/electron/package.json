@@ -1,7 +1,7 @@
 {
   "name": "salati-demo",
   "productName": "Salati",
-  "version": "1.0.0",
+  "version": "1.4.0",
   "description": "صالتي — نسخة عرض لأصحاب الصالات",
   "author": "Salati",
   "main": "main.js",
@@ -13,6 +13,7 @@
     "directories": { "output": "../out/win", "buildResources": "build" },
     "files": ["main.js", "app/**", "build/icon.png", "package.json"],
     "asar": true,
+    "electronLanguages": ["ar", "en-US"],
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64"] }],
       "icon": "build/icon.ico",

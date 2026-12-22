@@ -1355,7 +1355,7 @@ function foodOfBooking(b, closeDialog) {
     box.replaceChildren(
       h('b', { class: 'small' }, count ? `الأكل والضيافة (${dishesWord(count)})` : 'الأكل والضيافة'),
       theirs.length
-        ? h('div', { class: 'row', style: 'gap:4px' }, h('span', { class: 'small muted' }, 'يجيبه الزبون:'),
+        ? h('div', { class: 'row', style: 'gap:4px' }, h('span', { class: 'small muted' }, 'يُحضره الزبون:'),
             theirs.map((i) => h('span', { class: `tag ${BROUGHT_STATUS[i.status][1]}` }, [i.name, broughtQty(i)].filter(Boolean).join(' · '))))
         : null,
       e.lines.length
@@ -1439,15 +1439,15 @@ async function foodDay(x, menu) {
   const partEmpty = (title, words, add) => h('div', { class: 'row', style: 'justify-content:space-between' },
     h('span', { class: 'small' }, h('b', {}, title), h('span', { class: 'muted' }, ` · ${words}`)), add);
 
-  /** «يجيبه الزبون»: his list, come and served; preparing and serving it is in the hall's price. */
+  /** «يُحضره الزبون»: his list, come and served; preparing and serving it is in the hall's price. */
   const theirPart = (e, open) => {
     const items = e.customerItems ?? [];
     const add = open ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => broughtAddDialog(x, e.booking) }, items.length ? 'إضافة' : 'كتابة ما يُحضره') : null;
-    if (!items.length) return partEmpty('يجيبه الزبون', open ? 'لم يُكتب شيء بعد' : 'لا شيء', add);
+    if (!items.length) return partEmpty('يُحضره الزبون', open ? 'لم يُكتب شيء بعد' : 'لا شيء', add);
     const come = items.filter((i) => i.status !== 'planned').length;
     const out = items.filter((i) => i.status === 'served').length;
     return h('div', { class: 'grid', style: 'gap:8px' },
-      partHead('يجيبه الزبون', h('span', { class: 'dotchip green' }, SERVE_NOTE), add),
+      partHead('يُحضره الزبون', h('span', { class: 'dotchip green' }, SERVE_NOTE), add),
       h('div', { class: 'shifts' }, items.map(broughtRow)),
       h('div', { class: 'small muted' }, `${dishesWord(items.length)} · وصل ${num(come)} · قُدِّم ${num(out)}`));
   };
@@ -1494,7 +1494,7 @@ async function foodDay(x, menu) {
     lines.length ? h('div', { class: 'grid tiles' },
       tileOf('الأصناف', num(lines.length), served ? `قُدِّم منها ${num(served)}` : null),
       tileOf('لم يصل بعد', num(waiting)),
-      brought.length ? tileOf('يجيبه الزبون', num(brought.length), SERVE_NOTE) : null,
+      brought.length ? tileOf('يُحضره الزبون', num(brought.length), SERVE_NOTE) : null,
       // The bill's food: the hall's dishes only.
       !customerOn || dishes.length ? tileOf('قيمة الأكل للزبائن', money(list.reduce((n, e) => n + e.totals.price, 0))) : null,
       !customerOn || dishes.length ? tileOf('التكلفة على الصالة', money(list.reduce((n, e) => n + e.totals.cost, 0))) : null) : null,
@@ -3496,13 +3496,13 @@ const THEME_FAMILIES = [
   { id: 'teal', name: 'Soft Teal', light: 'teal', dark: null, text: 'هادئ ودافئ: إطار تيلي يحضن لوحة بيضاء كبيرة، بزوايا ناعمة ولمسات خوخية.' },
   { id: 'calm', name: 'Clinical Calm', light: 'calm', dark: 'calm-dark', text: 'دقيق وهادئ للعمل اليومي: رمادي دافئ، زر مستقل لكل قسم، ووضع ليلي.' },
   { id: 'glass', name: 'Liquid Glass', light: null, dark: 'glass', text: 'فخم وليلي: لوحات زجاجية فوق قماش ساتان تيلي، وبطاقات بألوان زاهية.' },
-  { id: 'honey', name: 'Honey Cream', light: 'honey', dark: 'honey-dark', text: 'كريمي وذهبي بجوّ الأفراح: أضواء تتحرك بشوية، قائمة بحبة سوداء تتمطّط، وأرقام كبيرة رفيعة.' },
-  { id: 'ember', name: 'Ember Linen', light: 'ember', dark: 'ember-dark', text: 'دافي وأنيق: صفحة بيج بتوهّج خوخي، وقائمة جانبية بلون القهوة يضوّي فيها القسم المفتوح.' },
-  { id: 'pastel', name: 'Pastel Clinic', light: 'pastel', dark: 'pastel-dark', text: 'مرتب ومبهج: بطاقات أرقام بألوان الباستيل، قائمة في حبة بيضاء، وشريط اختصارات غامق طاير.' },
-  { id: 'navy', name: 'Navy Notch', light: 'navy', dark: 'navy-dark', text: 'ناعم ومميز: شريط كحلي تنزلق فيه دائرة نعناعية للقسم المفتوح، وبلاطات بألوان هادية.' },
-  { id: 'charcoal', name: 'Charcoal Ember', light: 'charcoal-light', dark: 'charcoal', first: 'charcoal', text: 'فخم وليلي: فحمي دافي بلمسات برتقالية وبلاطات باستيل هادية، وقائمة جانبية مرتبة.' },
-  { id: 'royal', name: 'Royal Capsule', light: 'royal', dark: 'royal-dark', text: 'عصري وحيوي: قائمة في كبسولة فوق حبة زرقاء تتمطّط، وعنوان ينكتب حرف حرف.' },
-  { id: 'deepsea', name: 'Deep Sea Gold', light: null, dark: 'deepsea', text: 'بحري غامق بلمعة ذهبية: لوحات عميقة وتوهّج هادي، لسهرات الأفراح.' },
+  { id: 'honey', name: 'Honey Cream', light: 'honey', dark: 'honey-dark', text: 'كريمي وذهبي بجوّ الأفراح: أضواء تتحرك ببطء، وقائمة بحبة سوداء تتمدّد، وأرقام كبيرة رفيعة.' },
+  { id: 'ember', name: 'Ember Linen', light: 'ember', dark: 'ember-dark', text: 'دافئ وأنيق: صفحة بيج بتوهّج خوخي، وقائمة جانبية بلون القهوة يضيء فيها القسم المفتوح.' },
+  { id: 'pastel', name: 'Pastel Clinic', light: 'pastel', dark: 'pastel-dark', text: 'مرتب ومبهج: بطاقات أرقام بألوان الباستيل، قائمة في حبة بيضاء، وشريط اختصارات غامق عائم.' },
+  { id: 'navy', name: 'Navy Notch', light: 'navy', dark: 'navy-dark', text: 'ناعم ومميز: شريط كحلي تنزلق فيه دائرة نعناعية للقسم المفتوح، وبلاطات بألوان هادئة.' },
+  { id: 'charcoal', name: 'Charcoal Ember', light: 'charcoal-light', dark: 'charcoal', first: 'charcoal', text: 'فخم وليلي: فحمي دافئ بلمسات برتقالية وبلاطات باستيل هادئة، وقائمة جانبية مرتبة.' },
+  { id: 'royal', name: 'Royal Capsule', light: 'royal', dark: 'royal-dark', text: 'عصري وحيوي: قائمة في كبسولة فوق حبة زرقاء تتمدّد، وعنوان يُكتب حرفاً حرفاً.' },
+  { id: 'deepsea', name: 'Deep Sea Gold', light: null, dark: 'deepsea', text: 'بحري غامق بلمعة ذهبية: لوحات عميقة وتوهّج هادئ، لسهرات الأفراح.' },
 ];
 const THEMES = THEME_FAMILIES.flatMap((f) => [f.light, f.dark].filter(Boolean));
 // A side that a family lacks is null: only a real id may match.
@@ -3992,9 +3992,13 @@ async function prefsPage() {
         can('decide') ? h('div', { class: 'card grid' },
           h('b', {}, 'التنبيه الصوتي للطلبات'),
           h('p', { class: 'small muted', style: 'margin:0' }, 'رنّة عند وصول طلب حجز بانتظار ردّك، والصفحة مفتوحة. تجده أيضاً بأيقونة السمّاعة في أعلى الصفحة.'),
-          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: localStorage.getItem(SOUND_KEY) !== 'off', onchange: (e) => { localStorage.setItem(SOUND_KEY, e.target.checked ? 'on' : 'off'); if (e.target.checked) chime(); route(); } }), 'يعمل')) : null)),
+          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: localStorage.getItem(SOUND_KEY) !== 'off', onchange: (e) => { localStorage.setItem(SOUND_KEY, e.target.checked ? 'on' : 'off'); if (e.target.checked) chime(); route(); } }), 'يعمل')) : null),
+      versionLine()),
   ];
 }
+
+/** The version of these pages, as the server tells it (the demo carries the same number). */
+const versionLine = () => (store.config?.version ? h('p', { class: 'small muted', style: 'margin:0;text-align:center' }, 'منظومة صالتي · الإصدار ', h('b', { class: 'num' }, store.config.version)) : null);
 
 /* ───────────── the schedule of a stretch of days ───────────── */
 
@@ -4803,5 +4807,5 @@ async function newCard(x, params) {
 // The looks and their motion, shared with the developers' dashboard.
 export {
   THEMES, THEME_FAMILIES, familyOf, themeOn, lookAsked, themeName, themePicker, modeButton, applyTheme, setTheme, loadThemeCss, toggleMode,
-  slidePill, settlePill, revealCurrent, glideSegs, enter, countUp, toastUndo, celebrate, themePreview,
+  slidePill, settlePill, revealCurrent, glideSegs, enter, countUp, toastUndo, celebrate, themePreview, versionLine,
 };

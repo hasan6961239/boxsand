@@ -49,6 +49,11 @@ export async function simulateRequest() { throw new Error('stub'); }
 }
 
 const t0 = Date.now();
+// One number for the web pages and the demo made of them (server/src/version.ts).
+const VERSION = /VERSION = '([\d.]+)'/.exec(readFileSync(join(HERE, '..', 'server', 'src', 'version.ts'), 'utf8'))[1];
+const program = JSON.parse(readFileSync(join(HERE, 'electron', 'package.json'), 'utf8')).version;
+if (program !== VERSION) throw new Error(`رقم الإصدار مختلف: server/src/version.ts فيه ${VERSION} و electron/package.json فيه ${program}.`);
+
 const result = await build({
   ...engineOptions,
   plugins: [pagePlugin(stubSeed), ...engineOptions.plugins],
@@ -60,7 +65,7 @@ const result = await build({
   write: false,
   // sql.js reaches for these only when it runs in Node.
   external: ['node:fs', 'node:crypto', 'node:path', 'fs', 'crypto', 'path'],
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: { 'process.env.NODE_ENV': '"production"', __VERSION__: JSON.stringify(VERSION) },
 });
 const script = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
 
@@ -99,10 +104,12 @@ const html = `<!doctype html>
 `;
 const file = join(DIST, 'salati-demo.html');
 writeFileSync(file, html);
+// The same file under its version's name: the one that is handed out.
+writeFileSync(join(DIST, `salati-demo-${VERSION}.html`), html);
 
 // The Windows program carries the same page.
 const appDir = join(HERE, 'electron', 'app');
 mkdirSync(appDir, { recursive: true });
 copyFileSync(file, join(appDir, 'salati-demo.html'));
 
-console.log(`dist/salati-demo.html — ${(html.length / 1024 / 1024).toFixed(2)} MB في ${Date.now() - t0}ms`);
+console.log(`dist/salati-demo-${VERSION}.html — ${(html.length / 1024 / 1024).toFixed(2)} MB في ${Date.now() - t0}ms`);

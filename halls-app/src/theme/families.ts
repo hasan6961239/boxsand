@@ -187,15 +187,15 @@ const deepsea: Palette = {
 };
 
 export const FAMILIES: Family[] = [
-  { id: 'classic', name: 'صالتي', text: 'لون التطبيق الأصلي: نبيذي دافي على كريمي، وفيه داكن.', light: palettes.light, dark: palettes.dark, first: 'light' },
-  { id: 'teal', name: 'Soft Teal', text: 'هادي ودافي: تيلي ناعم ولوحات بيضاء، وفيه داكن.', light: teal, dark: tealDark, first: 'light' },
-  { id: 'calm', name: 'Clinical Calm', text: 'دقيق وهادي: رمادي دافي وفحمي، وفيه داكن بلمسة ذهبية.', light: calm, dark: calmDark, first: 'light' },
+  { id: 'classic', name: 'صالتي', text: 'لون التطبيق الأصلي: نبيذي دافئ على كريمي، وفيه داكن.', light: palettes.light, dark: palettes.dark, first: 'light' },
+  { id: 'teal', name: 'Soft Teal', text: 'هادئ ودافئ: تيلي ناعم ولوحات بيضاء، وفيه داكن.', light: teal, dark: tealDark, first: 'light' },
+  { id: 'calm', name: 'Clinical Calm', text: 'دقيق وهادئ: رمادي دافئ وفحمي، وفيه داكن بلمسة ذهبية.', light: calm, dark: calmDark, first: 'light' },
   { id: 'glass', name: 'Liquid Glass', text: 'فخم وليلي: تيلي غامق بألوان زاهية.', dark: glass, first: 'dark' },
   { id: 'honey', name: 'Honey Cream', text: 'كريمي وذهبي بجوّ الأفراح، وأزرار سوداء أنيقة.', light: honey, dark: honeyDark, first: 'light' },
-  { id: 'ember', name: 'Ember Linen', text: 'بيج دافي وبرتقالي محروق، وفيه داكن بلون القهوة.', light: ember, dark: emberDark, first: 'light' },
-  { id: 'pastel', name: 'Pastel Clinic', text: 'مرتب ومبهج: أخضر هادي وألوان باستيل.', light: pastel, dark: pastelDark, first: 'light' },
+  { id: 'ember', name: 'Ember Linen', text: 'بيج دافئ وبرتقالي محروق، وفيه داكن بلون القهوة.', light: ember, dark: emberDark, first: 'light' },
+  { id: 'pastel', name: 'Pastel Clinic', text: 'مرتب ومبهج: أخضر هادئ وألوان باستيل.', light: pastel, dark: pastelDark, first: 'light' },
   { id: 'navy', name: 'Navy Notch', text: 'كحلي ونعناعي، ناعم ومميز.', light: navy, dark: navyDark, first: 'light' },
-  { id: 'charcoal', name: 'Charcoal Ember', text: 'فحمي دافي بلمسات برتقالية، وفيه فاتح.', light: charcoalLight, dark: charcoal, first: 'dark' },
+  { id: 'charcoal', name: 'Charcoal Ember', text: 'فحمي دافئ بلمسات برتقالية، وفيه فاتح.', light: charcoalLight, dark: charcoal, first: 'dark' },
   { id: 'royal', name: 'Royal Capsule', text: 'أزرق ملكي عصري، وفيه داكن أزرق.', light: royal, dark: royalDark, first: 'light' },
   { id: 'deepsea', name: 'Deep Sea Gold', text: 'بحري غامق بلمعة ذهبية.', dark: deepsea, first: 'dark' },
 ];
