@@ -38,6 +38,7 @@ export type HallRow = {
   created_at: number;
   photo_uploads: number;
   photo_uploads_day: string;
+  logo_key: string | null;
   plan_price: number;
   extra_amenities: string;
   /** What the developers allow this hall (JSON); a feature is allowed unless set to false. */
@@ -284,6 +285,7 @@ export function publicHall(b: HallBundle) {
     amenities: jsonArray<string>(h.amenities, []),
     extraAmenities: jsonArray<string>(h.extra_amenities, []).filter((a) => typeof a === 'string'),
     photos: b.photos.map((p) => ({ id: p.id, url: photoUrl(p.file_key) })),
+    logo: h.logo_key && allowedFeatures(h).hallLogo ? photoUrl(h.logo_key) : null,
     bookingMode: h.booking_mode,
     periods: sellable(b).map((p) => ({ id: p.id, name: p.name, from: p.start_min, to: p.end_min, price: p.price, specialPrice: p.special_price })),
     hourly: { openFrom: h.open_from, openTo: h.open_to, price: h.hour_price, specialPrice: h.special_hour_price, minHours: h.min_hours },

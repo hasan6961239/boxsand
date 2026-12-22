@@ -435,6 +435,43 @@ export function ownerRoutes(app: App) {
     return c.json({ id, url: photoUrl(key) });
   });
 
+  /** The hall's logo: one picture, replaced by the next upload. Counted with the photos against the daily limit. */
+  app.post('/api/owner/halls/:id/logo', async (c) => {
+    const { user, hall } = await hallOf(c, 'settings');
+    if (!allowedFeatures(hall.hall).hallLogo) fail(403, 'NOT_ALLOWED', 'شعار الصالة غير متاح لصالتك حالياً.');
+    const image = await readImage(c);
+    const today = localClock(Date.now(), c.env.TIMEZONE).date;
+    const counted = await c.env.DB
+      .prepare(
+        `UPDATE halls SET photo_uploads = CASE WHEN photo_uploads_day = ?1 THEN photo_uploads + 1 ELSE 1 END, photo_uploads_day = ?1
+         WHERE id = ?2 AND (photo_uploads_day != ?1 OR photo_uploads < ?3)`,
+      )
+      .bind(today, hall.hall.id, MAX_PHOTO_UPLOADS_PER_DAY)
+      .run();
+    if (counted.meta.changes !== 1) fail(429, 'TOO_MANY', `رُفعت ${MAX_PHOTO_UPLOADS_PER_DAY} صورة لهذه الصالة اليوم، وهو الحد اليومي. أكمل غداً.`);
+    const key = `halls/${hall.hall.id}/logo-${uid()}`;
+    await storeImage(c.env, key, image);
+    const old = hall.hall.logo_key;
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE halls SET logo_key = ? WHERE id = ?').bind(key, hall.hall.id),
+      audit(c.env, user, 'hall.logo', hall.hall.id),
+    ]);
+    if (old) await c.env.FILES.delete(old);
+    return c.json({ logo: photoUrl(key) });
+  });
+
+  app.delete('/api/owner/halls/:id/logo', async (c) => {
+    const { user, hall } = await hallOf(c, 'settings');
+    const old = hall.hall.logo_key;
+    if (!old) return c.json({ logo: null });
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE halls SET logo_key = NULL WHERE id = ?').bind(hall.hall.id),
+      audit(c.env, user, 'hall.logo.remove', hall.hall.id),
+    ]);
+    await c.env.FILES.delete(old);
+    return c.json({ logo: null });
+  });
+
   app.delete('/api/owner/halls/:id/photos/:photo', async (c) => {
     const { user, hall } = await hallOf(c, 'settings');
     const photo = hall.photos.find((p) => p.id === c.req.param('photo'));

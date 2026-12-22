@@ -145,7 +145,7 @@ const AMENITIES = {
 const ACTIONS = {
   'booking.confirm': 'تأكيد حجز', 'booking.reject': 'رفض حجز', 'booking.cancel': 'إلغاء حجز', 'booking.manual': 'حجز يدوي',
   'booking.refunded': 'إرجاع عربون', 'booking.unanswered': 'إلغاء لعدم الرد', 'hall.update': 'تعديل صالة', 'hall.create': 'إضافة صالة',
-  'hall.delete': 'حذف صالة', 'hall.block': 'إغلاق يوم', 'hall.photo.add': 'إضافة صورة', 'hall.photo.remove': 'حذف صورة',
+  'hall.delete': 'حذف صالة', 'hall.block': 'إغلاق يوم', 'hall.photo.add': 'إضافة صورة', 'hall.photo.remove': 'حذف صورة', 'hall.logo': 'رفع شعار الصالة', 'hall.logo.remove': 'حذف شعار الصالة',
   'hall.member.add': 'ربط صاحب صالة', 'hall.member.remove': 'فك ربط صاحب صالة', 'user.update': 'تعديل حساب',
   'booking.account_deleted': 'حذف الزبون حسابه وله عربون', 'hall.unstaffed': 'صالة بلا مدير',
   'hall.invite': 'دعوة صاحب صالة بالبريد', 'hall.invite.remove': 'إلغاء دعوة', 'hall.member.invited': 'قبول دعوة',
@@ -163,7 +163,7 @@ const ACTIONS = {
   'store.add': 'إضافة صنف مخزن', 'store.update': 'تعديل صنف مخزن', 'store.remove': 'حذف صنف مخزن',
   'store.in': 'إدخال للمخزن', 'store.out': 'صرف من المخزن', 'store.undo': 'تراجع عن حركة مخزن',
   'accounts.payment': 'دفعة زبون', 'accounts.refund': 'إرجاع لزبون', 'accounts.payment.remove': 'حذف دفعة زبون',
-  'accounts.charge': 'إضافة أو خصم على حجز', 'accounts.charge.remove': 'حذف إضافة أو خصم', 'accounts.invoice': 'فاتورة',
+  'accounts.charge': 'إضافة أو خصم على حجز', 'accounts.charge.remove': 'حذف إضافة أو خصم', 'accounts.invoice': 'فاتورة', 'accounts.paper.confirm': 'ورقة تأكيد حجز', 'accounts.paper.contract': 'عقد حجز',
   'accounts.expense': 'مصروف', 'accounts.expense.update': 'تعديل مصروف', 'accounts.expense.remove': 'حذف مصروف',
   'accounts.expense_type': 'نوع مصروف جديد', 'accounts.expense_type.update': 'تعديل نوع مصروف', 'accounts.settings': 'إعدادات الحسابات',
   'accounts.close': 'إقفال يوم', 'accounts.close.remove': 'فتح يوم مقفل', 'accounts.withdrawal': 'سحب صاحب الصالة',

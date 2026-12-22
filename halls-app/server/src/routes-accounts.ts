@@ -5,6 +5,7 @@ import { allowedFeatures, loadHall, type HallBundle } from './halls';
 import { GROUPS, GROUP_TEXT, LEGACY, PRESET_TYPES, legacyCategory, presetOf, type Group } from './expenses';
 import { wagesOwed } from './routes-ledger';
 import { hallOf } from './routes-owner';
+import { PAPER_KINDS, clockText, escape, logoMark, longDate, moneyText, paidPercent, paperPage, paperPolicy, type PaperKind } from './papers';
 import { erpOn } from './routes-staff';
 import { addDays, arDate, fail, isISO, localClock, num, str, uid, type Env, type ISO } from './util';
 
@@ -222,7 +223,7 @@ async function accountOf(env: Env, hallId: string, id: string, withPhone: boolea
     },
     lines,
     payments: list,
-    totals: { rent: sum('rent'), food: sum('food'), extras: sum('extra'), charges: sum('charge'), bill, paid, remaining: bill - paid },
+    totals: { rent: sum('rent'), food: sum('food'), extras: sum('extra'), charges: sum('charge'), bill, paid, remaining: bill - paid, paidPercent: paidPercent(paid, bill) },
     /** A deposit the hall must still give back. */
     depositOwed: deposit.owed ? deposit.amount : 0,
   };
@@ -444,19 +445,7 @@ async function bookingIdOf(env: Env, hallId: string, v: unknown): Promise<string
 
 /* ───────────── the invoice ───────────── */
 
-const escape = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-const grouped = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-/** "2,500 د.ل"; a negative keeps its sign on the left of its number inside right-to-left text. */
-const moneyText = (n: number) => (n < 0 ? `\u2066−${grouped(-n)}\u2069 د.ل` : `${grouped(n)} د.ل`);
-function clockText(min: number) {
-  const m = ((min % 1440) + 1440) % 1440;
-  const hh = Math.floor(m / 60);
-  const mm = m % 60;
-  return `${hh % 12 === 0 ? 12 : hh % 12}${mm ? `:${String(mm).padStart(2, '0')}` : ''} ${hh < 12 ? 'ص' : 'م'}`;
-}
-const longDate = (d: ISO) => `${arDate(d)} ${d.slice(0, 4)}`;
-
-type Account = Awaited<ReturnType<typeof accountOf>>;
+export type Account = Awaited<ReturnType<typeof accountOf>>;
 
 /** A booking's invoice and contract, to print or keep as a PDF. Every value is escaped. */
 export function invoicePage(b: HallBundle, a: Account, issued: ISO, nonce: string): string {
@@ -484,6 +473,7 @@ export function invoicePage(b: HallBundle, a: Account, issued: ISO, nonce: strin
   const contacts = k.contacts.map((x) => `${escape(x.name)}${x.phone ? ` · <span class="ltr">${escape(x.phone)}</span>` : ''}`).join('<br>');
   const terms = (h.contract_terms ?? '').trim();
   const status = k.status === 'confirmed' ? 'مؤكد' : k.live ? 'لم يُؤكَّد بعد' : 'ملغى';
+  const pct = allowedFeatures(h).depositPercent ? a.totals.paidPercent : null;
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -500,6 +490,10 @@ export function invoicePage(b: HallBundle, a: Account, issued: ISO, nonce: strin
   h2 { font-size: 16px; margin: 22px 0 8px; }
   .muted, .sub { color: #6B625B; font-size: 13px; }
   .doc { text-align: left; }
+  .who { display: flex; align-items: center; gap: 14px; }
+  .logo { width: 60px; height: 60px; border-radius: 12px; object-fit: contain; flex: none; }
+  .logo.mono { display: grid; place-items: center; background: #8C2F45; color: #fff; font-size: 28px; font-weight: 700; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .doc b { font-size: 18px; display: block; }
   table { width: 100%; border-collapse: collapse; }
   .info th { width: 140px; text-align: start; color: #6B625B; font-weight: 500; vertical-align: top; padding: 4px 0; }
@@ -529,8 +523,8 @@ export function invoicePage(b: HallBundle, a: Account, issued: ISO, nonce: strin
 <div class="bar"><button type="button" id="print">طباعة أو حفظ PDF</button><span>اختر «حفظ بصيغة PDF» من نافذة الطباعة لتحفظ نسخة.</span></div>
 <main class="sheet">
 <header>
-  <div><h1>${escape(h.name)}</h1><div class="muted">${escape([h.area, h.address].filter(Boolean).join(' · '))}</div>${h.phone ? `<div class="muted"><span class="ltr">${escape(h.phone)}</span></div>` : ''}</div>
-  <div class="doc"><b>فاتورة وعقد حجز</b><div class="muted">رقم الحجز ${escape(k.code)}</div><div class="muted">أُصدرت ${escape(longDate(issued))}</div></div>
+  <div class="who">${logoMark(b, 60)}<div><h1>${escape(h.name)}</h1><div class="muted">${escape([h.area, h.address].filter(Boolean).join(' · '))}</div>${h.phone ? `<div class="muted"><span class="ltr">${escape(h.phone)}</span></div>` : ''}</div></div>
+  <div class="doc"><b>${allowedFeatures(h).bookingPaper ? 'فاتورة' : 'فاتورة وعقد حجز'}</b><div class="muted">رقم الحجز ${escape(k.code)}</div><div class="muted">أُصدرت ${escape(longDate(issued))}</div></div>
 </header>
 <table class="info">
   ${row('الزبون', escape(k.customerName))}
@@ -545,6 +539,7 @@ export function invoicePage(b: HallBundle, a: Account, issued: ISO, nonce: strin
 <table class="totals">
   <tr><td>المجموع</td><td class="num">${escape(moneyText(a.totals.bill))}</td></tr>
   <tr><td>المدفوع</td><td class="num">${escape(moneyText(a.totals.paid))}</td></tr>
+  ${pct !== null ? `<tr><td>نسبة المدفوع</td><td class="num">${pct}٪</td></tr>` : ''}
   <tr class="big"><td>${a.totals.remaining < 0 ? 'للزبون عند الصالة' : 'الباقي على الزبون'}</td><td class="num">${escape(moneyText(Math.abs(a.totals.remaining)))}</td></tr>
 </table>
 ${pays ? `<h2>الدفعات</h2><table class="lines"><thead><tr><th>التاريخ</th><th>البيان</th><th>الطريقة</th><th class="num">المبلغ</th></tr></thead><tbody>${pays}</tbody></table>` : ''}
@@ -630,13 +625,20 @@ export function accountsRoutes(app: App) {
     return c.json(await accountOf(c.env, hall.hall.id, ch!.booking_id, allows(access, 'bookings')));
   });
 
-  /** A link to the booking's invoice and contract, valid for a short while, to open in any browser. */
+  /**
+   * A link to one of the booking's papers, valid for a short while, to open in any
+   * browser: the invoice, or (where the app team allows it) the booking
+   * confirmation or the full contract.
+   */
   app.post('/api/owner/halls/:id/accounts/bookings/:booking/invoice', async (c) => {
     const { user, hall, access } = await accountsHall(c);
+    const b = await body(c);
+    const kind: PaperKind = b.kind === undefined ? 'invoice' : PAPER_KINDS.includes(b.kind as PaperKind) ? (b.kind as PaperKind) : fail(400, 'BAD_INPUT', 'نوع الورقة غير معروف.');
+    if (kind !== 'invoice' && !allowedFeatures(hall.hall).bookingPaper) fail(403, 'NOT_ALLOWED', 'ورقة الحجز غير متاحة لصالتك حالياً. تواصل مع فريق التطبيق.');
     const { lead } = await daysOf(c.env, hall.hall.id, c.req.param('booking'));
     const token = b64url(crypto.getRandomValues(new Uint8Array(24)));
-    await c.env.FILES.put(`invoice:${token}`, JSON.stringify({ hallId: hall.hall.id, bookingId: lead.id, phone: allows(access, 'bookings') }), { expirationTtl: INVOICE_TTL });
-    await audit(c.env, user, 'accounts.invoice', hall.hall.id, lead.code).run();
+    await c.env.FILES.put(`invoice:${token}`, JSON.stringify({ hallId: hall.hall.id, bookingId: lead.id, phone: allows(access, 'bookings'), kind }), { expirationTtl: INVOICE_TTL });
+    await audit(c.env, user, kind === 'invoice' ? 'accounts.invoice' : `accounts.paper.${kind}`, hall.hall.id, lead.code).run();
     return c.json({ path: `/invoice/${token}`, expiresIn: INVOICE_TTL });
   });
 
@@ -647,13 +649,11 @@ export function accountsRoutes(app: App) {
     if (!raw) {
       return c.body('<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>انتهى الرابط</title><body style="font:16px/1.8 system-ui;padding:40px;text-align:center">انتهت صلاحية رابط الفاتورة. افتحها مرة أخرى من صالتي.</body></html>', 404, headers);
     }
-    const { hallId, bookingId, phone } = JSON.parse(raw) as { hallId: string; bookingId: string; phone: boolean };
+    const { hallId, bookingId, phone, kind = 'invoice' } = JSON.parse(raw) as { hallId: string; bookingId: string; phone: boolean; kind?: PaperKind };
     const [b, account] = await Promise.all([loadHall(c.env, hallId, true), accountOf(c.env, hallId, bookingId, phone)]);
     const nonce = b64url(crypto.getRandomValues(new Uint8Array(16)));
-    return c.body(invoicePage(b, account, today(c.env), nonce), 200, {
-      ...headers,
-      'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'`,
-    });
+    const html = kind === 'invoice' ? invoicePage(b, account, today(c.env), nonce) : paperPage(b, account, today(c.env), nonce, kind);
+    return c.body(html, 200, { ...headers, 'content-security-policy': paperPolicy(nonce) });
   });
 
   /** The terms printed under every invoice. */

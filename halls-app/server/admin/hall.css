@@ -130,6 +130,44 @@ html[data-theme] .head h1 .caret { display: inline-block; width: 2px; height: .9
 html[data-theme] #toast .tick { position: relative; }
 html[data-theme] #toast .tick i { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: var(--green); animation: th-burst .6s var(--ease-out) .1s both; }
 
+/* The paid share of a bill, the papers to print, and the hall's logo. */
+html[data-theme] .paidmeter { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+html[data-theme] .paidmeter .track { flex: 1 1 120px; display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: color-mix(in srgb, var(--ink3) 22%, transparent); }
+html[data-theme] .paidmeter .track i { display: block; height: 100%; background: var(--primary); transition: width .4s var(--ease-out); }
+html[data-theme] .paidmeter .track i.more { background: color-mix(in srgb, var(--primary) 42%, transparent); }
+html[data-theme] .paidmeter .track i.gone { background: color-mix(in srgb, var(--red) 45%, transparent); }
+html[data-theme] .paidmeter b { font-weight: 700; }
+html[data-theme] .pctchip { display: inline-block; margin-inline-start: 6px; padding: 0 8px; border-radius: 99px; font-size: 11.5px; font-weight: 600; line-height: 1.7; vertical-align: 2px; background: var(--primary-soft); color: var(--primary); }
+html[data-theme] .paperpick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+html[data-theme] .papercard { display: grid; align-content: start; gap: 6px; text-align: start; padding: 12px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; transition: transform .3s var(--ease-spring), border-color .2s, box-shadow .2s; }
+html[data-theme] .papercard:hover, html[data-theme] .papercard:focus-visible { transform: translateY(-3px); border-color: var(--primary); box-shadow: var(--shadow); }
+html[data-theme] .papercard .small { line-height: 1.6; }
+.sketch { position: relative; display: grid; align-content: start; gap: 6px; height: 132px; padding: 18px 14px 10px; margin-bottom: 4px; border-radius: 8px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 6px 16px rgba(0,0,0,.07); overflow: hidden; }
+.sketch i { display: block; }
+.sketch .top { position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--primary); }
+.sketch .head { height: 8px; width: 45%; border-radius: 4px; background: #CFC8BE; margin-bottom: 2px; }
+.sketch .ln { height: 4px; border-radius: 4px; background: #E7E2DA; }
+.sketch .ln:nth-of-type(3n) { width: 72%; }
+.sketch .ln.cell { height: 6px; background: repeating-linear-gradient(to left, #E7E2DA 0 28%, transparent 28% 34%); }
+.sketch .box { height: 18px; border-radius: 4px; border: 1px solid #E7E2DA; background: #F7F4EF; }
+.sketch .sg { position: absolute; bottom: 14px; inset-inline-start: 14px; width: 30%; border-top: 1.5px solid #9B948A; transform-origin: right; }
+.sketch .sg.two { inset-inline-start: auto; inset-inline-end: 14px; }
+.sketch .st { position: absolute; bottom: 20px; inset-inline-start: 22%; width: 26px; height: 26px; border-radius: 50%; border: 1.5px dashed var(--primary); opacity: .6; }
+@media (prefers-reduced-motion: no-preference) {
+  .papercard:hover .sketch .sg { animation: th-sign .7s var(--ease-out) both; }
+  .papercard:hover .sketch .sg.two { animation-delay: .2s; }
+  .papercard:hover .sketch .st { animation: th-stampin .6s var(--ease-spring) .15s both; }
+}
+@keyframes th-sign { from { transform: scaleX(0); } to { transform: none; } }
+@keyframes th-stampin { from { transform: scale(1.6) rotate(-20deg); opacity: 0; } to { transform: none; opacity: .6; } }
+@media (max-width: 680px) { html[data-theme] .paperpick { grid-template-columns: 1fr; } .sketch { height: 104px; } }
+html[data-theme] .logobox { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+html[data-theme] .logoprev { width: 88px; height: 88px; flex: none; display: grid; place-items: center; overflow: hidden; border-radius: 22px; background: #fff; border: 1px solid var(--line); }
+html[data-theme] .logoprev img { width: 100%; height: 100%; object-fit: contain; padding: 6px; }
+html[data-theme] .logoprev.empty { background: var(--primary); color: var(--on-primary); border: 0; font-size: 36px; font-weight: 600; }
+html[data-theme] .hallogo { width: 30px; height: 30px; flex: none; object-fit: contain; border-radius: 9px; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+@media print { #print .phwho { display: flex; align-items: center; gap: 12px; } #print .phlogo { width: 54px; height: 54px; object-fit: contain; } }
+
 /* Pills and dots shared by the new lists. */
 html[data-theme] .dotchip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--sand); color: var(--ink2); white-space: nowrap; }
 html[data-theme] .dotchip::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
