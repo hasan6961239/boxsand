@@ -396,6 +396,7 @@ const BOOKINGS = [
     card: { amount: 2000, method: 'transfer', day: -50, from: 'مصرف التجارة والتنمية' }, contacts: [['فوزي الدرسي', '0915551212']],
     req: [['كوشة ملكية', 1, 'كوشة', 1500], ['شاشة عرض كبيرة', 1, 'ليلة', 400], ['فرقة زفة تقليدية', 1, 'ليلة', 1200]],
     food: [['kabsa', 85], ['juice'], ['coffee'], ['sweets', 20]], crew: 'wedding', actual: 441,
+    damage: [['كسر طاولة زجاج وأربعة كراسي ذهبية', 420, 250, 'اتفقنا مع أهل العريس على نصيبهم'], ['ثريا صغيرة في المدخل', 180, 0, '']],
     pays: [[-20, 6000, 'transfer', 'الدفعة الثانية', 'مصرف التجارة والتنمية']], rest: { day: 0, method: 'transfer', from: 'مصرف التجارة والتنمية', leave: 2000 }, invoice: true,
     store: [['water', 12], ['coffee', 1.5], ['sugar', 2], ['cups', 2], ['tissues', 3], ['rice', 22], ['oil', 7]],
   },
@@ -644,6 +645,25 @@ async function plant({ call, sql, today }, clock) {
     await call('POST', `${url}/store/transfers`, { itemId: store[key], from: main, to: kitchen, qty, note }, owner);
   }
 
+  /* ── suppliers: invoices with their items, paid as the money comes ── */
+  at(-13, 10);
+  const supplier = {};
+  for (const [key, name, phone, supplies, notes] of [
+    ['food', 'مخازن الخير للمواد الغذائية', '0925550710', 'رز، زيت، سكر، شاي', 'يوصّل للصالة صباح الأحد.'],
+    ['cool', 'ورشة النور للتكييف والكهرباء', '0915550820', 'صيانة المكيفات والمولد', ''],
+  ]) supplier[key] = (await call('POST', `${url}/accounts/suppliers`, { name, phone, supplies, notes }, owner)).id;
+  for (const [key, day, number, lines, pays] of [
+    ['cool', -12, 'N-311', [{ name: 'غسيل وتعبئة غاز 6 مكيفات', qty: 6, unit: 'مكيف', unitPrice: 75, grp: 'other', type: 'maintenance' }, { name: 'تغيير فلاتر المولد', qty: 1, unit: '', unitPrice: 200, grp: 'other', type: 'maintenance' }], [[-12, 650]]],
+    ['food', -6, 'F-2087', [{ itemId: store.oil, qty: 24, unit: 'لتر', unitPrice: 9.5 }, { itemId: store.sugar, qty: 40, unit: 'كيلو', unitPrice: 3.75 }, { itemId: store.tea, qty: 12, unit: 'علبة', unitPrice: 10 }], [[-6, 200], [-2, 100]]],
+  ]) {
+    at(day, 11, 40);
+    const inv = await call('POST', `${url}/accounts/purchases`, { supplierId: supplier[key], number, date: iso(day), lines }, owner);
+    for (const [on, amount] of pays) {
+      at(on, 12, 30);
+      await call('POST', `${url}/accounts/suppliers/${supplier[key]}/payments`, { invoiceId: inv.id ?? inv.invoice?.id, amount, method: 'cash', date: iso(on) }, owner);
+    }
+  }
+
   /* ── the daily register starts with the cash counted that day ── */
   at(-35, 9);
   await call('PATCH', `${url}/accounts/settings`, { cashOpening: 35000, cashOpeningDate: iso(-35) }, owner);
@@ -812,6 +832,10 @@ async function plant({ call, sql, today }, clock) {
         at(day, 0, start - 120);
         const kitchen = key === 'rice' || key === 'oil';
         await call('POST', `${url}/store/moves`, { itemId: store[key], kind: 'out', qty, bookingId: b.id, date, party: kitchen ? STAFF[6].name : 'الضيافة', note: kitchen ? 'للمطبخ' : 'ليلة المناسبة' }, owner);
+      }
+      for (const [what, cost, customerShare, note] of spec.damage ?? []) {
+        at(day + 1, 10, 30);
+        await call('POST', `${account}/damages`, { what, cost, customerShare, note }, owner);
       }
       if (spec.rest) {
         at(day + spec.rest.day, spec.rest.day ? 12 : 0, spec.rest.day ? 0 : end + 5);
