@@ -55,7 +55,9 @@ export { FireExtinguisherIcon as FireExtinguisher } from 'phosphor-react-native/
 export { FlowerIcon as Flower } from 'phosphor-react-native/src/icons/Flower';
 export { ForkKnifeIcon as ForkKnife } from 'phosphor-react-native/src/icons/ForkKnife';
 export { GearIcon as Gear } from 'phosphor-react-native/src/icons/Gear';
+export { ChatCircleTextIcon as ChatCircleText } from 'phosphor-react-native/src/icons/ChatCircleText';
 export { GenderFemaleIcon as GenderFemale } from 'phosphor-react-native/src/icons/GenderFemale';
+export { GenderMaleIcon as GenderMale } from 'phosphor-react-native/src/icons/GenderMale';
 export { GoogleLogoIcon as GoogleLogo } from 'phosphor-react-native/src/icons/GoogleLogo';
 export { HandCoinsIcon as HandCoins } from 'phosphor-react-native/src/icons/HandCoins';
 export { HashIcon as Hash } from 'phosphor-react-native/src/icons/Hash';

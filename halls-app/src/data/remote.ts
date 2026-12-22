@@ -245,6 +245,15 @@ export const remoteApi: Api = {
   toggleFavorite: (hallId) => post(`/api/favorites/${hallId}`),
 
   createBooking: async (input) => whole(await post<Booking>('/api/bookings', input)),
+  askPrice: (input) => post('/api/price-requests', input),
+  listPriceRequests: () => get('/api/price-requests'),
+  getPriceRequest: (id) => get(`/api/price-requests/${id}`),
+  bookPriceRequest: async (id, deposit) => whole(await post<Booking>(`/api/price-requests/${id}/book`, { deposit })),
+  cancelPriceRequest: async (id) => {
+    await post(`/api/price-requests/${id}/cancel`);
+  },
+  listHallPriceRequests: (hallId) => get(`/api/owner/halls/${hallId}/price-requests`),
+  answerPriceRequest: (id, price, note) => post(`/api/owner/price-requests/${id}/answer`, price === null ? { decline: true, note } : { price, note }),
   listMyBookings: async () => wholeAll(await get<Booking[]>('/api/bookings')),
   getBooking: async (id) => whole(await get<BookingDetail>(`/api/bookings/${id}`)),
   async submitReceipt(id, receipt) {

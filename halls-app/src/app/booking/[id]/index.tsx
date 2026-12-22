@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@/data/api';
 import { todayISO } from '@/data/dates';
-import { fmtDateLong, fmtPhone, guestsText, money, relDay } from '@/data/format';
+import { fmtDateLong, fmtPhone, guestsLine, money, relDay } from '@/data/format';
 import { useAct, useBooking, useHall, useSession } from '@/data/hooks';
 import { ApiError, messageOf, type BookingDetail, type Hall } from '@/data/model';
 import { bookingSlot } from '@/data/slots';
@@ -196,7 +196,7 @@ function BookingBody({ booking: b, hall, hallGone, fresh, onRefresh }: BodyProps
           <Row label="التاريخ" value={fmtDateLong(b.date)} />
           <Row label="الوقت" value={bookingSlot(b)} />
           {b.eventType ? <Row label="المناسبة" value={b.eventType} /> : null}
-          {b.guests ? <Row label="عدد الضيوف" value={guestsText(b.guests)} /> : null}
+          {guestsLine(b) ? <Row label="الضيوف" value={guestsLine(b)} /> : null}
           <Row label="باسم" value={b.customerName} />
           <Row label="الهاتف" value={fmtPhone(b.customerPhone)} />
           {b.notes ? (

@@ -35,15 +35,16 @@ export function RingHost() {
 
   useEffect(() => {
     if (!userId) return;
-    return onNotificationTap((data) => void openFromNotification(data, userId));
-  }, [userId]);
+    return onNotificationTap((data) => void openFromNotification(data, userId, isOwner));
+  }, [userId, isOwner]);
 
   // Rings only for whoever may answer: the owner, or an employee allowed to accept and reject.
   return isOwner && can('decide') ? <RingWatch /> : null;
 }
 
 /** A tapped notification opens its booking, from whichever side it concerns. */
-async function openFromNotification(data: PushData, userId: string): Promise<void> {
+async function openFromNotification(data: PushData, userId: string, isOwner: boolean): Promise<void> {
+  if (data.requestId) return router.push(isOwner ? '/owner' : `/request/${data.requestId}`);
   if (!data.bookingId) return;
   if (data.kind === 'ring') return router.push(`/owner/booking/${data.bookingId}`);
   try {

@@ -56,6 +56,7 @@ export async function run() {
   const shiftsToday = await get(`${H}/shifts?from=${today}&to=${today}`, O);
   const expenses = await get(`${H}/accounts/expenses?from=${addDays(today, -35)}&to=${today}`, O);
   const blocks = await get(`${H}/blocks`, O);
+  const asked = await get(`${H}/price-requests`, O);
   const contacts = await get(`${H}/contacts`, O);
   const notices = await get('/api/notices', O);
   const hallPage = await call('GET', `/api/halls/${state.hallId}`);
@@ -90,6 +91,7 @@ export async function run() {
   expect(todayCard?.requirements.length >= 4 && todayCard.goods.items.length === 3 && todayCard.workOrders.length === 1, "today's booking card");
   expect(todayAccount?.totals.remaining > 0 && todayAccount.payments.length >= 3, "today's account");
   expect(blocks.length === 1, 'one closed day');
+  expect(asked.filter((r) => r.status === 'pending').length === 1 && asked.filter((r) => r.status === 'priced').length === 1, 'a price request waiting and one answered');
   expect(hallPage.rating > 4 && hallPage.eventTypes.length === 6 && hallPage.offers.length === 1 && hallPage.menu.length > 4, 'the hall page');
   expect(notices.filter((n) => !n.read).length >= 3 && notices.some((n) => n.read), 'new notices on top of read ones');
   expect(overview.subscriptions.ended === 1 && overview.subscriptions.endingSoon >= 1, 'subscriptions ended and ending soon');

@@ -4,8 +4,9 @@
  * server, which has the final say.
  */
 import { weekday } from './dates';
-import { daysText, fmtDate, fmtRange } from './format';
+import { daysText, fmtDate, fmtRange, priceSpan } from './format';
 import type { Booking, DayAvailability, Hall, HourlyRules, ISO, Period, SlotChoice } from './model';
+import { listedEvents, pricesByEvent } from './offers';
 import { quote, type Quote } from './pricing';
 
 const HOUR = 60;
@@ -41,6 +42,19 @@ export const quoteOf = (hall: Hall, date: ISO, choice: SlotChoice, eventTypeId: 
 /** The rent for this choice on this date, before the deposit is taken off. */
 export const priceOf = (hall: Hall, date: ISO, choice: SlotChoice, eventTypeId: string | null = null): number =>
   quoteOf(hall, date, choice, eventTypeId).price;
+
+/** What this time costs before the occasion is known: each occasion's price on the date, the least and the dearest. */
+export function quotesOn(hall: Hall, date: ISO, choice: SlotChoice) {
+  const quotes = pricesByEvent(hall) ? listedEvents(hall).map((t) => quoteOf(hall, date, choice, t.id)) : [quoteOf(hall, date, choice)];
+  const least = quotes.reduce((a, b) => (b.price < a.price ? b : a));
+  return { least, most: Math.max(...quotes.map((q) => q.price)) };
+}
+
+/** "2,000 – 5,000 د.ل" for a time whose occasion is not chosen yet. */
+export function spanOn(hall: Hall, date: ISO, choice: SlotChoice): string {
+  const { least, most } = quotesOn(hall, date, choice);
+  return priceSpan(least.price, most);
+}
 
 /** Whether some offer of the hall touches this date (for marking it on a calendar). */
 export const hasOffer = (hall: Hall, date: ISO): boolean => !!hall.features?.offers && (hall.offers ?? []).some((o) => date >= o.from && date <= o.to);

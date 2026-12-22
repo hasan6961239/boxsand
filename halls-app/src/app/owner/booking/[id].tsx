@@ -4,7 +4,7 @@ import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { todayISO } from '@/data/dates';
-import { fmtDateLong, fmtPhone, guestsText, money, relDay } from '@/data/format';
+import { fmtDateLong, fmtPhone, guestsLine, money, relDay } from '@/data/format';
 import { useBooking, useSession } from '@/data/hooks';
 import { ApiError, type BookingDetail } from '@/data/model';
 import { bookingSlot } from '@/data/slots';
@@ -182,7 +182,7 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
         <Card style={{ gap: 2 }}>
           <Row label="التاريخ" value={fmtDateLong(b.date)} />
           <Row label="الوقت" value={bookingSlot(b)} />
-          {b.eventType || b.guests ? <Row label="المناسبة" value={[b.eventType, b.guests ? guestsText(b.guests) : ''].filter(Boolean).join(' · ')} /> : null}
+          {b.eventType || guestsLine(b) ? <Row label="المناسبة" value={[b.eventType, guestsLine(b)].filter(Boolean).join(' · ')} /> : null}
           <Divider style={{ marginVertical: 6 }} />
           {b.listPrice && b.listPrice > b.price ? <Row label="قبل العرض" value={money(b.listPrice)} /> : null}
           <Row label={b.group && b.group.days.length > 1 ? `الإيجار · ${b.group.days.length} أيام` : 'الإيجار'} value={money(b.price)} />

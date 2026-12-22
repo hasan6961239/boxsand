@@ -221,6 +221,22 @@ export function useFavorites() {
 
 /* ───────────── the customer's bookings ───────────── */
 
+/** The customer's questions about the price of an occasion a hall does not list. */
+export function usePriceRequests() {
+  const { isMember } = useSession();
+  // An older server knows nothing of them: an empty list, not an error on the page.
+  return useQuery({ queryKey: ['priceRequests'], queryFn: () => api.listPriceRequests().catch(() => []), enabled: isMember });
+}
+
+export function usePriceRequest(id: string | undefined) {
+  const { isMember } = useSession();
+  return useQuery({ queryKey: ['priceRequest', id], queryFn: () => api.getPriceRequest(id!), enabled: isMember && !!id, refetchInterval: LIVE_MS });
+}
+
+/** The price requests a hall has to answer, and those it answered lately. */
+export const useHallPriceRequests = (hallId: string | undefined, on = true) =>
+  useQuery({ queryKey: ['hallPriceRequests', hallId], queryFn: () => api.listHallPriceRequests(hallId!).catch(() => []), enabled: !!hallId && on, refetchInterval: LIVE_MS });
+
 export function useMyBookings() {
   const { isMember } = useSession();
   return useQuery({ queryKey: ['myBookings'], queryFn: () => api.listMyBookings(), enabled: isMember });

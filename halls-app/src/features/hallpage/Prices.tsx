@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { todayISO } from '@/data/dates';
 import { fmtRange, hoursText, money } from '@/data/format';
 import type { Hall } from '@/data/model';
-import { eventPrice, offerScope, offerValue, pricesByEvent, runningOffers } from '@/data/offers';
+import { eventPrice, listedEvents, offerScope, offerValue, pricesByEvent, runningOffers } from '@/data/offers';
 import { openWindow } from '@/data/slots';
 import { makeStyles, radius, space, useColors } from '@/theme';
 import { SealPercent } from '@/ui/icons';
@@ -21,6 +21,8 @@ export function Prices({ hall }: { hall: Hall }) {
   const styles = useStyles();
   const special = hasSpecialPrice(hall);
   const specialDays = specialDaysText(hall.specialDays);
+  // Each occasion's price is the price; the periods are then only times.
+  const byEvent = pricesByEvent(hall);
 
   if (hall.bookingMode === 'hourly') {
     const r = hall.hourly;
@@ -31,20 +33,20 @@ export function Prices({ hall }: { hall: Hall }) {
         <T v="body" color="ink2">
           تُحجز هذه الصالة بالساعة: تختار ساعة البداية وعدد الساعات.
         </T>
+        <EventPrices hall={hall} />
         <View style={styles.card}>
-          <Line label="سعر الساعة" value={money(r.price)} />
-          {special ? (
+          {byEvent ? null : <Line label="سعر الساعة" value={money(r.price)} />}
+          {special && !byEvent ? (
             <>
               <Divider />
               <Line label="سعر الساعة في الأيام الخاصة" note={specialDays} value={money(r.specialPrice)} brass />
             </>
           ) : null}
-          <Divider />
+          {byEvent ? null : <Divider />}
           <Line label="ساعات الحجز" value={allDay ? 'على مدار الساعة' : fmtRange(r.openFrom, r.openTo)} />
           <Divider />
           <Line label="أقل مدة للحجز" value={hoursText(r.minHours)} />
         </View>
-        <EventPrices hall={hall} />
         <Offers hall={hall} />
       </View>
     );
@@ -60,6 +62,7 @@ export function Prices({ hall }: { hall: Hall }) {
 
   return (
     <View style={{ gap: space.md }}>
+      <EventPrices hall={hall} />
       <View style={styles.card}>
         {hall.periods.map((p, i) => {
           const differs = hall.specialDays.length > 0 && p.specialPrice !== p.price;
@@ -73,14 +76,16 @@ export function Prices({ hall }: { hall: Hall }) {
                     {fmtRange(p.from, p.to)}
                   </T>
                 </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <T v="h3">{money(p.price)}</T>
-                  {differs ? (
-                    <T v="small" color="brass">
-                      {money(p.specialPrice)} في الأيام الخاصة
-                    </T>
-                  ) : null}
-                </View>
+                {byEvent ? null : (
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <T v="h3">{money(p.price)}</T>
+                    {differs ? (
+                      <T v="small" color="brass">
+                        {money(p.specialPrice)} في الأيام الخاصة
+                      </T>
+                    ) : null}
+                  </View>
+                )}
               </View>
             </Fragment>
           );
@@ -91,7 +96,6 @@ export function Prices({ hall }: { hall: Hall }) {
           الأيام الخاصة في هذه الصالة: {specialDays}.
         </T>
       ) : null}
-      <EventPrices hall={hall} />
       <Offers hall={hall} />
     </View>
   );
@@ -102,15 +106,20 @@ function EventPrices({ hall }: { hall: Hall }) {
   const styles = useStyles();
   if (!pricesByEvent(hall)) return null;
   const hourly = hall.bookingMode === 'hourly';
-  const slots: { id: string | null; name: string; base: number }[] = hourly
-    ? [{ id: null, name: 'الساعة', base: hall.hourly.price }]
-    : hall.periods.map((p) => ({ id: p.id, name: p.name, base: p.price }));
+  const slots: { id: string | null; name: string; base: number; special: number }[] = hourly
+    ? [{ id: null, name: 'الساعة', base: hall.hourly.price, special: hall.hourly.specialPrice }]
+    : hall.periods.map((p) => ({ id: p.id, name: p.name, base: p.price, special: p.specialPrice }));
   return (
     <View style={{ gap: space.sm }}>
       <T v="h3">الأسعار حسب نوع المناسبة</T>
       <View style={styles.card}>
-        {hall.eventTypes!.map((t, i) => {
-          const own = slots.map((s) => ({ ...s, price: eventPrice(hall, t.id, s.id) }));
+        {listedEvents(hall).map((t, i) => {
+          const own = slots.map((s) => {
+            const set = eventPrice(hall, t.id, s.id);
+            const price = set?.price ?? s.base;
+            const onSpecial = set?.specialPrice ?? s.special;
+            return { ...s, price, onSpecial: hall.specialDays.length > 0 && onSpecial !== price ? onSpecial : null };
+          });
           return (
             <Fragment key={t.id}>
               {i > 0 ? <Divider /> : null}
@@ -120,17 +129,37 @@ function EventPrices({ hall }: { hall: Hall }) {
                 </T>
                 <View style={{ alignItems: 'flex-end', gap: 2 }}>
                   {own.map((s) => (
-                    <T key={s.id ?? 'hour'} v={slots.length > 1 ? 'small' : 'h3'} color={s.price ? 'ink' : 'ink2'}>
-                      {slots.length > 1 ? `${s.name}: ` : ''}
-                      {money(s.price?.price ?? s.base)}
-                      {hourly ? ' للساعة' : ''}
-                    </T>
+                    <View key={s.id ?? 'hour'} style={{ alignItems: 'flex-end' }}>
+                      <T v={slots.length > 1 ? 'bodyM' : 'h3'}>
+                        {slots.length > 1 ? `${s.name}: ` : ''}
+                        {money(s.price)}
+                        {hourly ? ' للساعة' : ''}
+                      </T>
+                      {s.onSpecial !== null ? (
+                        <T v="small" color="brass">
+                          {money(s.onSpecial)} في الأيام الخاصة
+                        </T>
+                      ) : null}
+                    </View>
                   ))}
                 </View>
               </View>
             </Fragment>
           );
         })}
+        {hall.askPrice ? (
+          <>
+            <Divider />
+            <View style={styles.line}>
+              <T v="bodyM" style={{ flex: 1 }}>
+                مناسبة أخرى
+              </T>
+              <T v="small" color="ink2">
+                تطلب سعرها من الصالة
+              </T>
+            </View>
+          </>
+        ) : null}
       </View>
     </View>
   );

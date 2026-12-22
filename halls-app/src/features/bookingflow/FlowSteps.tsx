@@ -4,13 +4,13 @@ import { fonts, makeStyles, useColors } from '@/theme';
 import { Check } from '@/ui/icons';
 import { T } from '@/ui/T';
 
-const STEPS = ['حجز مبدئي', 'تحويل العربون', 'الإيصال', 'التأكيد', 'ردّ الصالة'];
+const ROAD = ['حجز مبدئي', 'تحويل العربون', 'الإيصال', 'التأكيد', 'ردّ الصالة'];
 
 /** Where each screen of the booking sits on the road. Past the last step (accepted), every step is done. */
 export const FLOW = { transfer: 1, receipt: 2, confirm: 3, awaiting: 4, accepted: 5 } as const;
 
-/** The steps from a tentative booking to the hall's answer, with the current one marked. */
-export function FlowSteps({ at }: { at: number }) {
+/** A road of steps with the current one marked: from a tentative booking to the hall's answer, unless given its own `steps`. */
+export function FlowSteps({ at, steps: STEPS = ROAD }: { at: number; steps?: readonly string[] }) {
   const colors = useColors();
   const styles = useStyles();
   const current = STEPS[at];

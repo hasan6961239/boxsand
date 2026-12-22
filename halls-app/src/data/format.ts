@@ -58,6 +58,13 @@ export const hallsText = (n: number) => plural(n, 'صالة', 'صالتان', '�
 export const freeHallsText = (n: number) => plural(n, 'صالة واحدة متاحة', 'صالتان متاحتان', 'صالات متاحة', 'صالة متاحة');
 export const guestsText = (n: number) => `${group(n)} ضيف`;
 
+/** "300 ضيف · نساء", as far as it is known. */
+export const guestsLine = (b: { guests: number; guestsKind?: 'men' | 'women' | null }): string =>
+  [b.guests ? guestsText(b.guests) : '', b.guestsKind === 'men' ? 'رجال' : b.guestsKind === 'women' ? 'نساء' : ''].filter(Boolean).join(' · ');
+
+/** "2,000 – 5,000 د.ل" read from the right (hence the mark: two bare numbers would run left to right), or the one price when everything costs the same. */
+export const priceSpan = (from: number, to?: number): string => (to && to > from ? `\u200f${group(from)} – ${group(to)} د.ل` : `${group(from)} د.ل`);
+
 /** Time left on a hold: "يوم و6 ساعات" / "5 ساعات و12 دقيقة" / "12 دقيقة". */
 export function fmtRemaining(ms: number): string {
   if (ms <= 0) return 'انتهت المهلة';

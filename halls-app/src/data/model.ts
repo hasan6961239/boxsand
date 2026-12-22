@@ -129,6 +129,12 @@ export type Hall = {
   published: boolean;
   featured: boolean;
   fromPrice: number;
+  /** The dearest a booking can be, over the occasions, periods and special days; absent from older servers. */
+  toPrice?: number;
+  /** The customer writes how much deposit to transfer; `deposit` is the least. */
+  openDeposit?: boolean;
+  /** Customers may ask the price of an occasion the hall does not list. */
+  askPrice?: boolean;
   /** Absent from servers older than occasion prices and offers. */
   features?: HallFeatures;
   /** The hall's occasions, when it prices them separately; empty otherwise. */
@@ -195,6 +201,8 @@ export type Booking = {
   closedBy: 'customer' | 'hall' | 'system' | null;
   eventType: string;
   guests: number;
+  /** Who the guests are, when it was asked. */
+  guestsKind?: GuestsKind | null;
   customerName: string;
   customerPhone: string;
   notes: string | null;
@@ -458,6 +466,7 @@ export type BookingAccount = {
     customerPhone: string | null;
     eventType: string;
     guests: number;
+    guestsKind?: GuestsKind | null;
     status: BookingStatus;
     /** False once the booking is over (cancelled, rejected…): it owes no rent then. */
     live: boolean;
@@ -518,6 +527,8 @@ export type Notice = {
   title: string;
   body: string;
   bookingId: string | null;
+  /** The price request it is about, when there is no booking yet. */
+  requestId?: string | null;
   read: boolean;
   at: number;
 };
@@ -540,10 +551,46 @@ export type NewBooking = SlotChoice & {
   /** Several days at once, each with its occasion; the slot is the same every day. */
   days?: { date: ISO; eventTypeId?: string; eventType?: string }[];
   guests: number;
+  guestsKind?: GuestsKind;
+  /** What the customer will transfer, where the hall lets them say. */
+  deposit?: number;
   customerName: string;
   customerPhone: string;
   notes?: string;
 };
+
+export type GuestsKind = 'men' | 'women';
+
+/**
+ * An occasion the hall has no price for: the customer asks, the hall answers
+ * with a price, and the customer books at it. No date is held meanwhile.
+ */
+export type PriceRequest = {
+  id: string;
+  hallId: string;
+  hallName: string;
+  date: ISO;
+  slotLabel: string;
+  from: number;
+  to: number;
+  eventName: string;
+  guests: number;
+  guestsKind: GuestsKind | null;
+  customerName: string;
+  customerPhone: string;
+  notes: string | null;
+  status: 'pending' | 'priced' | 'declined' | 'booked' | 'cancelled' | 'expired';
+  price: number | null;
+  /** The least deposit at that price. */
+  minDeposit: number | null;
+  note: string;
+  answeredAt: number | null;
+  priceUntil: number | null;
+  bookingId: string | null;
+  createdAt: number;
+};
+
+export type NewPriceRequest = Omit<NewBooking, 'eventType' | 'eventTypeId' | 'days' | 'deposit'> & { eventName: string };
 
 export type ManualBooking = SlotChoice & {
   date: ISO;
@@ -683,11 +730,19 @@ export interface Api {
   receiptImage(id: string, version?: number): Promise<PrivateImage>;
   cancelBooking(id: string): Promise<Booking>;
   rateBooking(id: string, stars: number): Promise<Booking>;
+  askPrice(input: NewPriceRequest): Promise<PriceRequest>;
+  listPriceRequests(): Promise<PriceRequest[]>;
+  getPriceRequest(id: string): Promise<PriceRequest>;
+  bookPriceRequest(id: string, deposit?: number): Promise<Booking>;
+  cancelPriceRequest(id: string): Promise<void>;
 
   // hall staff
   listOwnedHalls(): Promise<OwnedHall[]>;
   getOwnedHall(id: string): Promise<OwnedHall>;
   listHallBookings(hallId: string): Promise<Booking[]>;
+  listHallPriceRequests(hallId: string): Promise<PriceRequest[]>;
+  /** A price for the customer, or null to decline. */
+  answerPriceRequest(id: string, price: number | null, note?: string): Promise<PriceRequest>;
   decideBooking(id: string, decision: 'confirm' | 'reject' | 'cancel', note?: string): Promise<Booking>;
   markRefunded(id: string): Promise<Booking>;
   createManualBooking(hallId: string, input: ManualBooking): Promise<Booking>;

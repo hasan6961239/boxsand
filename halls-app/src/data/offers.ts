@@ -28,8 +28,14 @@ export function offerScope(o: Offer, hall: Pick<Hall, 'periods' | 'eventTypes'>)
 export const runningOffers = (hall: Hall, today: ISO): Offer[] =>
   hall.features?.offers ? (hall.offers ?? []).filter((o) => o.to >= today).sort((a, b) => (a.from < b.from ? -1 : 1)) : [];
 
+/** The occasion with no price of its own: its price is asked for (see PriceRequest). */
+export const OTHER_EVENT = 'مناسبة أخرى';
+
+/** The hall's occasions a customer can book at a price already set: without "other", where its price is asked for. */
+export const listedEvents = (hall: Hall) => (hall.eventTypes ?? []).filter((t) => !(hall.askPrice && t.name === OTHER_EVENT));
+
 /** Does the hall price its occasions separately (and say which)? */
-export const pricesByEvent = (hall: Hall): boolean => !!hall.features?.eventPricing && (hall.eventTypes?.length ?? 0) > 0;
+export const pricesByEvent = (hall: Hall): boolean => !!hall.features?.eventPricing && listedEvents(hall).length > 0;
 
 /** An occasion's own price in a period (or per hour), if the hall set one. */
 export function eventPrice(hall: Hall, eventTypeId: string, periodId: string | null) {

@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'rea
 
 import { api } from '@/data/api';
 import { todayISO } from '@/data/dates';
-import { audienceShort, fmtDate, money, num } from '@/data/format';
+import { audienceShort, fmtDate, num, priceSpan } from '@/data/format';
 import { useAct, useFavorites } from '@/data/hooks';
 import type { AmenityId, HallPhoto, HallSummary, ISO, PrivateImage } from '@/data/model';
 import { useOverlays } from '@/state/overlays';
@@ -238,10 +238,7 @@ export function HallCard({ hall, date, onOpen }: { hall: HallSummary; date?: ISO
         </View>
         <View style={styles.cardFoot}>
           <View style={styles.priceRow}>
-            <T v="small" color="ink2">
-              من
-            </T>
-            <T v="h3">{money(hall.fromPrice)}</T>
+            <T v="h3">{priceSpan(hall.fromPrice, hall.toPrice)}</T>
           </View>
           {dateMode ? (
             <Tag label={hall.freeOnDate ? 'متاحة في هذا اليوم' : 'محجوزة في هذا اليوم'} tone={hall.freeOnDate ? 'green' : 'neutral'} />
@@ -274,7 +271,7 @@ export function HallArch({ hall }: { hall: HallSummary }) {
         {hall.area} · {audienceShort[hall.audience]}
       </T>
       <T v="smallM" style={{ marginTop: 2 }}>
-        من {money(hall.fromPrice)}
+        {priceSpan(hall.fromPrice, hall.toPrice)}
       </T>
     </Pressable>
   );
@@ -299,7 +296,7 @@ export function HallLine({ hall, right }: { hall: HallSummary; right?: React.Rea
           {hall.area} · {audienceShort[hall.audience]}
         </T>
         <View style={[styles.priceRow, { marginTop: 2 }]}>
-          <T v="smallM">من {money(hall.fromPrice)}</T>
+          <T v="smallM">{priceSpan(hall.fromPrice, hall.toPrice)}</T>
           <View style={styles.dot} />
           <Rating value={hall.rating} />
         </View>

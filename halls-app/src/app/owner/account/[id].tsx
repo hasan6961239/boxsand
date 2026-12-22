@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Linking, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 
 import { api } from '@/data/api';
-import { fmtDate, fmtPhone, fmtRange, guestsText, money, statusLabel, statusTone } from '@/data/format';
+import { fmtDate, fmtPhone, fmtRange, guestsLine, money, statusLabel, statusTone } from '@/data/format';
 import { useAccountsSettings, useAct, useBookingAccount, useOwnerHall, useSession } from '@/data/hooks';
 import { messageOf, type AccountPayment, type BillLine } from '@/data/model';
 import { ChargeSheet, PaymentSheet, TermsSheet, type ChargeTarget, type PaymentTarget } from '@/features/accounts/AccountSheets';
@@ -104,7 +104,7 @@ export default function AccountScreen() {
                 {k!.status !== 'confirmed' ? <Tag label={statusLabel[k!.status]} tone={statusTone[k!.status]} /> : null}
               </View>
               <T v="small" color="ink2">
-                {[`رقم الحجز ${k!.code}`, k!.eventType, k!.guests ? guestsText(k!.guests) : ''].filter(Boolean).join(' · ')}
+                {[`رقم الحجز ${k!.code}`, k!.eventType, guestsLine(k!)].filter(Boolean).join(' · ')}
               </T>
               {k!.customerPhone ? (
                 <T v="small" color="ink2" selectable>

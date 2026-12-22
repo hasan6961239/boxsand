@@ -7,11 +7,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { APP } from '@/config';
 import { addMonths, monthStart, openingMonth, todayISO } from '@/data/dates';
-import { audienceLabel, fmtDate, fmtRange, money, num } from '@/data/format';
+import { audienceLabel, fmtDate, fmtRange, money, num, priceSpan } from '@/data/format';
 import { useCities, useHall, useMonthAvailability, useOwnedHalls, useSession } from '@/data/hooks';
 import { ApiError, messageOf, type DayAvailability, type Hall, type ISO, type SlotChoice } from '@/data/model';
 import { addressText, mapLink } from '@/data/place';
-import { choiceParams, endsFor, isPeriodChoice, isSpecialDay, priceOf } from '@/data/slots';
+import { choiceParams, endsFor, isPeriodChoice, isSpecialDay, spanOn } from '@/data/slots';
 import { AMENITIES, HeartButton, Rating } from '@/features/hall';
 import { HallContact } from '@/features/HallContact';
 import { Gallery } from '@/features/hallpage/Gallery';
@@ -334,7 +334,7 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
         <Step
           n={2}
           title="تحويل العربون"
-          text={`تحوّل ${hall.deposit > 0 ? money(hall.deposit) : 'العربون'} إلى حساب الصالة بتحويل مصرفي، ثم ترسل الإيصال من التطبيق.`}
+          text={`تحوّل العربون${hall.openDeposit ? ' الذي تحدّده' : hall.deposit > 0 ? ` (${money(hall.deposit)})` : ''} إلى حساب الصالة بتحويل مصرفي، ثم ترسل الإيصال من التطبيق.`}
         />
         <Step
           n={3}
@@ -435,9 +435,9 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
           <View style={styles.facts}>
             <Fact label="السعة" value={`${num(hall.capacity)} ضيف`} />
             <View style={styles.factSep} />
-            <Fact label="يبدأ من" value={money(hall.fromPrice)} />
+            <Fact label="السعر (د.ل)" value={priceSpan(hall.fromPrice, hall.toPrice).replace(' د.ل', '')} />
             <View style={styles.factSep} />
-            <Fact label="العربون" value={hall.deposit > 0 ? money(hall.deposit) : 'لم يُحدَّد'} />
+            <Fact label={hall.openDeposit ? 'أقل عربون' : 'العربون'} value={hall.deposit > 0 ? money(hall.deposit) : 'لم يُحدَّد'} />
           </View>
 
           {sections.map((s, i) => (
@@ -462,7 +462,7 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
         ) : date && choice ? (
           <>
             <View style={{ flex: 1 }}>
-              <T v="h2">{money(priceOf(hall, date, choice))}</T>
+              <T v="h2">{spanOn(hall, date, choice)}</T>
               <T v="small" color="ink2" numberOfLines={1}>
                 {fmtDate(date)} · {choiceShort}
               </T>
@@ -485,9 +485,9 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
           <>
             <View style={{ flex: 1 }}>
               <T v="small" color="ink2">
-                {date ? fmtDate(date) : 'يبدأ من'}
+                {date ? fmtDate(date) : 'السعر حسب المناسبة'}
               </T>
-              {date ? <T v="h3">{day ? 'غير متاح' : 'جارٍ التحميل'}</T> : <T v="h2">{money(hall.fromPrice)}</T>}
+              {date ? <T v="h3">{day ? 'غير متاح' : 'جارٍ التحميل'}</T> : <T v="h2">{priceSpan(hall.fromPrice, hall.toPrice)}</T>}
             </View>
             <Button label={date ? 'اختر يوماً آخر' : 'اختر التاريخ'} full={false} onPress={toCalendar} style={styles.barButton} />
           </>

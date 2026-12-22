@@ -709,6 +709,7 @@ async function plant({ call, sql, today }, clock) {
 
   async function appBooking(spec, hallId, slot, c) {
     const body = { hallId, date: iso(spec.day), ...slot, eventType: spec.type, guests: spec.guests, customerName: c.name, customerPhone: c.phone, notes: spec.notes };
+    if (hallId === H) body.guestsKind = spec.type === 'عقيقة' ? 'men' : 'women';
     return call('POST', '/api/bookings', body, c.token);
   }
 
@@ -959,6 +960,20 @@ async function plant({ call, sql, today }, clock) {
     }
   }
   moments.push({ ago: 40, run: () => call('POST', `/api/halls/${H}/contact`, { kind: 'call' }, customers[14].token) });
+  // Two customers ask the price of an occasion the hall does not list: one was answered, one is waiting.
+  const openDay = (from) => { let d = from; while (!free(d, 'M') || closedDays.has(d)) d++; return d; };
+  const askPrice = (who, eventName, guests, day, notes) => call('POST', '/api/price-requests', {
+    hallId: H, date: iso(day), periodId: period.M.id, eventName, guests, guestsKind: 'men', customerName: customers[who].name, customerPhone: customers[who].phone, notes,
+  }, customers[who].token);
+  const askedDay = openDay(24);
+  moments.push({
+    ago: 200,
+    run: async () => {
+      const r = await askPrice(13, 'حفل تكريم', 180, askedDay);
+      await call('POST', `/api/owner/price-requests/${r.id}/answer`, { price: 3200, note: 'السعر يشمل المنصة والصوتيات' }, owner);
+    },
+  });
+  moments.push({ ago: 25, run: () => askPrice(14, 'ملتقى عائلي', 220, openDay(askedDay + 1), 'نحتاج شاشة عرض كبيرة') });
   moments.push({ ago: 90, run: () => call('POST', '/api/notices/read', undefined, owner) });
   moments.sort((a, b) => b.ago - a.ago);
   for (const m of moments) {

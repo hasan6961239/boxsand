@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Pressable, View } from 'react-native';
 
-import { fmtDate, guestsText, money, relDay } from '@/data/format';
+import { fmtDate, guestsLine, money, relDay } from '@/data/format';
 import { useSession } from '@/data/hooks';
 import type { Booking } from '@/data/model';
 import { bookingSlot } from '@/data/slots';
@@ -113,7 +113,7 @@ export function TodayEvent({ booking: b }: { booking: Booking }) {
           {b.customerName}
         </T>
         <T v="small" color="ink2">
-          {[b.eventType, b.guests ? guestsText(b.guests) : '', rest > 0 ? `الباقي ${money(rest)}` : ''].filter(Boolean).join(' · ') || b.code}
+          {[b.eventType, guestsLine(b), rest > 0 ? `الباقي ${money(rest)}` : ''].filter(Boolean).join(' · ') || b.code}
         </T>
       </Pressable>
       <ContactButtons phone={b.customerPhone} />

@@ -32,6 +32,7 @@ export default function Notices() {
   // A notice about a booking opens it from the side it concerns: the customer's
   // own booking on the customer's page, anything else on the hall's.
   const open = (n: Notice) => {
+    if (n.requestId) return router.push(isOwner ? '/owner' : `/request/${n.requestId}`);
     if (!n.bookingId) return;
     const own = mine.data?.some((b) => b.id === n.bookingId);
     if (n.kind === 'ring' || (!own && isOwner)) router.push(`/owner/booking/${n.bookingId}`);
@@ -65,7 +66,7 @@ export default function Notices() {
           {notices.data?.map((n) => (
             <Pressable
               key={n.id}
-              disabled={!n.bookingId}
+              disabled={!n.bookingId && !n.requestId}
               onPress={() => open(n)}
               accessibilityRole="button"
               style={({ pressed }) => [styles.row, !n.read ? styles.unread : null, n.kind === 'ring' && !n.read ? styles.ring : null, { opacity: pressed ? 0.8 : 1 }]}

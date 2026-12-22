@@ -9,6 +9,7 @@ import { useHallBookings, useMyShifts, useNotices, useOwnerHall, useSession, use
 import type { Booking } from '@/data/model';
 import { OwnerBookingRow } from '@/features/owner';
 import { Banner } from '@/features/ownerside/Banner';
+import { PriceRequests } from '@/features/ownerside/PriceRequests';
 import { PlanEnded } from '@/features/ownerside/PlanEnded';
 import { planEnded } from '@/features/settings/words';
 import { RefundDueRow, RequestCard, TodayEvent } from '@/features/ownerside/cards';
@@ -135,6 +136,8 @@ export default function OwnerHome() {
             <WaitingElsewhere />
           </View>
         ) : null}
+
+        <PriceRequests hallId={h.id} style={styles.block} />
 
         {bookings.data ? (
           <Sections all={bookings.data} onRefund={setRefund} toBookings={toBookings} />

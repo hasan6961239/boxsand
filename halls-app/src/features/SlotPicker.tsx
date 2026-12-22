@@ -1,9 +1,9 @@
 import { Pressable, View } from 'react-native';
 
 import { todayISO } from '@/data/dates';
-import { fmtClock, fmtRange, hoursText, money } from '@/data/format';
+import { fmtClock, fmtRange, hoursText, money, priceSpan } from '@/data/format';
 import type { DayAvailability, Hall, ISO, SlotChoice, SlotState } from '@/data/model';
-import { endsFor, freeStarts, hourCells, isPeriodChoice, isSpecialDay, quoteOf } from '@/data/slots';
+import { endsFor, freeStarts, hourCells, isPeriodChoice, isSpecialDay, quotesOn } from '@/data/slots';
 import { fonts, makeStyles, radius, space, useColors } from '@/theme';
 import { Minus, Plus } from '@/ui/icons';
 import { IconButton, Tag } from '@/ui/kit';
@@ -43,8 +43,9 @@ function PeriodPicker({ hall, date, day, value, onChange }: Props) {
         const state: SlotState = day?.periods[p.id] ?? 'free';
         const free = !closed && state === 'free';
         const on = !!value && isPeriodChoice(value) && value.periodId === p.id;
-        // Before the occasion is chosen: the period's own price, after any offer on this date.
-        const q = quoteOf(hall, date, { periodId: p.id });
+        // Before the occasion is chosen: from the cheapest occasion to the dearest, after any offer on this date.
+        const { least: q, most } = quotesOn(hall, date, { periodId: p.id });
+        const cost = priceSpan(q.price, most);
         return (
           <Pressable
             key={p.id}
@@ -52,7 +53,7 @@ function PeriodPicker({ hall, date, day, value, onChange }: Props) {
             onPress={() => onChange({ periodId: p.id })}
             accessibilityRole="radio"
             accessibilityState={{ selected: on, disabled: !free }}
-            accessibilityLabel={`${p.name}، ${fmtRange(p.from, p.to)}، ${free ? `${money(q.price)}${q.offer ? `، ${q.offer.title}` : ''}` : takenLabel[state === 'free' ? 'blocked' : state]}`}
+            accessibilityLabel={`${p.name}، ${fmtRange(p.from, p.to)}، ${free ? `${cost}${q.offer ? `، ${q.offer.title}` : ''}` : takenLabel[state === 'free' ? 'blocked' : state]}`}
             style={({ pressed }) => [styles.period, on ? styles.periodOn : null, { opacity: !free ? 0.55 : pressed ? 0.85 : 1 }]}
           >
             <View style={[styles.radio, on ? { borderColor: colors.primary } : null]}>{on ? <View style={styles.radioDot} /> : null}</View>
@@ -66,13 +67,13 @@ function PeriodPicker({ hall, date, day, value, onChange }: Props) {
             </View>
             {free ? (
               <View style={{ alignItems: 'flex-end' }}>
-                {q.offer ? (
+                {q.offer && most === q.price ? (
                   <T v="caption" color="ink3" style={{ textDecorationLine: 'line-through' }}>
                     {money(q.list)}
                   </T>
                 ) : null}
                 <T v="h3" color={q.offer ? 'green' : 'ink'}>
-                  {money(q.price)}
+                  {cost}
                 </T>
                 {q.offer ? (
                   <T v="caption" color="green" numberOfLines={1}>
@@ -107,8 +108,7 @@ function HoursPicker({ hall, date, day, value, onChange }: Props) {
   const ends = chosen ? endsFor(hall, day, chosen.from) : [];
   const hours = chosen ? (chosen.to - chosen.from) / 60 : 0;
   // The price of one hour on this date, after any offer.
-  const hourQuote = quoteOf(hall, date, { from: 0, to: 60 });
-  const rate = hourQuote.price;
+  const { least: hourQuote, most } = quotesOn(hall, date, { from: 0, to: 60 });
   const special = isSpecialDay(hall, date) && hall.hourly.specialPrice !== hall.hourly.price;
 
   const setHours = (n: number) => {
@@ -121,7 +121,7 @@ function HoursPicker({ hall, date, day, value, onChange }: Props) {
     <View style={{ gap: space.md }}>
       <View style={styles.rateRow}>
         <T v="small" color="ink2">
-          سعر الساعة {money(rate)}
+          سعر الساعة {priceSpan(hourQuote.price, most)}
           {hourQuote.offer ? ` · ${hourQuote.offer.title}` : special ? ' · سعر خاص' : ''}
         </T>
         <T v="small" color="ink2">

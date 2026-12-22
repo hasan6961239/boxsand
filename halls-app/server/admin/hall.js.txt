@@ -1010,6 +1010,7 @@ export function pricingEditor(x, path, onSaved, ...headExtras) {
   const eventsSection = section('أسعار المناسبات',
     `اترك السعر فارغاً لتُحجز المناسبة بسعر ${hourly ? 'الساعة' : 'الفترة'} العادي (المكتوب باهتاً). سعر الأيام الخاصة فارغاً يعني نفس السعر.`,
     eventTable,
+    allowed.askPrice ? h('p', { class: 'muted small', style: 'margin:0' }, '«مناسبة أخرى» لا تحتاج سعراً: يكتب الزبون مناسبته ويصلك طلب في صفحة «اليوم» لتحدّد سعرها.') : null,
     h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => (eventRows.children.length >= MAX_EVENTS ? toast(`أقصى عدد للمناسبات ${MAX_EVENTS}.`) : addEvent({ name: '', prices: [] })) }, 'إضافة مناسبة')));
   const offersSection = section('العروض',
     'مثال: من 5000 إلى 3000 في أيام محددة. يظهر العرض للزبائن في صفحة الصالة ويُحسب وحده عند الحجز. إن انطبق أكثر من عرض يُحسب الأرخص للزبون. المناسبات الجديدة تظهر هنا بعد الحفظ.',
@@ -4718,7 +4719,7 @@ function workOrderDoc({ b, card }, o) {
       h('p', { style: 'margin:0' }, 'نأمل منكم البدء بالعمل للزبون المذكور أدناه بتاريخ وساعة المناسبة مع الطاقم الفني والتنظيف العامل معنا، وموافاتنا بتقرير مفصل عن العمل.')),
     h('div', { class: 'meta' },
       meta('اسم الزبون', b.customerName), meta('رقم الهاتف', b.customerPhone),
-      meta('نوع المناسبة', b.eventType), meta('عدد المعازيم', b.guests ? num(b.guests) : ''),
+      meta('نوع المناسبة', b.eventType), meta('المعازيم', guestsText(b)),
       ...days.map((d, i) => meta(days.length > 1 ? `اليوم ${i + 1}` : 'تاريخ المناسبة', `${fmtDay(d.date)} · من ${clock(d.from)} إلى ${clock(d.to)}`)),
       ...contacts.map((c, i) => meta(i === 0 ? 'المسؤول الأول' : 'المسؤول الثاني', `${c.name}${c.phone ? ` · ${c.phone}` : ''}`))),
     card.requirements.length ? h('div', {}, h('b', {}, 'متطلبات المناسبة'),

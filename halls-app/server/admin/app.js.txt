@@ -1247,7 +1247,7 @@ function bookingDialog(b, reload) {
         line('الصالة', b.hallName),
         line('الزبون', `${b.customerName} · ${b.customerPhone}`),
         line('الموعد', `${fmtDay(b.date)} · ${slotText(b)}`),
-        line('المناسبة', `${b.eventType || '—'}${b.guests ? ` · ${b.guests} ضيف` : ''}`),
+        line('المناسبة', `${b.eventType || '—'}${b.guests ? ` · ${b.guests} ضيف` : ''}${b.guestsKind ? ` · ${b.guestsKind === 'women' ? 'نساء' : 'رجال'}` : ''}`),
         line('السعر / العربون', `${money(b.price)} / ${money(b.deposit)}`),
         b.expiresAt ? line('مهلة العربون', fmtWhen(b.expiresAt)) : null,
         b.respondBy ? line('مهلة ردّ الصالة', fmtWhen(b.respondBy)) : null,

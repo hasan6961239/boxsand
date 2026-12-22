@@ -14,7 +14,7 @@ import { Platform } from 'react-native';
 
 import { api } from './api';
 
-export type PushData = { kind?: string; bookingId?: string };
+export type PushData = { kind?: string; bookingId?: string; requestId?: string };
 
 let configured = false;
 

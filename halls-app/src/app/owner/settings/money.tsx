@@ -67,7 +67,7 @@ function MoneyForm({ hall }: { hall: OwnedHall }) {
   return (
     <SettingsScreen title="العربون وطرق الدفع" dirty={dirty} save={save} onSave={onSave}>
       <Section title="العربون" text="المبلغ الذي يحوّله الزبون ليصلكم طلب الحجز. الباقي يُسوّى معكم مباشرة.">
-        <NumberField label="قيمة العربون (د.ل)" value={f.deposit} onChange={(deposit) => set({ deposit })} />
+        <NumberField label={hall.openDeposit ? 'أقل عربون (د.ل)' : 'قيمة العربون (د.ل)'} hint={hall.openDeposit ? 'الزبون يكتب المبلغ الذي يحوّله، ولا يقبل التطبيق أقل من هذا.' : undefined} value={f.deposit} onChange={(deposit) => set({ deposit })} />
         {toInt(f.deposit) > 0 ? (
           <T v="small" color="ink2">
             يحوّل الزبون {money(toInt(f.deposit))} ثم يرسل الإيصال، وعندها يرنّ هاتفكم للقبول أو الرفض.

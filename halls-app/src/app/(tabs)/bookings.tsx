@@ -4,16 +4,16 @@ import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { todayISO } from '@/data/dates';
-import { fmtDate, relDay } from '@/data/format';
-import { useHalls, useMyBookings, useSession } from '@/data/hooks';
-import type { Booking, HallSummary } from '@/data/model';
+import { fmtDate, money, relDay } from '@/data/format';
+import { useHalls, useMyBookings, usePriceRequests, useSession } from '@/data/hooks';
+import type { Booking, HallSummary, PriceRequest } from '@/data/model';
 import { bookingSlotShort } from '@/data/slots';
 import { DateLeaf, RefundTag, StatusTag, useRemaining } from '@/features/booking';
 import { PhotoView } from '@/features/hall';
 import { makeStyles, radius, space, useColors } from '@/theme';
 import { Button } from '@/ui/Button';
 import { BellRinging, ClockCountdown, Ticket } from '@/ui/icons';
-import { Empty, Loading, LoadError } from '@/ui/kit';
+import { Empty, Loading, LoadError, Tag } from '@/ui/kit';
 import { T } from '@/ui/T';
 
 const waitsOnCustomer = (b: Booking) => b.status === 'tentative';
@@ -25,21 +25,25 @@ export default function MyBookings() {
   const insets = useSafeAreaInsets();
   const { isMember, ready } = useSession();
   const bookings = useMyBookings();
+  const requests = usePriceRequests();
   // A booking carries no hall name of its own; the catalogue supplies it, and a photo.
   const halls = useHalls({});
   const [refreshing, setRefreshing] = useState(false);
 
   // The hall answers from its own phone, so the list is looked at again each time this tab is opened.
   const { refetch } = bookings;
+  const { refetch: refetchRequests } = requests;
   useFocusEffect(
     useCallback(() => {
-      if (isMember) void refetch();
-    }, [isMember, refetch]),
+      if (!isMember) return;
+      void refetch();
+      void refetchRequests();
+    }, [isMember, refetch, refetchRequests]),
   );
 
   const refresh = async () => {
     setRefreshing(true);
-    await Promise.all([bookings.refetch(), halls.refetch()]).catch(() => {});
+    await Promise.all([bookings.refetch(), requests.refetch(), halls.refetch()]).catch(() => {});
     setRefreshing(false);
   };
 
@@ -49,6 +53,10 @@ export default function MyBookings() {
   const attention = [...all.filter(waitsOnCustomer), ...all.filter(waitsOnHall)];
   const upcoming = all.filter((b) => b.status === 'confirmed' && b.date >= today);
   const over = all.filter((b) => !waitsOnCustomer(b) && !waitsOnHall(b) && !(b.status === 'confirmed' && b.date >= today)).reverse();
+  // Questions about a price that are still open: answered ones first, they wait on the customer.
+  const asked = (requests.data ?? [])
+    .filter((r) => r.status === 'priced' || r.status === 'pending' || (r.status === 'declined' && r.date >= today))
+    .sort((a, b) => Number(b.status === 'priced') - Number(a.status === 'priced'));
   const hallOf = (id: string) => halls.data?.find((h) => h.id === id);
 
   const section = (title: string, list: Booking[], muted?: boolean) =>
@@ -79,7 +87,15 @@ export default function MyBookings() {
           showsVerticalScrollIndicator={false}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primaryText} colors={[colors.primary]} />}
         >
-          {all.length === 0 ? (
+          {asked.length ? (
+            <View style={{ gap: space.md }}>
+              <T v="h2">طلبات السعر</T>
+              {asked.map((r) => (
+                <RequestRow key={r.id} request={r} />
+              ))}
+            </View>
+          ) : null}
+          {all.length === 0 && asked.length ? null : all.length === 0 ? (
             <Empty icon={Ticket} title="لا حجوزات بعد" text="اختر تاريخ مناسبتك وشاهد الصالات المتاحة فيه، ثم احجز مبدئياً من صفحة الصالة.">
               <Button label="تصفّح الصالات" variant="soft" onPress={() => router.push('/(tabs)')} />
             </Empty>
@@ -97,6 +113,36 @@ export default function MyBookings() {
         <Loading />
       )}
     </View>
+  );
+}
+
+const REQUEST_STATE = { pending: ['بانتظار السعر', 'amber'], priced: ['وصل السعر', 'green'], declined: ['اعتذرت الصالة', 'neutral'] } as const;
+
+/** A question to a hall about a price, and what it answered. */
+function RequestRow({ request: r }: { request: PriceRequest }) {
+  const styles = useStyles();
+  const [label, tone] = REQUEST_STATE[r.status as keyof typeof REQUEST_STATE];
+  return (
+    <Pressable
+      onPress={() => router.push({ pathname: '/request/[id]', params: { id: r.id } })}
+      accessibilityRole="button"
+      accessibilityLabel={`${r.eventName}، ${r.hallName}، ${label}`}
+      style={({ pressed }) => [styles.request, { opacity: pressed ? 0.85 : 1 }]}
+    >
+      <DateLeaf date={r.date} />
+      <View style={{ flex: 1, gap: 4 }}>
+        <T v="h3" numberOfLines={1}>
+          {r.eventName}
+        </T>
+        <T v="small" color="ink2" numberOfLines={1}>
+          {r.hallName}
+          {r.price !== null && r.status === 'priced' ? ` · ${money(r.price)}` : ''}
+        </T>
+        <View style={{ flexDirection: 'row' }}>
+          <Tag label={label} tone={tone} />
+        </View>
+      </View>
+    </Pressable>
   );
 }
 
@@ -150,6 +196,16 @@ function BookingRow({ booking: b, hall, muted }: { booking: Booking; hall: HallS
 }
 
 const useStyles = makeStyles((colors) => ({
+  request: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.md,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.surface,
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

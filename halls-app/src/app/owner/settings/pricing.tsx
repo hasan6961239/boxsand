@@ -5,7 +5,7 @@ import { todayISO, addDays } from '@/data/dates';
 import { DAYS, money } from '@/data/format';
 import { useOwnerHall } from '@/data/hooks';
 import type { HallFeatures, HallSettings, ISO, Offer, OwnedHall } from '@/data/model';
-import { offerValue } from '@/data/offers';
+import { offerValue, OTHER_EVENT } from '@/data/offers';
 import { DateField } from '@/features/settings/DateField';
 import { NumberField } from '@/features/settings/fields';
 import { Section, SettingsScreen, useSave } from '@/features/settings/SettingsScreen';
@@ -225,6 +225,11 @@ function PricingForm({ hall }: { hall: OwnedHall }) {
                 </Pressable>
               </View>
               <Field label="اسم المناسبة" value={e.name} onChangeText={(name) => setEvent(e.key, { name })} placeholder="عرس، خطوبة، تخرّج…" maxLength={30} />
+              {hall.askPrice && e.name.trim() === OTHER_EVENT ? (
+                <T v="small" color="ink2">
+                  لا تحتاج سعراً: يكتب الزبون مناسبته، ويصلكم طلب لتحدّدوا سعرها.
+                </T>
+              ) : null}
               {slots.map((s) => (
                 <View key={s.id || 'hour'} style={{ gap: 6 }}>
                   {slots.length > 1 || !hourly ? (
