@@ -5,7 +5,7 @@
 | تطبيق أندرويد (APK) | **0.5.1** | [salati-0.5.1.apk](https://github.com/hasan6961239/boxsand/raw/claude/wedding-hall-booking-app-q7b595/halls-app/builds/salati-0.5.1.apk) |
 | تطبيق آيفون (IPA، غير موقّع) | **0.5.1** | [salati-0.5.1.ipa](https://github.com/hasan6961239/boxsand/raw/claude/wedding-hall-booking-app-q7b595/halls-app/builds/salati-0.5.1.ipa) |
 | نسخة العرض للويندوز (EXE) | **1.4.0** | [Salati-Demo-Setup-1.4.0.exe](https://github.com/hasan6961239/boxsand/raw/claude/wedding-hall-booking-app-q7b595/halls-app/builds/Salati-Demo-Setup-1.4.0.exe) |
-| نسخة العرض HTML (داخل ملف مضغوط) | **1.4.0** | [salati-demo-1.4.0.zip](https://github.com/hasan6961239/boxsand/raw/claude/wedding-hall-booking-app-q7b595/halls-app/builds/salati-demo-1.4.0.zip) |
+| نسخة العرض HTML | **1.4.0** | [salati-demo-1.4.0.html](https://github.com/hasan6961239/boxsand/blob/claude/wedding-hall-booking-app-q7b595/halls-app/builds/salati-demo-1.4.0.html) (زر التنزيل ⬇ في أعلى يمين الملف) |
 
 **أرقام الإصدارات.** لكل منتج رقم واحد يظهر داخله وفي اسم ملفه، ويزيد مع كل نسخة جديدة:
 
