@@ -1,2 +1,2 @@
 Changing this file and pushing it builds the iPhone app (.github/workflows/ios-ipa.yml).
-Last request: 0.5.1 (build 10)
+Last request: 0.6.0 (build 11)
