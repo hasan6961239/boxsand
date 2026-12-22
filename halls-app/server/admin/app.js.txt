@@ -175,6 +175,7 @@ const ACTIONS = {
   'accounts.supplier': 'مورد جديد', 'accounts.supplier.update': 'تعديل مورد', 'accounts.supplier.remove': 'حذف مورد',
   'accounts.purchase': 'فاتورة مورد', 'accounts.purchase.update': 'تعديل فاتورة مورد', 'accounts.purchase.remove': 'حذف فاتورة مورد',
   'accounts.supplier_payment': 'دفعة لمورد', 'accounts.supplier_payment.update': 'تعديل دفعة لمورد', 'accounts.supplier_payment.remove': 'حذف دفعة لمورد',
+  'price.answer': 'سعر لطلب زبون', 'price.decline': 'اعتذار عن طلب سعر',
   'accounts.damage': 'أضرار في مناسبة', 'accounts.damage.update': 'تعديل أضرار', 'accounts.damage.remove': 'حذف أضرار',
 };
 const AUDIENCES = { all: 'كل الحسابات', customers: 'الزبائن فقط', owners: 'أصحاب الصالات فقط' };
@@ -1054,10 +1055,12 @@ async function hallEditor(id) {
     customerFood: ['أكل من الزبون', 'المناسبة أكلها من الزبون: أصنافه واستلامها والتجهيز والتقديم (والأكل من الصالة يبقى خياراً)'],
     multiStore: ['أكثر من مخزن', 'مخازن متعددة (المطبخ، الخارجي…)، كمية كل صنف في كل مخزن، والتحويل بينها'],
     suppliers: ['الموردون والمشتريات', 'الموردون وفواتيرهم بأصنافها: ما يدخل المخزن وما يُحسب مصروفاً، الدفعات والآجل، وكشف حساب كل مورد'],
+    openDeposit: ['الزبون يكتب مبلغ العربون', 'يختار الزبون كم يحوّل عربوناً، والصالة تحدّد أقل مبلغ. وهو مطفأ: مبلغ ثابت تحدّده الصالة'],
+    askPrice: ['طلب سعر لمناسبة أخرى', 'الزبون يكتب مناسبة ليست في القائمة ويرسل طلباً، والصالة تردّ بالسعر ليكمل الحجز'],
     damages: ['الأضرار', 'ما انكسر أو ضاع في مناسبة: نصيب الزبون على فاتورة حجزه، ونصيب الصالة مصروف صيانة'],
   };
   // Parts that work as soon as they are allowed: the hall has no switch of its own for them.
-  const SYSTEM = ['erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes', 'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries', 'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore', 'suppliers', 'damages'];
+  const SYSTEM = ['erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes', 'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries', 'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore', 'suppliers', 'damages', 'openDeposit', 'askPrice'];
   const allowedBoxes = {};
   const onBoxes = {};
   const featureRows = Object.entries(FEATURE_TEXT).map(([k, [title, text]]) => {

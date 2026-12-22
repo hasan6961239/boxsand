@@ -278,6 +278,65 @@ export async function startHallPanel() {
 
 /* ───────────── shared pieces ───────────── */
 
+/** "300 ضيف · نساء": as far as it is known. */
+const guestsText = (b) => [b.guests ? `${num(b.guests)} ضيف` : '', b.guestsKind === 'men' ? 'رجال' : b.guestsKind === 'women' ? 'نساء' : ''].filter(Boolean).join(' · ');
+
+/* Occasions the hall has no price for: customers ask, the hall answers with one, and they book at it. */
+
+const PRICE_STATE = { pending: ['بانتظار السعر', 'amber'], priced: ['أُرسل السعر', 'green'], declined: ['اعتذرت الصالة', ''], booked: ['حجز الزبون', 'green'], expired: ['انتهى', ''] };
+
+/** The price requests of this hall, what waits for an answer first; null when there is nothing to show. */
+async function priceRequests() {
+  const x = hall();
+  if (!allowed('askPrice') || !can('bookings')) return null;
+  const list = await api('GET', `/api/owner/halls/${x.id}/price-requests`).catch(() => []);
+  const waiting = list.filter((r) => r.status === 'pending');
+  const recent = list.filter((r) => r.status !== 'pending').slice(0, 6);
+  if (!waiting.length && !recent.length) return null;
+  const when = (r) => `${fmtDay(r.date)} · ${r.slotLabel ? `${r.slotLabel} · ` : ''}${clock(r.from)} – ${clock(r.to)}`;
+  const card = (r) => h('article', { class: 'card req' },
+    h('div', { class: 'reqtop' },
+      h('div', { style: 'flex:1;min-width:0' }, h('b', { style: 'display:block' }, r.eventName), h('div', { class: 'small muted' }, when(r))),
+      h('span', { class: 'tag amber' }, 'بانتظار السعر')),
+    h('div', { class: 'kvs' },
+      kvRow('الزبون', r.customerName), kvRow('الهاتف', h('span', { class: 'num' }, r.customerPhone)), kvRow('الضيوف', guestsText(r) || '—'),
+      r.notes ? kvRow('ملاحظته', r.notes) : null),
+    can('decide') ? h('div', { class: 'row' },
+      h('button', { class: 'btn sm primary', type: 'button', onclick: () => priceDialog(r) }, 'تحديد السعر'),
+      h('button', { class: 'btn sm', type: 'button', onclick: () => priceDialog(r, true) }, 'اعتذار')) : null);
+  const line = (r) => {
+    const [label, tone] = PRICE_STATE[r.status] ?? PRICE_STATE.expired;
+    return h('div', { class: 'mini' }, h('span', { class: 'small num' }, dayLabel(r.date)), h('span', { class: 'small' }, `${r.eventName} · ${r.customerName}${r.price ? ` · ${money(r.price)}` : ''}`),
+      h('span', { class: 'row', style: 'gap:4px' }, h('span', { class: `tag ${tone}` }, label),
+        r.status === 'priced' && can('decide') ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => priceDialog(r) }, 'تغيير السعر') : null));
+  };
+  return h('section', { class: 'section' },
+    h('div', {}, h('h2', {}, waiting.length ? `طلبات سعر بانتظار ردّك: ${num(waiting.length)}` : 'طلبات السعر'),
+      h('p', { class: 'muted small', style: 'margin:2px 0 0' }, 'زبائن يسألون عن سعر مناسبة ليست في قائمتك. حدّد السعر فيصل الزبون ويكمل الحجز به. لا يُحجز الموعد قبل ذلك.')),
+    waiting.length ? h('div', { class: 'reqs' }, waiting.map(card)) : null,
+    recent.length ? h('div', { class: 'minilist' }, recent.map(line)) : null);
+}
+
+/** The hall's answer to a price request: a price, or a refusal with a word of explanation. */
+function priceDialog(r, decline = false) {
+  const price = moneyBox(r.price ?? '');
+  const note = h('input', { type: 'text', maxlength: 200, value: r.note || '', placeholder: decline ? 'اختياري، مثال: الصالة لا تستقبل هذا النوع' : 'اختياري، مثال: السعر يشمل الزينة' });
+  const d = dialog(decline ? `الاعتذار عن «${r.eventName}»` : `سعر «${r.eventName}»`,
+    h('div', { class: 'grid' },
+      h('p', { class: 'small muted', style: 'margin:0' }, `${r.customerName} · ${fmtDay(r.date)}${guestsText(r) ? ` · ${guestsText(r)}` : ''}`),
+      decline ? null : field('سعر إيجار الصالة لهذه المناسبة (د.ل)', price),
+      field('ملاحظة للزبون', note),
+      h('p', { class: 'small muted', style: 'margin:0' }, decline ? 'يصل الزبون إشعار بالاعتذار.' : 'يصل الزبون إشعار بالسعر، ويبقى صالحاً 7 أيام ليكمل الحجز ويحوّل العربون.')),
+    [h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: `btn ${decline ? 'danger' : 'primary'}`, type: 'button', onclick: async () => {
+        const { n, error } = decline ? {} : amountOf(price);
+        if (error) return toast(error);
+        const done = await run(() => api('POST', `/api/owner/price-requests/${r.id}/answer`, { ...(decline ? { decline: true } : { price: n }), note: note.value.trim() }), decline ? 'أُرسل الاعتذار للزبون' : `أُرسل السعر ${money(n)} للزبون`);
+        if (done) { d.close(); route(); }
+      } }, decline ? 'إرسال الاعتذار' : 'إرسال السعر')]);
+  (decline ? note : price).focus();
+}
+
 async function loadBookings() {
   const list = await api('GET', `/api/owner/halls/${hall().id}/bookings`);
   state.bookings = list;
@@ -356,7 +415,7 @@ async function bookingDialog(b, after) {
         b.status === 'review' && b.respondBy ? h('span', { class: 'tag red' }, `باقٍ للردّ: ${minutesText(leftUntil(b.respondBy))}`) : null),
       h('div', { class: 'kvs' },
         b.group ? line('الأيام', daysWord(b.group.days.length)) : line('الموعد', `${fmtDay(b.date)} · ${slotText(b)}`),
-        line('المناسبة', `${b.group ? [...new Set(b.group.days.map((d) => d.eventType).filter(Boolean))].join('، ') || '—' : b.eventType || '—'}${b.guests ? ` · ${num(b.guests)} ضيف` : ''}`),
+        line('المناسبة', `${b.group ? [...new Set(b.group.days.map((d) => d.eventType).filter(Boolean))].join('، ') || '—' : b.eventType || '—'}${guestsText(b) ? ` · ${guestsText(b)}` : ''}`),
         line(b.group ? 'إيجار الأيام / العربون' : 'الإيجار / العربون', `${money(rentOf(b))} / ${money(depositOf(b))}`),
         listOf(b) > rentOf(b) ? line('قبل العرض', h('s', { class: 'muted' }, money(listOf(b)))) : null,
         line('هاتف الزبون', h('span', { class: 'row', style: 'gap:8px' }, h('span', { class: 'num' }, b.customerPhone),
@@ -394,7 +453,7 @@ async function bookingDialog(b, after) {
 
 async function today() {
   const x = hall();
-  const list = await loadBookings();
+  const [list, prices] = await Promise.all([loadBookings(), priceRequests()]);
   const day = todayLocal();
   const refresh = () => route();
   const waiting = list.filter((b) => b.status === 'review' && isFirst(b)).sort((a, b) => (a.respondBy ?? 0) - (b.respondBy ?? 0));
@@ -434,6 +493,7 @@ async function today() {
     section(waiting.length ? `${can('decide') ? 'بانتظار ردّك' : 'بانتظار ردّ الصالة'}: ${requestsText(waiting.length)}` : 'طلبات الحجز',
       waiting.length ? (can('decide') ? 'حوّل الزبائن العربون وأرسلوا الإيصال. راجع حسابك ثم اقبل أو ارفض قبل انتهاء المهلة، وإلا يُلغى الطلب تلقائياً.' : 'القبول والرفض لصاحب الصالة أو لمن أعطاه الصلاحية.') : null,
       waiting.length ? h('div', { class: 'reqs' }, waiting.map(request)) : h('div', { class: 'alert green' }, h('b', {}, '✓'), h('span', {}, 'لا طلبات بانتظار ردّك الآن. الصفحة تتحدث وحدها كل 20 ثانية.'))),
+    prices,
     owed.length ? section('عربون عليك إرجاعه', 'زبائن حوّلوا العربون ولم يتم حجزهم. يبقى المبلغ ديناً على الصالة حتى تُرجعه وتسجّل ذلك.',
       h('div', { class: 'minilist' }, owed.map((b) => h('div', { class: 'mini' }, h('span', { class: 'small num' }, dayLabel(b.date)), h('span', { class: 'small' }, `${b.customerName} · ${money(depositOf(b))}`),
         can('decide') ? h('button', { class: 'btn sm primary', onclick: () => markRefunded(b, refresh) }, 'تم الإرجاع') : null)))) : null,
@@ -825,7 +885,7 @@ async function settings() {
     section('أوقات الحجز والأسعار', null, h('div', { class: 'row' }, modeRadio('periods', 'فترات'), modeRadio('hourly', 'بالساعة')), modeBox,
       h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'الأيام ذات السعر الخاص'), h('div', { class: 'days' }, dayBoxes))),
     section('العربون والردّ على الطلبات', 'مهلة تحويل العربون: مدة يبقى فيها الموعد محفوظاً للزبون حتى يرسل الإيصال. بعد وصول الإيصال أمامك ساعة من وقت الدوام لتقبل أو ترفض، وإلا يُلغى الطلب ويُعلَّم العربون للإرجاع.',
-      h('div', { class: 'cols' }, field('العربون (د.ل)', f.deposit), field('مهلة تحويل العربون (ساعات)', f.holdHours), field('الدوام يبدأ', f.workFrom), field('الدوام ينتهي', f.workTo))),
+      h('div', { class: 'cols' }, field(allowed('openDeposit') ? 'أقل عربون (د.ل)' : 'العربون (د.ل)', f.deposit), field('مهلة تحويل العربون (ساعات)', f.holdHours), field('الدوام يبدأ', f.workFrom), field('الدوام ينتهي', f.workTo))),
     employee()
       ? section('طرق استلام العربون', 'يغيّرها صاحب الصالة فقط.', h('div', { class: 'minilist' }, x.payments.map((p) => h('div', { class: 'mini' }, h('span', { class: 'small' }, p.provider), h('span', { class: 'small num' }, p.number), h('span', { class: 'small muted' }, p.holder)))))
       : section('طرق استلام العربون', 'الحسابات التي يحوّل إليها الزبائن العربون.', payRows, h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => addPay({}) }, 'إضافة حساب أو محفظة'))),
@@ -4222,7 +4282,7 @@ function cardData(ctx) {
           kvRow('اسم الزبون', b.customerName),
           kvRow('رقم الهاتف', h('span', { class: 'row', style: 'gap:8px' }, h('span', { class: 'num' }, b.customerPhone || '—'), b.customerPhone ? h('a', { href: telLink(b.customerPhone), class: 'small' }, 'اتصال') : null, b.customerPhone ? h('a', { href: waLink(b.customerPhone), target: '_blank', rel: 'noopener', class: 'small' }, 'واتساب') : null)),
           kvRow('نوع المناسبة', b.group ? [...new Set(days.map((d) => d.eventType).filter(Boolean))].join('، ') || '—' : b.eventType || '—'),
-          kvRow('عدد المعازيم', b.guests ? num(b.guests) : '—'),
+          kvRow('المعازيم', guestsText(b) || '—'),
           ...days.map((d, i) => kvRow(days.length > 1 ? `اليوم ${i + 1}` : 'التاريخ', `${fmtDay(d.date)}`)),
           days.length === 1 ? kvRow('من الساعة', clock(b.from)) : null,
           days.length === 1 ? kvRow('إلى الساعة', clock(b.to)) : null,
@@ -4481,7 +4541,7 @@ function cardInvoice(ctx) {
         h('button', { class: 'btn primary', type: 'button', onclick: () => openInvoice(x, b.id) }, icon('print'), 'حفظ وطباعة إيصال'))),
     h('div', { class: 'kvs', style: 'display:grid;grid-template-columns:repeat(auto-fit, minmax(230px, 1fr));column-gap:22px' },
       kvRow('الاسم', b.customerName), kvRow('رقم الهاتف', h('span', { class: 'num' }, b.customerPhone || '—')),
-      kvRow('نوع المناسبة', b.eventType || '—'), kvRow('عدد المعازيم', b.guests ? num(b.guests) : '—'),
+      kvRow('نوع المناسبة', b.eventType || '—'), kvRow('المعازيم', guestsText(b) || '—'),
       kvRow('القيمة المتفق عليها', h('span', { class: 'amt' }, money(a.totals.rent))), kvRow('القيمة المدفوعة', h('span', { class: 'amt' }, money(a.totals.paid), pctChip(a.totals.paid, a.totals.bill))),
       kvRow('القيمة المتبقية', h('span', { class: `amt ${leftTone}` }, leftValue)), kvRow('تاريخ المناسبة', days.length > 1 ? `${fmtDay(days[0].date)} (${daysWord(days.length)})` : fmtDay(b.date)),
       kvRow('ساعة البداية', clock(b.from)), kvRow('ساعة الانتهاء', clock(days.at(-1).to))),

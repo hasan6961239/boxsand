@@ -7,7 +7,7 @@ import { wagesOwed } from './routes-ledger';
 import { hallOf } from './routes-owner';
 import { PAPER_KINDS, clockText, escape, logoMark, longDate, moneyText, paidPercent, paperPage, paperPolicy, type PaperKind } from './papers';
 import { erpOn } from './routes-staff';
-import { addDays, addressWords, arDate, fail, isISO, localClock, num, str, uid, type Env, type ISO } from './util';
+import { addDays, addressWords, guestsWords, arDate, fail, isISO, localClock, num, str, uid, type Env, type ISO } from './util';
 
 /** What the hall spends on, in the order a statement lists it. */
 export const EXPENSE_CATEGORIES = ['food', 'supplies', 'utilities', 'maintenance', 'rent', 'wages', 'marketing', 'other'] as const;
@@ -35,6 +35,7 @@ type DayRow = {
   status: string;
   event_type: string;
   guests: number;
+  guests_kind: string;
   customer_name: string;
   customer_phone: string;
   price: number;
@@ -52,7 +53,7 @@ type DayRow = {
   contact2_phone: string;
 };
 const DAY_COLS =
-  'id, code, group_id, date, slot_label, start_min, end_min, status, event_type, guests, customer_name, customer_phone, price, list_price, deposit, source, created_at, receipt_at, refund_due, refunded_at, confirmed_at, contact1_name, contact1_phone, contact2_name, contact2_phone';
+  'id, code, group_id, date, slot_label, start_min, end_min, status, event_type, guests, guests_kind, customer_name, customer_phone, price, list_price, deposit, source, created_at, receipt_at, refund_due, refunded_at, confirmed_at, contact1_name, contact1_phone, contact2_name, contact2_phone';
 
 type PaymentRow = {
   id: string;
@@ -235,6 +236,7 @@ async function accountOf(env: Env, hallId: string, id: string, withPhone: boolea
       ].filter((x) => x.name),
       eventType: lead.event_type,
       guests: lead.guests,
+      guestsKind: lead.guests_kind || null,
       status: lead.status,
       live: live.length > 0,
       date: days[0].date,
@@ -617,7 +619,7 @@ export function invoicePage(b: HallBundle, a: Account, issued: ISO, nonce: strin
   ${row('الزبون', escape(k.customerName))}
   ${k.customerPhone ? row('الهاتف', `<span class="ltr">${escape(k.customerPhone)}</span>`) : ''}
   ${contacts ? row(k.contacts.length > 1 ? 'المسؤولان' : 'المسؤول', contacts) : ''}
-  ${row('المناسبة', escape([k.eventType, k.guests ? `${k.guests} ضيف` : ''].filter(Boolean).join(' · ') || '—'))}
+  ${row('المناسبة', escape([k.eventType, guestsWords(k.guests, k.guestsKind)].filter(Boolean).join(' · ') || '—'))}
   ${row(k.days.length > 1 ? 'الأيام' : 'الموعد', when)}
   ${row('حالة الحجز', escape(status))}
 </table>

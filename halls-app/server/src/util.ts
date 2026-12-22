@@ -237,3 +237,7 @@ export const csv = (s: string | undefined) =>
 /** A hall's address in words, for paper: without the map link often pasted in it. */
 export const addressWords = (address: string): string =>
   address.replace(/https?:\/\/[^\s،]+/gi, ' ').replace(/\s+/g, ' ').replace(/^[\s،,·:–-]+|[\s،,·:–-]+$/g, '');
+
+/** "300 ضيف · نساء", as far as it is known; '' when nothing is. */
+export const guestsWords = (guests: number, kind?: string | null): string =>
+  [guests ? `${guests} ضيف` : '', kind === 'men' ? 'رجال' : kind === 'women' ? 'نساء' : ''].filter(Boolean).join(' · ');

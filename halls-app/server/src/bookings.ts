@@ -31,6 +31,8 @@ export type BookingRow = {
   closed_by: 'customer' | 'hall' | 'system' | null;
   event_type: string;
   guests: number;
+  /** Who the guests are; '' when it was not asked. */
+  guests_kind?: GuestsKind;
   customer_name: string;
   customer_phone: string;
   notes: string | null;
@@ -141,6 +143,7 @@ export const bookingOut = (b: BookingRow, groups?: Groups) => ({
   closedBy: b.closed_by,
   eventType: b.event_type,
   guests: b.guests,
+  guestsKind: b.guests_kind || null,
   customerName: b.customer_name,
   customerPhone: b.customer_phone,
   notes: b.notes,
@@ -190,10 +193,11 @@ export async function getBooking(env: Env, id: string): Promise<BookingRow> {
   return row ?? fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
 }
 
-export function notice(env: Env, userId: string, title: string, body: string, bookingId: string | null, kind: 'info' | 'ring' = 'info') {
+/** `requestId`: the price request it is about, when it is not about a booking. */
+export function notice(env: Env, userId: string, title: string, body: string, bookingId: string | null, kind: 'info' | 'ring' = 'info', requestId: string | null = null) {
   return env.DB
-    .prepare('INSERT INTO notices (id, user_id, kind, title, body, booking_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(uid(), userId, kind, title, body, bookingId, Date.now());
+    .prepare('INSERT INTO notices (id, user_id, kind, title, body, booking_id, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(uid(), userId, kind, title, body, bookingId, Date.now(), requestId);
 }
 
 /**
@@ -215,11 +219,11 @@ export async function staffOf(env: Env, hallId: string): Promise<string[]> {
 }
 
 /** Everyone who manages the hall gets the same notice. */
-export async function noticeHall(env: Env, hallId: string, title: string, body: string, bookingId: string | null, kind: 'info' | 'ring' = 'info') {
+export async function noticeHall(env: Env, hallId: string, title: string, body: string, bookingId: string | null, kind: 'info' | 'ring' = 'info', requestId: string | null = null) {
   const staff = await staffOf(env, hallId);
   if (staff.length === 0) return;
-  await env.DB.batch(staff.map((id) => notice(env, id, title, body, bookingId, kind)));
-  await sendPush(env, staff, { title, body, bookingId, ring: kind === 'ring' });
+  await env.DB.batch(staff.map((id) => notice(env, id, title, body, bookingId, kind, requestId)));
+  await sendPush(env, staff, { title, body, bookingId, requestId, ring: kind === 'ring' });
 }
 
 /**
@@ -278,7 +282,7 @@ type EventChoice = { id: string | null; name: string };
  * Customers may book only the periods the hall offers; the hall itself may
  * also use one it switched off.
  */
-function resolveSlot(b: HallBundle, date: ISO, input: { periodId?: unknown; from?: unknown; to?: unknown }, event: EventChoice, staff = false): Slot {
+export function resolveSlot(b: HallBundle, date: ISO, input: { periodId?: unknown; from?: unknown; to?: unknown }, event: EventChoice, staff = false): Slot {
   const h = b.hall;
   const pricing = pricingHall(b);
   if (h.booking_mode === 'hourly') {
@@ -331,7 +335,7 @@ type DayChoice = { date: ISO; event: EventChoice };
  * The days asked for: one date, or several days (each with its occasion) when
  * the hall takes bookings of more than one day.
  */
-function daysOf(b: HallBundle, body: NewBooking, today: ISO, staff = false): DayChoice[] {
+export function daysOf(b: HallBundle, body: NewBooking, today: ISO, staff = false): DayChoice[] {
   const one = (date: unknown, event: { eventTypeId?: unknown; eventType?: unknown }): DayChoice => {
     if (!isISO(date)) fail(400, 'BAD_DATE', 'تاريخ غير صالح.');
     if (!staff && (date as ISO) < today) fail(400, 'PAST', 'لا يمكن الحجز في تاريخ مضى.');
@@ -356,7 +360,7 @@ function daysOf(b: HallBundle, body: NewBooking, today: ISO, staff = false): Day
   return days;
 }
 
-type NewBooking = {
+export type NewBooking = {
   hallId?: unknown;
   date?: unknown;
   /** Several days at once: [{ date, eventTypeId? }]. */
@@ -367,6 +371,10 @@ type NewBooking = {
   to?: unknown;
   eventType?: unknown;
   guests?: unknown;
+  /** 'men' or 'women'. */
+  guestsKind?: unknown;
+  /** What the customer will transfer now, where the hall lets them say: at least the hall's deposit. */
+  deposit?: unknown;
   customerName?: unknown;
   customerPhone?: unknown;
   notes?: unknown;
@@ -396,8 +404,8 @@ async function insertIfFree(env: Env, rows: NewRow[], now: number) {
           `INSERT INTO bookings (id, code, hall_id, user_id, date, period_id, slot_label, start_min, end_min, start_abs, end_abs,
                                  status, event_type, guests, customer_name, customer_phone, notes, price, deposit, source, created_at, expires_at,
                                  group_id, event_type_id, list_price, offer_id, confirmed_at,
-                                 contact1_name, contact1_phone, contact2_name, contact2_phone)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                                 contact1_name, contact1_phone, contact2_name, contact2_phone, guests_kind)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
            WHERE NOT EXISTS (SELECT 1 FROM bookings b WHERE b.hall_id = ? AND b.start_abs < ? AND b.end_abs > ? AND ${LIVE})
              AND NOT EXISTS (SELECT 1 FROM blocks k WHERE k.hall_id = ? AND k.date = ? AND (k.period_id IS NULL OR k.period_id = ?))
              ${i ? 'AND (SELECT COUNT(*) FROM bookings WHERE group_id = ?) = ?' : ''}`,
@@ -406,7 +414,7 @@ async function insertIfFree(env: Env, rows: NewRow[], now: number) {
           row.id, row.code, row.hall_id, row.user_id, row.date, row.period_id, row.slot_label, row.start_min, row.end_min, row.start_abs, row.end_abs,
           row.status, row.event_type, row.guests, row.customer_name, row.customer_phone, row.notes, row.price, row.deposit, row.source, row.created_at, row.expires_at,
           row.group_id, row.event_type_id, row.list_price, row.offer_id, row.status === 'confirmed' ? row.created_at : null,
-          row.contact1_name ?? '', row.contact1_phone ?? '', row.contact2_name ?? '', row.contact2_phone ?? '',
+          row.contact1_name ?? '', row.contact1_phone ?? '', row.contact2_name ?? '', row.contact2_phone ?? '', row.guests_kind ?? '',
           row.hall_id, row.end_abs, row.start_abs, now,
           row.hall_id, row.date, row.period_id,
           // Each later day goes in only if every day before it did.
@@ -462,7 +470,39 @@ async function rowsFor(
   });
 }
 
-export async function createBooking(env: Env, user: User, body: NewBooking): Promise<BookingRow> {
+export type GuestsKind = '' | 'men' | 'women';
+
+/** Who the guests are, as asked in the app; a hall for one of the two takes only that one. */
+export function guestsKindOf(hall: Pick<HallRow, 'audience'>, v: unknown): GuestsKind {
+  const kind: GuestsKind = v === 'men' || v === 'women' ? v : '';
+  if (kind && hall.audience !== 'both' && hall.audience !== kind) {
+    fail(400, 'BAD_GUESTS', hall.audience === 'women' ? 'هذه الصالة للنساء فقط.' : 'هذه الصالة للرجال فقط.');
+  }
+  return kind;
+}
+
+/**
+ * The deposit the customer chose to transfer: from the hall's least up to the
+ * whole rent, spread over the booking's days (each day keeps its least, and
+ * what is above it fills them in order, so no day holds more than its rent).
+ */
+function takeDeposit(rows: NewRow[], v: unknown) {
+  if (v === undefined || v === null || v === '') return;
+  const least = rows.reduce((n, r) => n + r.deposit, 0);
+  const total = rows.reduce((n, r) => n + r.price, 0);
+  const amount = num(v, 0, MAX_MONEY, 'العربون');
+  if (amount < least) fail(400, 'LOW_DEPOSIT', `أقل عربون لهذا الحجز ${least.toLocaleString('en-US')} د.ل.`);
+  if (amount > total) fail(400, 'HIGH_DEPOSIT', `العربون أكبر من سعر الحجز (${total.toLocaleString('en-US')} د.ل).`);
+  let more = amount - least;
+  for (const r of rows) {
+    const add = Math.min(more, r.price - r.deposit);
+    r.deposit += add;
+    more -= add;
+  }
+}
+
+/** `agreed`: the price the hall gave for an occasion it does not list (see price_requests). */
+export async function createBooking(env: Env, user: User, body: NewBooking, agreed: number | null = null): Promise<BookingRow> {
   const now = Date.now();
   // An account that manages a hall works the hall's side of the app only; so does an employee's.
   if (user.provider === 'staff') fail(403, 'OWNER_ACCOUNT', 'حسابات موظفي الصالات لا تحجز كزبائن. للحجز سجّل الخروج وادخل بحسابك الشخصي.');
@@ -505,6 +545,7 @@ export async function createBooking(env: Env, user: User, body: NewBooking): Pro
       user_id: user.id,
       status: 'tentative',
       guests: int(body.guests, 0, 100000, 0),
+      guests_kind: guestsKindOf(hall.hall, body.guestsKind),
       customer_name: name,
       customer_phone: phone!,
       notes: str(body.notes, 300) || null,
@@ -514,6 +555,8 @@ export async function createBooking(env: Env, user: User, body: NewBooking): Pro
     },
     false,
   );
+  if (agreed !== null) Object.assign(rows[0], { price: agreed, list_price: agreed, offer_id: null, event_type_id: null, deposit: Math.min(hall.hall.deposit, agreed) });
+  if (allowedFeatures(hall.hall).openDeposit) takeDeposit(rows, body.deposit);
   await insertIfFree(env, rows, now);
   const id = rows[0].id;
   const when = rows.length > 1 ? `${daysWord(rows.length)} تبدأ يوم ${arDate(rows[0].date)}` : `يوم ${arDate(rows[0].date)}`;

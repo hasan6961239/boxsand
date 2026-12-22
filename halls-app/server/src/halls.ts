@@ -87,14 +87,14 @@ export const FEATURES = [
   'eventPricing', 'offers', 'multiDay', 'erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes',
   'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries',
   'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore',
-  'suppliers', 'damages',
+  'suppliers', 'damages', 'openDeposit', 'askPrice',
 ] as const;
 /** Parts that work as soon as the developers allow them: the hall has no switch of its own for these. */
 export const SYSTEM_FEATURES: readonly Feature[] = [
   'erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes',
   'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries',
   'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore',
-  'suppliers', 'damages',
+  'suppliers', 'damages', 'openDeposit', 'askPrice',
 ];
 export type Feature = (typeof FEATURES)[number];
 
@@ -140,6 +140,8 @@ export function hallFeatures(h: Pick<HallRow, 'features' | 'options'>): Record<F
     multiStore: allowed.multiStore,
     suppliers: allowed.suppliers,
     damages: allowed.damages,
+    openDeposit: allowed.openDeposit,
+    askPrice: allowed.askPrice,
   };
 }
 
@@ -230,18 +232,36 @@ export const photoUrl = (key: string) => `/files/${key}`;
 /** Periods customers can book: not deleted, and not switched off by the owner. */
 export const sellable = (b: HallBundle) => b.periods.filter((p) => p.active && p.enabled !== 0);
 
-const fromPrice = (b: HallBundle) => {
-  const f = hallFeatures(b.hall);
-  const types = new Set(b.eventTypes.map((t) => t.id));
-  const eventPrices = f.eventPricing ? b.eventPrices.filter((e) => types.has(e.event_type_id)) : [];
-  if (b.hall.booking_mode === 'hourly') {
-    const rates = [b.hall.hour_price, ...eventPrices.filter((e) => e.period_id === '').map((e) => e.price)].filter((r) => r > 0);
-    return (rates.length ? Math.min(...rates) : 0) * b.hall.min_hours;
-  }
-  const ids = new Set(sellable(b).map((p) => p.id));
-  const prices = [...sellable(b).map((p) => p.price), ...eventPrices.filter((e) => ids.has(e.period_id)).map((e) => e.price)].filter((x) => x > 0);
-  return prices.length ? Math.min(...prices) : 0;
+/** The occasion that has no price of its own: customers ask the hall for one (see price_requests). */
+export const OTHER_EVENT = 'مناسبة أخرى';
+
+/** The occasions a customer can book at a price already set. */
+const pricedTypes = (b: HallBundle) => {
+  if (!hallFeatures(b.hall).eventPricing) return [];
+  return allowedFeatures(b.hall).askPrice ? b.eventTypes.filter((t) => t.name !== OTHER_EVENT) : b.eventTypes;
 };
+
+/**
+ * The least and the most a booking can cost, over the hall's periods, its
+ * occasions and its special days, before any offer. 0 while nothing is priced.
+ */
+export function priceRange(b: HallBundle): { from: number; to: number } {
+  const h = b.hall;
+  const hourly = h.booking_mode === 'hourly';
+  const slots = hourly ? [{ id: '', price: h.hour_price, special_price: h.special_hour_price }] : sellable(b);
+  const types = pricedTypes(b);
+  const special = jsonArray<number>(h.special_days, [4, 5]).length > 0;
+  const prices: number[] = [];
+  for (const s of slots) {
+    for (const t of types.length ? types : [null]) {
+      const own = t ? b.eventPrices.find((e) => e.event_type_id === t.id && e.period_id === s.id) : undefined;
+      const p = own ?? s;
+      prices.push(p.price, ...(special ? [p.special_price] : []));
+    }
+  }
+  const set = prices.filter((x) => x > 0).map((x) => x * (hourly ? h.min_hours : 1));
+  return set.length ? { from: Math.min(...set), to: Math.max(...set) } : { from: 0, to: 0 };
+}
 
 export const offerOut = (o: OfferRow) => ({
   id: o.id,
@@ -306,7 +326,11 @@ export function publicHall(b: HallBundle) {
     ratingCount: h.rating_count,
     published: !!h.published,
     featured: !!h.featured,
-    fromPrice: fromPrice(b),
+    fromPrice: priceRange(b).from,
+    toPrice: priceRange(b).to,
+    /** The customer writes the deposit, `deposit` being the least; and asks for the price of an occasion not listed. */
+    openDeposit: allowedFeatures(h).openDeposit,
+    askPrice: allowedFeatures(h).askPrice,
     ...pricingOf(b, todayIn(Date.now())),
   };
 }

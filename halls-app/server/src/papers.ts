@@ -1,6 +1,6 @@
 import { allowedFeatures, photoUrl, type HallBundle } from './halls';
 import type { Account } from './routes-accounts';
-import { addressWords, arDate, type ISO } from './util';
+import { addressWords, arDate, guestsWords, type ISO } from './util';
 
 /*
  * The booking's printed papers: the invoice, a one-page booking confirmation and
@@ -212,7 +212,7 @@ const factsOf = (a: Account) => {
     fact('الزبون', escape(k.customerName)),
     k.customerPhone ? fact('هاتف الزبون', `<span class="ltr">${escape(k.customerPhone)}</span>`) : fact('المناسبة', escape(k.eventType || '—')),
     k.customerPhone ? fact('المناسبة', escape(k.eventType || '—')) : '',
-    fact('عدد الضيوف', escape(k.guests ? String(k.guests) : '—')),
+    fact('الضيوف', escape(guestsWords(k.guests, k.guestsKind) || '—')),
     k.contacts.length ? fact(k.contacts.length > 1 ? 'المسؤولان عن المناسبة' : 'المسؤول عن المناسبة', k.contacts.map((x) => `${escape(x.name)}${x.phone ? ` · <span class="ltr">${escape(x.phone)}</span>` : ''}`).join('<br>'), true) : '',
     fact(k.days.length > 1 ? 'الأيام' : 'الموعد', whenLines(k).join('<br>'), true),
   ].join('');
@@ -250,7 +250,7 @@ function contractPage(b: HallBundle, a: Account, issued: ISO, nonce: string) {
   const terms = (h.contract_terms ?? '').split('\n').map((s) => s.replace(/^\s*(?:[-•*]|\d+[.)-])\s*/, '').trim()).filter(Boolean);
   const cancel = (h.cancellation ?? '').trim();
   const clauses: [string, string][] = [
-    ['موضوع العقد', `<p>يحجز الطرف الثاني قاعة «${escape(h.name)}» لإقامة ${escape(k.eventType || 'مناسبة')}${k.guests ? ` لعدد ${escape(String(k.guests))} ضيف` : ''}، في الموعد المذكور في البند التالي.</p>`],
+    ['موضوع العقد', `<p>يحجز الطرف الثاني قاعة «${escape(h.name)}» لإقامة ${escape(k.eventType || 'مناسبة')}${k.guests ? ` لعدد ${escape(String(k.guests))} ضيف${k.guestsKind === 'women' ? ' من النساء' : k.guestsKind === 'men' ? ' من الرجال' : ''}` : ''}، في الموعد المذكور في البند التالي.</p>`],
     ['الموعد', `<p>${whenLines(k).join('<br>')}</p>`],
     ['القيمة', `<table class="lines"><thead><tr><th style="width:28px">ت</th><th>البند</th><th class="num">المبلغ</th></tr></thead><tbody>${lines || '<tr><td colspan="3" class="muted">لا بنود.</td></tr>'}</tbody><tfoot><tr><td></td><td>المجموع</td><td class="num">${escape(moneyText(t.bill))}</td></tr></tfoot></table>`],
     ['الدفعات', `${pays ? `<table class="lines"><thead><tr><th>التاريخ</th><th>البيان</th><th class="num">المبلغ</th></tr></thead><tbody>${pays}</tbody></table>` : ''}<p style="margin-top:6px">المدفوع حتى تاريخه ${escape(moneyText(t.paid))}${pct !== null ? ` (${pct}٪ من القيمة)` : ''}، ${t.remaining > 0 ? `والباقي على الطرف الثاني ${escape(moneyText(t.remaining))}.` : t.remaining < 0 ? `وللطرف الثاني عند الصالة ${escape(moneyText(-t.remaining))}.` : 'والحساب مسدَّد.'}</p>`],

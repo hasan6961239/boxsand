@@ -13,6 +13,8 @@ export type Push = {
   title: string;
   body: string;
   bookingId?: string | null;
+  /** The price request it is about, when there is no booking yet. */
+  requestId?: string | null;
   /** A request the hall has to answer: delivered on the loud "ring" channel. */
   ring?: boolean;
 };
@@ -97,7 +99,7 @@ export async function sendPush(env: Env, userIds: (string | null)[], push: Push)
             message: {
               token: device.push_token,
               notification: { title: push.title, body: push.body },
-              data: { kind: push.ring ? 'ring' : 'info', bookingId: push.bookingId ?? '' },
+              data: { kind: push.ring ? 'ring' : 'info', bookingId: push.bookingId ?? '', requestId: push.requestId ?? '' },
               android: {
                 priority: 'HIGH',
                 // A ring that arrives after its hour is up would only confuse.

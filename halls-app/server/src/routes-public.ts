@@ -455,10 +455,10 @@ export function publicRoutes(app: App) {
     const u = c.get('user');
     if (!u) return c.json([]);
     const rows = await c.env.DB
-      .prepare('SELECT id, kind, title, body, booking_id, read, created_at FROM notices WHERE user_id = ? ORDER BY created_at DESC LIMIT 60')
+      .prepare('SELECT id, kind, title, body, booking_id, request_id, read, created_at FROM notices WHERE user_id = ? ORDER BY created_at DESC LIMIT 60')
       .bind(u.id)
-      .all<{ id: string; kind: string; title: string; body: string; booking_id: string | null; read: number; created_at: number }>();
-    return c.json(rows.results.map((n) => ({ id: n.id, kind: n.kind, title: n.title, body: n.body, bookingId: n.booking_id, read: !!n.read, at: n.created_at })));
+      .all<{ id: string; kind: string; title: string; body: string; booking_id: string | null; request_id: string | null; read: number; created_at: number }>();
+    return c.json(rows.results.map((n) => ({ id: n.id, kind: n.kind, title: n.title, body: n.body, bookingId: n.booking_id, requestId: n.request_id, read: !!n.read, at: n.created_at })));
   });
 
   app.post('/api/notices/read', async (c) => {
