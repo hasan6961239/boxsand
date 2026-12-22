@@ -4,7 +4,7 @@
 |---|---|---|
 | نسخة العرض في المتصفح (بدون تنزيل) | **1.8.0** | [salati-demo.libyaos767.workers.dev](https://salati-demo.libyaos767.workers.dev) |
 | تطبيق أندرويد (APK) | **0.6.0** | [salati-0.6.0.apk](https://github.com/hasan6961239/boxsand/raw/claude/wedding-hall-booking-app-q7b595/halls-app/builds/salati-0.6.0.apk) |
-| تطبيق آيفون (IPA، غير موقّع) | **0.5.1** | [salati-0.5.1.ipa](https://github.com/hasan6961239/boxsand/raw/claude/wedding-hall-booking-app-q7b595/halls-app/builds/salati-0.5.1.ipa) |
+| تطبيق آيفون (IPA، غير موقّع) | **0.6.0** | [salati-0.6.0.ipa](https://github.com/hasan6961239/boxsand/raw/claude/wedding-hall-booking-app-q7b595/halls-app/builds/salati-0.6.0.ipa) |
 | نسخة العرض للويندوز (EXE) | **1.8.0** | [Salati-Demo-Setup-1.8.0.exe](https://github.com/hasan6961239/boxsand/raw/claude/wedding-hall-booking-app-q7b595/halls-app/builds/Salati-Demo-Setup-1.8.0.exe) |
 | نسخة العرض HTML | **1.8.0** | [salati-demo-1.8.0.html](https://github.com/hasan6961239/boxsand/blob/claude/wedding-hall-booking-app-q7b595/halls-app/builds/salati-demo-1.8.0.html) (زر التنزيل ⬇ في أعلى يمين الملف) |
 
@@ -38,11 +38,11 @@
 ومع الخادم المنشور (صفحة الويب): أكل من الزبون، المخازن المتعددة والتحويل بينها، نسبة العربون، ورقة «تأكيد حجز»
 و«عقد كامل»، وشعار الصالة في الأوراق المطبوعة. كل وحدة بمفتاح في لوحة المطوّرين.
 
-## آيفون: `salati-0.5.1.ipa`
+## آيفون: `salati-0.6.0.ipa`
 
 نفس التطبيق للآيفون (iOS 16.4 فما فوق)، **غير موقّع**: يُوقَّع بشهادة من يثبّته (مثلاً في تطبيق التوقيع على
 الهاتف)، ثم يُثبَّت. يُبنى على أجهزة ماك من GitHub عبر `.github/workflows/ios-ipa.yml`؛ لبناء نسخة جديدة
-عدّل `tools/ios-build-request.txt` وارفعه، فيُضاف الملف هنا تلقائياً بعد حوالي 15 دقيقة.
+عدّل `tools/ios-build-request.txt` وارفعه، فيُضاف الملف هنا تلقائياً بعد حوالي 40 دقيقة.
 
 - أجهزة GitHub عليها Xcode 26.3، و Expo SDK 58 مكتوب لـ Xcode 27؛ `tools/ios-xcode26-fixes.py` يصحّح السطر
   الوحيد الذي يرفضه Xcode 26. يُحذف حين يتوفر Xcode 27 على أجهزة البناء.
