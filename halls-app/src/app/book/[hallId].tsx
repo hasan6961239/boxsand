@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { KeyboardAvoidingView } from 'react-native';
 
-import { fromISO, toISO, todayISO } from '@/data/dates';
+import { firstBookable, fromISO, toISO } from '@/data/dates';
 import { useHall } from '@/data/hooks';
 import { ApiError, messageOf, type Hall, type ISO, type SlotChoice } from '@/data/model';
 import { choiceFromParams, isPeriodChoice, openWindow } from '@/data/slots';
@@ -28,7 +28,7 @@ function BookScreen() {
   const colors = useColors();
   const params = useLocalSearchParams<{ hallId: string; date?: string; periodId?: string; from?: string; to?: string }>();
   const hall = useHall(params.hallId);
-  const date = isDate(params.date) && params.date >= todayISO() ? params.date : null;
+  const date = isDate(params.date) && params.date >= firstBookable() ? params.date : null;
   const choice = choiceFromParams(params);
 
   // Back to the hall's page, on the same date when there is one, to choose again.

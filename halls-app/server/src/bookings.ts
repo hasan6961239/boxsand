@@ -1,7 +1,7 @@
 import { ERP_ALLOWED, purgeAuthFlows, type User } from './auth';
 import { sendPush } from './push';
 import { quote } from '../../src/data/pricing';
-import { LIVE, allowedFeatures, hallFeatures, loadHall, openToCustomers, openWindow, periodSpan, pricingHall, sellable, type HallBundle, type HallRow } from './halls';
+import { LIVE, allowedFeatures, firstForCustomers, hallFeatures, leastDeposit, loadHall, openToCustomers, openWindow, periodSpan, pricingHall, sellable, type HallBundle, type HallRow } from './halls';
 import { addDays, addWorkingMinutes, arDate, arDateSql, dayNumber, fail, int, isISO, isWorkingTime, localClock, num, phoneOf, str, uid, type Env, type ISO } from './util';
 
 export const MAX_ACTIVE_HOLDS = 2;
@@ -49,6 +49,9 @@ export type BookingRow = {
   decision_note: string | null;
   refund_due: number;
   refunded_at: number | null;
+  /** 1: a receipt was sent, but the hall says the money never came. */
+  deposit_missing?: number;
+  confirmed_at?: number | null;
   rating: number | null;
   receipt_uploads: number;
   receipt_sends: number;
@@ -126,6 +129,10 @@ const daysWord = (n: number) => (n === 2 ? 'يومين' : n <= 10 ? `${n} أيا
 /** A booking and every day booked with it. */
 const ALL_DAYS = '(id = ? OR group_id = ?)';
 
+/** A deposit is not given back once a booking was confirmed, unless the hall chooses to. */
+const isKept = (b: Pick<BookingRow, 'status' | 'confirmed_at' | 'refund_due' | 'refunded_at'> & { deposit: number }): boolean =>
+  b.status === 'cancelled' && !!b.confirmed_at && !b.refund_due && !b.refunded_at && b.deposit > 0;
+
 /** Where a booking's receipt photo is kept: one object per booking, replaced on re-upload. */
 export const receiptKey = (bookingId: string) => `receipts/${bookingId}`;
 
@@ -166,6 +173,12 @@ export const bookingOut = (b: BookingRow, groups?: Groups) => ({
   decisionNote: b.decision_note,
   refundDue: !!b.refund_due,
   refundedAt: b.refunded_at,
+  /** The hall took it once; a deposit it accepted cannot be said to have never come. */
+  confirmedAt: b.confirmed_at ?? null,
+  /** The hall says the money of the receipt never came: nothing to give back. */
+  depositMissing: !!b.deposit_missing,
+  /** Called off after it was confirmed, and the deposit stays with the hall, which may still choose to give it back. */
+  depositKept: isKept(b),
   rating: b.rating,
   eventTypeId: b.event_type_id ?? null,
   listPrice: b.list_price ?? b.price,
@@ -178,14 +191,52 @@ export const bookingOut = (b: BookingRow, groups?: Groups) => ({
   ],
 });
 
-/** A booking as sent to the apps, with its other days when it covers several. */
-export async function bookingFull(env: Env, b: BookingRow) {
-  return bookingOut(b, await groupsOf(env, [b]));
+/** Where a confirmed booking's money stands, all its days together, as the hall's accounts work it out. */
+export type BookingAccount = {
+  /** Food, what was asked of the hall, extra charges and damages, on top of the rent. */
+  extras: number;
+  /** Paid since the deposit, less what was given back. */
+  paid: number;
+  /** Still to pay; below zero when more was paid than asked. */
+  rest: number;
+};
+
+/** The accounts of these bookings that are confirmed, by the id of each one's first day. */
+export async function accountsOf(env: Env, rows: Pick<BookingRow, 'id' | 'group_id' | 'status'>[]): Promise<Map<string, BookingAccount>> {
+  const leads = [...new Set(rows.filter((r) => r.status === 'confirmed').map((r) => r.group_id ?? r.id))];
+  const out = new Map<string, BookingAccount>();
+  for (let i = 0; i < leads.length; i += 90) {
+    const part = leads.slice(i, i + 90);
+    const found = await env.DB
+      .prepare(
+        `SELECT l.id,
+                (SELECT COALESCE(SUM(x.price - x.deposit), 0) FROM bookings x WHERE (x.id = l.id OR x.group_id = l.id) AND x.status = 'confirmed') AS rent,
+                (SELECT COALESCE(SUM(f.qty * f.price), 0) FROM booking_food f JOIN bookings x ON x.id = f.booking_id WHERE x.id = l.id OR x.group_id = l.id)
+                + (SELECT COALESCE(SUM(amount), 0) FROM booking_charges WHERE booking_id = l.id)
+                + (SELECT COALESCE(SUM(qty * price), 0) FROM booking_requirements WHERE booking_id = l.id)
+                + (SELECT COALESCE(SUM(customer_share), 0) FROM booking_damages WHERE booking_id = l.id) AS extras,
+                (SELECT COALESCE(SUM(CASE kind WHEN 'in' THEN amount ELSE -amount END), 0) FROM booking_payments WHERE booking_id = l.id) AS paid
+         FROM bookings l WHERE l.id IN (${part.map(() => '?').join(', ')})`,
+      )
+      .bind(...part)
+      .all<{ id: string; rent: number; extras: number; paid: number }>();
+    for (const r of found.results) out.set(r.id, { extras: r.extras, paid: r.paid, rest: r.rent + r.extras - r.paid });
+  }
+  return out;
 }
 
-export async function bookingsOut(env: Env, rows: BookingRow[]) {
-  const groups = await groupsOf(env, rows);
-  return rows.map((b) => bookingOut(b, groups));
+/**
+ * A booking as sent to the apps, with its other days when it covers several.
+ * `money`: false for the hall's employees who may not see its accounts.
+ */
+export async function bookingFull(env: Env, b: BookingRow, money = true) {
+  return (await bookingsOut(env, [b], money ? () => true : () => false))[0];
+}
+
+/** `money`: which of them come with their account (null for the others). */
+export async function bookingsOut(env: Env, rows: BookingRow[], money: (b: BookingRow) => boolean = () => true) {
+  const [groups, accounts] = await Promise.all([groupsOf(env, rows), accountsOf(env, rows.filter(money))]);
+  return rows.map((b) => ({ ...bookingOut(b, groups), account: accounts.get(b.group_id ?? b.id) ?? null }));
 }
 
 export async function getBooking(env: Env, id: string): Promise<BookingRow> {
@@ -339,6 +390,7 @@ export function daysOf(b: HallBundle, body: NewBooking, today: ISO, staff = fals
   const one = (date: unknown, event: { eventTypeId?: unknown; eventType?: unknown }): DayChoice => {
     if (!isISO(date)) fail(400, 'BAD_DATE', 'تاريخ غير صالح.');
     if (!staff && (date as ISO) < today) fail(400, 'PAST', 'لا يمكن الحجز في تاريخ مضى.');
+    if (!staff && (date as ISO) < firstForCustomers(today)) fail(400, 'TOO_LATE', 'آخر موعد للحجز من التطبيق قبل المناسبة بيوم. لحجز اليوم اتصل بالصالة.');
     if (!staff && (date as ISO) > addDays(today, MAX_DAYS_AHEAD)) fail(400, 'TOO_FAR', 'يمكن الحجز حتى سنة مقدماً.');
     return { date: date as ISO, event: eventOf(b, event, staff) };
   };
@@ -382,7 +434,7 @@ export type NewBooking = {
 
 type NewRow = Omit<
   BookingRow,
-  'closed_by' | 'respond_by' | 'receipt_ref' | 'receipt_key' | 'receipt_method' | 'receipt_at' | 'decision_note' | 'refund_due' | 'refunded_at' | 'rating' | 'receipt_uploads' | 'receipt_sends' | 'receipt_file' | 'confirmed_at'
+  'closed_by' | 'deposit_missing' | 'respond_by' | 'receipt_ref' | 'receipt_key' | 'receipt_method' | 'receipt_at' | 'decision_note' | 'refund_due' | 'refunded_at' | 'rating' | 'receipt_uploads' | 'receipt_sends' | 'receipt_file' | 'confirmed_at'
 >;
 
 /**
@@ -461,7 +513,7 @@ async function rowsFor(
       event_type: d.event.name,
       price: slot.price,
       // Never more than the rent itself: a short hourly booking can cost less than the hall's deposit.
-      deposit: Math.min(hall.hall.deposit, slot.price),
+      deposit: leastDeposit(hall, d.event.id, slot.price),
       group_id: days.length > 1 ? lead : null,
       event_type_id: d.event.id,
       list_price: slot.list,
@@ -499,6 +551,13 @@ function takeDeposit(rows: NewRow[], v: unknown) {
     r.deposit += add;
     more -= add;
   }
+}
+
+/** A deadline that would outlast the start of the event ends with it. An event already begun (the hall's own entries) keeps its deadline. */
+function beforeEvent(env: Env, at: number, startAbs: number, now: number): number {
+  const clock = localClock(now, env.TIMEZONE);
+  const start = Math.floor(now / 60_000) * 60_000 + (startAbs - (dayNumber(clock.date) * 1440 + clock.minutes)) * 60_000;
+  return start > now ? Math.min(at, start) : at;
 }
 
 /** `agreed`: the price the hall gave for an occasion it does not list (see price_requests). */
@@ -557,6 +616,8 @@ export async function createBooking(env: Env, user: User, body: NewBooking, agre
   );
   if (agreed !== null) Object.assign(rows[0], { price: agreed, list_price: agreed, offer_id: null, event_type_id: null, deposit: Math.min(hall.hall.deposit, agreed) });
   if (allowedFeatures(hall.hall).openDeposit) takeDeposit(rows, body.deposit);
+  const until = beforeEvent(env, rows[0].expires_at!, rows[0].start_abs, now);
+  for (const r of rows) r.expires_at = until;
   await insertIfFree(env, rows, now);
   const id = rows[0].id;
   const when = rows.length > 1 ? `${daysWord(rows.length)} تبدأ يوم ${arDate(rows[0].date)}` : `يوم ${arDate(rows[0].date)}`;
@@ -647,8 +708,12 @@ export async function createManualBooking(env: Env, actor: User, hallId: string,
     true,
   );
   // The rent agreed with the customer, for a booking of one day; several days keep each day's own price.
-  if (agreed !== null && rows.length === 1) Object.assign(rows[0], { price: agreed, list_price: agreed, offer_id: null, deposit: Math.min(hall.hall.deposit, agreed) });
+  if (agreed !== null && rows.length === 1) Object.assign(rows[0], { price: agreed, list_price: agreed, offer_id: null, deposit: leastDeposit(hall, rows[0].event_type_id, agreed) });
   if (card) for (const r of rows) r.deposit = 0;
+  if (!confirmed) {
+    const until = beforeEvent(env, rows[0].expires_at!, rows[0].start_abs, now);
+    for (const r of rows) r.expires_at = until;
+  }
   await insertIfFree(env, rows, now);
   const lead = rows[0].id;
   await env.DB.batch([
@@ -704,7 +769,7 @@ export async function submitReceipt(env: Env, user: User, askedId: string, body:
           `UPDATE bookings SET status = 'review', expires_at = NULL, respond_by = ?, receipt_ref = ?, receipt_key = ?, receipt_method = ?, receipt_at = ?,
                   receipt_file = COALESCE(?, receipt_file), receipt_sends = receipt_sends + 1 WHERE ${ALL_DAYS} AND status = 'tentative'`,
         )
-        .bind(addWorkingMinutes(now, hall.hall.respond_minutes, hall.hall.work_from, hall.hall.work_to, env.TIMEZONE), ...receipt, id, id)
+        .bind(beforeEvent(env, addWorkingMinutes(now, hall.hall.respond_minutes, hall.hall.work_from, hall.hall.work_to, env.TIMEZONE), b.start_abs, now), ...receipt, id, id)
         .run()
     : // A correction. The hall's time to answer keeps running from the first receipt: sending again buys no delay.
       await env.DB
@@ -857,14 +922,30 @@ export async function deleteAccount(env: Env, user: User): Promise<void> {
   await dropReceipts(env, [...removed, ...(results[5].results as ReceiptFile[])]).catch((e) => console.error('receipt clean-up failed', e));
 }
 
-export async function decide(env: Env, actor: User, askedId: string, decision: unknown, noteRaw: unknown): Promise<BookingRow> {
+/** What the hall says about the deposit while closing a booking. */
+export type DepositWord = {
+  /** Before confirming: did the money of the receipt come? Left out, it is taken to have come. */
+  received?: unknown;
+  /** After confirming: the hall chooses to give the deposit back. Left out, it stays with the hall. */
+  refund?: unknown;
+};
+
+const NEVER_CAME = 'لم يصل العربون إلى حساب الصالة.';
+const PROVE_IT = ' إن كنت قد حوّلته فتواصل مع الصالة ومعك الإيصال.';
+
+export async function decide(env: Env, actor: User, askedId: string, decision: unknown, noteRaw: unknown, word: DepositWord = {}): Promise<BookingRow> {
   // The answer is for the whole booking, every day of it.
   const b = await leadOf(env, await getBooking(env, askedId));
   const id = b.id;
   const when = await whenOf(env, b);
   const note = str(noteRaw, 200) || null;
   const hall = await loadHall(env, b.hall_id);
-  const sent = b.receipt_at !== null;
+  const wasConfirmed = b.status === 'confirmed';
+  const sent = b.receipt_at !== null && !wasConfirmed;
+  const missing = sent && word.received === false;
+  // Money that came for a booking never confirmed goes back. Once confirmed it stays, unless the hall chooses otherwise.
+  const owed = wasConfirmed ? word.refund === true && b.deposit > 0 : sent && !missing;
+  const about = missing ? PROVE_IT : owed ? ' سترجّع لك الصالة العربون.' : wasConfirmed && b.deposit > 0 ? ' العربون لا يُرجَع بعد تأكيد الحجز. تواصل مع الصالة لأي استفسار.' : '';
   let sql: string;
   let binds: unknown[];
   let toCustomer: [string, string];
@@ -875,37 +956,63 @@ export async function decide(env: Env, actor: User, askedId: string, decision: u
     toCustomer = ['تم تأكيد حجزك', `أكّدت ${hall.hall.name} استلام العربون. موعدكم ${when} محفوظ.`];
   } else if (decision === 'reject') {
     if (b.status !== 'tentative' && b.status !== 'review') fail(409, 'STATE', 'لا يمكن رفض هذا الحجز في حالته الحالية.');
-    sql = `UPDATE bookings SET status = 'rejected', closed_by = 'hall', expires_at = NULL, respond_by = NULL, decision_note = ?, refund_due = ? WHERE ${ALL_DAYS} AND status IN ('tentative', 'review')`;
-    binds = [note, sent ? 1 : 0, id, id];
-    toCustomer = ['لم يُقبل الحجز', (note ?? `تعذّر على ${hall.hall.name} قبول الحجز.`) + (sent ? ' سترجّع لك الصالة العربون.' : '')];
+    sql = `UPDATE bookings SET status = 'rejected', closed_by = 'hall', expires_at = NULL, respond_by = NULL, decision_note = ?, refund_due = ?, deposit_missing = ? WHERE ${ALL_DAYS} AND status IN ('tentative', 'review')`;
+    binds = [note ?? (missing ? NEVER_CAME : null), owed ? 1 : 0, missing ? 1 : 0, id, id];
+    toCustomer = ['لم يُقبل الحجز', sentence(note ?? (missing ? NEVER_CAME : `تعذّر على ${hall.hall.name} قبول الحجز.`)) + about];
   } else if (decision === 'cancel') {
     if (b.status !== 'tentative' && b.status !== 'review' && b.status !== 'confirmed') fail(409, 'STATE', 'هذا الحجز غير نشط.');
-    const owed = b.source === 'app' && (sent || b.status === 'confirmed') ? 1 : 0;
-    sql = `UPDATE bookings SET status = 'cancelled', closed_by = 'hall', expires_at = NULL, respond_by = NULL, decision_note = ?, refund_due = ? WHERE ${ALL_DAYS} AND status IN ('tentative', 'review', 'confirmed')`;
-    binds = [note, owed, id, id];
-    toCustomer = ['أُلغي الحجز من طرف الصالة', (note ?? `ألغت ${hall.hall.name} حجز ${when}.`) + (owed ? ' سترجّع لك الصالة العربون.' : '')];
+    // Only while it is still what was read above: the deposit's fate depends on it.
+    sql = `UPDATE bookings SET status = 'cancelled', closed_by = 'hall', expires_at = NULL, respond_by = NULL, decision_note = ?, refund_due = ?, deposit_missing = ? WHERE ${ALL_DAYS} AND status = ?`;
+    binds = [note ?? (missing ? NEVER_CAME : null), owed ? 1 : 0, missing ? 1 : 0, id, id, b.status];
+    toCustomer = ['أُلغي الحجز من طرف الصالة', sentence(note ?? (missing ? NEVER_CAME : `ألغت ${hall.hall.name} حجز ${when}.`)) + about];
   } else {
     return fail(400, 'BAD_DECISION', 'إجراء غير معروف.');
   }
   const res = await env.DB.prepare(sql).bind(...binds).run();
   if (res.meta.changes < 1) fail(409, 'STATE', 'تغيّرت حالة الحجز. حدّث الصفحة.');
-  const extra = [audit(env, actor, `booking.${decision}`, id, note ?? '')];
+  const extra = [audit(env, actor, `booking.${decision}`, id, [note ?? '', missing ? 'لم يصل العربون' : wasConfirmed && b.deposit > 0 ? (owed ? 'يُرجع العربون' : 'لا يُرجع العربون') : ''].filter(Boolean).join(' · '))];
   if (b.user_id) extra.push(notice(env, b.user_id, toCustomer[0], toCustomer[1], id));
   await env.DB.batch(extra);
   await sendPush(env, [b.user_id], { title: toCustomer[0], body: toCustomer[1], bookingId: id });
   return getBooking(env, id);
 }
 
+/** A note typed by the hall, closed with a full stop so what follows reads as its own sentence. */
+const sentence = (s: string) => (/[.!؟…]$/.test(s) ? s : `${s}.`);
+
+/** The hall gave the deposit back: one it owed, or one it could have kept. */
 export async function markRefunded(env: Env, actor: User, askedId: string): Promise<BookingRow> {
   const b = await leadOf(env, await getBooking(env, askedId));
   const id = b.id;
-  if (!b.refund_due) fail(409, 'STATE', 'لا يوجد عربون مستحق الإرجاع لهذا الحجز.');
+  if (!b.refund_due && !isKept(b)) fail(409, 'STATE', 'لا يوجد عربون يُرجَع لهذا الحجز.');
   const now = Date.now();
-  await env.DB.prepare(`UPDATE bookings SET refund_due = 0, refunded_at = ? WHERE ${ALL_DAYS} AND refund_due = 1`).bind(now, id, id).run();
+  const res = await env.DB
+    .prepare(`UPDATE bookings SET refund_due = 0, refunded_at = ? WHERE ${ALL_DAYS} AND refunded_at IS NULL AND (refund_due = 1 OR (status = 'cancelled' AND confirmed_at IS NOT NULL))`)
+    .bind(now, id, id)
+    .run();
+  if (res.meta.changes < 1) fail(409, 'STATE', 'تغيّرت حالة الحجز. حدّث الصفحة.');
   const extra = [audit(env, actor, 'booking.refunded', id)];
   if (b.user_id) extra.push(notice(env, b.user_id, 'أُرجع العربون', 'سجّلت الصالة أنها أرجعت لك العربون. تواصل معها إن لم يصلك.', id));
   await env.DB.batch(extra);
   await sendPush(env, [b.user_id], { title: 'أُرجع العربون', body: 'سجّلت الصالة أنها أرجعت لك العربون.', bookingId: id });
+  return getBooking(env, id);
+}
+
+/** The hall owes nothing: a receipt was sent, but the money never came. Only for a booking it never confirmed. */
+export async function markMissing(env: Env, actor: User, askedId: string): Promise<BookingRow> {
+  const b = await leadOf(env, await getBooking(env, askedId));
+  const id = b.id;
+  if (b.confirmed_at) fail(409, 'STATE', 'أكّدت الصالة استلام هذا العربون من قبل.');
+  const res = await env.DB
+    .prepare(`UPDATE bookings SET refund_due = 0, deposit_missing = 1 WHERE ${ALL_DAYS} AND refund_due = 1 AND confirmed_at IS NULL`)
+    .bind(id, id)
+    .run();
+  if (res.meta.changes < 1) fail(409, 'STATE', 'لا يوجد عربون يُرجَع لهذا الحجز.');
+  const [title, body] = ['العربون لم يصل إلى الصالة', `تقول الصالة إن عربون الحجز ${b.code} لم يصل إلى حسابها.${PROVE_IT}`];
+  const extra = [audit(env, actor, 'booking.missing', id)];
+  if (b.user_id) extra.push(notice(env, b.user_id, title, body, id));
+  await env.DB.batch(extra);
+  await sendPush(env, [b.user_id], { title, body, bookingId: id });
   return getBooking(env, id);
 }
 

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { addMonths, openingMonth, todayISO } from "@/data/dates";
+import { addMonths, firstBookable, openingMonth, todayISO } from "@/data/dates";
 import {
   useCities,
   useCity,
@@ -275,6 +275,7 @@ export default function Home() {
               : toast("يمكن الحجز حتى سنة مقدماً")
           }
           days={undefined}
+          first={firstBookable()}
           selected={picked}
           onSelect={setPicked}
         />

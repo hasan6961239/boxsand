@@ -66,7 +66,8 @@ export type PeriodRow = {
   enabled: number;
 };
 
-export type EventTypeRow = { id: string; hall_id: string; name: string; position: number; active: number };
+/** `deposit`: the least deposit for this occasion; null for the hall's own. */
+export type EventTypeRow = { id: string; hall_id: string; name: string; position: number; active: number; deposit: number | null };
 export type EventPriceRow = { hall_id: string; event_type_id: string; period_id: string; price: number; special_price: number };
 export type OfferRow = {
   id: string;
@@ -88,14 +89,14 @@ export const FEATURES = [
   'eventPricing', 'offers', 'multiDay', 'erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes',
   'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries',
   'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore',
-  'suppliers', 'damages', 'openDeposit', 'askPrice', 'restReminder',
+  'suppliers', 'damages', 'openDeposit', 'askPrice', 'restReminder', 'eventDeposit',
 ] as const;
 /** Parts that work as soon as the developers allow them: the hall has no switch of its own for these. */
 export const SYSTEM_FEATURES: readonly Feature[] = [
   'erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes',
   'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries',
   'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore',
-  'suppliers', 'damages', 'openDeposit', 'askPrice', 'restReminder',
+  'suppliers', 'damages', 'openDeposit', 'askPrice', 'restReminder', 'eventDeposit',
 ];
 export type Feature = (typeof FEATURES)[number];
 
@@ -144,6 +145,7 @@ export function hallFeatures(h: Pick<HallRow, 'features' | 'options'>): Record<F
     openDeposit: allowed.openDeposit,
     askPrice: allowed.askPrice,
     restReminder: allowed.restReminder,
+    eventDeposit: allowed.eventDeposit,
   };
 }
 
@@ -237,6 +239,13 @@ export const sellable = (b: HallBundle) => b.periods.filter((p) => p.active && p
 /** The occasion that has no price of its own: customers ask the hall for one (see price_requests). */
 export const OTHER_EVENT = 'مناسبة أخرى';
 
+/** What an occasion asks for as its least deposit, where the developers allow a hall one per occasion. */
+const ownDeposit = (h: Pick<HallRow, 'features'>, t: EventTypeRow | undefined): number | null => (allowedFeatures(h).eventDeposit && t?.deposit ? t.deposit : null);
+
+/** The least deposit for a day's booking: its occasion's or the hall's, and never more than the rent itself. */
+export const leastDeposit = (b: HallBundle, eventTypeId: string | null, price: number): number =>
+  Math.min(ownDeposit(b.hall, b.eventTypes.find((t) => t.id === eventTypeId)) ?? b.hall.deposit, price);
+
 /** The occasions a customer can book at a price already set. */
 const pricedTypes = (b: HallBundle) => {
   if (!hallFeatures(b.hall).eventPricing) return [];
@@ -284,7 +293,7 @@ export function pricingOf(b: HallBundle, today: ISO) {
   const types = new Set(b.eventTypes.map((t) => t.id));
   return {
     features: { eventPricing: f.eventPricing, offers: f.offers, multiDay: f.multiDay },
-    eventTypes: f.eventPricing ? b.eventTypes.map((t) => ({ id: t.id, name: t.name })) : [],
+    eventTypes: f.eventPricing ? b.eventTypes.map((t) => ({ id: t.id, name: t.name, deposit: ownDeposit(b.hall, t) })) : [],
     eventPrices: f.eventPricing
       ? b.eventPrices
           .filter((e) => types.has(e.event_type_id))
@@ -373,6 +382,7 @@ export function ownerHall(b: HallBundle) {
     eventTypesAll: b.eventTypes.map((t) => ({
       id: t.id,
       name: t.name,
+      deposit: ownDeposit(b.hall, t),
       prices: b.eventPrices.filter((e) => e.event_type_id === t.id).map((e) => ({ periodId: e.period_id || null, price: e.price, specialPrice: e.special_price })),
     })),
     offersAll: b.offers.map(offerOut),
@@ -416,8 +426,14 @@ export async function blocksFor(env: Env, hallIds: string[], from: ISO, to: ISO)
   return rows.results;
 }
 
-/** One day of one hall, worked out in memory from rows already fetched. */
-export function dayOf(b: HallBundle, date: ISO, today: ISO, bookings: LiveBooking[], blocks: BlockRow[]): DayAvailability {
+/** The first date customers may book: tomorrow. The day itself is the hall's own to fill, by phone or at the door. */
+export const firstForCustomers = (today: ISO): ISO => addDays(today, 1);
+
+/**
+ * One day of one hall, worked out in memory from rows already fetched.
+ * `first`: the first date that can still be booked, by whoever asks.
+ */
+export function dayOf(b: HallBundle, date: ISO, first: ISO, bookings: LiveBooking[], blocks: BlockRow[]): DayAvailability {
   const h = b.hall;
   const base = dayNumber(date) * 1440;
   const mine = bookings.filter((x) => x.hall_id === h.id);
@@ -436,7 +452,7 @@ export function dayOf(b: HallBundle, date: ISO, today: ISO, bookings: LiveBookin
       }))
       .sort((a, c) => a.from - c.from);
     out.busy = taken;
-    if (date < today) out.state = 'past';
+    if (date < first) out.state = 'past';
     else if (wholeDayBlocked) out.state = 'blocked';
     else if (taken.length === 0) out.state = 'free';
     else {
@@ -469,7 +485,7 @@ export function dayOf(b: HallBundle, date: ISO, today: ISO, bookings: LiveBookin
     out.periods[p.id] = state;
   }
   const states = Object.values(out.periods);
-  if (date < today) out.state = 'past';
+  if (date < first) out.state = 'past';
   else if (states.length === 0) out.state = 'blocked';
   else if (states.every((s) => s === 'free')) out.state = 'free';
   else if (states.some((s) => s === 'free')) out.state = 'partial';
@@ -498,11 +514,11 @@ export function byHall<T extends { hall_id: string }>(rows: T[]): (hallId: strin
 
 export const LOOKAHEAD_DAYS = 120;
 
-/** First date from today on which the hall can still be booked. */
-export function nextFree(b: HallBundle, today: ISO, bookings: LiveBooking[], blocks: BlockRow[]): ISO | null {
+/** The first date, from `first` on, on which the hall can still be booked. */
+export function nextFree(b: HallBundle, first: ISO, bookings: LiveBooking[], blocks: BlockRow[]): ISO | null {
   for (let i = 0; i < LOOKAHEAD_DAYS; i++) {
-    const date = addDays(today, i);
-    if (hasFree(dayOf(b, date, today, bookings, blocks))) return date;
+    const date = addDays(first, i);
+    if (hasFree(dayOf(b, date, first, bookings, blocks))) return date;
   }
   return null;
 }

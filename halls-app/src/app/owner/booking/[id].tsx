@@ -7,7 +7,7 @@ import { todayISO } from '@/data/dates';
 import { fmtDateLong, fmtPhone, guestsLine, money, relDay } from '@/data/format';
 import { useBooking, useSession } from '@/data/hooks';
 import { ApiError, type BookingDetail } from '@/data/model';
-import { bookingSlot } from '@/data/slots';
+import { bookingSlot, restOf } from '@/data/slots';
 import { closedByText, GroupDays, RefundTag, Ticket, useRemaining } from '@/features/booking';
 import { ContactButtons } from '@/features/owner';
 import { Banner } from '@/features/ownerside/Banner';
@@ -70,7 +70,7 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
   const late = isOver(answerLeft);
   const manual = b.source === 'manual';
   const upcoming = b.date >= todayISO();
-  const rest = Math.max(0, b.price - b.deposit);
+  const rest = restOf(b);
   const ended = closedByText(b);
   // The system's own note only repeats what closedByText already says.
   const reason = b.closedBy === 'hall' ? b.decisionNote : null;
@@ -146,7 +146,11 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
             tone="amber"
             icon={HandCoins}
             title={`على الصالة إرجاع العربون: ${money(b.deposit)}`}
-            text="حوّل الزبون العربون ولم يتم الحجز، فالمبلغ دَين له على الصالة. أرجعه إليه ثم سجّل ذلك هنا ليصله إشعار."
+            text={
+              b.confirmedAt
+                ? 'قرّرت الصالة إرجاع العربون لهذا الحجز الملغى. أرجعه إلى الزبون ثم سجّل ذلك هنا ليصله إشعار.'
+                : 'حوّل الزبون العربون ولم يتم الحجز، فالمبلغ دَين له على الصالة. أرجعه إليه ثم سجّل ذلك هنا ليصله إشعار. وإن لم يصلكم المبلغ أصلاً فاضغطوا الزر واختاروا «لم يصلنا».'
+            }
           >
             {answers ? <Button label="سجّلت إرجاع العربون" variant="dark" size="md" onPress={() => setRefunding(true)} /> : null}
           </Banner>
@@ -157,6 +161,19 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
             <T v="small" color="ink2">
               {money(b.deposit)}، {momentText(b.refundedAt)}.
             </T>
+          </Card>
+        ) : b.depositMissing ? (
+          <Note text="العربون لم يصل إلى حساب الصالة، فلا شيء عليها إرجاعه. عرف الزبون ذلك، وطُلب منه أن يتواصل معكم بالإيصال إن كان قد حوّله." />
+        ) : b.depositKept ? (
+          <Card style={{ gap: space.md }}>
+            <View style={{ gap: 6 }}>
+              <RefundTag booking={b} />
+              <T v="h3">العربون باقٍ عند الصالة: {money(b.deposit)}</T>
+              <T v="small" color="ink2">
+                أُلغي الحجز بعد تأكيده، فلا يُرجَع العربون إلا إذا قرّرت الصالة ذلك.
+              </T>
+            </View>
+            {answers ? <Button label="أرجعنا العربون للزبون" variant="outline" size="md" onPress={() => setRefunding(true)} /> : null}
           </Card>
         ) : null}
 
@@ -188,7 +205,7 @@ function Body({ booking: b, onRefresh }: { booking: BookingDetail; onRefresh: ()
           <Row label={b.group && b.group.days.length > 1 ? `الإيجار · ${b.group.days.length} أيام` : 'الإيجار'} value={money(b.price)} />
           <Row label="العربون" value={money(b.deposit)} />
           {/* Only while the booking stands: nothing is left to pay on one that is over. */}
-          {ended || accounts ? null : <Row label="الباقي على الزبون" value={money(rest)} strong />}
+          {ended || accounts || rest === null ? null : <Row label="الباقي على الزبون" value={money(Math.max(0, rest))} strong />}
           {b.notes ? (
             <View style={{ paddingTop: 8 }}>
               <T v="small" color="ink2">

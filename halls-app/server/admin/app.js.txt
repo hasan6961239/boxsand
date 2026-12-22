@@ -23,6 +23,9 @@ function h(tag, attrs, ...children) {
   return el;
 }
 
+/** Puts these in place of what the element holds, leaving out the empty ones (the browser would write them as "null"). */
+const fill = (el, ...children) => el.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+
 let toastTimer;
 function toast(text) {
   const t = document.getElementById('toast');
@@ -127,7 +130,7 @@ const STATUS = {
   expired: ['انتهت المهلة', ''],
 };
 const PLAN = { trial: 'تجربة مجانية', monthly: 'اشتراك شهري', yearly: 'اشتراك سنوي', commission: 'نسبة على الحجز', suspended: 'موقوفة' };
-const AUDIENCE = { women: 'نسائية', men: 'رجالية', both: 'رجال ونساء' };
+const AUDIENCE = { women: 'نسائية', men: 'رجالية', both: 'رجال أو نساء' };
 // The hall's colour as the app draws it (the light theme's fill), and its name.
 const ACCENTS = {
   wine: ['نبيذي', '#8C2F45'], emerald: ['زمردي', '#1F6B4F'], navy: ['كحلي', '#24406B'], plum: ['برقوقي', '#6A3572'],
@@ -144,7 +147,7 @@ const AMENITIES = {
 };
 const ACTIONS = {
   'booking.confirm': 'تأكيد حجز', 'booking.reject': 'رفض حجز', 'booking.cancel': 'إلغاء حجز', 'booking.manual': 'حجز يدوي',
-  'booking.refunded': 'إرجاع عربون', 'booking.unanswered': 'إلغاء لعدم الرد', 'hall.update': 'تعديل صالة', 'hall.create': 'إضافة صالة',
+  'booking.refunded': 'إرجاع عربون', 'booking.missing': 'عربون لم يصل', 'booking.unanswered': 'إلغاء لعدم الرد', 'hall.update': 'تعديل صالة', 'hall.create': 'إضافة صالة',
   'hall.delete': 'حذف صالة', 'hall.block': 'إغلاق يوم', 'hall.photo.add': 'إضافة صورة', 'hall.photo.remove': 'حذف صورة', 'hall.logo': 'رفع شعار الصالة', 'hall.logo.remove': 'حذف شعار الصالة',
   'hall.member.add': 'ربط صاحب صالة', 'hall.member.remove': 'فك ربط صاحب صالة', 'user.update': 'تعديل حساب',
   'booking.account_deleted': 'حذف الزبون حسابه وله عربون', 'hall.unstaffed': 'صالة بلا مدير',
@@ -215,6 +218,81 @@ function dialog(title, body, actions) {
   document.body.append(d);
   d.showModal();
   return d;
+}
+
+/* ───────────── closing a booking, and its deposit (the halls' page uses these too) ───────────── */
+
+/** The whole booking's deposit: one of several days is a row per day. */
+const depositOf = (b) => b.group?.deposit ?? b.deposit;
+
+/** Where the deposit of a booking that is over stands, in words; empty when there is nothing to say. */
+const depositState = (b) =>
+  b.refundDue ? 'على الصالة إرجاعه للزبون'
+    : b.refundedAt ? `أُرجع ${fmtWhen(b.refundedAt)}`
+      : b.depositMissing ? 'لم يصل إلى حساب الصالة'
+        : b.depositKept ? 'باقٍ عند الصالة، لا يُرجَع' : '';
+
+/** Two or three answers of which one is chosen, each a radio button in words. */
+const choices = (name, options, onPick, chosen) => h('div', { class: 'grid', style: 'gap:6px' }, options.map(([v, label]) =>
+  h('label', { class: 'check' }, h('input', { type: 'radio', name, checked: v === chosen, onchange: () => onPick(v) }), label)));
+
+/**
+ * Turns a request down or calls a booking off, with the reason the customer
+ * reads. Before it was confirmed the hall says whether the money of the receipt
+ * came; after, the deposit stays, unless the hall chooses to give it back.
+ */
+function closeBooking(b, decision, after) {
+  const rejects = decision === 'reject';
+  const amount = depositOf(b);
+  const asks = amount <= 0 ? null : b.status === 'confirmed' ? 'refund' : b.receipt ? 'received' : null;
+  let word = {};
+  const says = h('p', { class: 'small muted', style: 'margin:0' });
+  const pick = (v) => {
+    word = { [asks]: v };
+    says.textContent = v
+      ? `يُسجَّل العربون (${money(amount)}) على الصالة حتى تُرجعه للزبون.`
+      : asks === 'refund' ? 'العربون يبقى عند الصالة، ويُبلَّغ الزبون بأنه لا يُرجَع بعد التأكيد.' : 'لا يُسجَّل على الصالة شيء، ويُطلب من الزبون أن يتواصل معها بالإيصال إن كان قد حوّله.';
+  };
+  if (asks === 'refund') pick(false);
+  const note = h('textarea', { maxlength: 200, placeholder: rejects ? 'مثال: اليوم محجوز خارج التطبيق' : 'مثال: بطلب من الزبون' });
+  const days = b.group ? `تعود الأيام كلها (${b.group.days.length}) متاحة لغيره` : `يعود ${fmtDay(b.date)} متاحاً لغيره`;
+  const d = dialog(rejects ? 'رفض الطلب؟' : 'إلغاء الحجز؟',
+    h('div', { class: 'grid' },
+      h('p', { class: 'muted', style: 'margin:0' }, `${days}. ${b.source === 'manual' ? 'هذا حجز أدخلته الصالة، فلا يصل الزبون إشعار.' : `يصل الزبون إشعار ${rejects ? 'بالرفض' : 'بالإلغاء'}.`}`),
+      asks === 'received' ? h('div', { class: 'grid', style: 'gap:6px' }, h('b', {}, `هل وصل العربون (${money(amount)}) إلى حساب الصالة؟`), choices('received', [[true, 'نعم، وصل'], [false, 'لا، لم يصل']], pick, null), says) : null,
+      asks === 'refund' ? h('div', { class: 'grid', style: 'gap:6px' }, h('b', {}, `العربون (${money(amount)})`), choices('refund', [[false, 'يبقى عند الصالة ولا يُرجَع'], [true, 'الصالة تُرجعه للزبون']], pick, false), says) : null,
+      field('السبب (يظهر للزبون)', note)),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
+      h('button', { class: 'btn danger', onclick: async () => {
+        if (asks === 'received' && word.received === undefined) return toast('اختر أولاً: هل وصل العربون إلى حساب الصالة؟');
+        const done = await run(() => api('POST', `/api/owner/bookings/${b.id}/decision`, { decision, note: note.value.trim() || undefined, ...word }), rejects ? 'رُفض الطلب' : 'أُلغي الحجز');
+        if (done) { d.close(); after(); }
+      } }, rejects ? 'رفض الطلب' : 'إلغاء الحجز')]);
+}
+
+/**
+ * What became of a deposit after the booking was over: given back, or, for one
+ * the hall never confirmed, never received at all.
+ */
+function settleDeposit(b, after) {
+  const mayMiss = b.refundDue && !b.confirmedAt;
+  let missing = false;
+  const text = h('p', { class: 'muted', style: 'margin:0' });
+  const ok = h('button', { class: 'btn primary', onclick: async () => {
+    const done = await run(() => api('POST', `/api/owner/bookings/${b.id}/${missing ? 'missing' : 'refunded'}`), missing ? 'سُجّل أن العربون لم يصل' : 'سُجّل إرجاع العربون');
+    if (done) { d.close(); after(); }
+  } });
+  const draw = (v) => {
+    missing = v;
+    text.textContent = v
+      ? `راجع كشف الحساب أولاً. يُشطب الدَّين (${money(depositOf(b))}) عن الصالة، ويصل ${b.customerName} إشعار بأن المبلغ لم يصل، ليتواصل معها بالإيصال إن كان قد حوّله.`
+      : `سجّل الإرجاع بعد أن يصل ${money(depositOf(b))} إلى ${b.customerName} فعلاً. يصله إشعار بذلك.`;
+    ok.textContent = v ? 'لم يصل العربون' : 'نعم، أُرجع';
+  };
+  const d = dialog('العربون',
+    h('div', { class: 'grid' }, mayMiss ? choices('deposit', [[false, 'أُرجع للزبون'], [true, 'لم يصل إلى حساب الصالة أصلاً']], draw, false) : null, text),
+    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'), ok]);
+  draw(false);
 }
 
 /* ───────────── sign-in ───────────── */
@@ -1057,11 +1135,12 @@ async function hallEditor(id) {
     suppliers: ['الموردون والمشتريات', 'الموردون وفواتيرهم بأصنافها: ما يدخل المخزن وما يُحسب مصروفاً، الدفعات والآجل، وكشف حساب كل مورد'],
     openDeposit: ['الزبون يكتب مبلغ العربون', 'يختار الزبون كم يحوّل عربوناً، والصالة تحدّد أقل مبلغ. وهو مطفأ: مبلغ ثابت تحدّده الصالة'],
     askPrice: ['طلب سعر لمناسبة أخرى', 'الزبون يكتب مناسبة ليست في القائمة ويرسل طلباً، والصالة تردّ بالسعر ليكمل الحجز'],
+    eventDeposit: ['عربون لكل مناسبة', 'تحدّد الصالة أقل عربون لكل مناسبة (العرس غير الخطوبة). وهو مطفأ: عربون واحد لكل المناسبات'],
     restReminder: ['تذكير الزبون بالمبلغ الباقي', 'إشعار للزبون قبل مناسبته بأيام تحدّدها الصالة، فيه المبلغ الباقي عليه'],
     damages: ['الأضرار', 'ما انكسر أو ضاع في مناسبة: نصيب الزبون على فاتورة حجزه، ونصيب الصالة مصروف صيانة'],
   };
   // Parts that work as soon as they are allowed: the hall has no switch of its own for them.
-  const SYSTEM = ['erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes', 'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries', 'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore', 'suppliers', 'damages', 'openDeposit', 'askPrice', 'restReminder'];
+  const SYSTEM = ['erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes', 'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries', 'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore', 'suppliers', 'damages', 'openDeposit', 'askPrice', 'eventDeposit', 'restReminder'];
   const allowedBoxes = {};
   const onBoxes = {};
   const featureRows = Object.entries(FEATURE_TEXT).map(([k, [title, text]]) => {
@@ -1240,6 +1319,7 @@ function bookingDialog(b, reload) {
   const line = (k, v) => h('div', { class: 'kv' }, h('span', { class: 'muted small' }, k), h('span', {}, v));
   const act = async (fn, msg) => { if (await run(fn, msg)) { d.close(); (reload ?? route)(); } };
   const decide = (decision, label, cls) => h('button', { class: `btn sm ${cls}`, onclick: () => act(() => api('POST', `/api/owner/bookings/${b.id}/decision`, { decision }), 'تم') }, label);
+  const closes = (decision, label) => h('button', { class: 'btn sm danger', onclick: () => { d.close(); closeBooking(b, decision, reload ?? route); } }, label);
   const live = ['tentative', 'review', 'confirmed'].includes(b.status);
   const d = dialog(`حجز ${b.code}`,
     h('div', { class: 'grid' },
@@ -1254,7 +1334,7 @@ function bookingDialog(b, reload) {
         b.respondBy ? line('مهلة ردّ الصالة', fmtWhen(b.respondBy)) : null,
         b.receipt ? line('رقم الحوالة', b.receipt.reference ?? '—') : null,
         b.receipt ? line('أُرسل الإيصال', fmtWhen(b.receipt.at)) : null,
-        b.refundedAt ? line('أُرجع العربون', fmtWhen(b.refundedAt)) : null,
+        depositState(b) ? line('العربون بعد الإغلاق', depositState(b)) : null,
         b.decisionNote ? line('ملاحظة', b.decisionNote) : null,
         b.notes ? line('ملاحظات الزبون', b.notes) : null,
         line('أُنشئ', fmtWhen(b.createdAt)),
@@ -1263,10 +1343,10 @@ function bookingDialog(b, reload) {
     ),
     [
       live ? h('button', { class: 'btn sm', onclick: () => { d.close(); editBooking(b, reload); } }, 'تعديل الحجز') : null,
-      b.refundDue ? h('button', { class: 'btn sm primary', onclick: () => act(() => api('POST', `/api/owner/bookings/${b.id}/refunded`), 'سُجّل إرجاع العربون') }, 'تم إرجاع العربون') : null,
+      b.refundDue || b.depositKept ? h('button', { class: `btn sm ${b.refundDue ? 'primary' : ''}`, onclick: () => { d.close(); settleDeposit(b, reload ?? route); } }, b.refundDue && !b.confirmedAt ? 'العربون: أُرجع أو لم يصل' : 'أُرجع العربون') : null,
       b.status === 'tentative' || b.status === 'review' ? decide('confirm', 'تأكيد', 'primary') : null,
-      b.status === 'tentative' || b.status === 'review' ? decide('reject', 'رفض', 'danger') : null,
-      live ? decide('cancel', 'إلغاء الحجز', 'danger') : null,
+      b.status === 'tentative' || b.status === 'review' ? closes('reject', 'رفض') : null,
+      live ? closes('cancel', 'إلغاء الحجز') : null,
       h('button', { class: 'btn sm', onclick: () => d.close() }, 'إغلاق'),
     ],
   );
@@ -1653,7 +1733,8 @@ async function boot() {
 window.addEventListener('hashchange', route);
 
 export {
-  store, h, toast, ApiError, api, run, MONTHS, DAYS, money, num, fmtDay, fmtWhen, toTime, fromTime, clock,
+  depositOf, depositState, closeBooking, settleDeposit,
+  store, h, fill, toast, ApiError, api, run, MONTHS, DAYS, money, num, fmtDay, fmtWhen, toTime, fromTime, clock,
   STATUS, PLAN, AUDIENCE, ACCENTS, AMENITIES, statusTag, slotText, MARK, field, dialog, signOut, icon,
   pageHead, loading, receiptView, todayLocal, barList, dayLabel, hideTip, shrink,
 };

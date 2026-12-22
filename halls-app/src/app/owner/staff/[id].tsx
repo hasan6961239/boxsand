@@ -238,7 +238,7 @@ function StaffForm({ hallId, member: s }: { hallId: string; member: StaffMember 
             <View style={{ flex: 1 }}>
               <T v="bodyM">يعمل حالياً</T>
               <T v="small" color="ink2">
-                الموقوف لا يُوزَّع على المناسبات، ولا يدخل للتطبيق.
+                الموقوف لا يُوزَّع على المناسبات، ولا يدخل إلى حسابه.
               </T>
             </View>
             <Toggle value={active} onChange={setActive} label="يعمل حالياً" />
@@ -247,10 +247,10 @@ function StaffForm({ hallId, member: s }: { hallId: string; member: StaffMember 
       </Section>
 
       {owner ? (
-        <Section title="حساب الدخول" text="ليدخل الموظف من تطبيق صالتي ويرى أيام عمله، وما تسمح له به فقط.">
+        <Section title="حساب الدخول" text="ليدخل الموظف من صفحة الويب ويرى أيام عمله، وما تسمح له به فقط.">
           <View style={styles.switchRow}>
             <View style={{ flex: 1 }}>
-              <T v="bodyM">له حساب دخول لتطبيق صالتي</T>
+              <T v="bodyM">له حساب دخول</T>
               <T v="small" color="ink2">
                 {login ? 'يدخل من صفحة الويب باختيار «دخول الموظفين».' : 'بلا حساب: سجل للحضور والأجور فقط.'}
               </T>

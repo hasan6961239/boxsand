@@ -3,9 +3,9 @@ import { View } from 'react-native';
 import { hoursText, money, priceSpan } from '@/data/format';
 import type { Hall, ISO, SlotChoice } from '@/data/model';
 import { offerValue } from '@/data/offers';
-import { depositFor, isPeriodChoice, quotesOn } from '@/data/slots';
+import { depositsOn, holdUntilStart, isPeriodChoice, quotesOn } from '@/data/slots';
 import { makeStyles, radius, space, useColors } from '@/theme';
-import { BellRinging, ClockCountdown, PriceTag as PriceTagIcon, SealPercent, type Icon } from '@/ui/icons';
+import { ClockCountdown, Clock, PriceTag as PriceTagIcon, SealPercent, type Icon } from '@/ui/icons';
 import { Divider } from '@/ui/kit';
 import { T } from '@/ui/T';
 
@@ -21,7 +21,7 @@ export function Quote({ hall, date, choice }: { hall: Hall; date: ISO; choice: S
   const { least: q, most } = quotesOn(hall, date, choice);
   const varies = most > q.price;
   const price = q.price;
-  const deposit = depositFor(hall, price);
+  const { least: deposit, most: mostDeposit } = depositsOn(hall, date, choice);
   const rest = Math.max(price - deposit, 0);
 
   const hours = isPeriodChoice(choice) ? 0 : (choice.to - choice.from) / 60;
@@ -61,7 +61,7 @@ export function Quote({ hall, date, choice }: { hall: Hall; date: ISO; choice: S
                 </T>
               </View>
               <T v="h3" color="primaryText">
-                {hall.openDeposit ? `من ${money(deposit)}` : money(deposit)}
+                {hall.openDeposit ? `من ${money(deposit)}` : priceSpan(deposit, mostDeposit)}
               </T>
             </View>
             <Divider />
@@ -81,8 +81,12 @@ export function Quote({ hall, date, choice }: { hall: Hall; date: ISO; choice: S
       <View style={{ gap: space.sm }}>
         {q.offer ? <Fact icon={SealPercent} text={`${q.offer.title}: ${offerValue(q.offer, hours > 0 && q.offer.kind === 'price')} على هذا الموعد.`} /> : null}
         {varies ? <Fact icon={PriceTagIcon} text="السعر يختلف حسب نوع المناسبة، وتختارها في الخطوة التالية فيظهر السعر النهائي." /> : null}
-        <Fact icon={ClockCountdown} text={`يبقى الموعد محجوزاً لك ${hoursSpan(hall.holdHours)} حتى تحوّل العربون وترسل الإيصال.`} />
-        <Fact icon={BellRinging} text={answerText(hall)} />
+        <Fact icon={ClockCountdown} text={
+            holdUntilStart(hall, date, choice)
+              ? 'يبقى الموعد محجوزاً لك حتى بداية المناسبة، فحوّل العربون وأرسل الإيصال قبلها.'
+              : `يبقى الموعد محجوزاً لك ${hoursSpan(hall.holdHours)} حتى تحوّل العربون وترسل الإيصال.`
+          } />
+        <Fact icon={Clock} text={answerText(hall)} />
       </View>
     </View>
   );

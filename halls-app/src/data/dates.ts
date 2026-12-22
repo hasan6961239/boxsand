@@ -48,6 +48,9 @@ export const eachDay = (from: ISO, to: ISO): ISO[] => {
   return out;
 };
 
+/** The first date customers can book: tomorrow. The day itself is the hall's own to fill. The server applies the same rule. */
+export const firstBookable = (today: ISO = todayISO()): ISO => addDays(today, 1);
+
 /**
  * Month a booking calendar should open on: the current one, unless it is
  * nearly over, in which case there is nothing left to pick and next month is

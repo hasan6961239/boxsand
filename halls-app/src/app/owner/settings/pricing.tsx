@@ -24,7 +24,7 @@ const MAX_OFFERS = 20;
 const WEEK = [6, 0, 1, 2, 3, 4, 5];
 
 type PriceDraft = { price: string; special: string };
-type EventDraft = { key: string; id?: string; name: string; prices: Record<string, PriceDraft> };
+type EventDraft = { key: string; id?: string; name: string; deposit: string; prices: Record<string, PriceDraft> };
 type OfferDraft = {
   key: string;
   id?: string;
@@ -49,10 +49,11 @@ function formOf(hall: OwnedHall): Form {
   const saved = hall.eventTypesAll ?? [];
   return {
     options: { eventPricing: !!opts.eventPricing, offers: !!opts.offers, multiDay: !!opts.multiDay },
-    events: (saved.length ? saved : USUAL_EVENTS.map((name) => ({ id: undefined, name, prices: [] }))).map((t, i) => ({
+    events: (saved.length ? saved : USUAL_EVENTS.map((name) => ({ id: undefined, name, deposit: null, prices: [] }))).map((t, i) => ({
       key: t.id ?? `usual-${i}`,
       id: t.id,
       name: t.name,
+      deposit: t.deposit ? String(t.deposit) : '',
       prices: Object.fromEntries(
         t.prices.map((p) => [p.periodId ?? '', { price: String(p.price), special: p.specialPrice === p.price ? '' : String(p.specialPrice) }]),
       ),
@@ -129,6 +130,8 @@ function PricingForm({ hall }: { hall: OwnedHall }) {
       patch.eventTypes = f.events.map((e) => ({
         id: e.id,
         name: e.name.trim(),
+        // Left out where the app team does not allow it, so what was set stays as it is.
+        deposit: hall.allowed?.eventDeposit ? toInt(e.deposit) || null : undefined,
         prices: slots
           .filter((s) => toInt(e.prices[s.id]?.price ?? '') > 0)
           .map((s) => ({
@@ -165,7 +168,7 @@ function PricingForm({ hall }: { hall: OwnedHall }) {
 
   const addEvent = () => {
     setAdded((n) => n + 1);
-    set({ events: [...f.events, { key: `new-${added}`, name: '', prices: {} }] });
+    set({ events: [...f.events, { key: `new-${added}`, name: '', deposit: '', prices: {} }] });
   };
   const addOffer = () => {
     setAdded((n) => n + 1);
@@ -205,7 +208,7 @@ function PricingForm({ hall }: { hall: OwnedHall }) {
       {f.options.eventPricing && allowed.eventPricing ? (
         <Section
           title="أسعار المناسبات"
-          text={`اتركوا السعر فارغاً لتُحجز المناسبة بسعر ${hourly ? 'الساعة' : 'الفترة'} العادي. «سعر الأيام الخاصة» فارغاً يعني نفس السعر.`}
+          text={`اتركوا السعر فارغاً لتُحجز المناسبة بسعر ${hourly ? 'الساعة' : 'الفترة'} العادي. «الأيام الخاصة» فارغاً يعني نفس السعر${hall.allowed?.eventDeposit ? '، والعربون فارغاً يعني عربون الصالة العام' : ''}.`}
         >
           {f.events.map((e, i) => (
             <View key={e.key} style={styles.card}>
@@ -257,6 +260,14 @@ function PricingForm({ hall }: { hall: OwnedHall }) {
                   </View>
                 </View>
               ))}
+              {hall.allowed?.eventDeposit && !(hall.askPrice && e.name.trim() === OTHER_EVENT) ? (
+                <NumberField
+                  label={hall.openDeposit ? 'أقل عربون (د.ل)' : 'العربون (د.ل)'}
+                  value={e.deposit}
+                  onChange={(deposit) => setEvent(e.key, { deposit })}
+                  placeholder={hall.deposit ? `عربون الصالة: ${money(hall.deposit)}` : 'عربون الصالة'}
+                />
+              ) : null}
             </View>
           ))}
           {f.events.length < MAX_EVENTS ? <Button label="إضافة مناسبة" variant="soft" icon={Plus} onPress={addEvent} /> : null}

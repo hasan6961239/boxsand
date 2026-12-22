@@ -298,7 +298,9 @@ let bookingA;
 await check('a customer places a tentative booking with a hold deadline', async () => {
   bookingA = await good('POST', '/api/bookings', { token: A, json: { hallId: hall.id, date: THU, periodId: period.id, ...person } });
   eq(bookingA.status, 'tentative', 'status');
-  ok(bookingA.expiresAt > Date.now() + 47 * 3_600_000, 'hold deadline');
+  // Two days, or until the event begins when that comes first.
+  const begins = Date.parse(`${THU}T00:00:00Z`) + period.from * 60_000 - 2 * 3_600_000;
+  ok(bookingA.expiresAt > Date.now() + 47 * 3_600_000 || bookingA.expiresAt === begins, 'hold deadline');
   eq(bookingA.slotLabel, 'يوم كامل', 'label');
 });
 await check('the price is worked out by the server: Thursday is a special-price day', async () => {
@@ -1493,6 +1495,116 @@ await check('the customer is reminded once of what is left to pay, as many days 
   eq((await told()).length, 1, 'paid in full');
   await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: eOwner, json: { decision: 'cancel' } });
 });
+await check('the deposit after a confirmed booking is called off: it stays, unless the hall chooses to give it back', async () => {
+  const pid = eHall.periods[0].id;
+  const cust = await login('kept.cust@example.com', 'زبون العربون');
+  const book = async (day) => {
+    const b = await good('POST', '/api/bookings', { token: cust, json: { hallId: eHall.id, date: day, periodId: pid, ...person, eventTypeId: eTypes['عرس'], deposit: 1500 } });
+    await good('POST', `/api/bookings/${b.id}/receipt`, { token: cust, json: { reference: 'K-1' } });
+    return b;
+  };
+  const say = (b, json) => good('POST', `/api/owner/bookings/${b.id}/decision`, { token: eOwner, json });
+  const last = async () => (await good('GET', '/api/notices', { token: cust }))[0].body;
+  // Kept by default, with the customer told so; the hall may still give it back later.
+  let b = await book(plain(185));
+  await say(b, { decision: 'confirm' });
+  let out = await say(b, { decision: 'cancel', note: 'بطلب من الزبون' });
+  eq(`${out.refundDue}:${out.depositKept}`, 'false:true', 'nothing owed');
+  ok((await last()).includes('بطلب من الزبون. العربون لا يُرجَع'), 'said plainly');
+  await refused('POST', `/api/owner/bookings/${b.id}/missing`, { token: eOwner }, 409, 'STATE');
+  out = await good('POST', `/api/owner/bookings/${b.id}/refunded`, { token: eOwner });
+  ok(out.refundedAt && !out.depositKept, 'given back all the same');
+  await refused('POST', `/api/owner/bookings/${b.id}/refunded`, { token: eOwner }, 409, 'STATE');
+  // The hall says at once that it will give it back.
+  b = await book(plain(185));
+  await say(b, { decision: 'confirm' });
+  out = await say(b, { decision: 'cancel', refund: true });
+  eq(`${out.refundDue}:${out.depositKept}`, 'true:false', 'owed, as the hall chose');
+  await good('POST', `/api/owner/bookings/${b.id}/refunded`, { token: eOwner });
+  // Turned down because the money never came: no debt, and nothing in the accounts.
+  b = await book(plain(185));
+  out = await say(b, { decision: 'reject', received: false });
+  eq(`${out.status}:${out.refundDue}:${out.depositMissing}:${out.depositKept}`, 'rejected:false:true:false', 'no debt');
+  ok((await last()).startsWith('لم يصل العربون إلى حساب الصالة. إن كنت قد حوّلته'), 'the customer knows what to do');
+  const a = await good('GET', `/api/owner/halls/${eHall.id}/accounts/bookings/${b.id}`, { token: eOwner });
+  eq(`${a.totals.paid}:${a.totals.remaining}:${a.depositOwed}`, '0:0:0', 'no money came');
+  // Turned down with the money in: owed back. If it turns out it never came, the hall says so.
+  b = await book(plain(185));
+  out = await say(b, { decision: 'reject', received: true });
+  eq(out.refundDue, true, 'owed');
+  out = await good('POST', `/api/owner/bookings/${b.id}/missing`, { token: eOwner });
+  eq(`${out.refundDue}:${out.depositMissing}`, 'false:true', 'nothing came after all');
+  await refused('POST', `/api/owner/bookings/${b.id}/missing`, { token: cust }, 404, 'NOT_FOUND');
+});
+await check('what is left on a booking is the accounts\' figure: extras added, payments taken off, for the customer and the hall alike', async () => {
+  const pid = eHall.periods[0].id;
+  const cust = await login('left.cust@example.com', 'زبون الحساب');
+  const b = await good('POST', '/api/bookings', { token: cust, json: { hallId: eHall.id, date: plain(190), periodId: pid, ...person, eventTypeId: eTypes['عرس'], deposit: 2000 } });
+  eq(b.account, null, 'no account before it is confirmed');
+  await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: eOwner, json: { decision: 'confirm' } });
+  const url = `/api/owner/halls/${eHall.id}/accounts/bookings/${b.id}`;
+  await good('POST', `${url}/charges`, { token: eOwner, json: { label: 'ساعة إضافية', amount: 300 } });
+  await good('POST', `${url}/payments`, { token: eOwner, json: { kind: 'in', amount: 4000, method: 'cash', date: today } });
+  const mine = await good('GET', `/api/bookings/${b.id}`, { token: cust });
+  eq(JSON.stringify(mine.account), JSON.stringify({ extras: 300, paid: 4000, rest: 1300 }), 'what the customer sees');
+  eq((await good('GET', '/api/bookings', { token: cust }))[0].account.rest, 1300, 'in the list too');
+  eq((await good('GET', `/api/owner/halls/${eHall.id}/bookings`, { token: eOwner })).find((x) => x.id === b.id).account.rest, 1300, 'what the hall sees');
+  eq((await good('GET', url, { token: eOwner })).totals.remaining, 1300, 'and what its accounts say');
+  await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: eOwner, json: { decision: 'cancel' } });
+});
+await check('customers book until the day before the event; the hall itself may still fill today; no deadline outlasts the event', async () => {
+  const pid = eHall.periods[0].id;
+  const cust = await login('late.cust@example.com', 'زبون اليوم');
+  const tomorrow = addDaysIso(today, 1);
+  const base = { hallId: eHall.id, periodId: pid, ...person, eventTypeId: eTypes['عرس'] };
+  await refused('POST', '/api/bookings', { token: cust, json: { ...base, date: today } }, 400, 'TOO_LATE');
+  await refused('POST', '/api/price-requests', { token: cust, json: { ...base, date: today, eventName: 'حفل تكريم' } }, 400, 'TOO_LATE');
+  const seen = async (token) => (await good('GET', `/api/halls/${eHall.id}/availability?from=${today}&to=${tomorrow}`, { token })).map((d) => d.state).join();
+  eq(await seen(cust), 'past,free', 'today is closed to customers');
+  eq(await seen(undefined), 'past,free', 'and to visitors');
+  eq(await seen(eOwner), 'free,free', 'open to the hall');
+  eq((await good('GET', '/api/halls')).find((h) => h.id === eHall.id).nextFree, tomorrow, 'the next free day is tomorrow');
+  await patchE({ holdHours: 72 });
+  const b = await good('POST', '/api/bookings', { token: cust, json: { ...base, date: tomorrow } });
+  const begins = Date.parse(`${tomorrow}T00:00:00Z`) + eHall.periods[0].from * 60_000 - 2 * 3_600_000;
+  ok(b.expiresAt <= begins, 'the hold ends when the event begins, at the latest');
+  const sent = await good('POST', `/api/bookings/${b.id}/receipt`, { token: cust, json: { reference: 'L-1' } });
+  ok(sent.respondBy <= begins, 'and so does the hall\'s time to answer');
+  await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: eOwner, json: { decision: 'reject', received: false } });
+  await patchE({ holdHours: eHall.holdHours });
+  const own = await good('POST', `/api/owner/halls/${eHall.id}/bookings`, { token: eOwner, json: { date: today, periodId: pid, customerName: 'زبون حضر اليوم', customerPhone: '0913334444', eventTypeId: eTypes['عرس'] } });
+  eq(own.status, 'confirmed', 'the hall fills today itself');
+  await good('POST', `/api/owner/bookings/${own.id}/decision`, { token: eOwner, json: { decision: 'cancel' } });
+});
+await check('an occasion may ask for its own least deposit; the others ask for the hall\'s', async () => {
+  const pid = eHall.periods[0].id;
+  const cust = await login('own.cust@example.com', 'زبون العرس');
+  const all = (await ownerOf(eHall)).eventTypesAll;
+  const save = (deposit) => patchE({ eventTypes: all.map((t) => ({ ...t, ...(t.name === 'عرس' ? { deposit } : {}) })) });
+  await refused('PATCH', `/api/owner/halls/${eHall.id}`, { token: eOwner, json: { eventTypes: all.map((t) => ({ ...t, deposit: -5 })) } }, 400, 'BAD_INPUT');
+  await save(1200);
+  const pub = await good('GET', `/api/halls/${eHall.id}`);
+  eq(pub.eventTypes.find((t) => t.name === 'عرس').deposit, 1200, 'the app is told');
+  eq(pub.eventTypes.find((t) => t.name === 'خطوبة').deposit, null, 'the hall\'s for the rest');
+  const base = { hallId: eHall.id, date: plain(150), periodId: pid, ...person };
+  await refused('POST', '/api/bookings', { token: cust, json: { ...base, eventTypeId: eTypes['عرس'], deposit: 1000 } }, 400, 'LOW_DEPOSIT');
+  let b = await good('POST', '/api/bookings', { token: cust, json: { ...base, eventTypeId: eTypes['عرس'] } });
+  eq(b.deposit, 1200, 'a wedding');
+  await good('POST', `/api/bookings/${b.id}/cancel`, { token: cust });
+  b = await good('POST', '/api/bookings', { token: cust, json: { ...base, eventTypeId: eTypes['خطوبة'] } });
+  eq(b.deposit, 500, 'an engagement');
+  await good('POST', `/api/bookings/${b.id}/cancel`, { token: cust });
+  // An app that does not know of it leaves it; the developers can switch it off.
+  await patchE({ eventTypes: all.map(({ deposit, ...t }) => t) });
+  eq((await ownerOf(eHall)).eventTypesAll.find((t) => t.name === 'عرس').deposit, 1200, 'left as it was');
+  await good('PATCH', `/api/admin/halls/${eHall.id}`, { token: admin, json: { features: { eventDeposit: false } } });
+  b = await good('POST', '/api/bookings', { token: cust, json: { ...base, eventTypeId: eTypes['عرس'] } });
+  eq(b.deposit, 500, 'switched off: the hall\'s');
+  await good('POST', `/api/bookings/${b.id}/cancel`, { token: cust });
+  await good('PATCH', `/api/admin/halls/${eHall.id}`, { token: admin, json: { features: { eventDeposit: true } } });
+  await save(null);
+  eq((await ownerOf(eHall)).eventTypesAll.find((t) => t.name === 'عرس').deposit, null, 'emptied');
+});
 await check('an occasion without a price: the customer asks, the hall answers, the customer books at that price', async () => {
   const pid = eHall.periods[0].id;
   const day = plain(160);
@@ -1709,7 +1821,7 @@ await check('one receipt sent from any day covers every day; the hall\'s answer 
   eq(told.length, 1, 'the customer is told once');
   eq(told[0].bookingId, group.id, 'about the first day');
   // A cancellation by the hall covers every day, and the deposit is owed back once per booking.
-  const cancelled = await good('POST', `/api/owner/bookings/${group.id}/decision`, { token: eOwner, json: { decision: 'cancel', note: 'صيانة' } });
+  const cancelled = await good('POST', `/api/owner/bookings/${group.id}/decision`, { token: eOwner, json: { decision: 'cancel', note: 'صيانة', refund: true } });
   eq(cancelled.group.days.map((d) => d.status).join(','), 'cancelled,cancelled,cancelled', 'all cancelled');
   ok(cancelled.refundDue, 'deposit owed');
   const refunded = await good('POST', `/api/owner/bookings/${third}/refunded`, { token: eOwner });
@@ -2463,7 +2575,7 @@ await check('a deposit sent from the app counts once the hall confirms it, and g
   await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: wOwner, json: { decision: 'confirm' } });
   let a = await good('GET', `${accUrl}/bookings/${b.id}`, { token: wOwner });
   eq(a.payments.map((p) => `${p.kind}:${p.method}:${p.date}`).join(), `deposit:transfer:${today}`, 'a transfer, on the day it was sent');
-  await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: wOwner, json: { decision: 'cancel', note: 'عطل في القاعة' } });
+  await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: wOwner, json: { decision: 'cancel', note: 'عطل في القاعة', refund: true } });
   a = await good('GET', `${accUrl}/bookings/${b.id}`, { token: wOwner });
   eq(a.lines.length, 0, 'a cancelled booking owes nothing');
   eq(a.totals.remaining, -b.deposit, 'the deposit is the customer\'s');
@@ -2483,7 +2595,8 @@ await check('a deposit taken by hand stays after a cancellation, until the hall 
   await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: wOwner, json: { decision: 'cancel' } });
   let a = await good('GET', `${accUrl}/bookings/${b.id}`, { token: wOwner });
   eq(a.totals.paid, b.deposit, 'still held');
-  eq(a.totals.remaining, -b.deposit, 'the customer\'s money');
+  eq(a.lines.map((l) => `${l.kind}:${l.amount}`).join(), `kept:${b.deposit}`, 'on the bill as kept');
+  eq(a.totals.remaining, 0, 'the customer is owed nothing');
   // The hall keeps half as a fee and gives the rest back.
   await good('POST', `${accUrl}/bookings/${b.id}/charges`, { token: wOwner, json: { label: 'رسوم إلغاء', amount: b.deposit / 2 } });
   a = await good('POST', `${accUrl}/bookings/${b.id}/payments`, { token: wOwner, json: { kind: 'refund', amount: b.deposit / 2, method: 'cash' } });

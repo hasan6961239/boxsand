@@ -129,7 +129,7 @@ function Body({ booking: b, hall }: { booking: BookingDetail; hall: Hall | undef
       <View style={styles.what}>
         <BellRinging size={20} color={colors.brass} weight="fill" style={{ marginTop: 2 }} />
         <T v="small" color="ink2" style={{ flex: 1 }}>
-          عند الإرسال يتوقف عدّاد المهلة، ويرنّ هاتف الصالة لتقبل حجزك أو ترفضه. يصلك إشعار بردّها.
+          عند الإرسال يتوقف عدّاد المهلة، ويصل طلبك إلى الصالة لتقبله أو ترفضه. تجد ردّها في «حجوزاتي» وفي إشعاراتك.
         </T>
       </View>
 

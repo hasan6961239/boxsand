@@ -20,6 +20,8 @@ type Props = {
   mode?: Mode;
   /** Owner view: days with a receipt waiting for a decision. */
   flagged?: Set<ISO>;
+  /** The first day that can be picked when `days` does not say (today unless given). */
+  first?: ISO;
   /** Customers cannot page back before the current month. */
   allowPast?: boolean;
   /** Only days up to this one can be picked (a day money changed hands): later days are dimmed, earlier ones plain. */
@@ -55,7 +57,7 @@ function lookFor(state: DayState, mode: Mode, colors: Palette): Look {
   }
 }
 
-export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode = 'customer', flagged, allowPast, upTo }: Props) {
+export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode = 'customer', flagged, allowPast, upTo, first: firstDay }: Props) {
   const colors = useColors();
   const styles = useStyles();
   const first = monthStart(month);
@@ -103,7 +105,7 @@ export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode =
           if (!date) return <View key={`x${i}`} style={styles.cell} />;
           const info = days?.[date];
           const later = !!upTo && date > upTo;
-          const state: DayState = info?.state ?? (upTo ? (later ? 'past' : 'free') : date < today ? 'past' : 'free');
+          const state: DayState = info?.state ?? (upTo ? (later ? 'past' : 'free') : date < (firstDay ?? today) ? 'past' : 'free');
           const isSel = selected === date;
           const look = lookFor(state, mode, colors);
           const disabled = !onSelect || later || (state === 'past' && mode === 'customer');
@@ -113,7 +115,7 @@ export function MonthCalendar({ month, onMonth, days, selected, onSelect, mode =
                 disabled={disabled}
                 onPress={() => onSelect?.(date)}
                 accessibilityRole="button"
-                accessibilityLabel={`${fmtDate(date)}، ${later ? 'لم يأتِ بعد' : upTo ? 'متاح' : stateLabel[state]}`}
+                accessibilityLabel={`${fmtDate(date)}، ${later ? 'لم يأتِ بعد' : upTo ? 'متاح' : state === 'past' && date === today ? 'لا يُحجز من التطبيق في يومه' : stateLabel[state]}`}
                 accessibilityState={{ selected: isSel, disabled }}
                 style={({ pressed }) => [
                   styles.tile,

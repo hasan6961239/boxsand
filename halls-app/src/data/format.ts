@@ -133,13 +133,13 @@ export function weekdaysText(days: number[]): string {
 export const audienceLabel: Record<Audience, string> = {
   women: 'نسائية',
   men: 'رجالية',
-  both: 'قسم رجال وقسم نساء',
+  both: 'للرجال أو للنساء',
 };
 
 export const audienceShort: Record<Audience, string> = {
   women: 'نسائية',
   men: 'رجالية',
-  both: 'رجال ونساء',
+  both: 'رجال أو نساء',
 };
 
 export const statusLabel: Record<BookingStatus, string> = {

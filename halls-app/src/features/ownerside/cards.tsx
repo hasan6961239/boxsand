@@ -4,7 +4,7 @@ import { Pressable, View } from 'react-native';
 import { fmtDate, guestsLine, money, relDay } from '@/data/format';
 import { useSession } from '@/data/hooks';
 import type { Booking } from '@/data/model';
-import { bookingSlot } from '@/data/slots';
+import { bookingSlot, restOf } from '@/data/slots';
 import { closedByText, useRemaining } from '@/features/booking';
 import { ContactButtons } from '@/features/owner';
 import { makeStyles, radius, space, useColors } from '@/theme';
@@ -97,7 +97,7 @@ export function RefundDueRow({ booking: b, onRecord }: { booking: Booking; onRec
 /** An event taking place today: who to expect, and what they still owe at the door. */
 export function TodayEvent({ booking: b }: { booking: Booking }) {
   const styles = useStyles();
-  const rest = Math.max(0, b.price - b.deposit);
+  const rest = restOf(b) ?? 0;
   return (
     <View style={styles.today}>
       <Pressable

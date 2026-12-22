@@ -173,8 +173,9 @@ async function accountOf(env: Env, hallId: string, id: string, withPhone: boolea
   ]);
   const damages = damaged.results as DamageRow[];
   const live = days.filter((d) => LIVE.includes(d.status));
+  const deposit = depositOf(env, lead, days);
   const several = days.length > 1;
-  const lines = [
+  const lines: BillLine[] = [
     // A booking that is over owes no rent and no food; what is left on it is its extras (a cancellation fee).
     ...live.map((d) => ({
       kind: 'rent' as const,
@@ -203,7 +204,6 @@ async function accountOf(env: Env, hallId: string, id: string, withPhone: boolea
         return { kind: 'damage' as const, id: d.id, label: `أضرار: ${d.what}`, detail: part, amount: d.customer_share, qty: null, unit: '', unitPrice: null, note: part };
       }),
   ];
-  const deposit = depositOf(env, lead, days);
   const list = [
     ...(deposit.amount > 0 ? [{ id: null, kind: 'deposit' as const, amount: deposit.amount, method: deposit.method, date: deposit.date, note: 'العربون', byName: '', auto: true, transfer: null }] : []),
     ...(payments.results as PaymentRow[]).map((p) => ({
@@ -221,7 +221,12 @@ async function accountOf(env: Env, hallId: string, id: string, withPhone: boolea
   ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const sum = (kind: string) => lines.filter((l) => l.kind === kind).reduce((n, l) => n + l.amount, 0);
   const paid = list.reduce((n, p) => n + (p.kind === 'refund' ? -p.amount : p.amount), 0);
-  const bill = sum('rent') + sum('food') + sum('extra') + sum('charge') + sum('damage');
+  const asked = sum('rent') + sum('food') + sum('extra') + sum('charge') + sum('damage');
+  // Called off after it was confirmed: the deposit stays with the hall, so it is no credit of the
+  // customer's. It covers the fees and damages of the booking first; what was given back of it is gone.
+  const kept = live.length === 0 && deposit.amount > 0 && !deposit.owed && !deposit.back ? Math.max(0, Math.min(deposit.amount, paid - asked)) : 0;
+  if (kept > 0) lines.push({ kind: 'kept', id: null, label: 'عربون لا يُرجَع', detail: 'أُلغي الحجز بعد تأكيده', amount: kept, qty: null, unit: '', unitPrice: null, note: '' });
+  const bill = asked + kept;
   return {
     booking: {
       id: lead.id,
@@ -239,18 +244,32 @@ async function accountOf(env: Env, hallId: string, id: string, withPhone: boolea
       guestsKind: lead.guests_kind || null,
       status: lead.status,
       live: live.length > 0,
+      /** When the hall accepted the booking, and with it the deposit. */
+      confirmedAt: lead.confirmed_at,
       date: days[0].date,
       days: days.map((d) => ({ id: d.id, date: d.date, slotLabel: d.slot_label, startMin: d.start_min, endMin: d.end_min, status: d.status, price: d.price })),
     },
     lines,
     payments: list,
-    totals: { rent: sum('rent'), food: sum('food'), extras: sum('extra'), charges: sum('charge'), damages: sum('damage'), bill, paid, remaining: bill - paid, paidPercent: paidPercent(paid, bill) },
+    totals: { rent: sum('rent'), food: sum('food'), extras: sum('extra'), charges: sum('charge'), damages: sum('damage'), kept, bill, paid, remaining: bill - paid, paidPercent: paidPercent(paid, bill) },
     /** A deposit the hall must still give back. */
     depositOwed: deposit.owed ? deposit.amount : 0,
     /** What was damaged or lost at the event, and how its cost is shared. */
     damages: damages.map(damageOut),
   };
 }
+
+type BillLine = {
+  kind: 'rent' | 'food' | 'extra' | 'charge' | 'damage' | 'kept';
+  id: string | null;
+  label: string;
+  detail: string;
+  amount: number;
+  qty: number | null;
+  unit: string;
+  unitPrice: number | null;
+  note: string;
+};
 
 const damageOut = (d: DamageRow) => ({
   id: d.id,

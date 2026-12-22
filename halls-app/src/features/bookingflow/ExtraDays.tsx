@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Pressable, ScrollView, View } from 'react-native';
 
 import { api } from '@/data/api';
-import { addDays, daysBetween, todayISO } from '@/data/dates';
+import { addDays, daysBetween, firstBookable } from '@/data/dates';
 import { dayName, dayNum, monthName } from '@/data/format';
 import type { DayAvailability, Hall, ISO, SlotChoice } from '@/data/model';
 import { isPeriodChoice } from '@/data/slots';
@@ -52,8 +52,8 @@ export function ExtraDays({
 }) {
   const styles = useStyles();
   const colors = useColors();
-  const today = todayISO();
-  const from = addDays(date, -AROUND) < today ? today : addDays(date, -AROUND);
+  const first = firstBookable();
+  const from = addDays(date, -AROUND) < first ? first : addDays(date, -AROUND);
   const to = addDays(date, AROUND);
   const avail = useQuery({
     // Under the hall's availability key, so a refused booking refreshes it with the calendar.

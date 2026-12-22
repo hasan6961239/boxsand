@@ -90,7 +90,7 @@ export function PriceRequests({ hallId, style }: { hallId: string; style?: ViewS
           <Field label="ملاحظة للزبون (اختياري)" value={note} onChangeText={setNote} maxLength={200} placeholder={open?.decline ? 'مثال: لا نستقبل هذا النوع' : 'مثال: السعر يشمل الزينة'} />
           {error ? <Note text={error} tone="red" icon={Info} /> : null}
           <T v="caption" color="ink3">
-            {open?.decline ? 'يصل الزبون إشعار بالاعتذار.' : 'يصل الزبون إشعار بالسعر، ويبقى صالحاً 7 أيام.'}
+            {open?.decline ? 'يصل الزبون إشعار بالاعتذار.' : 'يصل الزبون إشعار بالسعر، ويبقى صالحاً 7 أيام، أو حتى اليوم الذي قبل المناسبة إن كان أقرب.'}
           </T>
         </View>
       </Sheet>

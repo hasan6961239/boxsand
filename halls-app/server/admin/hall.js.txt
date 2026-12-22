@@ -4,9 +4,9 @@
 // Every piece of server data is put on the page as text nodes (never as HTML).
 
 import {
-  store, h, toast, api, run, MONTHS, DAYS, money, num, fmtDay, fmtWhen, toTime, fromTime, clock,
+  store, h, fill, toast, api, run, MONTHS, DAYS, money, num, fmtDay, fmtWhen, toTime, fromTime, clock,
   STATUS, PLAN, ACCENTS, AMENITIES, statusTag, slotText, MARK, field, dialog, signOut, icon,
-  pageHead, loading, receiptView, todayLocal, dayLabel, shrink,
+  pageHead, loading, receiptView, todayLocal, dayLabel, shrink, depositOf, closeBooking, settleDeposit, depositState,
 } from '/app.js';
 
 const app = document.getElementById('app');
@@ -85,7 +85,6 @@ const planEnded = (x) => !!x.planUntil && x.planUntil < todayLocal();
 const isFirst = (b) => !b.groupId || b.groupId === b.id;
 const daysWord = (n) => (n === 2 ? 'يومان' : n <= 10 ? `${n} أيام` : `${n} يوماً`);
 const rentOf = (b) => b.group?.price ?? b.price;
-const depositOf = (b) => b.group?.deposit ?? b.deposit;
 const listOf = (b) => b.group?.listPrice ?? b.listPrice ?? b.price;
 /** "الأحد 3 مايو" or "3 أيام: من الأحد 3 مايو إلى الثلاثاء 5 مايو". */
 const datesOf = (b) => (b.group ? `${daysWord(b.group.days.length)}: من ${fmtDay(b.group.days[0].date)} إلى ${fmtDay(b.group.days.at(-1).date)}` : fmtDay(b.date));
@@ -326,7 +325,7 @@ function priceDialog(r, decline = false) {
       h('p', { class: 'small muted', style: 'margin:0' }, `${r.customerName} · ${fmtDay(r.date)}${guestsText(r) ? ` · ${guestsText(r)}` : ''}`),
       decline ? null : field('سعر إيجار الصالة لهذه المناسبة (د.ل)', price),
       field('ملاحظة للزبون', note),
-      h('p', { class: 'small muted', style: 'margin:0' }, decline ? 'يصل الزبون إشعار بالاعتذار.' : 'يصل الزبون إشعار بالسعر، ويبقى صالحاً 7 أيام ليكمل الحجز ويحوّل العربون.')),
+      h('p', { class: 'small muted', style: 'margin:0' }, decline ? 'يصل الزبون إشعار بالاعتذار.' : 'يصل الزبون إشعار بالسعر، ويبقى صالحاً 7 أيام، أو حتى اليوم الذي قبل المناسبة إن كان أقرب.')),
     [h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'تراجع'),
       h('button', { class: `btn ${decline ? 'danger' : 'primary'}`, type: 'button', onclick: async () => {
         const { n, error } = decline ? {} : amountOf(price);
@@ -368,31 +367,9 @@ function accept(b, after) {
       h('button', { class: 'btn primary', onclick: async () => { if (await run(() => api('POST', `/api/owner/bookings/${b.id}/decision`, { decision: 'confirm' }), 'قُبل الحجز وأُبلغ الزبون')) { d.close(); celebrate('تم الحجز', b.customerName); after(); } } }, 'نعم، وصل العربون: اقبل')]);
 }
 
-/** Reject, with the reason the customer will read. */
-function reject(b, after) {
-  const note = h('textarea', { maxlength: 200, placeholder: 'مثال: لم يصل العربون إلى حسابنا، أو اليوم محجوز خارج التطبيق' });
-  const paid = !!b.receipt;
-  const d = dialog('رفض الطلب؟',
-    h('div', { class: 'grid' },
-      h('p', { class: 'muted', style: 'margin:0' }, paid ? `أرسل الزبون إيصال العربون، فيُسجَّل على الصالة إرجاع ${money(depositOf(b))} له بعد الرفض.` : b.group ? `تعود الأيام كلها (${daysWord(b.group.days.length)}) متاحة لغيره.` : 'يعود الموعد متاحاً لغيره.'),
-      field('سبب الرفض (يظهر للزبون)', note)),
-    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
-      h('button', { class: 'btn danger', onclick: async () => { if (await run(() => api('POST', `/api/owner/bookings/${b.id}/decision`, { decision: 'reject', note: note.value }), 'رُفض الطلب وأُبلغ الزبون')) { d.close(); after(); } } }, 'رفض الطلب')]);
-}
-
-function cancelBooking(b, after) {
-  const note = h('textarea', { maxlength: 200, placeholder: 'سبب الإلغاء (يظهر للزبون)' });
-  const d = dialog('إلغاء الحجز؟',
-    h('div', { class: 'grid' }, h('p', { class: 'muted', style: 'margin:0' }, `${b.group ? `تعود الأيام كلها (${datesOf(b)}) متاحة` : `يعود ${fmtDay(b.date)} متاحاً`}، ويصل للزبون إشعار بالإلغاء.${b.status === 'confirmed' || b.receipt ? ' العربون المدفوع يُسجَّل للإرجاع.' : ''}`), field('السبب', note)),
-    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
-      h('button', { class: 'btn danger', onclick: async () => { if (await run(() => api('POST', `/api/owner/bookings/${b.id}/decision`, { decision: 'cancel', note: note.value }), 'أُلغي الحجز')) { d.close(); after(); } } }, 'إلغاء الحجز')]);
-}
-
-function markRefunded(b, after) {
-  const d = dialog('تسجيل إرجاع العربون', h('p', { class: 'muted', style: 'margin:0' }, `سجّل أنك أرجعت ${money(depositOf(b))} إلى ${b.customerName}. يصله إشعار بذلك.`),
-    [h('button', { class: 'btn', onclick: () => d.close() }, 'تراجع'),
-      h('button', { class: 'btn primary', onclick: async () => { if (await run(() => api('POST', `/api/owner/bookings/${b.id}/refunded`), 'سُجّل إرجاع العربون')) { d.close(); after(); } } }, 'نعم، أرجعته')]);
-}
+/** Reject, or call off a confirmed booking: the reason the customer reads, and what becomes of the deposit. */
+const reject = (b, after) => closeBooking(b, 'reject', after);
+const cancelBooking = (b, after) => closeBooking(b, 'cancel', after);
 
 /** A booking in full: who, when, the receipt, and what the hall can do now. */
 async function bookingDialog(b, after) {
@@ -426,7 +403,7 @@ async function bookingDialog(b, after) {
         b.expiresAt && b.status === 'tentative' ? line('مهلة تحويل العربون', fmtWhen(b.expiresAt)) : null,
         b.notes ? line('ملاحظات الزبون', b.notes) : null,
         b.decisionNote ? line('ملاحظة', b.decisionNote) : null,
-        b.refundedAt ? line('أُرجع العربون', fmtWhen(b.refundedAt)) : null,
+        depositState(b) ? line('العربون بعد الإغلاق', depositState(b)) : null,
         line('أُنشئ', fmtWhen(b.createdAt)),
       ),
       b.group ? h('div', { class: 'minilist' }, b.group.days.map((d, i) => h('div', { class: 'mini' },
@@ -442,7 +419,7 @@ async function bookingDialog(b, after) {
       answer && (b.status === 'review' || b.status === 'tentative') ? h('button', { class: 'btn sm primary', onclick: close(accept) }, 'قبول') : null,
       answer && (b.status === 'review' || b.status === 'tentative') ? h('button', { class: 'btn sm danger', onclick: close(reject) }, 'رفض') : null,
       answer && b.status === 'confirmed' ? h('button', { class: 'btn sm danger', onclick: close(cancelBooking) }, 'إلغاء الحجز') : null,
-      answer && b.refundDue ? h('button', { class: 'btn sm primary', onclick: close(markRefunded) }, 'تم إرجاع العربون') : null,
+      answer && (b.refundDue || b.depositKept) ? h('button', { class: `btn sm ${b.refundDue ? 'primary' : ''}`, onclick: close(settleDeposit) }, b.refundDue && !b.confirmedAt ? 'العربون: أُرجع أو لم يصل' : 'أُرجع العربون') : null,
       location.hash.startsWith('#/card/') ? null : h('a', { class: 'btn sm', href: `#/card/${b.groupId ?? b.id}`, onclick: () => d.close() }, 'بطاقة الحجز'),
       h('button', { class: 'btn sm', onclick: () => d.close() }, 'إغلاق'),
     ],
@@ -496,7 +473,7 @@ async function today() {
     prices,
     owed.length ? section('عربون عليك إرجاعه', 'زبائن حوّلوا العربون ولم يتم حجزهم. يبقى المبلغ ديناً على الصالة حتى تُرجعه وتسجّل ذلك.',
       h('div', { class: 'minilist' }, owed.map((b) => h('div', { class: 'mini' }, h('span', { class: 'small num' }, dayLabel(b.date)), h('span', { class: 'small' }, `${b.customerName} · ${money(depositOf(b))}`),
-        can('decide') ? h('button', { class: 'btn sm primary', onclick: () => markRefunded(b, refresh) }, 'تم الإرجاع') : null)))) : null,
+        can('decide') ? h('button', { class: 'btn sm primary', onclick: () => settleDeposit(b, refresh) }, b.confirmedAt ? 'تم الإرجاع' : 'أُرجع أو لم يصل') : null)))) : null,
     todays.length ? section('مناسبات اليوم', null, h('div', { class: 'minilist' }, todays.map(row))) : null,
     section('المناسبات القادمة', upcoming.length > 8 ? `أول 8 من ${num(upcoming.length)}` : null,
       upcoming.length ? h('div', { class: 'minilist' }, upcoming.slice(0, 8).map(row)) : h('p', { class: 'muted small', style: 'margin:0' }, 'لا مناسبات مؤكدة قادمة بعد.')),
@@ -885,7 +862,7 @@ async function settings() {
       h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'مرافق أخرى (تُكتب)'), extraChips, h('div', { class: 'row' }, extraInput, h('button', { class: 'btn sm', type: 'button', onclick: addExtra }, 'إضافة')))),
     section('أوقات الحجز والأسعار', null, h('div', { class: 'row' }, modeRadio('periods', 'فترات'), modeRadio('hourly', 'بالساعة')), modeBox,
       h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'الأيام ذات السعر الخاص'), h('div', { class: 'days' }, dayBoxes))),
-    section('العربون والردّ على الطلبات', 'مهلة تحويل العربون: مدة يبقى فيها الموعد محفوظاً للزبون حتى يرسل الإيصال. بعد وصول الإيصال أمامك ساعة من وقت الدوام لتقبل أو ترفض، وإلا يُلغى الطلب ويُعلَّم العربون للإرجاع.',
+    section('العربون والردّ على الطلبات', `مهلة تحويل العربون: مدة يبقى فيها الموعد محفوظاً للزبون حتى يرسل الإيصال، ولا تتجاوز بداية المناسبة. بعد وصول الإيصال أمامك ${minutesText(x.respondMinutes ?? 60)} من وقت الدوام لتقبل أو ترفض، وإلا يُلغى الطلب ويُعلَّم العربون للإرجاع.${allowed('eventDeposit') && x.options?.eventPricing ? ' ولكل مناسبة أن يكون لها عربونها من صفحة «المناسبات والعروض».' : ''}`,
       h('div', { class: 'cols' }, field(allowed('openDeposit') ? 'أقل عربون (د.ل)' : 'العربون (د.ل)', f.deposit), field('مهلة تحويل العربون (ساعات)', f.holdHours),
         allowed('restReminder') ? field('التذكير بالباقي قبل المناسبة (أيام، 0 بدون)', f.remindDays) : null, field('الدوام يبدأ', f.workFrom), field('الدوام ينتهي', f.workTo))),
     employee()
@@ -933,6 +910,10 @@ export function pricingEditor(x, path, onSaved, ...headExtras) {
 
   // Occasions, each with a price in every period (or by the hour); an empty box keeps the period's price.
   const eventRows = h('tbody', {});
+  // The least deposit of an occasion, when it is not the hall's own.
+  const perEvent = !!allowed.eventDeposit;
+  const depositLabel = allowed.openDeposit ? 'أقل عربون' : 'العربون';
+  const asked = (t) => allowed.askPrice && t.name === 'مناسبة أخرى';
   const addEvent = (t) => {
     const priceOf = (sid) => (t.prices ?? []).find((pr) => (pr.periodId ?? '') === sid);
     const box = (sl, k, value, placeholder, label) => h('td', {}, h('input', { type: 'number', min: 0, value, placeholder, 'data-slot': sl.id, 'data-p': k, 'aria-label': label, style: 'min-width:96px' }));
@@ -946,13 +927,14 @@ export function pricingEditor(x, path, onSaved, ...headExtras) {
           box(sl, 'special', pr && pr.specialPrice !== pr.price ? pr.specialPrice : '', 'نفس السعر', `${what} في الأيام الخاصة لـ${t.name || 'المناسبة'}`),
         ];
       }),
+      perEvent ? h('td', {}, asked(t) ? h('span', { class: 'small muted' }, 'عربون الصالة') : h('input', { type: 'number', min: 0, value: t.deposit ?? '', placeholder: num(x.deposit), 'data-k': 'deposit', 'aria-label': `${depositLabel} لـ${t.name || 'المناسبة'}`, style: 'min-width:96px' })) : null,
       h('td', {}, h('button', { class: 'btn sm danger', type: 'button', onclick: () => row.remove() }, 'حذف')));
     eventRows.append(row);
   };
   (saved.length ? saved : USUAL_EVENTS.map((name) => ({ name, prices: [] }))).forEach(addEvent);
   const eventTable = h('div', { class: 'tablewrap' }, h('table', { class: 'prices' },
     h('thead', {},
-      h('tr', {}, h('th', { rowspan: 2 }, 'المناسبة'), slots.map((sl) => h('th', { colspan: 2 }, hourly ? 'سعر الساعة' : `${sl.name} (العادي ${money(sl.base)})`)), h('th', { rowspan: 2 }, '')),
+      h('tr', {}, h('th', { rowspan: 2 }, 'المناسبة'), slots.map((sl) => h('th', { colspan: 2 }, hourly ? 'سعر الساعة' : `${sl.name} (العادي ${money(sl.base)})`)), perEvent ? h('th', { rowspan: 2 }, depositLabel) : null, h('th', { rowspan: 2 }, '')),
       h('tr', {}, slots.flatMap(() => [h('th', {}, 'السعر'), h('th', {}, 'الأيام الخاصة')]))),
     eventRows));
   const collectEvents = () => [...eventRows.children].map((row) => {
@@ -961,6 +943,7 @@ export function pricingEditor(x, path, onSaved, ...headExtras) {
     return {
       ...(row.dataset.id ? { id: row.dataset.id } : {}),
       name: row.querySelector('[data-k="name"]').value.trim(),
+      ...(perEvent ? { deposit: Number(row.querySelector('[data-k="deposit"]')?.value) || null } : {}),
       prices: Object.entries(prices).filter(([, v]) => v.price > 0).map(([sid, v]) => ({ periodId: sid || null, price: v.price, specialPrice: v.special > 0 ? v.special : v.price })),
     };
   });
@@ -1010,7 +993,7 @@ export function pricingEditor(x, path, onSaved, ...headExtras) {
   });
 
   const eventsSection = section('أسعار المناسبات',
-    `اترك السعر فارغاً لتُحجز المناسبة بسعر ${hourly ? 'الساعة' : 'الفترة'} العادي (المكتوب باهتاً). سعر الأيام الخاصة فارغاً يعني نفس السعر.`,
+    `اترك السعر فارغاً لتُحجز المناسبة بسعر ${hourly ? 'الساعة' : 'الفترة'} العادي (المكتوب باهتاً). سعر الأيام الخاصة فارغاً يعني نفس السعر${perEvent ? `، و«${depositLabel}» فارغاً يعني عربون الصالة العام (${money(x.deposit)})` : ''}.`,
     eventTable,
     allowed.askPrice ? h('p', { class: 'muted small', style: 'margin:0' }, '«مناسبة أخرى» لا تحتاج سعراً: يكتب الزبون مناسبته ويصلك طلب في صفحة «اليوم» لتحدّد سعرها.') : null,
     h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => (eventRows.children.length >= MAX_EVENTS ? toast(`أقصى عدد للمناسبات ${MAX_EVENTS}.`) : addEvent({ name: '', prices: [] })) }, 'إضافة مناسبة')));
@@ -1415,7 +1398,7 @@ function foodOfBooking(b, closeDialog) {
     const theirs = allowed('customerFood') ? e.customerItems ?? [] : [];
     const count = e.lines.length + theirs.length;
     if (!count && !isLive(b)) return box.remove();
-    box.replaceChildren(
+    fill(box,
       h('b', { class: 'small' }, count ? `الأكل والضيافة (${dishesWord(count)})` : 'الأكل والضيافة'),
       theirs.length
         ? h('div', { class: 'row', style: 'gap:4px' }, h('span', { class: 'small muted' }, 'يُحضره الزبون:'),
@@ -3095,7 +3078,7 @@ async function invoiceDialog(x, id, after) {
         [h('button', { class: 'btn', type: 'button', onclick: () => c.close() }, 'تراجع'),
           h('button', { class: 'btn danger', type: 'button', onclick: async () => { const ok = await run(() => api('DELETE', `${url}/purchases/${v.id}`), 'حُذفت الفاتورة'); c.close(); if (ok) { changed = true; d.close(); } } }, 'حذف الفاتورة')]);
     };
-    body.replaceChildren(
+    fill(body,
       h('div', { class: 'row', style: 'gap:8px' }, invoiceTag(v), h('span', { class: 'small muted' }, [`${fmtDay(v.date)} ${v.date.slice(0, 4)}`, v.byName ? `سجّلها ${v.byName}` : '', v.note].filter(Boolean).join(' · '))),
       h('div', { class: 'tablewrap' }, h('table', { class: 'compact items' },
         h('thead', {}, h('tr', {}, ['ت', 'الصنف أو البيان', 'الكمية', 'سعر الوحدة', 'الإجمالي', 'إلى'].map((t, i) => h('th', { class: i === 0 ? 'n' : null }, t)))),
@@ -3333,18 +3316,15 @@ async function accountDialog(x, bookingId, after) {
       [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
         h('button', { class: 'btn danger', onclick: async () => { const next = await run(() => api('DELETE', path), done); c.close(); if (next) apply(next); } }, 'تأكيد الحذف')]);
   };
-  const refunded = (a) => {
-    const c = dialog('تسجيل إرجاع العربون', h('p', { class: 'muted', style: 'margin:0' }, `سجّل أنك أرجعت ${money(a.depositOwed)} إلى ${a.booking.customerName}. يصله إشعار بذلك.`),
-      [h('button', { class: 'btn', onclick: () => c.close() }, 'تراجع'),
-        h('button', { class: 'btn primary', onclick: async () => {
-          const ok = await run(() => api('POST', `/api/owner/bookings/${a.booking.id}/refunded`), 'سُجّل إرجاع العربون');
-          c.close();
-          if (!ok) return;
-          const next = await run(() => api('GET', `${url}/bookings/${a.booking.id}`));
-          if (next) apply(next);
-          else changed = true;
-        } }, 'نعم، أرجعته')]);
-  };
+  /** The deposit of a booking that is over: given back, or never received. */
+  const settle = (a, owed) => settleDeposit(
+    { id: a.booking.id, customerName: a.booking.customerName, deposit: owed ? a.depositOwed : a.totals.kept, refundDue: owed, confirmedAt: a.booking.confirmedAt },
+    async () => {
+      const next = await run(() => api('GET', `${url}/bookings/${a.booking.id}`));
+      if (next) apply(next);
+      else changed = true;
+    },
+  );
 
   const draw = (a) => {
     account = a;
@@ -3354,7 +3334,8 @@ async function accountDialog(x, bookingId, after) {
     const [leftLabel, leftValue, leftTone] = leftOf(a.totals.remaining);
     const lineRow = (l) => h('tr', {},
       h('td', {}, l.label, l.detail ? h('div', { class: 'small muted' }, l.kind === 'charge' ? `سجّله ${l.detail}` : l.detail) : null,
-        l.kind === 'damage' ? h('div', { class: 'small muted' }, 'يُعدَّل من بطاقة الحجز ← «الأضرار»') : null),
+        l.kind === 'damage' ? h('div', { class: 'small muted' }, 'يُعدَّل من بطاقة الحجز ← «الأضرار»') : null,
+        l.kind === 'kept' && can('decide') ? h('button', { class: 'btn sm', type: 'button', style: 'margin-top:6px', onclick: () => settle(a, false) }, 'أرجعنا العربون للزبون') : null),
       h('td', { class: `amt nowrap ${l.amount < 0 ? 'green-text' : ''}`, style: 'text-align:end;width:1%' }, signed(l.amount)),
       h('td', { class: 'nowrap', style: 'width:1%' }, l.kind === 'charge' && l.id
         ? h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': `حذف ${l.label}`, onclick: () => remove(`«${l.label}» (${signed(l.amount)})`, `${url}/charges/${l.id}`, 'حذف البند؟', 'حُذف البند') }, '×')
@@ -3379,7 +3360,7 @@ async function accountDialog(x, bookingId, after) {
       a.depositOwed
         ? h('div', { class: 'alert amber', style: 'display:flex;flex-wrap:wrap' },
             h('span', { style: 'flex:1 1 240px' }, `على الصالة إرجاع العربون (${money(a.depositOwed)}).${can('decide') ? ' بعد تسجيل إرجاعه يصل الزبون إشعار.' : ' يسجّل إرجاعه من يقبل الطلبات، فيصل الزبون إشعار.'}`),
-            can('decide') ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => refunded(a) }, 'تم إرجاع العربون') : null)
+            can('decide') ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => settle(a, true) }, a.booking.confirmedAt ? 'تم إرجاع العربون' : 'أُرجع أو لم يصل') : null)
         : !k.live && a.totals.remaining < 0
           ? h('div', { class: 'alert amber' }, h('span', {}, 'انتهى الحجز وما زال للزبون مال عند الصالة. سجّل ما أرجعته له، أو أضف رسوم إلغاء إن احتفظت الصالة بجزء منه.'))
           : null,
@@ -3849,7 +3830,7 @@ function celebrate(title = 'تم الحجز', sub = '') {
 let undoTimer;
 function toastUndo(text, undo) {
   const t = document.getElementById('toast');
-  t.replaceChildren(
+  fill(t,
     h('span', { class: 'tick', 'aria-hidden': 'true' }, '✓', reduced() ? null : Array.from({ length: 12 }, (_, i) => h('i', { style: `--a:${i * 30}deg` }))),
     h('span', {}, text),
     undo ? h('button', { type: 'button', onclick: () => { t.classList.remove('on'); clearTimeout(undoTimer); undo(); } }, 'تراجع') : null);
@@ -4199,7 +4180,7 @@ async function cardPage(arg) {
   const drawHead = () => {
     const a = ctx.account;
     const [leftLabel, leftValue, leftTone] = a ? leftOf(a.totals.remaining) : [];
-    head.replaceChildren(
+    fill(head,
       h('div', { class: 'row', style: 'gap:18px' },
         h('div', {}, h('div', { class: 'small muted' }, 'المناسبة'), h('b', {}, `${b.eventType || 'مناسبة'}${b.guests ? ` · ${num(b.guests)} مدعو` : ''}`)),
         h('div', {}, h('div', { class: 'small muted' }, days.length > 1 ? 'الأيام' : 'الموعد'), h('b', {}, days.length > 1 ? `${daysWord(days.length)} من ${fmtDay(days[0].date)}` : `${fmtDay(b.date)} · ${clock(b.from)} – ${clock(b.to)}`)),
@@ -4423,7 +4404,7 @@ function cardGoodsIn(ctx) {
   const received = card.goods.handovers.filter((g) => g.kind === 'in');
   const draw = () => {
     const form = canEdit ? lineForm({ withPrice: false, units: UNIT_HINTS, onInsert: (r) => { rows.push(r); cardState.dirty = true; draw(); } }) : null;
-    wrap.replaceChildren(
+    fill(wrap,
       canEdit ? h('section', { class: 'card grid' },
         h('div', { class: 'savebar' },
           h('div', {}, h('h2', { style: 'margin:0' }, 'استلام أصناف من الزبون'), h('p', { class: 'small muted', style: 'margin:2px 0 0' }, 'ما يسلّمه الزبون للصالة للمناسبة (حلويات، كيكة، صحون، زينة…) لتُرجع له بعدها.')),

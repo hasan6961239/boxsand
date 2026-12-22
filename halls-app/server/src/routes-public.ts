@@ -6,6 +6,8 @@ import { phoneLoginOn, readSettings, themesOffOf } from './settings';
 import { publicMenu } from './routes-food';
 import { refusePhones } from './routes-owner';
 import {
+  allows,
+  hallAccess,
   appleAudiences,
   attemptsLeft,
   checkPassword,
@@ -50,6 +52,7 @@ import {
   loadHall,
   loadHalls,
   LOOKAHEAD_DAYS,
+  firstForCustomers,
   nextFree,
   OPEN_TO_CUSTOMERS,
   openToCustomers,
@@ -122,18 +125,19 @@ export function publicRoutes(app: App) {
     if (text) halls = halls.filter((b) => matchesHall(b.hall, text));
 
     const ids = halls.map((b) => b.hall.id);
-    const until = addDays(today, LOOKAHEAD_DAYS);
+    const until = addDays(today, LOOKAHEAD_DAYS + 1);
     const end = date && date > until ? (date as ISO) : until;
     const [bookings, blocks] = await Promise.all([liveBookings(c.env, ids, today, end, now), blocksFor(c.env, ids, today, end)]);
     const bookingsOf = byHall(bookings);
     const blocksOf = byHall(blocks);
+    const first = firstForCustomers(today);
     const out = halls.map((b) => {
       const mine = bookingsOf(b.hall.id);
       const closed = blocksOf(b.hall.id);
       return {
         ...publicHall(b),
-        nextFree: nextFree(b, today, mine, closed),
-        freeOnDate: date ? hasFree(dayOf(b, date as ISO, today, mine, closed)) : undefined,
+        nextFree: nextFree(b, first, mine, closed),
+        freeOnDate: date ? hasFree(dayOf(b, date as ISO, first, mine, closed)) : undefined,
       };
     });
     if (date) out.sort((a, b) => Number(b.freeOnDate) - Number(a.freeOnDate));
@@ -157,8 +161,10 @@ export function publicRoutes(app: App) {
       liveBookings(c.env, [b.hall.id], from as ISO, to as ISO, now),
       blocksFor(c.env, [b.hall.id], from as ISO, to as ISO),
     ]);
+    // Customers book until the day before; the hall itself may still fill today.
+    const first = (await managesHall(c.env, c.get('user'), b.hall.id, 'any')) ? today : firstForCustomers(today);
     const days = [];
-    for (let d = from as ISO; d <= (to as ISO); d = addDays(d, 1)) days.push(dayOf(b, d, today, bookings, blocks));
+    for (let d = from as ISO; d <= (to as ISO); d = addDays(d, 1)) days.push(dayOf(b, d, first, bookings, blocks));
     return c.json(days);
   });
 
@@ -177,7 +183,7 @@ export function publicRoutes(app: App) {
     const bookingsOf = byHall(bookings);
     const blocksOf = byHall(blocks);
     const out: Record<string, number> = {};
-    for (const d of dates) out[d] = halls.filter((b) => hasFree(dayOf(b, d, today, bookingsOf(b.hall.id), blocksOf(b.hall.id)))).length;
+    for (const d of dates) out[d] = halls.filter((b) => hasFree(dayOf(b, d, firstForCustomers(today), bookingsOf(b.hall.id), blocksOf(b.hall.id)))).length;
     return c.json(out);
   });
 
@@ -530,13 +536,14 @@ export function publicRoutes(app: App) {
   app.get('/api/bookings/:id', async (c) => {
     const u = member(c);
     const b = await getBooking(c.env, c.req.param('id'));
-    const staff = await managesHall(c.env, u, b.hall_id, 'bookings');
+    const access = await hallAccess(c.env, u, b.hall_id);
+    const staff = allows(access, 'bookings');
     if (b.user_id !== u.id && !staff) fail(404, 'NOT_FOUND', 'لم نعثر على هذا الحجز.');
     const hall = await loadHall(c.env, b.hall_id, true);
     // A customer still holding an unpaid date is shown no account to pay into
     // while the hall cannot take deposits; the receipt would be refused anyway.
     const closed = !staff && b.status === 'tentative' && !(await takesDeposits(c.env, hall.hall));
-    return c.json({ ...(await bookingFull(c.env, b)), payments: closed ? [] : hall.payments.map(paymentOut) });
+    return c.json({ ...(await bookingFull(c.env, b, b.user_id === u.id || allows(access, 'accounts'))), payments: closed ? [] : hall.payments.map(paymentOut) });
   });
 
   app.post('/api/bookings/:id/receipt-image', async (c) => {

@@ -86,7 +86,12 @@ export type PaymentMethod = {
 export type HallPhoto = { id: string; url: string };
 
 /** An occasion a hall prices on its own (عرس، خطوبة، تخرّج…). */
-export type EventType = { id: string; name: string };
+export type EventType = {
+  id: string;
+  name: string;
+  /** The least deposit for this occasion; null (or absent, from an older server) for the hall's own. */
+  deposit?: number | null;
+};
 export type { EventPrice, Offer };
 
 /** What works for a hall now: allowed by the app team and turned on by its owner. */
@@ -166,7 +171,7 @@ export type OwnedHall = Hall & {
   /** What the hall pays per month or year on those plans. */
   planPrice: number;
   /** What the app team allows this hall, and what its owner turned on. */
-  allowed?: HallFeatures & { erp: boolean; restReminder?: boolean };
+  allowed?: HallFeatures & { erp: boolean; restReminder?: boolean; eventDeposit?: boolean };
   /** The internal system (employees, attendance) is open for this hall. */
   erp?: boolean;
   options?: HallFeatures;
@@ -222,6 +227,19 @@ export type Booking = {
   /** A deposit was sent and the booking did not go through: the hall owes it back. */
   refundDue: boolean;
   refundedAt: number | null;
+  /** When the hall accepted it, and with it the deposit. */
+  confirmedAt?: number | null;
+  /** The hall says the money of the receipt never came: nothing to give back. */
+  depositMissing?: boolean;
+  /** Called off after it was confirmed: the deposit stays with the hall, unless it chooses to give it back. */
+  depositKept?: boolean;
+  /**
+   * A confirmed booking's money after the deposit, as the hall's accounts have
+   * it: what was added to the rent, what was paid since, and what is left
+   * (below zero: the customer's money at the hall). Null when not confirmed,
+   * or for staff who may not see the accounts.
+   */
+  account?: { extras: number; paid: number; rest: number } | null;
   rating: number | null;
   /** The hall's occasion, when it prices occasions separately. */
   eventTypeId?: string | null;
@@ -453,7 +471,8 @@ export type ExpenseCategory = 'food' | 'supplies' | 'utilities' | 'maintenance' 
 
 /** A line of a booking's bill: the rent of a day, food sold, or an extra (a negative one is a discount). */
 /** 'extra': what the customer asked of the hall besides the food, written on the booking card (the halls' web page). */
-export type BillLine = { kind: 'rent' | 'food' | 'extra' | 'charge'; id: string | null; label: string; detail: string; amount: number };
+/** 'kept': a deposit that stays with the hall after a confirmed booking was called off. */
+export type BillLine = { kind: 'rent' | 'food' | 'extra' | 'charge' | 'damage' | 'kept'; id: string | null; label: string; detail: string; amount: number };
 
 /** Money that changed hands: the deposit and its return come from the booking itself (`auto`), the rest was written in. */
 export type AccountPayment = { id: string | null; kind: 'deposit' | 'in' | 'refund'; amount: number; method: PayMethod; date: ISO; note: string; byName: string; auto: boolean };
@@ -628,13 +647,21 @@ export type HallSettings = Partial<{
   /** The owner's switches, within what the app team allows. */
   options: Partial<HallFeatures>;
   /** The full list of occasions with their prices; an empty price uses the period's. */
-  eventTypes: { id?: string; name: string; prices: { periodId: string | null; price: number; specialPrice?: number }[] }[];
+  eventTypes: { id?: string; name: string; deposit?: number | null; prices: { periodId: string | null; price: number; specialPrice?: number }[] }[];
   /** The full list of offers. */
   offers: (Omit<Offer, 'id'> & { id?: string; active?: boolean })[];
   /** The full list: methods left out are removed. */
   payments: (Omit<PaymentMethod, 'id'> & { id?: string })[];
   published: boolean;
 }>;
+
+/** What the hall says of the deposit while closing a booking. */
+export type DepositWord = {
+  /** Before confirming: did the money of the receipt come? */
+  received?: boolean;
+  /** After confirming: the hall chooses to give the deposit back. */
+  refund?: boolean;
+};
 
 export type HallQuery = {
   cityId?: string;
@@ -746,8 +773,11 @@ export interface Api {
   listHallPriceRequests(hallId: string): Promise<PriceRequest[]>;
   /** A price for the customer, or null to decline. */
   answerPriceRequest(id: string, price: number | null, note?: string): Promise<PriceRequest>;
-  decideBooking(id: string, decision: 'confirm' | 'reject' | 'cancel', note?: string): Promise<Booking>;
+  decideBooking(id: string, decision: 'confirm' | 'reject' | 'cancel', note?: string, word?: DepositWord): Promise<Booking>;
+  /** The hall gave the deposit back: one it owed, or one it could have kept. */
   markRefunded(id: string): Promise<Booking>;
+  /** The money of the receipt never came: the hall owes nothing. */
+  markMissing(id: string): Promise<Booking>;
   createManualBooking(hallId: string, input: ManualBooking): Promise<Booking>;
   listBlocks(hallId: string): Promise<Block[]>;
   setBlock(hallId: string, date: ISO, periodId: string | null, blocked: boolean, reason?: string): Promise<void>;

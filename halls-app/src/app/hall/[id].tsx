@@ -11,7 +11,7 @@ import { audienceLabel, fmtDate, fmtRange, money, num, priceSpan } from '@/data/
 import { useCities, useHall, useMonthAvailability, useOwnedHalls, useSession } from '@/data/hooks';
 import { ApiError, messageOf, type DayAvailability, type Hall, type ISO, type SlotChoice } from '@/data/model';
 import { addressText, mapLink } from '@/data/place';
-import { choiceParams, endsFor, isPeriodChoice, isSpecialDay, spanOn } from '@/data/slots';
+import { choiceParams, depositSpan, endsFor, isPeriodChoice, isSpecialDay, spanOn } from '@/data/slots';
 import { AMENITIES, HeartButton, Rating } from '@/features/hall';
 import { HallContact } from '@/features/HallContact';
 import { Gallery } from '@/features/hallpage/Gallery';
@@ -86,7 +86,13 @@ function Plain({ children }: { children: ReactNode }) {
 function closedReason(day: DayAvailability): { tone: 'neutral' | 'amber'; text: string } | null {
   switch (day.state) {
     case 'past':
-      return { tone: 'neutral', text: 'هذا اليوم مضى. اختر يوماً قادماً من التقويم.' };
+      return {
+        tone: 'neutral',
+        text:
+          day.date === todayISO()
+            ? 'آخر موعد للحجز من التطبيق قبل المناسبة بيوم. لحجز اليوم اتصل بالصالة.'
+            : 'هذا اليوم مضى. اختر يوماً قادماً من التقويم.',
+      };
     case 'blocked':
       return { tone: 'neutral', text: 'الصالة لا تستقبل حجوزات في هذا اليوم. اختر يوماً آخر.' };
     case 'booked':
@@ -155,6 +161,7 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
   const chosenPeriod = choice && isPeriodChoice(choice) ? hall.periods.find((p) => p.id === choice.periodId) : undefined;
   const choiceShort = !choice ? '' : isPeriodChoice(choice) ? (chosenPeriod?.name ?? '') : fmtRange(choice.from, choice.to);
   const hourly = hall.bookingMode === 'hourly';
+  const deposits = depositSpan(hall);
 
   const scrollTo = (y: number) => scroll.current?.scrollTo({ y: Math.max(y - insets.top - space.lg, 0), animated: true });
   const toCalendar = () => scrollTo(anchors.current.body + anchors.current.section);
@@ -334,7 +341,7 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
         <Step
           n={2}
           title="تحويل العربون"
-          text={`تحوّل العربون${hall.openDeposit ? ' الذي تحدّده' : hall.deposit > 0 ? ` (${money(hall.deposit)})` : ''} إلى حساب الصالة بتحويل مصرفي، ثم ترسل الإيصال من التطبيق.`}
+          text={`تحوّل العربون${hall.openDeposit ? ' الذي تحدّده' : deposits.most > 0 ? ` (${priceSpan(deposits.least, deposits.most)})` : ''} إلى حساب الصالة، ثم ترسل الإيصال من التطبيق.`}
         />
         <Step
           n={3}
@@ -437,7 +444,7 @@ function HallPage({ hall, initialDate }: { hall: Hall; initialDate: ISO | null }
             <View style={styles.factSep} />
             <Fact label="السعر (د.ل)" value={priceSpan(hall.fromPrice, hall.toPrice).replace(' د.ل', '')} />
             <View style={styles.factSep} />
-            <Fact label={hall.openDeposit ? 'أقل عربون' : 'العربون'} value={hall.deposit > 0 ? money(hall.deposit) : 'لم يُحدَّد'} />
+            <Fact label={hall.openDeposit ? 'أقل عربون' : 'العربون'} value={deposits.most <= 0 ? 'لم يُحدَّد' : hall.openDeposit ? money(deposits.least) : priceSpan(deposits.least, deposits.most)} />
           </View>
 
           {sections.map((s, i) => (

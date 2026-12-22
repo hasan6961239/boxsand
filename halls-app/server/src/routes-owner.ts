@@ -1,6 +1,6 @@
 import { body, member, readImage, storeImage, type App, type Ctx } from './app';
-import { hallIdsOf, requireHallAccess, type HallAccess, type Need, type User } from './auth';
-import { audit, bookingFull, bookingsOut, createManualBooking, decide, getBooking, markRefunded } from './bookings';
+import { allows, hallIdsOf, requireHallAccess, type HallAccess, type Need, type User } from './auth';
+import { audit, bookingFull, bookingsOut, createManualBooking, decide, getBooking, markMissing, markRefunded } from './bookings';
 import { FEATURES, LIVE, SYSTEM_FEATURES, allowedFeatures, loadHall, loadHalls, ownerHall, photoUrl, type HallBundle } from './halls';
 import { fail, hasPhone, isISO, localClock, num, phoneOf, str, uid, workSpan, type Env } from './util';
 
@@ -218,6 +218,11 @@ export async function applyHallSettings(
       } else {
         stmts.push(db.prepare('INSERT INTO hall_event_types (id, hall_id, name, position) VALUES (?, ?, ?, ?)').bind(id, h.id, name, i));
       }
+      // Its own least deposit; an empty box means the hall's. An app that does not know of it leaves it as it is.
+      if (t.deposit !== undefined && allowed.eventDeposit) {
+        const own = t.deposit === null || t.deposit === '' || Number(t.deposit) === 0 ? null : num(t.deposit, 1, 10_000_000, `عربون «${name}»`);
+        stmts.push(db.prepare('UPDATE hall_event_types SET deposit = ? WHERE id = ?').bind(own, id));
+      }
       const prices = Array.isArray(t.prices) ? (t.prices as Record<string, unknown>[]) : [];
       const seen = new Set<string>();
       for (const pr of prices) {
@@ -346,30 +351,41 @@ export function ownerRoutes(app: App) {
   });
 
   app.get('/api/owner/halls/:id/bookings', async (c) => {
-    const { hall } = await hallOf(c, 'bookings');
+    const { hall, access } = await hallOf(c, 'bookings');
     // Every day of a booking of several days, each on its own date, with the whole booking attached.
     const rows = await c.env.DB.prepare('SELECT * FROM bookings WHERE hall_id = ? ORDER BY date, start_min').bind(hall.hall.id).all();
-    return c.json(await bookingsOut(c.env, rows.results as never));
+    // What is left to pay, for the events of today and still to come: the lists show it, and only to those who see the accounts.
+    const today = localClock(Date.now(), c.env.TIMEZONE).date;
+    const money = allows(access, 'accounts');
+    return c.json(await bookingsOut(c.env, rows.results as never, (b) => money && b.date >= today));
   });
 
   app.post('/api/owner/halls/:id/bookings', async (c) => {
-    const { user, hall } = await hallOf(c, 'manual');
-    return c.json(await bookingFull(c.env, await createManualBooking(c.env, user, hall.hall.id, await body(c))));
+    const { user, hall, access } = await hallOf(c, 'manual');
+    return c.json(await bookingFull(c.env, await createManualBooking(c.env, user, hall.hall.id, await body(c)), allows(access, 'accounts')));
   });
 
   app.post('/api/owner/bookings/:id/decision', async (c) => {
     const u = member(c);
     const b = await getBooking(c.env, c.req.param('id'));
-    await requireHallAccess(c.env, u, b.hall_id, 'decide');
+    const access = await requireHallAccess(c.env, u, b.hall_id, 'decide');
     const input = await body(c);
-    return c.json(await bookingFull(c.env, await decide(c.env, u, b.id, input.decision, input.note)));
+    return c.json(await bookingFull(c.env, await decide(c.env, u, b.id, input.decision, input.note, { received: input.received, refund: input.refund }), allows(access, 'accounts')));
   });
 
   app.post('/api/owner/bookings/:id/refunded', async (c) => {
     const u = member(c);
     const b = await getBooking(c.env, c.req.param('id'));
-    await requireHallAccess(c.env, u, b.hall_id, 'decide');
-    return c.json(await bookingFull(c.env, await markRefunded(c.env, u, b.id)));
+    const access = await requireHallAccess(c.env, u, b.hall_id, 'decide');
+    return c.json(await bookingFull(c.env, await markRefunded(c.env, u, b.id), allows(access, 'accounts')));
+  });
+
+  /** A receipt was sent, but the money never came: the hall owes nothing. */
+  app.post('/api/owner/bookings/:id/missing', async (c) => {
+    const u = member(c);
+    const b = await getBooking(c.env, c.req.param('id'));
+    const access = await requireHallAccess(c.env, u, b.hall_id, 'decide');
+    return c.json(await bookingFull(c.env, await markMissing(c.env, u, b.id), allows(access, 'accounts')));
   });
 
   /* ───────────── closing days ───────────── */

@@ -52,6 +52,7 @@ function MoneyForm({ hall }: { hall: OwnedHall }) {
   // The hold is stepped through sensible lengths; a value set elsewhere keeps its place in the list.
   const steps = HOLD_STEPS.includes(f.holdHours) ? HOLD_STEPS : [...HOLD_STEPS, f.holdHours].sort((a, b) => a - b);
   const at = steps.indexOf(f.holdHours);
+  const perEvent = !!hall.allowed?.eventDeposit && !!hall.options?.eventPricing;
 
   const onSave = () => {
     if (toInt(f.deposit) <= 0) return save.refuse('حدّدوا قيمة العربون.');
@@ -72,7 +73,7 @@ function MoneyForm({ hall }: { hall: OwnedHall }) {
         <NumberField label={hall.openDeposit ? 'أقل عربون (د.ل)' : 'قيمة العربون (د.ل)'} hint={hall.openDeposit ? 'الزبون يكتب المبلغ الذي يحوّله، ولا يقبل التطبيق أقل من هذا.' : undefined} value={f.deposit} onChange={(deposit) => set({ deposit })} />
         {toInt(f.deposit) > 0 ? (
           <T v="small" color="ink2">
-            يحوّل الزبون {money(toInt(f.deposit))} ثم يرسل الإيصال، وعندها يرنّ هاتفكم للقبول أو الرفض.
+            يحوّل الزبون {money(toInt(f.deposit))}{hall.openDeposit ? ' أو أكثر' : ''} ثم يرسل الإيصال، فيصلكم الطلب للقبول أو الرفض.{perEvent ? ' وللمناسبة التي حدّدتم عربونها في «المناسبات والعروض» عربونها الخاص.' : ''}
           </T>
         ) : null}
         <Stepper
@@ -84,7 +85,7 @@ function MoneyForm({ hall }: { hall: OwnedHall }) {
           onChange={(i) => set({ holdHours: steps[i] })}
         />
         <T v="small" color="ink2">
-          يبقى الموعد محفوظاً للزبون هذه المدة بعد الحجز المبدئي. إن لم يرسل الإيصال خلالها يعود الموعد متاحاً.
+          يبقى الموعد محفوظاً للزبون هذه المدة بعد الحجز المبدئي. إن لم يرسل الإيصال خلالها، أو بدأت المناسبة قبلها، يعود الموعد متاحاً.
         </T>
       </Section>
 
@@ -101,7 +102,7 @@ function MoneyForm({ hall }: { hall: OwnedHall }) {
         </Section>
       ) : null}
 
-      <Section title="طرق الدفع" text="الحسابات التي يحوّل إليها الزبائن. تظهر لمن حجز مبدئياً فقط، لا لكل الزوار.">
+      <Section title="طرق الدفع" text="الحسابات التي يحوّل إليها الزبائن. تظهر لمن حجز مبدئياً فقط، لا لكل من يفتح صفحتكم.">
         {f.methods.map((m, i) => (
           <View key={m.key} style={styles.card}>
             <View style={styles.cardHead}>

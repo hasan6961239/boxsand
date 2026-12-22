@@ -3,7 +3,7 @@
  * whole hours inside its opening window. Pure functions, mirrored on the
  * server, which has the final say.
  */
-import { weekday } from './dates';
+import { fromISO, weekday } from './dates';
 import { daysText, fmtDate, fmtRange, priceSpan } from './format';
 import type { Booking, DayAvailability, Hall, HourlyRules, ISO, Period, SlotChoice } from './model';
 import { listedEvents, pricesByEvent } from './offers';
@@ -60,11 +60,37 @@ export function spanOn(hall: Hall, date: ISO, choice: SlotChoice): string {
 export const hasOffer = (hall: Hall, date: ISO): boolean => !!hall.features?.offers && (hall.offers ?? []).some((o) => date >= o.from && date <= o.to);
 
 /**
- * The deposit for a booking that costs `price`: the hall's deposit, but never
- * more than the rent itself (a short hourly booking can cost less). The server
- * applies the same rule.
+ * The deposit for a booking that costs `price`: its occasion's, or the hall's,
+ * but never more than the rent itself (a short hourly booking can cost less).
+ * The server applies the same rule.
  */
-export const depositFor = (hall: Pick<Hall, 'deposit'>, price: number): number => Math.min(hall.deposit, price);
+export const depositFor = (hall: Pick<Hall, 'deposit' | 'eventTypes'>, price: number, eventTypeId: string | null = null): number =>
+  Math.min(hall.eventTypes?.find((t) => t.id === eventTypeId)?.deposit ?? hall.deposit, price);
+
+/** The deposits this hall asks for across its occasions, whatever the time costs: the least and the most. */
+export function depositSpan(hall: Hall) {
+  const all = pricesByEvent(hall) ? listedEvents(hall).map((t) => t.deposit ?? hall.deposit) : [hall.deposit];
+  return { least: Math.min(...all), most: Math.max(...all) };
+}
+
+/** The same for one time on one date, where the occasion is not chosen yet: never more than the rent. */
+export function depositsOn(hall: Hall, date: ISO, choice: SlotChoice) {
+  const ids = pricesByEvent(hall) ? listedEvents(hall).map((t) => t.id) : [null];
+  const all = ids.map((id) => depositFor(hall, quoteOf(hall, date, choice, id).price, id));
+  return { least: Math.min(...all), most: Math.max(...all) };
+}
+
+/** Would a hold of the hall's full length outlast the start of this event? It ends when the event begins. */
+export function holdUntilStart(hall: Hall, date: ISO, choice: SlotChoice): boolean {
+  const from = isPeriodChoice(choice) ? (hall.periods.find((p) => p.id === choice.periodId)?.from ?? 0) : choice.from;
+  return fromISO(date).getTime() + from * 60_000 < Date.now() + hall.holdHours * 3_600_000;
+}
+
+/** What is still to pay on a booking, as its account has it. Null when this account is not for the one looking. */
+export function restOf(b: Pick<Booking, 'status' | 'account' | 'price' | 'deposit'>): number | null {
+  if (b.status === 'confirmed' && b.account !== undefined) return b.account ? b.account.rest : null;
+  return Math.max(0, b.price - b.deposit);
+}
 
 /** "مسائية · 6 م – 12 ص" */
 export const periodLabel = (p: Period): string => `${p.name} · ${fmtRange(p.from, p.to)}`;

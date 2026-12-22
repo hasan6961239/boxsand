@@ -20,7 +20,7 @@ type Filter = 'review' | 'tentative' | 'confirmed' | 'closed';
 const FILTERS: readonly Filter[] = ['review', 'tentative', 'confirmed', 'closed'];
 
 const EMPTY: Record<Filter, { title: string; text: string }> = {
-  review: { title: 'لا طلبات بانتظار ردّك', text: 'حين يرسل زبون إيصال العربون يظهر طلبه هنا ويرنّ هاتفك حتى تقبله أو ترفضه.' },
+  review: { title: 'لا طلبات بانتظار ردّك', text: 'حين يرسل زبون إيصال العربون يظهر طلبه هنا ويرنّ التطبيق حتى تقبله أو ترفضه.' },
   tentative: { title: 'لا حجوزات مبدئية', text: 'الحجوزات التي تنتظر تحويل العربون تظهر هنا مع الوقت المتبقي لها.' },
   confirmed: { title: 'لا حجوزات مؤكدة', text: 'الحجوزات التي تقبلها، والتي تضيفها من التقويم، تظهر هنا.' },
   closed: { title: 'لا حجوزات مغلقة', text: 'الحجوزات المرفوضة والملغاة والتي انتهت مهلتها تُحفظ هنا.' },

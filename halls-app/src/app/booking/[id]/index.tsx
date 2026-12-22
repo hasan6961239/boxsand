@@ -8,7 +8,7 @@ import { todayISO } from '@/data/dates';
 import { fmtDateLong, fmtPhone, guestsLine, money, relDay } from '@/data/format';
 import { useAct, useBooking, useHall, useSession } from '@/data/hooks';
 import { ApiError, messageOf, type BookingDetail, type Hall } from '@/data/model';
-import { bookingSlot } from '@/data/slots';
+import { bookingSlot, restOf } from '@/data/slots';
 import { GroupDays, Ticket } from '@/features/booking';
 import { AwaitingHall } from '@/features/bookingflow/AwaitingHall';
 import { BookingHall } from '@/features/bookingflow/BookingHall';
@@ -105,7 +105,7 @@ function BookingBody({ booking: b, hall, hallGone, fresh, onRefresh }: BodyProps
   const live = b.status === 'tentative' || b.status === 'review' || b.status === 'confirmed';
   const canCancel = b.status === 'tentative' || b.status === 'review';
   const hallName = hall?.name ?? 'صالة';
-  const rest = Math.max(0, b.price - b.deposit);
+  const rest = restOf(b) ?? 0;
 
   const refresh = async () => {
     setRefreshing(true);
@@ -176,8 +176,16 @@ function BookingBody({ booking: b, hall, hallGone, fresh, onRefresh }: BodyProps
             {b.listPrice && b.listPrice > b.price ? <Row label="السعر قبل العرض" value={money(b.listPrice)} /> : null}
             <Row label={b.group && b.group.days.length > 1 ? `إيجار الصالة · ${b.group.days.length} أيام` : 'إيجار الصالة'} value={money(b.price)} />
             <Row label={b.status === 'confirmed' ? 'العربون المدفوع' : b.status === 'review' ? 'العربون المُرسَل' : 'العربون'} value={money(b.deposit)} />
+            {b.account?.extras ? <Row label={b.account.extras > 0 ? 'إضافات على الحجز' : 'خصم من الصالة'} value={money(Math.abs(b.account.extras))} /> : null}
+            {b.account?.paid ? <Row label={b.account.paid > 0 ? 'ما دفعته بعد العربون' : 'ما أرجعته لك الصالة'} value={money(Math.abs(b.account.paid))} /> : null}
             <Divider style={{ marginVertical: 6 }} />
-            <Row label={past ? 'الباقي، يُسدَّد للصالة' : 'الباقي تسدّده للصالة'} value={money(rest)} strong />
+            {rest > 0 ? (
+              <Row label={past ? 'الباقي، يُسدَّد للصالة' : 'الباقي تسدّده للصالة'} value={money(rest)} strong />
+            ) : rest < 0 ? (
+              <Row label="لك عند الصالة" value={money(-rest)} strong />
+            ) : (
+              <Row label="الباقي" value="لا شيء، سدّدت المبلغ كاملاً" strong />
+            )}
           </Card>
         ) : null}
 
@@ -186,7 +194,7 @@ function BookingBody({ booking: b, hall, hallGone, fresh, onRefresh }: BodyProps
           hallId={b.hallId}
           bookingId={b.id}
           // With a deposit owed the button sits beside the words about it, in Outcome.
-          contact={live || (!b.refundDue && !!b.refundedAt)}
+          contact={live || !!b.refundedAt}
           directions={b.status === 'confirmed' && !past}
         />
 
@@ -213,7 +221,7 @@ function BookingBody({ booking: b, hall, hallGone, fresh, onRefresh }: BodyProps
           <View style={{ gap: 4 }}>
             <T v="h3">الإلغاء وتغيير الموعد</T>
             <T v="small" color="ink2">
-              الحجز المؤكد لا يُلغى من التطبيق. لإلغائه أو تغيير موعده تواصل مع الصالة مباشرة.
+              الحجز المؤكد لا يُلغى من التطبيق. لإلغائه أو تغيير موعده تواصل مع الصالة مباشرة. العربون لا يُرجَع بعد التأكيد إلا إذا وافقت الصالة.
             </T>
             {hall?.cancellation ? (
               <T v="small" color="ink2">

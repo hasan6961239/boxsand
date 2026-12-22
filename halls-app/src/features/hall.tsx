@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { api } from '@/data/api';
-import { todayISO } from '@/data/dates';
+import { firstBookable } from '@/data/dates';
 import { audienceShort, fmtDate, num, priceSpan } from '@/data/format';
 import { useAct, useFavorites } from '@/data/hooks';
 import type { AmenityId, HallPhoto, HallSummary, ISO, PrivateImage } from '@/data/model';
@@ -243,7 +243,7 @@ export function HallCard({ hall, date, onOpen }: { hall: HallSummary; date?: ISO
           {dateMode ? (
             <Tag label={hall.freeOnDate ? 'متاحة في هذا اليوم' : 'محجوزة في هذا اليوم'} tone={hall.freeOnDate ? 'green' : 'neutral'} />
           ) : hall.nextFree ? (
-            <Tag label={`أقرب موعد: ${hall.nextFree === todayISO() ? 'اليوم' : fmtDate(hall.nextFree)}`} tone="green" icon={CalendarCheck} />
+            <Tag label={`أقرب موعد: ${hall.nextFree === firstBookable() ? 'غداً' : fmtDate(hall.nextFree)}`} tone="green" icon={CalendarCheck} />
           ) : (
             <Tag label="لا مواعيد قريبة" />
           )}

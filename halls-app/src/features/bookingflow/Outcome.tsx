@@ -10,6 +10,9 @@ import { Card, Note } from '@/ui/kit';
 import { T } from '@/ui/T';
 import { dayOfMoment, unbroken } from './words';
 
+/** What the server writes when the hall gives no reason of its own (server/src/bookings.ts). */
+const NEVER_CAME = 'لم يصل العربون إلى حساب الصالة.';
+
 /** What ended the booking, said to the customer. */
 function ending(b: BookingDetail): string {
   if (b.status === 'expired') return 'انتهت مهلة تحويل العربون قبل أن يصل إيصالك، فعاد الموعد متاحاً للحجز. لم يُسجَّل لك أي عربون على هذا الحجز.';
@@ -24,8 +27,8 @@ function ending(b: BookingDetail): string {
  * it, and where the deposit stands if one was sent.
  */
 export function Outcome({ booking: b, hall }: { booking: BookingDetail; hall: Hall | undefined }) {
-  // The system's own note only repeats what closedByText already says.
-  const hallNote = b.closedBy === 'hall' ? b.decisionNote : null;
+  // The system's own note only repeats what closedByText already says; the server's own words for a missing deposit are said below.
+  const hallNote = b.closedBy === 'hall' && !(b.depositMissing && b.decisionNote === NEVER_CAME) ? b.decisionNote : null;
   return (
     <View style={{ gap: space.md }}>
       <Note tone={b.status === 'rejected' ? 'red' : 'neutral'} icon={b.status === 'expired' ? ClockCountdown : XCircle} text={ending(b)} />
@@ -57,6 +60,28 @@ export function Outcome({ booking: b, hall }: { booking: BookingDetail; hall: Ha
           <T v="small" color="ink2">
             {money(b.deposit)}، يوم {fmtDate(dayOfMoment(b.refundedAt))}. إن لم يصلك المبلغ فتواصل مع الصالة واذكر رقم الحجز {unbroken(b.code)}.
           </T>
+        </Card>
+      ) : b.depositMissing ? (
+        <Card style={{ gap: space.md }}>
+          <View style={{ gap: 6 }}>
+            <RefundTag booking={b} />
+            <T v="h3">تقول الصالة إن العربون لم يصل إلى حسابها</T>
+            <T v="small" color="ink2">
+              إن كنت قد حوّلت {money(b.deposit)} فتواصل مع الصالة ومعك الإيصال، واذكر رقم الحجز {unbroken(b.code)}.
+            </T>
+          </View>
+          <HallContact hallId={b.hallId} bookingId={b.id} hasWhatsapp={hall?.hasWhatsapp} />
+        </Card>
+      ) : b.depositKept ? (
+        <Card style={{ gap: space.md }}>
+          <View style={{ gap: 6 }}>
+            <RefundTag booking={b} />
+            <T v="h3">العربون لا يُرجَع بعد تأكيد الحجز</T>
+            <T v="small" color="ink2">
+              أُلغي الحجز بعد أن أكّدته الصالة، فيبقى العربون ({money(b.deposit)}) عندها. لأي استفسار تواصل معها واذكر رقم الحجز {unbroken(b.code)}.
+            </T>
+          </View>
+          <HallContact hallId={b.hallId} bookingId={b.id} hasWhatsapp={hall?.hasWhatsapp} />
         </Card>
       ) : null}
     </View>

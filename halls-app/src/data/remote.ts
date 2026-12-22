@@ -279,8 +279,9 @@ export const remoteApi: Api = {
   listOwnedHalls: async () => (await get<OwnedHall[]>('/api/owner/halls')).map(withPhotos),
   getOwnedHall: async (id) => withPhotos(await get<OwnedHall>(`/api/owner/halls/${id}`)),
   listHallBookings: async (hallId) => wholeAll(await get<Booking[]>(`/api/owner/halls/${hallId}/bookings`)),
-  decideBooking: async (id, decision, note) => whole(await post<Booking>(`/api/owner/bookings/${id}/decision`, { decision, note })),
+  decideBooking: async (id, decision, note, word) => whole(await post<Booking>(`/api/owner/bookings/${id}/decision`, { decision, note, ...word })),
   markRefunded: async (id) => whole(await post<Booking>(`/api/owner/bookings/${id}/refunded`)),
+  markMissing: async (id) => whole(await post<Booking>(`/api/owner/bookings/${id}/missing`)),
   createManualBooking: async (hallId, input) => whole(await post<Booking>(`/api/owner/halls/${hallId}/bookings`, input)),
   listBlocks: (hallId) => get(`/api/owner/halls/${hallId}/blocks`),
   async setBlock(hallId, date, periodId, blocked, reason) {

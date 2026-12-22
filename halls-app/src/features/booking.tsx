@@ -53,12 +53,15 @@ export function GroupDays({ booking }: { booking: Pick<Booking, 'group' | 'id'> 
 }
 
 /**
- * The deposit's way back after a booking that did not go through: owed by the
- * hall until the hall records that it returned it. Nothing for other bookings.
+ * Where the deposit stands after a booking that did not go through: owed by the
+ * hall until it records that it returned it, never received, or staying with
+ * the hall. Nothing for other bookings.
  */
-export function RefundTag({ booking }: { booking: Pick<Booking, 'refundDue' | 'refundedAt'> }) {
+export function RefundTag({ booking }: { booking: Pick<Booking, 'refundDue' | 'refundedAt' | 'depositMissing' | 'depositKept'> }) {
   if (booking.refundDue) return <Tag label="العربون بانتظار الإرجاع" tone="amber" />;
   if (booking.refundedAt) return <Tag label="أُرجع العربون" tone="green" />;
+  if (booking.depositMissing) return <Tag label="لم يصل العربون" tone="red" />;
+  if (booking.depositKept) return <Tag label="العربون لا يُرجَع" />;
   return null;
 }
 

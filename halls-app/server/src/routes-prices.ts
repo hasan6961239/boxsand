@@ -1,7 +1,7 @@
 import { body, member, type App } from './app';
 import { hallIdsOf, requireHallAccess } from './auth';
 import { audit, bookingFull, createBooking, daysOf, guestsKindOf, notice, noticeHall, resolveSlot, takesDeposits, type NewBooking } from './bookings';
-import { allowedFeatures, loadHall, type HallBundle } from './halls';
+import { allowedFeatures, firstForCustomers, loadHall, type HallBundle } from './halls';
 import { sendPush } from './push';
 import { addDays, arDate, dayNumber, fail, int, localClock, num, phoneOf, str, uid, type Env, type ISO } from './util';
 
@@ -45,11 +45,15 @@ type RequestRow = {
   deposit?: number;
 };
 
-/** Open until its day passes, or its price has stood long enough. */
+/** Open until the day before its date (the last on which customers book), or until its price has stood long enough. */
 const isOver = (r: RequestRow, today: ISO, now: number) =>
-  (r.status === 'pending' || r.status === 'priced') && (r.date < today || (r.status === 'priced' && (r.answered_at ?? 0) < now - PRICE_DAYS * 86_400_000));
+  (r.status === 'pending' || r.status === 'priced') && (r.date < firstForCustomers(today) || (r.status === 'priced' && (r.answered_at ?? 0) < now - PRICE_DAYS * 86_400_000));
 
-const out = (r: RequestRow, today: ISO, now: number) => ({
+/** When the price stops standing: after its days, or with the last day on which its date can be booked. */
+const priceUntil = (r: RequestRow, now: number, timeZone: string) =>
+  Math.min((r.answered_at ?? 0) + PRICE_DAYS * 86_400_000, dayNumber(r.date) * 86_400_000 - localClock(now, timeZone).offsetMs);
+
+const out = (r: RequestRow, env: Env, now: number, today = localClock(now, env.TIMEZONE).date) => ({
   id: r.id,
   hallId: r.hall_id,
   hallName: r.hall_name ?? '',
@@ -70,7 +74,7 @@ const out = (r: RequestRow, today: ISO, now: number) => ({
   note: r.answer_note,
   answeredAt: r.answered_at,
   /** The price stands until then. */
-  priceUntil: r.status === 'priced' && r.answered_at ? r.answered_at + PRICE_DAYS * 86_400_000 : null,
+  priceUntil: r.status === 'priced' && r.answered_at ? priceUntil(r, now, env.TIMEZONE) : null,
   bookingId: r.booking_id,
   createdAt: r.created_at,
 });
@@ -134,14 +138,14 @@ export function pricesRoutes(app: App) {
       )
       .run();
     await noticeHall(env, hall.hall.id, 'طلب سعر جديد', `${name} يسأل عن سعر «${eventName}» يوم ${arDate(date)}. حدّد السعر ليكمل الحجز.`, null, 'info', id);
-    return c.json(out((await load(env, id))!, localClock(now, env.TIMEZONE).date, now));
+    return c.json(out((await load(env, id))!, env, now));
   });
 
   app.get('/api/price-requests', async (c) => {
     const user = member(c);
     const now = Date.now();
     const rows = await c.env.DB.prepare(`${SELECT} WHERE r.user_id = ? AND r.status != 'cancelled' ORDER BY r.created_at DESC LIMIT 40`).bind(user.id).all<RequestRow>();
-    return c.json(rows.results.map((r) => out(r, localClock(now, c.env.TIMEZONE).date, now)));
+    return c.json(rows.results.map((r) => out(r, c.env, now)));
   });
 
   /** One's own request, by its id; the hall's own people may open it too. */
@@ -150,7 +154,7 @@ export function pricesRoutes(app: App) {
     const now = Date.now();
     const r = (await load(c.env, c.req.param('id'))) ?? fail(404, 'NOT_FOUND', 'لم نعثر على هذا الطلب.');
     if (r.user_id !== user.id) await requireHallAccess(c.env, user, r.hall_id, 'bookings');
-    return c.json(out(r, localClock(now, c.env.TIMEZONE).date, now));
+    return c.json(out(r, c.env, now));
   });
 
   /** Books at the price the hall gave, with the deposit the customer chose. */
@@ -194,7 +198,7 @@ export function pricesRoutes(app: App) {
       .prepare(`${SELECT} WHERE r.hall_id = ?1 AND r.status != 'cancelled' AND r.date >= ?2 ORDER BY r.status != 'pending', r.date, r.created_at LIMIT 60`)
       .bind(hallId, addDays(today, -7))
       .all<RequestRow>();
-    return c.json(rows.results.map((r) => out(r, today, now)));
+    return c.json(rows.results.map((r) => out(r, c.env, now, today)));
   });
 
   /** A price (which may be changed until it is booked), or a refusal; either way the customer is told. */
@@ -208,7 +212,7 @@ export function pricesRoutes(app: App) {
     const b = await body(c);
     if (r.status === 'booked') fail(409, 'STATE', 'حجز الزبون بهذا السعر، فلا يتغيّر.');
     if (r.status === 'cancelled') fail(409, 'STATE', 'ألغى الزبون هذا الطلب.');
-    if (r.date < today) fail(409, 'EXPIRED', 'مضى موعد هذا الطلب.');
+    if (r.date < firstForCustomers(today)) fail(409, 'EXPIRED', 'فات وقت الحجز من التطبيق لهذا الموعد. إن اتفقت مع الزبون فأضف الحجز بنفسك.');
     const declined = b.decline === true;
     const price = declined ? null : num(b.price, 1, MAX_PRICE, 'السعر');
     const note = str(b.note, 200);
@@ -225,6 +229,6 @@ export function pricesRoutes(app: App) {
       audit(env, user, declined ? 'price.decline' : 'price.answer', r.hall_id, `${r.event_name} ${r.date}${price ? ` ${price}` : ''}`),
     ]);
     await sendPush(env, [r.user_id], { title, body: text, requestId: r.id });
-    return c.json(out((await load(env, r.id))!, today, now));
+    return c.json(out((await load(env, r.id))!, env, now, today));
   });
 }

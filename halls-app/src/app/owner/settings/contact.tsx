@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { isLibyanMobile } from '@/data/format';
 import { useOwnerHall } from '@/data/hooks';
 import type { OwnedHall } from '@/data/model';
+import { answerSpan } from '@/features/hallpage/words';
 import { Section, SettingsScreen, useSave } from '@/features/settings/SettingsScreen';
 import { TimeField } from '@/features/settings/TimeField';
 import { pastMidnight, spanMinutes, spanText } from '@/features/settings/words';
@@ -77,7 +78,9 @@ function ContactForm({ hall }: { hall: OwnedHall }) {
         <T v="small" color={working < MIN_WORK_MINUTES ? 'red' : 'ink2'}>
           {allDay ? 'على مدار الساعة' : `${spanText(working)} في اليوم${pastMidnight(f.workFrom, f.workTo) ? ' · تمتد بعد منتصف الليل' : ''}`}
         </T>
-        <Note text="عندما يرسل زبون إيصال العربون يرنّ هاتفكم، ولكم ساعة واحدة للقبول أو الرفض. هذه الساعة تُحسب داخل ساعات العمل فقط، والرنين يتوقف خارجها ويعود معها. إن انتهت الساعة دون ردّ يُلغى الطلب تلقائياً ويصبح العربون مستحق الإرجاع للزبون." />
+        <Note
+          text={`عندما يرسل زبون إيصال العربون يرنّ التطبيق المفتوح عندكم، ولكم ${answerSpan(hall.respondMinutes)} للقبول أو الرفض. هذه المهلة تُحسب داخل ساعات العمل فقط، والرنين يتوقف خارجها ويعود معها. إن انتهت دون ردّ يُلغى الطلب تلقائياً ويصبح العربون مستحق الإرجاع للزبون.`}
+        />
       </Section>
     </SettingsScreen>
   );

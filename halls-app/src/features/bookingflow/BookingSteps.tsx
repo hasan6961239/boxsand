@@ -9,7 +9,7 @@ import { dayName, EVENT_TYPES, fmtDate, fmtRemaining, guestsLine, hoursText, isL
 import { useAct, useSession } from '@/data/hooks';
 import { ApiError, messageOf, type GuestsKind, type Hall, type ISO, type SlotChoice } from '@/data/model';
 import { listedEvents, offerValue, OTHER_EVENT, pricesByEvent } from '@/data/offers';
-import { choiceLabel, depositFor, isPeriodChoice, isSpecialDay, quoteOf } from '@/data/slots';
+import { choiceLabel, depositFor, holdUntilStart, isPeriodChoice, isSpecialDay, quoteOf } from '@/data/slots';
 import { DateLeaf } from '@/features/booking';
 import { digits } from '@/features/settings/words';
 import { useOverlays } from '@/state/overlays';
@@ -96,7 +96,7 @@ export function BookingSteps({ hall: h, date, choice, toHall }: { hall: Hall; da
     .sort((a, b) => (a.date < b.date ? -1 : 1))
     .map((d) => {
       const q = quoteFor(d.date, d.eventId);
-      return { ...d, q, deposit: depositFor(h, q.price) };
+      return { ...d, q, deposit: depositFor(h, q.price, byEvent ? d.eventId : null) };
     });
   const several = days.length > 1;
   const price = days.reduce((n, d) => n + d.q.price, 0);
@@ -219,7 +219,7 @@ export function BookingSteps({ hall: h, date, choice, toHall }: { hall: Hall; da
           <Note
             tone="brass"
             icon={CalendarStar}
-            text={`${dayName(date)} من الأيام المميزة في هذه الصالة (${weekdaysText(h.specialDays)})، وله سعره الخاص.`}
+            text={`${dayName(date)} من الأيام الخاصة في هذه الصالة (${weekdaysText(h.specialDays)})، وله سعره الخاص.`}
           />
         ) : null}
         <View style={{ gap: space.sm }} accessibilityRole="radiogroup">
@@ -386,7 +386,7 @@ export function BookingSteps({ hall: h, date, choice, toHall }: { hall: Hall; da
         <Note
           icon={ClockCountdown}
           tone="amber"
-          text={`لا يُدفع شيء داخل التطبيق. بعد التأكيد أمامك ${fmtRemaining(h.holdHours * 3_600_000)} لتحوّل العربون إلى حساب الصالة وترسل الإيصال، وإلا أُلغي الحجز وعاد الموعد متاحاً لغيرك.`}
+          text={`لا يُدفع شيء داخل التطبيق. بعد التأكيد أمامك ${holdUntilStart(h, days[0].date, choice) ? 'حتى بداية المناسبة' : fmtRemaining(h.holdHours * 3_600_000)} لتحوّل العربون إلى حساب الصالة وترسل الإيصال، وإلا أُلغي الحجز وعاد الموعد متاحاً لغيرك.`}
         />
       </>
     ),

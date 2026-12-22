@@ -88,7 +88,7 @@ export default function Account() {
       ) : (
         <Card style={{ gap: space.md }}>
           <View style={{ gap: 2 }}>
-            <T v="h2">أنت تتصفّح كزائر</T>
+            <T v="h2">أنت تتصفّح كضيف</T>
             <T v="small" color="ink2">
               سجّل دخولك لتحجز، وتحفظ الصالات المفضلة، وتتابع حالة حجوزاتك.
             </T>

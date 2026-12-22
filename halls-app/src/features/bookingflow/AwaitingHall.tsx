@@ -48,7 +48,7 @@ export function AwaitingHall({ booking, hall, onRefused }: { booking: BookingDet
             في انتظار ردّ الصالة
           </T>
           <T v="smallM" color="brass">
-            {over ? 'انتهت مهلتها ولم تردّ بعد' : remaining ? `هاتفها يرنّ بطلبك · باقٍ لها ${remaining}` : 'هاتفها يرنّ بطلبك'}
+            {over ? 'انتهت مهلتها ولم تردّ بعد' : remaining ? `وصلها طلبك وإيصالك · باقٍ لها ${remaining}` : 'وصلها طلبك وإيصالك'}
           </T>
           {booking.respondBy && !over ? (
             <T v="small" color="brass">
