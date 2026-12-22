@@ -107,6 +107,11 @@ writeFileSync(file, html);
 // The same file under its version's name: the one that is handed out.
 writeFileSync(join(DIST, `salati-demo-${VERSION}.html`), html);
 
+// The demo's own site (site/worker.js) serves the same page.
+const site = join(DIST, 'site');
+mkdirSync(site, { recursive: true });
+writeFileSync(join(site, 'index.html'), html);
+
 // The Windows program carries the same page.
 const appDir = join(HERE, 'electron', 'app');
 mkdirSync(appDir, { recursive: true });

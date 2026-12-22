@@ -1,0 +1,10 @@
+// رابط نسخة العرض: https://salati-demo.libyaos767.workers.dev
+// موقع صغير فيه صفحة واحدة، منفصل عن المنظومة الحقيقية (farahna): لا قاعدة بيانات ولا مفاتيح.
+//   node build.mjs && ../server/node_modules/.bin/wrangler deploy -c wrangler.jsonc
+{
+  "name": "salati-demo",
+  "main": "site/worker.js",
+  "compatibility_date": "2026-08-01",
+  "workers_dev": true,
+  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": false }]
+}
