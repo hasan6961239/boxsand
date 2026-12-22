@@ -717,6 +717,7 @@ async function settings() {
     capacity: input('number', x.capacity, { min: 0 }),
     deposit: input('number', x.deposit, { min: 0 }),
     holdHours: input('number', x.holdHours, { min: 1, max: 168 }),
+    remindDays: input('number', x.remindDays ?? 3, { min: 0, max: 30 }),
     workFrom: input('time', toTime(x.workFrom)),
     workTo: input('time', toTime(x.workTo)),
     phone: input('text', x.phone, { dir: 'ltr', placeholder: '0912345678' }),
@@ -803,7 +804,7 @@ async function settings() {
       periods: collect(periodRows),
       hourly: { openFrom: fromTime(f.openFrom.value), openTo: fromTime(f.openTo.value), price: Number(f.hourPrice.value), specialPrice: Number(f.hourSpecial.value), minHours: Number(f.minHours.value) },
       specialDays: dayBoxes.map((l) => l.firstChild).filter((i) => i.checked).map((i) => Number(i.value)),
-      deposit: Number(f.deposit.value), holdHours: Number(f.holdHours.value), workFrom: fromTime(f.workFrom.value), workTo: fromTime(f.workTo.value),
+      deposit: Number(f.deposit.value), holdHours: Number(f.holdHours.value), remindDays: Number(f.remindDays.value), workFrom: fromTime(f.workFrom.value), workTo: fromTime(f.workTo.value),
       phone: f.phone.value, whatsapp: f.whatsapp.value,
       // Where customers send money is the owner's alone; the server refuses it from anyone else.
       ...(employee() ? {} : { payments: collect(payRows) }),
@@ -885,7 +886,8 @@ async function settings() {
     section('أوقات الحجز والأسعار', null, h('div', { class: 'row' }, modeRadio('periods', 'فترات'), modeRadio('hourly', 'بالساعة')), modeBox,
       h('div', { class: 'grid' }, h('span', { class: 'small muted' }, 'الأيام ذات السعر الخاص'), h('div', { class: 'days' }, dayBoxes))),
     section('العربون والردّ على الطلبات', 'مهلة تحويل العربون: مدة يبقى فيها الموعد محفوظاً للزبون حتى يرسل الإيصال. بعد وصول الإيصال أمامك ساعة من وقت الدوام لتقبل أو ترفض، وإلا يُلغى الطلب ويُعلَّم العربون للإرجاع.',
-      h('div', { class: 'cols' }, field(allowed('openDeposit') ? 'أقل عربون (د.ل)' : 'العربون (د.ل)', f.deposit), field('مهلة تحويل العربون (ساعات)', f.holdHours), field('الدوام يبدأ', f.workFrom), field('الدوام ينتهي', f.workTo))),
+      h('div', { class: 'cols' }, field(allowed('openDeposit') ? 'أقل عربون (د.ل)' : 'العربون (د.ل)', f.deposit), field('مهلة تحويل العربون (ساعات)', f.holdHours),
+        allowed('restReminder') ? field('التذكير بالباقي قبل المناسبة (أيام، 0 بدون)', f.remindDays) : null, field('الدوام يبدأ', f.workFrom), field('الدوام ينتهي', f.workTo))),
     employee()
       ? section('طرق استلام العربون', 'يغيّرها صاحب الصالة فقط.', h('div', { class: 'minilist' }, x.payments.map((p) => h('div', { class: 'mini' }, h('span', { class: 'small' }, p.provider), h('span', { class: 'small num' }, p.number), h('span', { class: 'small muted' }, p.holder)))))
       : section('طرق استلام العربون', 'الحسابات التي يحوّل إليها الزبائن العربون.', payRows, h('div', {}, h('button', { class: 'btn sm', type: 'button', onclick: () => addPay({}) }, 'إضافة حساب أو محفظة'))),

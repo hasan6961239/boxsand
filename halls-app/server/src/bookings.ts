@@ -1053,6 +1053,8 @@ export async function adminEdit(env: Env, actor: User, id: string, input: Record
     move = { date: date as ISO, slot };
     const base = dayNumber(move.date) * 1440;
     put('date', move.date);
+    // On its new day the customer is reminded of the rest afresh.
+    put('reminded_at', null);
     put('period_id', slot.periodId);
     put('slot_label', slot.label);
     put('start_min', slot.startMin);

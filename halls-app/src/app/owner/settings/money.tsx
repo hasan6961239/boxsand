@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
-import { hoursText, money } from '@/data/format';
+import { daysText, hoursText, money } from '@/data/format';
 import { useOwnerHall } from '@/data/hooks';
 import type { OwnedHall, PaymentMethod } from '@/data/model';
 import { NumberField, Stepper } from '@/features/settings/fields';
@@ -17,15 +17,16 @@ const MAX_METHODS = 8;
 const HOLD_STEPS = [2, 6, 12, 24, 48, 72, 96, 120, 168];
 
 type MethodDraft = { key: string; id?: string; kind: PaymentMethod['kind']; provider: string; holder: string; number: string };
-type Form = { deposit: string; holdHours: number; methods: MethodDraft[] };
+type Form = { deposit: string; holdHours: number; remindDays: number; methods: MethodDraft[] };
 
 const formOf = (hall: OwnedHall): Form => ({
   deposit: hall.deposit ? String(hall.deposit) : '',
   holdHours: hall.holdHours,
+  remindDays: hall.remindDays ?? 3,
   methods: hall.payments.map((m) => ({ key: m.id, id: m.id, kind: m.kind, provider: m.provider, holder: m.holder, number: m.number })),
 });
 
-const holdText = (h: number) => (h % 24 === 0 && h >= 48 ? `${h / 24} أيام` : h === 24 ? 'يوم واحد' : hoursText(h));
+const holdText = (h: number) => (h % 24 === 0 && h > 0 ? daysText(h / 24) : hoursText(h));
 
 /** The deposit, how long an unpaid hold lasts, and where customers send the money. */
 export default function MoneySettings() {
@@ -60,6 +61,7 @@ function MoneyForm({ hall }: { hall: OwnedHall }) {
     void save.submit({
       deposit: toInt(f.deposit),
       holdHours: f.holdHours,
+      remindDays: f.remindDays,
       payments: f.methods.map((m) => ({ id: m.id, kind: m.kind, provider: m.provider.trim(), holder: m.holder.trim(), number: m.number.trim() })),
     });
   };
@@ -85,6 +87,19 @@ function MoneyForm({ hall }: { hall: OwnedHall }) {
           يبقى الموعد محفوظاً للزبون هذه المدة بعد الحجز المبدئي. إن لم يرسل الإيصال خلالها يعود الموعد متاحاً.
         </T>
       </Section>
+
+      {hall.allowed?.restReminder ? (
+        <Section title="تذكير الزبون بالباقي" text="إشعار يصل الزبون قبل مناسبته، فيه موعدها والمبلغ الباقي عليه.">
+          <Stepper
+            label="قبل المناسبة"
+            value={f.remindDays}
+            text={f.remindDays === 0 ? 'بدون تذكير' : daysText(f.remindDays)}
+            min={0}
+            max={30}
+            onChange={(remindDays) => set({ remindDays })}
+          />
+        </Section>
+      ) : null}
 
       <Section title="طرق الدفع" text="الحسابات التي يحوّل إليها الزبائن. تظهر لمن حجز مبدئياً فقط، لا لكل الزوار.">
         {f.methods.map((m, i) => (

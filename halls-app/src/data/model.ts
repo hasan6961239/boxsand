@@ -157,6 +157,8 @@ export type HallSummary = Hall & {
 export type OwnedHall = Hall & {
   phone: string;
   whatsapp: string | null;
+  /** Days before the event at which its customer is reminded of what is left to pay; 0 for never. Absent from older servers. */
+  remindDays?: number;
   payments: PaymentMethod[];
   plan: 'trial' | 'monthly' | 'yearly' | 'commission' | 'suspended';
   /** The last day the subscription covers. After it the hall is hidden from customers until it is renewed. */
@@ -164,7 +166,7 @@ export type OwnedHall = Hall & {
   /** What the hall pays per month or year on those plans. */
   planPrice: number;
   /** What the app team allows this hall, and what its owner turned on. */
-  allowed?: HallFeatures & { erp: boolean };
+  allowed?: HallFeatures & { erp: boolean; restReminder?: boolean };
   /** The internal system (employees, attendance) is open for this hall. */
   erp?: boolean;
   options?: HallFeatures;
@@ -615,6 +617,7 @@ export type HallSettings = Partial<{
   whatsapp: string;
   deposit: number;
   holdHours: number;
+  remindDays: number;
   workFrom: number;
   workTo: number;
   specialDays: number[];

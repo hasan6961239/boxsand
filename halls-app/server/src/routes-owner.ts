@@ -105,6 +105,7 @@ export async function applyHallSettings(
   if (input.capacity !== undefined) put('capacity', num(input.capacity, 0, 100000, 'السعة'));
   if (input.deposit !== undefined) put('deposit', num(input.deposit, 0, 10_000_000, 'العربون'));
   if (input.holdHours !== undefined) put('hold_hours', num(input.holdHours, 1, 168, 'مهلة تحويل العربون (ساعات)'));
+  if (input.remindDays !== undefined) put('remind_days', num(input.remindDays, 0, 30, 'أيام التذكير بالباقي'));
   if (input.workFrom !== undefined || input.workTo !== undefined) {
     // An end that is not after the start is on the next day (18:00 to 02:00);
     // equal times mean around the clock. 24:00 is stored as 0, like a period's end.

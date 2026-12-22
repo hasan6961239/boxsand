@@ -1452,6 +1452,47 @@ await check('the customer writes the deposit: at least the hall\'s, at most the 
   await good('POST', `/api/bookings/${fixed.id}/cancel`, { token: cust });
   await good('PATCH', `/api/admin/halls/${eHall.id}`, { token: admin, json: { features: { openDeposit: true } } });
 });
+await check('the customer is reminded once of what is left to pay, as many days before as the hall says', async () => {
+  const pid = eHall.periods[0].id;
+  const cust = await login('rest.cust@example.com', 'زبون الباقي');
+  const day = plain(180);
+  const b = await good('POST', '/api/bookings', { token: cust, json: { hallId: eHall.id, date: day, periodId: pid, ...person, eventTypeId: eTypes['عرس'], deposit: 2000 } });
+  await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: eOwner, json: { decision: 'confirm' } });
+  const worker = await mf.getWorker();
+  // Libya is two hours ahead of UTC: 09:00 UTC is 11 in the morning there.
+  const run = (before, hour = '09:00') => worker.scheduled({ cron: '* * * * *', scheduledTime: new Date(`${addDaysIso(day, -before)}T${hour}:00Z`) });
+  const told = async () => (await good('GET', '/api/notices', { token: cust })).filter((n) => n.title === 'تذكير بالمبلغ الباقي');
+  await refused('PATCH', `/api/owner/halls/${eHall.id}`, { token: eOwner, json: { remindDays: 31 } }, 400, 'BAD_INPUT');
+  await patchE({ remindDays: 5 });
+  eq((await ownerOf(eHall)).remindDays, 5, 'kept');
+  await run(6);
+  eq((await told()).length, 0, 'too early');
+  await run(5, '03:00');
+  eq((await told()).length, 0, 'not at five in the morning');
+  await run(5);
+  await run(4);
+  const list = await told();
+  eq(list.length, 1, 'once');
+  ok(list[0].body.includes('5,000'), 'rent less the deposit');
+  eq(list[0].bookingId, b.id, 'opens the booking');
+  // A hall that wants none, and a hall the developers switched it off for.
+  const remindable = () => db.prepare('UPDATE bookings SET reminded_at = NULL WHERE id = ?').bind(b.id).run();
+  await patchE({ remindDays: 0 });
+  await remindable();
+  await run(2);
+  eq((await told()).length, 1, 'the hall wants none');
+  await patchE({ remindDays: 3 });
+  await good('PATCH', `/api/admin/halls/${eHall.id}`, { token: admin, json: { features: { restReminder: false } } });
+  await run(2);
+  eq((await told()).length, 1, 'switched off');
+  await good('PATCH', `/api/admin/halls/${eHall.id}`, { token: admin, json: { features: { restReminder: true } } });
+  // Paid in full: nothing to say.
+  await remindable();
+  await good('POST', `/api/owner/halls/${eHall.id}/accounts/bookings/${b.id}/payments`, { token: eOwner, json: { kind: 'in', amount: 5000, method: 'cash', date: today } });
+  await run(1);
+  eq((await told()).length, 1, 'paid in full');
+  await good('POST', `/api/owner/bookings/${b.id}/decision`, { token: eOwner, json: { decision: 'cancel' } });
+});
 await check('an occasion without a price: the customer asks, the hall answers, the customer books at that price', async () => {
   const pid = eHall.periods[0].id;
   const day = plain(160);

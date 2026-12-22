@@ -22,6 +22,7 @@ export type HallRow = {
   special_days: string;
   deposit: number;
   hold_hours: number;
+  remind_days: number;
   respond_minutes: number;
   work_from: number;
   work_to: number;
@@ -87,14 +88,14 @@ export const FEATURES = [
   'eventPricing', 'offers', 'multiDay', 'erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes',
   'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries',
   'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore',
-  'suppliers', 'damages', 'openDeposit', 'askPrice',
+  'suppliers', 'damages', 'openDeposit', 'askPrice', 'restReminder',
 ] as const;
 /** Parts that work as soon as the developers allow them: the hall has no switch of its own for these. */
 export const SYSTEM_FEATURES: readonly Feature[] = [
   'erp', 'contacts', 'transfers', 'requirements', 'goods', 'workOrder', 'schedule', 'themes',
   'ledger', 'dayClose', 'withdrawals', 'expenseTypes', 'payroll', 'staffEntries',
   'depositPercent', 'hallLogo', 'bookingPaper', 'customerFood', 'multiStore',
-  'suppliers', 'damages', 'openDeposit', 'askPrice',
+  'suppliers', 'damages', 'openDeposit', 'askPrice', 'restReminder',
 ];
 export type Feature = (typeof FEATURES)[number];
 
@@ -142,6 +143,7 @@ export function hallFeatures(h: Pick<HallRow, 'features' | 'options'>): Record<F
     damages: allowed.damages,
     openDeposit: allowed.openDeposit,
     askPrice: allowed.askPrice,
+    restReminder: allowed.restReminder,
   };
 }
 
@@ -354,6 +356,8 @@ export function ownerHall(b: HallBundle) {
     ...publicHall(b),
     phone: b.hall.phone,
     whatsapp: b.hall.whatsapp,
+    /** Days before the event at which its customer is reminded of what is left to pay; 0 for never. */
+    remindDays: b.hall.remind_days,
     payments: b.payments.map(paymentOut),
     plan: b.hall.plan,
     planUntil: b.hall.plan_until || null,
