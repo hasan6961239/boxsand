@@ -532,6 +532,26 @@ await check('the owner adds a gallery photo; anyone can load it; the owner can r
   eq((await good('GET', `/api/halls/${hall.id}`)).photos.length, 0, 'removed');
   eq((await api('GET', photo.url)).status, 404, 'file gone');
 });
+await check('the hall\'s logo: one picture the owner replaces or removes, shown to anyone, behind its switch', async () => {
+  eq((await good('GET', `/api/halls/${hall.id}`)).logo, null, 'none at first');
+  await refused('POST', `/api/owner/halls/${hall.id}/logo`, { token: A, bytes: jpeg, type: 'image/jpeg' }, 404, 'NOT_FOUND');
+  await refused('POST', `/api/owner/halls/${hall.id}/logo`, { token: owner, bytes: jpeg, type: 'image/gif' }, 415, 'BAD_IMAGE');
+  const first = await good('POST', `/api/owner/halls/${hall.id}/logo`, { token: owner, bytes: jpeg, type: 'image/png' });
+  ok(/^\/files\/halls\/.+\/logo-/.test(first.logo), 'stored with the hall\'s files');
+  eq((await good('GET', `/api/halls/${hall.id}`)).logo, first.logo, 'on the public page');
+  eq((await api('GET', first.logo)).headers.get('content-type'), 'image/png', 'served');
+  const second = await good('POST', `/api/owner/halls/${hall.id}/logo`, { token: owner, bytes: jpeg, type: 'image/jpeg' });
+  ok(second.logo !== first.logo, 'replaced');
+  eq((await api('GET', first.logo)).status, 404, 'the old file is gone');
+  await good('PATCH', `/api/admin/halls/${hall.id}`, { token: admin, json: { features: { hallLogo: false } } });
+  eq((await good('GET', `/api/halls/${hall.id}`)).logo, null, 'hidden while switched off');
+  await refused('POST', `/api/owner/halls/${hall.id}/logo`, { token: owner, bytes: jpeg, type: 'image/png' }, 403, 'NOT_ALLOWED');
+  await good('PATCH', `/api/admin/halls/${hall.id}`, { token: admin, json: { features: { hallLogo: true } } });
+  eq((await good('GET', `/api/halls/${hall.id}`)).logo, second.logo, 'back when switched on');
+  eq((await good('DELETE', `/api/owner/halls/${hall.id}/logo`, { token: owner })).logo, null, 'removed');
+  eq((await good('GET', `/api/halls/${hall.id}`)).logo, null, 'gone from the page');
+  eq((await api('GET', second.logo)).status, 404, 'its file too');
+});
 await check('a hidden hall disappears for customers but its owner can still open it', async () => {
   await good('PATCH', `/api/owner/halls/${hall.id}`, { token: owner, json: { published: false } });
   eq((await good('GET', '/api/halls?city=misrata')).length, 1, 'public list');
@@ -2190,6 +2210,35 @@ await check('the invoice and contract: the hall\'s terms, a short-lived link, ev
   eq((await api('GET', '/invoice/not-a-real-token-at-all-0000')).status, 404, 'an unknown link');
   eq((await api('GET', '/invoice/x')).status, 404, 'a malformed link');
   await refused('POST', `${accUrl}/bookings/${acc.booking.id}/invoice`, { token: wCook }, 403, 'NO_PERMISSION');
+});
+
+await check('the booking papers: a confirmation and a contract, the paid percent, each behind its switch', async () => {
+  const a = await good('GET', `${accUrl}/bookings/${acc.booking.id}`, { token: wOwner });
+  const pct = a.totals.bill > 0 ? (a.totals.paid >= a.totals.bill ? 100 : Math.floor((a.totals.paid / a.totals.bill) * 100)) : null;
+  eq(a.totals.paidPercent, pct, 'the paid share, in whole percent');
+  for (const kind of ['confirm', 'contract']) {
+    const link = await good('POST', `${accUrl}/bookings/${acc.booking.id}/invoice`, { token: wOwner, json: { kind } });
+    const r = await api('GET', link.path);
+    eq(r.status, 200, `${kind} opens`);
+    const html = htmlOf(r);
+    ok(html.includes(kind === 'confirm' ? 'تأكيد حجز' : 'عقد حجز قاعة'), `${kind}: its title`);
+    ok(html.includes(acc.booking.code) && html.includes('0925550003'), `${kind}: the booking and the phone`);
+    ok(html.includes('مكان الختم') && html.includes('التوقيع'), `${kind}: places to sign and stamp`);
+    ok(html.includes('&lt;img src=x onerror=alert(1)&gt;') || kind === 'confirm', `${kind}: values escaped`);
+    ok(!html.includes('<img src=x'), `${kind}: nothing raw`);
+    if (pct !== null) ok(html.includes(`${pct}٪`), `${kind}: the paid percent`);
+    ok(/img-src 'self'/.test(r.headers.get('content-security-policy')), `${kind}: may show the hall's logo`);
+  }
+  ok(htmlOf(await api('GET', (await good('POST', `${accUrl}/bookings/${acc.booking.id}/invoice`, { token: wOwner, json: { kind: 'contract' } })).path)).includes('العربون لا يُرد بعد التأكيد.'), 'the contract carries the terms');
+  await refused('POST', `${accUrl}/bookings/${acc.booking.id}/invoice`, { token: wOwner, json: { kind: 'receipt' } }, 400, 'BAD_INPUT');
+  await refused('POST', `${accUrl}/bookings/${acc.booking.id}/invoice`, { token: wCook, json: { kind: 'confirm' } }, 403, 'NO_PERMISSION');
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { bookingPaper: false, depositPercent: false } } });
+  await refused('POST', `${accUrl}/bookings/${acc.booking.id}/invoice`, { token: wOwner, json: { kind: 'confirm' } }, 403, 'NOT_ALLOWED');
+  const inv = htmlOf(await api('GET', (await good('POST', `${accUrl}/bookings/${acc.booking.id}/invoice`, { token: wOwner })).path));
+  ok(inv.includes('فاتورة وعقد حجز') && !inv.includes('نسبة المدفوع'), 'the invoice alone, as before, without the percent');
+  await good('PATCH', `/api/admin/halls/${wHall.id}`, { token: admin, json: { features: { bookingPaper: true, depositPercent: true } } });
+  const back = htmlOf(await api('GET', (await good('POST', `${accUrl}/bookings/${acc.booking.id}/invoice`, { token: wOwner })).path));
+  ok(!back.includes('فاتورة وعقد حجز') && (pct === null || back.includes('نسبة المدفوع')), 'with the papers on, the invoice is just the invoice');
 });
 
 await check('with the system withheld, the accounts close', async () => {
