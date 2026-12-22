@@ -3,4 +3,4 @@
  * page. The demo (HTML and Windows) is these same pages and carries the same
  * number: demo/build.mjs refuses to build when demo/electron/package.json differs.
  */
-export const VERSION = '1.4.0';
+export const VERSION = '1.5.0';
