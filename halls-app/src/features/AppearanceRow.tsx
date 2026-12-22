@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { useConfig } from '@/data/hooks';
-import { FAMILIES, familyById, makeStyles, radius, space, useColors, useThemePreference, type Family, type ThemePreference } from '@/theme';
+import { DEFAULT_FAMILY, FAMILIES, familyById, makeStyles, radius, space, useColors, useThemePreference, type Family, type ThemePreference } from '@/theme';
 import { CaretLeft, Check, DeviceMobile, MoonStars, Palette as PaletteIcon, Sun, type Icon } from '@/ui/icons';
 import { Sheet } from '@/ui/Sheet';
 import { T } from '@/ui/T';
@@ -13,18 +13,18 @@ const MODES: { value: ThemePreference; label: string; icon: Icon }[] = [
   { value: 'dark', label: 'داكن', icon: MoonStars },
 ];
 
-/** The looks the app team has left on (the app's own look is always there). */
+/** The looks the app team has left on (the first look and the app's own wine are always there). */
 function useLooks(): Family[] {
   const off = useConfig().data?.themesOff ?? [];
-  return FAMILIES.filter((f) => f.id === 'classic' || !off.includes(f.id));
+  return FAMILIES.filter((f) => f.id === 'classic' || f.id === DEFAULT_FAMILY || !off.includes(f.id));
 }
 
-/** Sends a phone back to the app's own look if the app team switched its look off. */
+/** Sends a phone back to the first look if the app team switched its look off. */
 export function LookGuard() {
   const looks = useLooks();
   const { family, setFamily, ready } = useThemePreference();
   useEffect(() => {
-    if (ready && !looks.some((f) => f.id === family)) setFamily('classic');
+    if (ready && !looks.some((f) => f.id === family)) setFamily(DEFAULT_FAMILY);
   }, [ready, looks, family, setFamily]);
   return null;
 }

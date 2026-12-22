@@ -32,6 +32,16 @@ const teal: Palette = {
   overlay: 'rgba(29,42,47,0.5)', onInk: '#FFFFFF', raised: '#FFFFFF', onPrimaryMuted: '#D2E6EA',
 };
 
+// The app's Soft Teal has a night side too: phones set to dark keep a dark app.
+const tealDark: Palette = {
+  ...fixed,
+  bg: '#111A1D', surface: '#18242A', sand: '#1E2D33', sandDeep: '#27383F', line: '#26363C',
+  ink: '#EEF4F5', ink2: '#B6C6CA', ink3: '#83969B',
+  primary: '#2B6A7A', primaryText: '#8ACFDD', primaryDeep: '#235A68', primarySoft: '#183A44',
+  brass: '#EDB08A', brassSoft: '#3A2A20', green: '#6CCB9C', greenSoft: '#173126', amber: '#E3C05A', amberSoft: '#36301A', red: '#EF8A80', redSoft: '#3B201D',
+  overlay: 'rgba(0,0,0,0.62)', onInk: '#111A1D', raised: '#27383F', onPrimaryMuted: '#FFFFFF',
+};
+
 const calm: Palette = {
   ...fixed,
   bg: '#EFF1F0', surface: '#FFFFFF', sand: '#E7E9E8', sandDeep: '#DADDDC', line: '#E1E3E2',
@@ -178,7 +188,7 @@ const deepsea: Palette = {
 
 export const FAMILIES: Family[] = [
   { id: 'classic', name: 'صالتي', text: 'لون التطبيق الأصلي: نبيذي دافي على كريمي، وفيه داكن.', light: palettes.light, dark: palettes.dark, first: 'light' },
-  { id: 'teal', name: 'Soft Teal', text: 'هادي ودافي: تيلي ناعم ولوحات بيضاء.', light: teal, first: 'light' },
+  { id: 'teal', name: 'Soft Teal', text: 'هادي ودافي: تيلي ناعم ولوحات بيضاء، وفيه داكن.', light: teal, dark: tealDark, first: 'light' },
   { id: 'calm', name: 'Clinical Calm', text: 'دقيق وهادي: رمادي دافي وفحمي، وفيه داكن بلمسة ذهبية.', light: calm, dark: calmDark, first: 'light' },
   { id: 'glass', name: 'Liquid Glass', text: 'فخم وليلي: تيلي غامق بألوان زاهية.', dark: glass, first: 'dark' },
   { id: 'honey', name: 'Honey Cream', text: 'كريمي وذهبي بجوّ الأفراح، وأزرار سوداء أنيقة.', light: honey, dark: honeyDark, first: 'light' },
@@ -192,4 +202,7 @@ export const FAMILIES: Family[] = [
 
 export const FAMILY_IDS = FAMILIES.map((f) => f.id);
 
-export const familyById = (id: string | null | undefined): Family => FAMILIES.find((f) => f.id === id) ?? FAMILIES[0];
+/** The look a phone starts with, and the one it returns to if its own is switched off. */
+export const DEFAULT_FAMILY: FamilyId = 'teal';
+
+export const familyById = (id: string | null | undefined): Family => FAMILIES.find((f) => f.id === id) ?? FAMILIES.find((f) => f.id === DEFAULT_FAMILY)!;

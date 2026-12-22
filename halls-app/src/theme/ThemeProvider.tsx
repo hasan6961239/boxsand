@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { StyleSheet, useColorScheme } from 'react-native';
 
 import { withAccent, type AccentId } from './accents';
-import { familyById, FAMILY_IDS, type Family, type FamilyId } from './families';
+import { DEFAULT_FAMILY, familyById, FAMILY_IDS, type Family, type FamilyId } from './families';
 import { palettes, shadows, type Palette, type Scheme } from './palette';
 
 export type ThemePreference = 'system' | Scheme;
@@ -35,13 +35,13 @@ type Ctx = {
 };
 
 const ThemeCtx = createContext<Ctx>({
-  scheme: 'light', palette: palettes.light, base: palettes.light, family: 'classic', setFamily: () => {}, preference: 'system', setPreference: () => {}, ready: true,
+  scheme: 'light', palette: palettes.light, base: palettes.light, family: DEFAULT_FAMILY, setFamily: () => {}, preference: 'system', setPreference: () => {}, ready: true,
 });
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const system = useColorScheme();
   const [preference, setChoice] = useState<ThemePreference>('system');
-  const [family, setLook] = useState<FamilyId>('classic');
+  const [family, setLook] = useState<FamilyId>(DEFAULT_FAMILY);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -106,7 +106,7 @@ export const useShadow = () => shadows[useContext(ThemeCtx).scheme];
 /**
  * The user's choice of appearance: the look (`family`) and its side
  * (`preference`). `ready` turns true once the stored choice has been read;
- * until then the app's own look and the phone's setting are assumed.
+ * until then the first look (Soft Teal) and the phone's setting are assumed.
  */
 export function useThemePreference() {
   const { preference, setPreference, family, setFamily, ready } = useContext(ThemeCtx);
