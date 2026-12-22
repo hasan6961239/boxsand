@@ -2,17 +2,28 @@
 
 | النسخة | رقم الإصدار | رابط التحميل المباشر |
 |---|---|---|
-| نسخة العرض في المتصفح (بدون تنزيل) | **1.4.0** | [salati-demo.libyaos767.workers.dev](https://salati-demo.libyaos767.workers.dev) |
-| تطبيق أندرويد (APK) | **0.5.1** | [salati-0.5.1.apk](https://github.com/hasan6961239/boxsand/raw/claude/wedding-hall-booking-app-q7b595/halls-app/builds/salati-0.5.1.apk) |
+| نسخة العرض في المتصفح (بدون تنزيل) | **1.8.0** | [salati-demo.libyaos767.workers.dev](https://salati-demo.libyaos767.workers.dev) |
+| تطبيق أندرويد (APK) | **0.6.0** | [salati-0.6.0.apk](https://github.com/hasan6961239/boxsand/raw/claude/wedding-hall-booking-app-q7b595/halls-app/builds/salati-0.6.0.apk) |
 | تطبيق آيفون (IPA، غير موقّع) | **0.5.1** | [salati-0.5.1.ipa](https://github.com/hasan6961239/boxsand/raw/claude/wedding-hall-booking-app-q7b595/halls-app/builds/salati-0.5.1.ipa) |
 | نسخة العرض للويندوز (EXE) | **1.4.0** | [Salati-Demo-Setup-1.4.0.exe](https://github.com/hasan6961239/boxsand/raw/claude/wedding-hall-booking-app-q7b595/halls-app/builds/Salati-Demo-Setup-1.4.0.exe) |
-| نسخة العرض HTML | **1.4.0** | [salati-demo-1.4.0.html](https://github.com/hasan6961239/boxsand/blob/claude/wedding-hall-booking-app-q7b595/halls-app/builds/salati-demo-1.4.0.html) (زر التنزيل ⬇ في أعلى يمين الملف) |
+| نسخة العرض HTML | **1.8.0** | [salati-demo-1.8.0.html](https://github.com/hasan6961239/boxsand/blob/claude/wedding-hall-booking-app-q7b595/halls-app/builds/salati-demo-1.8.0.html) (زر التنزيل ⬇ في أعلى يمين الملف) |
 
 **أرقام الإصدارات.** لكل منتج رقم واحد يظهر داخله وفي اسم ملفه، ويزيد مع كل نسخة جديدة:
 
 - التطبيق (APK وIPA): الرقم في `app.json`، ويظهر في «حسابي».
 - صفحات الويب ونسخة العرض (HTML وEXE): الرقم في `server/src/version.ts`، ويظهر في صفحة «المظهر» وفي شريط
   نسخة العرض. `demo/electron/package.json` يحمل الرقم نفسه، والبناء يتوقف إن اختلفا.
+
+الجديد في التطبيق 0.6.0 (ومعه الويب ونسخة العرض 1.8.0):
+
+- **الحجز خطوة خطوة**: المناسبة بسعرها، ثم الضيوف (رجال أو نساء)، ثم الاسم، ثم العربون الذي يكتبه الزبون
+  والصالة تحدّد أقل مبلغ. وللمناسبة غير الموجودة في القائمة: طلب سعر تردّ عليه الصالة.
+- **الأسعار من–إلى** في القائمة وصفحة الصالة، ولكل مناسبة سعرها وعربونها.
+- **الإشعارات تصل والتطبيق مغلق** (أندرويد)، وتذكير الزبون بالمبلغ الباقي قبل مناسبته.
+- زر **نسخ رقم الحجز**، وصفحة انتظار مختصرة فيها رقم الصالة مباشرة.
+- مفتاح **إخفاء الأيام المحجوزة** لمن لا يريد من الصالات أن يرى الزبون مواعيدها.
+- صور الصالة تُفتح وتُكبَّر، ومشاركة موقع الصالة، والدخول كضيف.
+- قواعد العربون والمبلغ الباقي وآخر يوم للحجز صارت واحدة في التطبيق والسيرفر والويب.
 
 الجديد في التطبيق 0.5.1: رقم الإصدار داخل التطبيق صار صحيحاً (نسخة 0.5.0 كانت تعرض 0.4.0)، وكلام المظاهر بالفصحى.
 
@@ -37,7 +48,7 @@
   الوحيد الذي يرفضه Xcode 26. يُحذف حين يتوفر Xcode 27 على أجهزة البناء.
 - إشعارات الآيفون والتطبيق مغلق تحتاج حساب مطوّر أبل (خدمة APNs)؛ حتى ذلك الحين يرنّ الطلب والتطبيق مفتوح.
 
-## أندرويد: `salati-0.5.1.apk`
+## أندرويد: `salati-0.6.0.apk`
 
 «صالتي» (المعرّف `ly.salati.app`، أندرويد 7 فما فوق)، مبنية من هذا الفرع بالأمر `npm run build:apk` وموقّعة
 بمفتاح التجربة. تُثبَّت فوق النسخة السابقة مباشرة (نفس المعرّف ونفس المفتاح).
