@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-23T05:55:32.842Z",
+  "updatedAt": "2026-12-23T06:05:52.645Z",
   "official": {
     "USD": 6.5494,
     "EUR": 6.9967,
@@ -28,8 +28,8 @@
     }
   },
   "metals": {
-    "XAU": 3590.45,
-    "XAG": 41.102,
+    "XAU": 3593.55,
+    "XAG": 41.077,
     "unit": "USD/oz"
   },
   "localGold": {
@@ -42,8 +42,8 @@
     "EUR": 11.72
   },
   "gold": {
-    "ouncePriceUsd": 3590.45,
-    "gramPriceUsd": 115.4356,
+    "ouncePriceUsd": 3593.55,
+    "gramPriceUsd": 115.5353,
     "karats": [
       {
         "k": 24,
@@ -72,33 +72,33 @@
       }
     ],
     "official": {
-      "14": 442.28,
-      "18": 567.03,
-      "21": 661.53,
-      "22": 692.53,
-      "24": 755.28
+      "14": 442.66,
+      "18": 567.52,
+      "21": 662.1,
+      "22": 693.13,
+      "24": 755.93
     },
     "parallel": {
       "tripoli": {
-        "14": 748.57,
-        "18": 959.7,
-        "21": 1119.65,
-        "22": 1172.12,
-        "24": 1278.32
+        "14": 749.21,
+        "18": 960.53,
+        "21": 1120.62,
+        "22": 1173.13,
+        "24": 1279.43
       },
       "benghazi": {
-        "14": 748.57,
-        "18": 959.7,
-        "21": 1119.65,
-        "22": 1172.12,
-        "24": 1278.32
+        "14": 749.21,
+        "18": 960.53,
+        "21": 1120.62,
+        "22": 1173.13,
+        "24": 1279.43
       },
       "misrata": {
-        "14": 746.88,
-        "18": 957.54,
-        "21": 1117.13,
-        "22": 1169.47,
-        "24": 1275.44
+        "14": 747.53,
+        "18": 958.37,
+        "21": 1118.09,
+        "22": 1170.48,
+        "24": 1276.54
       }
     }
   },
@@ -503,28 +503,12 @@
   },
   "sources": [
     {
-      "id": "dollar2day-convert",
-      "label": "Dollar2Day — المحوّل",
-      "url": "https://www.dollar2day.com/libyan-dinar-converter/",
-      "status": "ok",
-      "detail": "5541 chars · direct",
-      "ms": 162
-    },
-    {
-      "id": "dollar2day",
-      "label": "Dollar2Day — الرئيسية",
-      "url": "https://www.dollar2day.com/",
-      "status": "ok",
-      "detail": "9777 chars · direct",
-      "ms": 175
-    },
-    {
       "id": "dollar2day-gap",
       "label": "Dollar2Day — فجوة السعرين",
       "url": "https://www.dollar2day.com/official-vs-parallel-rate-libya/",
       "status": "ok",
       "detail": "11201 chars · direct",
-      "ms": 179
+      "ms": 166
     },
     {
       "id": "dollar2day-parallel",
@@ -532,7 +516,23 @@
       "url": "https://www.dollar2day.com/parallel-market/",
       "status": "ok",
       "detail": "8018 chars · direct",
-      "ms": 187
+      "ms": 180
+    },
+    {
+      "id": "dollar2day-convert",
+      "label": "Dollar2Day — المحوّل",
+      "url": "https://www.dollar2day.com/libyan-dinar-converter/",
+      "status": "ok",
+      "detail": "5541 chars · direct",
+      "ms": 184
+    },
+    {
+      "id": "dollar2day",
+      "label": "Dollar2Day — الرئيسية",
+      "url": "https://www.dollar2day.com/",
+      "status": "ok",
+      "detail": "9777 chars · direct",
+      "ms": 194
     },
     {
       "id": "tg-dollar-ly",
@@ -540,7 +540,7 @@
       "url": "https://t.me/s/dollar_ly",
       "status": "ok",
       "detail": "dollar_ly:20msg",
-      "ms": 508
+      "ms": 523
     },
     {
       "id": "tg-lydollar",
@@ -548,7 +548,7 @@
       "url": "https://t.me/s/lydollar",
       "status": "ok",
       "detail": "lydollar:19msg · ذهب18 947",
-      "ms": 566
+      "ms": 590
     },
     {
       "id": "tg-dollar-price",
@@ -556,7 +556,7 @@
       "url": "https://t.me/s/dollar_price",
       "status": "down",
       "detail": "no rates parsed from telegram",
-      "ms": 530
+      "ms": 584
     },
     {
       "id": "tg-srafa",
@@ -564,7 +564,7 @@
       "url": "https://t.me/s/srafa",
       "status": "down",
       "detail": "no rates parsed from telegram",
-      "ms": 558
+      "ms": 797
     },
     {
       "id": "eanlibya",
@@ -572,7 +572,7 @@
       "url": "https://www.eanlibya.com/exchangerate/",
       "status": "ok",
       "detail": "2526 chars · direct",
-      "ms": 854
+      "ms": 835
     },
     {
       "id": "d2d-economy",
@@ -580,7 +580,15 @@
       "url": "https://www.dollar2day.com/category/economy/",
       "status": "ok",
       "detail": "4 مقال · 1/3 مدن · direct",
-      "ms": 986
+      "ms": 1059
+    },
+    {
+      "id": "gold-api",
+      "label": "سعر الذهب العالمي",
+      "url": "https://api.gold-api.com",
+      "status": "ok",
+      "detail": "2026-12-23T06:05:37Z",
+      "ms": 1108
     },
     {
       "id": "fb-currencyprices",
@@ -588,15 +596,7 @@
       "url": "https://mbasic.facebook.com/libyacurrencyprices",
       "status": "down",
       "detail": "no rates parsed from https://mbasic.facebook.com/libyacurrencyprices",
-      "ms": 1187
-    },
-    {
-      "id": "gold-api",
-      "label": "سعر الذهب العالمي",
-      "url": "https://api.gold-api.com",
-      "status": "ok",
-      "detail": "2026-12-23T05:55:07Z",
-      "ms": 1197
+      "ms": 1208
     },
     {
       "id": "er-api",
@@ -604,7 +604,7 @@
       "url": "https://open.er-api.com",
       "status": "ok",
       "detail": "Wed, 23 Dec 2026 00:02:31 +0000",
-      "ms": 1317
+      "ms": 1244
     },
     {
       "id": "eanlibya-feed",
@@ -612,7 +612,7 @@
       "url": "https://www.eanlibya.com/feed",
       "status": "down",
       "detail": "no rates in feed /feed(direct)",
-      "ms": 1686
+      "ms": 1701
     },
     {
       "id": "ltnet",
@@ -620,7 +620,7 @@
       "url": "https://ltnet.gov.ly/ar/%D8%A3%D8%B3%D8%B9%D8%A7%D8%B1-%D8%A7%D9%84%D8%B9%D9%85%D9%84%D8%A7%D8%AA/",
       "status": "down",
       "detail": "no rates parsed from https://ltnet.gov.ly/ar/%D8%A3%D8%B3%D8%B9%D8%A7%D8%B1-%D8%A7%D9%84%D8%B9%D9%85%D9%84%D8%A7%D8%AA/",
-      "ms": 1738
+      "ms": 1743
     },
     {
       "id": "mashhad-rates",
@@ -628,23 +628,7 @@
       "url": "https://almashhadlibya.com/currency-prices",
       "status": "down",
       "detail": "no rates parsed from https://almashhadlibya.com/currency-prices",
-      "ms": 1780
-    },
-    {
-      "id": "mashhad-articles",
-      "label": "المشهد الليبي — مقالات الأسعار",
-      "url": "https://almashhadlibya.com/economic-news/currency-prices",
-      "status": "down",
-      "detail": "no article links matched on https://almashhadlibya.com/economic-news/currency-prices",
-      "ms": 1871
-    },
-    {
-      "id": "akhbar-dollar",
-      "label": "أخبار ليبيا — أسعار الدولار",
-      "url": "https://www.libyaakhbar.com/latestnews/dollar-prices",
-      "status": "down",
-      "detail": "no article links matched on https://www.libyaakhbar.com/latestnews/dollar-prices",
-      "ms": 2035
+      "ms": 1886
     },
     {
       "id": "akhbar-articles",
@@ -652,7 +636,7 @@
       "url": "https://www.libyaakhbar.com/latestnews/currency-prices",
       "status": "down",
       "detail": "no article links matched on https://www.libyaakhbar.com/latestnews/currency-prices",
-      "ms": 2098
+      "ms": 2059
     },
     {
       "id": "d2d-feed",
@@ -660,7 +644,15 @@
       "url": "https://www.dollar2day.com/feed",
       "status": "down",
       "detail": "/feed HTTP 404 · /feed/ HTTP 404 · / not-a-feed",
-      "ms": 2596
+      "ms": 2705
+    },
+    {
+      "id": "mashhad-articles",
+      "label": "المشهد الليبي — مقالات الأسعار",
+      "url": "https://almashhadlibya.com/economic-news/currency-prices",
+      "status": "down",
+      "detail": "no article links matched on https://almashhadlibya.com/economic-news/currency-prices",
+      "ms": 2926
     },
     {
       "id": "cbl",
@@ -668,15 +660,15 @@
       "url": "https://cbl.gov.ly/currency-exchange-rates/",
       "status": "ok",
       "detail": "https://cbl.gov.ly/currency-exchange-rates/",
-      "ms": 2765
+      "ms": 2935
     },
     {
-      "id": "mashhad-feed",
-      "label": "المشهد الليبي — RSS",
-      "url": "https://almashhadlibya.com/feed",
+      "id": "akhbar-dollar",
+      "label": "أخبار ليبيا — أسعار الدولار",
+      "url": "https://www.libyaakhbar.com/latestnews/dollar-prices",
       "status": "down",
-      "detail": "/feed not-a-feed · /feed/ not-a-feed · /rss not-a-feed · / not-a-feed",
-      "ms": 5226
+      "detail": "no article links matched on https://www.libyaakhbar.com/latestnews/dollar-prices",
+      "ms": 3017
     },
     {
       "id": "akhbar-feed",
@@ -684,15 +676,23 @@
       "url": "https://www.libyaakhbar.com/feed",
       "status": "down",
       "detail": "/feed not-a-feed · /rss not-a-feed · /feed/ not-a-feed · / not-a-feed",
-      "ms": 5507
+      "ms": 5576
+    },
+    {
+      "id": "mashhad-feed",
+      "label": "المشهد الليبي — RSS",
+      "url": "https://almashhadlibya.com/feed",
+      "status": "down",
+      "detail": "/feed not-a-feed · /feed/ not-a-feed · /rss not-a-feed · / not-a-feed",
+      "ms": 5822
     },
     {
       "id": "bekam",
       "label": "بكم — أسعار العملات",
       "url": "https://bekam.ly/",
       "status": "down",
-      "detail": "direct HTTP 403 · jina.ai empty · allorigins.win HTTP 500 · codetabs.com HTTP 521 · corsproxy.io HTTP 401",
-      "ms": 17935
+      "detail": "direct HTTP 403 · jina.ai empty · allorigins.win HTTP 522 · codetabs.com HTTP 521 · corsproxy.io HTTP 401",
+      "ms": 28370
     }
   ]
 }
