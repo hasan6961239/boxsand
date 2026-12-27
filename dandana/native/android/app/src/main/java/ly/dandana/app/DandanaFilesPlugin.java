@@ -156,6 +156,21 @@ public class DandanaFilesPlugin extends Plugin {
 
     // ------------------------------------------------------------------ JS API
 
+    /** Keys that came inside the APK: {keys: "…"} with the text of builtin-keys.json, or {}. */
+    @PluginMethod
+    public void builtinKeys(PluginCall call) {
+        io.execute(() -> {
+            JSObject r = new JSObject();
+            try {
+                String s = ApkKeys.read(new File(getContext().getApplicationInfo().sourceDir));
+                if (s != null) r.put("keys", s);
+            } catch (Exception e) {
+                Log.w("DANDANA", "no keys read from the app: " + e.getClass().getSimpleName());
+            }
+            call.resolve(r);
+        });
+    }
+
     @PluginMethod
     public void info(PluginCall call) {
         JSObject r = new JSObject();

@@ -141,7 +141,10 @@ DANDANA_KEYSTORE=/مسار/dandana-release.jks DANDANA_KEYSTORE_PASSWORD=... DAN
 وإلا أندرويد يرفض تثبيته فوق القديم.
 
 **من غير مفتاح:** لو ما حطيتش `DANDANA_KEYSTORE` يطلع `app-release-unsigned.apk`. تقدر تمضيه على جهاز ثاني فيه المفتاح:
-زيد `assets/public/builtin-keys.json` لو تبي (نفس شكل ملف الآيفون)، وبعدها `zipalign -p 4` وبعدها `apksigner sign`.
+`zipalign -p 4` وبعدها `apksigner sign`.
+
+**مفاتيح جاهزة داخل الـAPK:** `native/ci/apk-keys.py` يزيدهم بعد الإمضاء من غير ما يكسره (زوج زايد في APK Signing Block، رقمه
+`0x444E4B31`)، والتطبيق يقراهم من ملفه (`ApkKeys.java`). النسخة اللي فيها مفاتيحك **ما تعطيهاش لحد**: أي واحد يقدر يطلّعهم منها.
 
 **التثبيت:** افتح ملف الـAPK على الجوال ← اسمح «بتثبيت التطبيقات من هذا المصدر» ← تثبيت. التحديث: ثبّت الـAPK
 الجديد فوق القديم والأغاني تبقى. حذف التطبيق يحذف أغانيه.

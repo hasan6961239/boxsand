@@ -51,8 +51,6 @@ jobs:
           npx cap sync android
           # the service worker and Netlify files are for the website only
           rm -f android/app/src/main/assets/public/sw.js android/app/src/main/assets/public/_headers
-          # made-up keys, to check that the app finds the file (never real ones: this APK is public)
-          echo '{"youtube":"dummy-youtube","gemini":"dummy-gemini","groq":"dummy-groq"}' > android/app/src/main/assets/public/builtin-keys.json
 
       - name: Build
         working-directory: dandana/native/android
@@ -63,6 +61,15 @@ jobs:
             echo "build failed (try $i), retrying"; sleep $((i * 30))
           done
           exit 1
+
+      # made-up keys, to check that the app finds them (never real ones: this APK is public)
+      - name: Put keys in the signed APK, the signature still holds
+        run: |
+          cd android/app/build/outputs/apk/debug
+          echo '{"youtube":"dummy-youtube","gemini":"dummy-gemini","groq":"dummy-groq"}' > keys.json
+          python3 "$GITHUB_WORKSPACE/dandana/native/ci/apk-keys.py" app-debug.apk keys.json with-keys.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose with-keys.apk
+          mv with-keys.apk app-debug.apk
 
       - uses: actions/upload-artifact@v4
         with:

@@ -143,10 +143,16 @@ const builtin = {};
 const IN_FILE = { youtube: 'ytKey', gemini: 'geminiKey', groq: 'groqKey', claude: 'claudeKey' };
 async function loadBuiltinKeys() {
   if (!window.Capacitor?.isNativePlatform?.()) return;
+  const take = (j) => { for (const [name, k] of Object.entries(IN_FILE)) if (typeof j[name] === 'string' && j[name].trim()) builtin[k] = j[name].trim(); };
   try {
-    const j = await (await fetch('builtin-keys.json', { cache: 'no-store' })).json();
-    for (const [name, k] of Object.entries(IN_FILE)) if (typeof j[name] === 'string' && j[name].trim()) builtin[k] = j[name].trim();
+    take(await (await fetch('builtin-keys.json', { cache: 'no-store' })).json());
   } catch { /* the usual case: no such file */ }
+  // Android: a file can't be added after signing, so they come in the signing block (ApkKeys.java)
+  if (window.Capacitor.getPlatform() !== 'android') return;
+  try {
+    const r = await window.Capacitor.Plugins.DandanaFiles.builtinKeys();
+    if (r.keys) take(JSON.parse(r.keys));
+  } catch { /* none */ }
 }
 /** The key to use: ytKey, geminiKey, groqKey or claudeKey. */
 export const key = (k) => (settings[k] || '').trim() || builtin[k] || '';
