@@ -548,6 +548,13 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         }
     }
 
+    /// A song's path in the backup: as under الأغاني, so equal names in different folders stay apart.
+    private static func nameInBackup(_ rel: String) -> String {
+        let p = rel.precomposedStringWithCanonicalMapping
+        let songs = songsName.precomposedStringWithCanonicalMapping + "/"
+        return p.hasPrefix(songs) ? String(p.dropFirst(songs.count)) : p
+    }
+
     /// Copy songs the backup doesn't have yet, and the library's list.
     /// {files:[path under the app's folder], covers:[cover id], library, token?} → {copied, failed, total}
     @objc func backupSync(_ call: CAPPluginCall) {
@@ -569,23 +576,38 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
                 return call.reject("folder not available: \(error.localizedDescription)", "gone")
             }
             // what is there already, also songs iCloud moved off the phone (".name.icloud")
-            var have = Set<String>()
-            for n in (try? self.fm.contentsOfDirectory(atPath: songs.path)) ?? [] {
-                var name = n
-                if name.hasPrefix("."), name.hasSuffix(".icloud") { name = String(name.dropFirst().dropLast(".icloud".count)) }
-                have.insert(name.precomposedStringWithCanonicalMapping)
+            var have: [String: Int64] = [:] // path in the backup → size (-1: not known)
+            if let e = self.fm.enumerator(atPath: songs.path) {
+                for case let p as String in e {
+                    var parts = p.split(separator: "/").map(String.init)
+                    guard var name = parts.popLast() else { continue }
+                    var size = (e.fileAttributes?[.size] as? NSNumber)?.int64Value ?? -1
+                    if name.hasPrefix("."), name.hasSuffix(".icloud") {
+                        name = String(name.dropFirst().dropLast(".icloud".count))
+                        size = -1
+                    }
+                    parts.append(name)
+                    have[parts.joined(separator: "/").precomposedStringWithCanonicalMapping] = size
+                }
             }
             var copied = 0, failed = 0
             var lastError = ""
             for (i, rel) in files.enumerated() {
                 guard let from = self.resolve(rel, root: nil), self.fm.fileExists(atPath: from.path) else { continue }
-                let name = from.lastPathComponent.precomposedStringWithCanonicalMapping
-                if have.contains(name) { continue }
+                let name = Self.nameInBackup(rel)
+                let size = self.fileSize(from)
+                let to = songs.appendingPathComponent(name)
+                if let there = have[name] {
+                    if there < 0 || there == size { continue }
+                    // another song with this name (from an earlier install): keep both
+                    try? self.fm.moveItem(at: to, to: self.unique(to))
+                }
                 let tmp = songs.appendingPathComponent(".part-" + UUID().uuidString)
                 do {
                     try self.fm.copyItem(at: from, to: tmp)
-                    try self.fm.moveItem(at: tmp, to: songs.appendingPathComponent(name))
-                    have.insert(name)
+                    try self.ensureParent(to)
+                    try self.fm.moveItem(at: tmp, to: to)
+                    have[name] = size
                     copied += 1
                 } catch {
                     try? self.fm.removeItem(at: tmp)

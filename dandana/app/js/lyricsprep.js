@@ -110,6 +110,7 @@ function ready(t) {
   const d = lyricsOf(t);
   if (!d) return false;
   if (lib.settings.trAuto && canTranslate() && needsTranslation(t)) return false;
+  if (!d.synced && !t.lyricsData && !t.lyricsChecked) return false; // the file's own words: there may be timed ones online
   return !!d.synced || !!t.timingTried || !lib.settings.aiAuto || !lib.settings.geminiKey;
 }
 

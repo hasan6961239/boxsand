@@ -125,6 +125,26 @@ export async function run() {
         if (!ok || !s2.playing || s2.key !== s.key || !player.current || player.current.trackId !== s.tid) throw new Error(JSON.stringify([ok, s2.playing, s2.key === s.key, s.tid]));
         return 'same song, still playing';
       });
+      await check('parts that are not music are skipped by the engine', async () => {
+        await player.playTracks([made[0]], 0, { shuffle: false });
+        const a = await until((x) => x.playing && x.time > 0.2);
+        await native.Audio.setSkips({ key: a.key, skips: '1-6' });
+        const t0 = Date.now();
+        const b = await until((x) => x.time >= 5.9, 4000);
+        if (b.time < 5.9 || Date.now() - t0 > 3500) throw new Error(JSON.stringify([b.time, Date.now() - t0]));
+        return `at ${b.time.toFixed(1)}s after ${((Date.now() - t0) / 1000).toFixed(1)}s`;
+      });
+      await check('play works again after the last song ended', async () => {
+        await player.playTracks([made[1]], 0, { shuffle: false });
+        await until((x) => x.playing && x.time > 0.2);
+        player.seek(5.3);
+        await sleep(500);
+        const a = await until((x) => !x.playing && !x.wantPlaying, 5000);
+        await native.Audio.play();
+        const b = await until((x) => x.playing && x.time > 0.3 && x.time < 4);
+        if (a.playing || !b.playing || b.time >= 4) throw new Error(JSON.stringify([a.playing, a.time, b.playing, b.time]));
+        return `from the start (t=${b.time.toFixed(1)}s)`;
+      });
       player.pause();
     }
     await check('library copy on disk', async () => {

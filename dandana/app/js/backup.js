@@ -115,16 +115,22 @@ export const itemsFrom = (r) => r.files.filter((f) => isMediaName(f.name)).map((
 function parse(r) {
   try { const v = JSON.parse(r.library); return v && v.app === 'dandana' && Array.isArray(v.tracks) ? v : null; } catch { return null; }
 }
-const base = (p) => nfc(String(p || '').split('/').pop());
+/** A song's path under الأغاني, the same here and in the backup. */
+const inSongs = (p) => { const s = nfc(native.SONGS) + '/'; const f = nfc(p); return f.startsWith(s) ? f.slice(s.length) : f; };
+const keyOf = (r, f) => { const b = nfc(r.base), p = nfc(f.from.path); return inSongs(b && p.startsWith(b) ? p.slice(b.length) : p); };
+/** A song still in iCloud has no size yet: then the name decides. */
+const sameSize = (a, b) => !a || !b || a === b;
+const listedIn = (v) => new Map((v ? v.tracks : []).filter((t) => t && t.file).map((t) => [inSongs(t.file), t]));
 
 /** Songs in the folder that are not in the library. */
 export function missing(r) {
-  const have = new Set([...lib.tracks.keys()].map((id) => base(media.fileOf(id))));
-  const v = parse(r);
-  const known = new Map((v ? v.tracks : []).map((t) => [base(t.file), t]));
+  const have = new Map([...lib.tracks.values()].map((t) => [inSongs(media.fileOf(t.id)), t.size]));
+  const known = listedIn(parse(r));
   return itemsFrom(r).filter((f) => {
-    const t = known.get(f.name);
-    return !have.has(f.name) && !(t && (lib.tracks.has(t.id) || lib.findDuplicate(t.fileName, t.size))) && !lib.findDuplicate(f.name, f.size);
+    const k = keyOf(r, f), t = known.get(k);
+    if (have.has(k) && sameSize(have.get(k), f.size)) return false;
+    if (t && sameSize(t.size, f.size) && (lib.tracks.has(t.id) || lib.findDuplicate(t.fileName, t.size))) return false;
+    return !lib.findDuplicate(f.name, f.size);
   });
 }
 
@@ -134,19 +140,21 @@ export async function restore(r, onProgress, signal) {
   const out = { songs: 0, failed: 0, playlists: 0 };
   try {
     const v = parse(r);
-    const listed = new Set((v ? v.tracks : []).map((t) => base(t.file)));
+    const listed = listedIn(v);
     const want = missing(r);
-    const mine = want.filter((f) => listed.has(f.name)), other = want.filter((f) => !listed.has(f.name));
-    const got = new Map(); // name in the folder → file here
+    const isMine = (f) => { const t = listed.get(keyOf(r, f)); return !!t && sameSize(t.size, f.size); };
+    const mine = want.filter(isMine), other = want.filter((f) => !isMine(f));
+    const got = new Map(); // path in the folder → file here
     let done = 0;
     for (const f of mine) {
       if (signal && signal.aborted) break;
       onProgress && onProgress({ done, total: want.length, current: f.name });
-      try { got.set(f.name, (await F.copyIn({ token: r.token, path: f.from.path, to: `${native.SONGS}/${f.name}` })).path); } catch (e) { console.warn('restore', f.name, e); out.failed++; }
+      const k = keyOf(r, f);
+      try { got.set(k, (await F.copyIn({ token: r.token, path: f.from.path, to: `${native.SONGS}/${k}` })).path); } catch (e) { console.warn('restore', f.name, e); out.failed++; }
       done++;
     }
     if (v) {
-      const m = await vault.merge(v, (t) => got.get(base(t.file)) || null);
+      const m = await vault.merge(v, (t) => got.get(inSongs(t.file)) || null);
       out.songs += m.tracks; out.playlists = m.playlists;
       for (const id of new Set(v.tracks.filter((t) => lib.tracks.has(t.id)).map((t) => t.art).filter(Boolean))) {
         try {
