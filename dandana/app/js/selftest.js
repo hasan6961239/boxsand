@@ -148,7 +148,10 @@ export async function run() {
         const seen = [player.el.isNative, v.muted, !v.paused, v.videoWidth, off < 0.5, s2.playing, s2.shownTitle];
         (await import('./nowplaying.js')).closeNP();
         await sleep(300);
-        if (!s.playing || !seen.slice(0, 6).every(Boolean) || s2.shownTitle !== 'Clip' || v.getAttribute('src')) throw new Error(JSON.stringify([...seen, off, v.getAttribute('src')]));
+        const left = v.getAttribute('src');
+        await player.playTracks(made.slice(0, 2), 0, { shuffle: false }); // the next checks go on with the two tones
+        await lib.deleteTracks([made.pop()]);
+        if (!s.playing || !seen.slice(0, 6).every(Boolean) || s2.shownTitle !== 'Clip' || left) throw new Error(JSON.stringify([...seen, off, left]));
         return `${off.toFixed(2)}s apart`;
       });
       await check('page restarted while playing: the music goes on', async () => {

@@ -1,0 +1,100 @@
+# Puts دندنة's widget (the one people add to CarPlay) on the Home Screen of an
+# iPhone simulator while a song with lyrics plays, and presses its buttons.
+# First an Apple widget, the same way: if that fails too, it's the simulator.
+name: Widget check (دندنة)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/exciting-albattani-4y6qa3]
+    paths:
+      - dandana/native/ios/**
+      - .github/workflows/dandana-widget.yml
+
+concurrency:
+  group: dandana-widget-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  widget:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]
+        ios: ['18', '26']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: dandana/native
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: dandana/native/package-lock.json
+
+      - name: Use the newest Xcode on the machine
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+          xcrun simctl list runtimes
+
+      - run: npm ci
+
+      - run: npx cap sync ios && rm -f ios/App/App/public/sw.js ios/App/App/public/_headers
+
+      - name: Start the simulator
+        run: |
+          DEV=$(xcrun simctl list devices available -j | node -e '
+            const d = JSON.parse(require("fs").readFileSync(0)).devices, want = process.argv[1];
+            const all = Object.entries(d).filter(([k]) => k.includes("iOS-" + want)).flatMap(([k, v]) => v.map((x) => ({...x, rt: k})));
+            const pick = all.filter((x) => /^iPhone \d+$/.test(x.name)).sort((a, b) => b.rt.localeCompare(a.rt, undefined, {numeric: true}))[0] || all.find((x) => /iPhone/.test(x.name));
+            console.error(pick.name, pick.rt); console.log(pick.udid);' "${{ matrix.ios }}")
+          echo "DEV=$DEV" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEV"
+
+      - name: Build
+        working-directory: dandana/native/ios/App
+        run: |
+          set -o pipefail
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/sim" build-for-testing \
+            CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM="" \
+            | tee "$RUNNER_TEMP/simbuild.log" | grep -E "error:|\*\* (TEST )?BUILD"
+          xcrun simctl bootstatus "$DEV" -b | tail -2
+
+      - name: Test
+        run: |
+          OUT="$RUNNER_TEMP/check"; mkdir -p "$OUT"
+          xcrun simctl spawn "$DEV" log stream --style compact --level debug --predicate 'process == "DandanaWidget" OR (process == "App" AND eventMessage CONTAINS "DANDANA") OR (process == "chronod" AND eventMessage CONTAINS[c] "dandana")' > "$OUT/widget.log" 2>&1 &
+          xcrun simctl spawn "$DEV" log stream --style compact --predicate 'process == "SpringBoard" AND (messageType == error OR messageType == fault)' > "$OUT/springboard.log" 2>&1 &
+          (n=100; while true; do n=$((n+1)); xcrun simctl io "$DEV" screenshot --type=jpeg "$OUT/live-$n-$(date +%H%M%S).jpg" >/dev/null 2>&1; sleep 4; done) &
+          for t in AppleWidgetTests WidgetTests; do
+            xcodebuild test-without-building -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+              -derivedDataPath "$RUNNER_TEMP/sim" -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/$t.xcresult" \
+              -only-testing:DandanaUITests/$t > "$OUT/$t.log" 2>&1 && echo "$t passed" || echo "$t FAILED"
+            grep -E "error:|Test Case|\*\* TEST" "$OUT/$t.log" | head -40 || true
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$t.xcresult" --output-path "$RUNNER_TEMP/att-$t" || true
+            node -e '
+              const fs = require("fs"), [src, out] = process.argv.slice(1);
+              for (const t of JSON.parse(fs.readFileSync(src + "/manifest.json")))
+                for (const a of t.attachments) if (/^(\d+-|missing-|apple-)/.test(a.suggestedHumanReadableName)) fs.copyFileSync(src + "/" + a.exportedFileName, out + "/" + a.suggestedHumanReadableName.replace(/_\d+_[0-9A-F-]{36}/, "").replace(/[^\w.-]/g, "_"));' "$RUNNER_TEMP/att-$t" "$OUT" || true
+          done
+          kill $(jobs -p) || true
+          SB=~/Library/Developer/CoreSimulator/Devices/$DEV/data/Library/SpringBoard
+          ls -la "$SB" || true
+          for f in "$SB"/*con*tate*.plist; do plutil -convert xml1 -o "$OUT/$(basename "$f").xml" "$f" || true; done
+          find ~/Library/Logs /Library/Logs ~/Library/Developer/CoreSimulator/Devices/$DEV/data/Library/Logs -name "*.ips" -mmin -40 -exec cp {} "$OUT/" \; 2>/dev/null || true
+          ls "$OUT" | grep -v live-
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: widget-${{ matrix.os }}-ios${{ matrix.ios }}
+          path: ${{ runner.temp }}/check
+          retention-days: 14
