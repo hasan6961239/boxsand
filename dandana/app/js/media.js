@@ -20,6 +20,30 @@ const nfc = (p) => String(p || '').normalize('NFC');
 export const knownFiles = () => new Set([...files.values()].map(nfc));
 export const isKnownFile = (p) => knownFiles().has(nfc(p));
 
+// While a song is being saved, its file is already in the songs folder but
+// not in the library yet. The folder scan must not take it for a stray file.
+let holds = 0, holdSeq = 0;
+export function hold() {
+  holds++; holdSeq++;
+  let on = true;
+  return () => { if (on) { on = false; holds--; } };
+}
+/** A mark to compare later: null while songs are being saved. */
+export const settled = () => (holds ? null : holdSeq);
+
+/** Point a song at another file (restored, or renamed by the user in the Files app). */
+export async function relink(id, file) {
+  files.set(id, file);
+  await db.put('media', { id, file });
+}
+/** Forget where a song's file is, without touching the file (self-test). */
+export const unlink = (id) => files.delete(id);
+/** Song → file for many songs at once (library restored from disk). */
+export async function relinkMany(list) {
+  for (const r of list) files.set(r.id, r.file);
+  await db.putMany('media', list.map(({ id, file }) => ({ id, file })));
+}
+
 /**
  * The record to store for a new song. Give `file` when the song is already on
  * disk (iPhone downloads), otherwise `blob` (+ `name` for the file name).

@@ -27,6 +27,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setRepeat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSleep", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setNowPlaying", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setLyrics", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setOptions", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise)
     ]
 
@@ -39,6 +41,10 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         var artwork: String?
         var duration: Double
         let live: Bool
+        /// The library's id for this song (nil for streams and radio).
+        let tid: String?
+        /// A JSON file with the song's timed lyrics, if it has any.
+        var lyrics: String?
 
         init?(_ o: JSObject) {
             guard let key = o["key"] as? String,
@@ -52,6 +58,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             artwork = o["artwork"] as? String
             duration = (o["duration"] as? Double) ?? Double(o["duration"] as? Int ?? 0)
             live = o["live"] as? Bool ?? false
+            tid = o["tid"] as? String
+            lyrics = o["lyrics"] as? String
         }
 
         static func makeURL(_ s: String) -> URL? {
@@ -64,6 +72,12 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    struct LyricLine {
+        let time: Double
+        let text: String
+        let sub: String
+    }
+
     private var player = AVPlayer()
     private var current: Item?
     private var upcoming: [Item] = []
@@ -72,6 +86,11 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private var wantPlaying = false
     private var rate: Float = 1
     private var repeatOne = false
+    private var loopSingle = false
+    private var seekButtons = false
+    private var carLyrics = true
+    private var lines: [LyricLine] = []
+    private var lineIndex = -1
     private var listened: Double = 0
     private var lastTime: Double?
     private var pendingSeek: Double = 0
@@ -139,11 +158,13 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let autoplay = call.getBool("autoplay", true)
         let startAt = call.getDouble("startAt", 0)
+        let loop = call.getBool("loop", false)
         let up = (call.getArray("upcoming") as? [JSObject] ?? []).compactMap { Item($0) }
         let hist = (call.getArray("history") as? [JSObject] ?? []).compactMap { Item($0) }
         DispatchQueue.main.async {
             self.upcoming = up
             self.history = hist
+            self.loopSingle = loop
             self.nowOverride = nil
             self.start(item, autoplay: autoplay, startAt: startAt)
             call.resolve()
@@ -152,6 +173,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func setNeighbors(_ call: CAPPluginCall) {
         let key = call.getString("key")
+        let loop = call.getBool("loop", false)
         let up = (call.getArray("upcoming") as? [JSObject] ?? []).compactMap { Item($0) }
         let hist = (call.getArray("history") as? [JSObject] ?? []).compactMap { Item($0) }
         DispatchQueue.main.async {
@@ -159,6 +181,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             if let key = key, key != self.current?.key { call.resolve(["applied": false]); return }
             self.upcoming = up
             self.history = hist
+            self.loopSingle = loop
             self.preloadNext()
             call.resolve(["applied": true])
         }
@@ -181,6 +204,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             self.upcoming = []
             self.history = []
             self.preloaded = nil
+            self.lines = []
+            self.lineIndex = -1
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             call.resolve()
         }
@@ -232,6 +257,33 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// The current song's lyrics were written, translated or removed.
+    @objc func setLyrics(_ call: CAPPluginCall) {
+        let key = call.getString("key")
+        let path = call.getString("lyrics")
+        DispatchQueue.main.async {
+            guard key == self.current?.key else { return call.resolve() }
+            self.current?.lyrics = path
+            self.loadLyrics(path)
+            self.updateNowPlaying()
+            call.resolve(["lines": self.lines.count])
+        }
+    }
+
+    /// carLyrics: the line being sung on the car and lock screen.
+    /// carButtons: "tracks" (next/previous) or "seek" (15 seconds forward/back).
+    @objc func setOptions(_ call: CAPPluginCall) {
+        let lyrics = call.getBool("carLyrics")
+        let buttons = call.getString("carButtons")
+        DispatchQueue.main.async {
+            if let l = lyrics { self.carLyrics = l }
+            if let b = buttons { self.seekButtons = b == "seek" }
+            self.updateCommands()
+            if self.current != nil { self.updateNowPlaying() }
+            call.resolve()
+        }
+    }
+
     @objc func getState(_ call: CAPPluginCall) {
         let since = call.getInt("since", 0)
         DispatchQueue.main.async {
@@ -250,7 +302,12 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             "buffering": player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
             "wantPlaying": wantPlaying,
             "seq": seq,
-            "listened": listened
+            "listened": listened,
+            "tid": current?.tid ?? NSNull(),
+            "lyricLines": lines.count,
+            "skipButtons": MPRemoteCommandCenter.shared().skipForwardCommand.isEnabled,
+            "shownTitle": MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String ?? "",
+            "shownArtist": MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtist] as? String ?? ""
         ]
         if since < seq { d["log"] = log.filter { ($0["seq"] as? Int ?? 0) > since } }
         return d
@@ -271,6 +328,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         listened = 0
         lastTime = nil
         pendingSeek = startAt
+        loadLyrics(item.lyrics)
+        lineIndex = line(at: startAt)
         let playerItem: AVPlayerItem
         if let p = preloaded, p.key == item.key, p.item.status != .failed {
             playerItem = p.item
@@ -376,6 +435,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         lastTime = nil
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             guard let self = self else { return }
+            self.lineIndex = self.line(at: self.currentTime)
             self.updateNowPlaying()
             self.emit("seeked", ["time": self.currentTime])
         }
@@ -388,6 +448,13 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             if d > 0 && d < 2 { listened += d }
         }
         lastTime = t
+        if !lines.isEmpty {
+            let i = line(at: t)
+            if i != lineIndex {
+                lineIndex = i
+                if carLyrics { updateNowPlaying() }
+            }
+        }
         if let at = sleepAt, Date() >= at {
             sleepAt = nil
             doPause()
@@ -417,7 +484,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             emit("sleep", [:])
             return
         }
-        if repeatOne && !c.live {
+        if (repeatOne || (loopSingle && upcoming.isEmpty)) && !c.live {
             record("looped", ["key": c.key, "listened": listened])
             listened = 0
             lastTime = nil
@@ -521,8 +588,12 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         cc.seekForwardCommand.addTarget { [weak self] e in self?.scan(e, by: 5) ?? .commandFailed }
         cc.seekBackwardCommand.addTarget { [weak self] e in self?.scan(e, by: -5) ?? .commandFailed }
+        cc.skipForwardCommand.preferredIntervals = [15]
+        cc.skipBackwardCommand.preferredIntervals = [15]
         cc.skipForwardCommand.isEnabled = false
         cc.skipBackwardCommand.isEnabled = false
+        cc.skipForwardCommand.addTarget { [weak self] e in self?.skip(e, 1) ?? .commandFailed }
+        cc.skipBackwardCommand.addTarget { [weak self] e in self?.skip(e, -1) ?? .commandFailed }
         cc.likeCommand.isEnabled = false
         cc.dislikeCommand.isEnabled = false
         cc.bookmarkCommand.isEnabled = false
@@ -544,14 +615,25 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         return .success
     }
 
+    private func skip(_ e: MPRemoteCommandEvent, _ sign: Double) -> MPRemoteCommandHandlerStatus {
+        guard current != nil, current?.live != true else { return .commandFailed }
+        let by = (e as? MPSkipIntervalCommandEvent)?.interval ?? 15
+        doSeek(currentTime + sign * (by > 0 ? by : 15))
+        return .success
+    }
+
     private func updateCommands() {
         let cc = MPRemoteCommandCenter.shared()
         let seekable = current != nil && current?.live != true
         cc.changePlaybackPositionCommand.isEnabled = seekable
         cc.seekForwardCommand.isEnabled = seekable
         cc.seekBackwardCommand.isEnabled = seekable
-        cc.nextTrackCommand.isEnabled = current != nil
-        cc.previousTrackCommand.isEnabled = current != nil
+        // iOS shows one pair of buttons: 15-second skips, or next/previous
+        let skips = seekButtons && seekable
+        cc.skipForwardCommand.isEnabled = skips
+        cc.skipBackwardCommand.isEnabled = skips
+        cc.nextTrackCommand.isEnabled = current != nil && !skips
+        cc.previousTrackCommand.isEnabled = current != nil && !skips
     }
 
     private func updateNowPlaying(full: Bool = false) {
@@ -565,9 +647,18 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let title = nowOverride?.title ?? c.title
         let artist = nowOverride.map { $0.artist.isEmpty ? c.title : $0.artist } ?? c.artist
-        info[MPMediaItemPropertyTitle] = title.isEmpty ? "دندنة" : title
-        info[MPMediaItemPropertyArtist] = artist
-        info[MPMediaItemPropertyAlbumTitle] = c.album.isEmpty ? "دندنة" : c.album
+        if let l = shownLine {
+            // the words being sung take the big line; the translation (if any)
+            // and the song's name go under it
+            let song = [title, artist].filter { !$0.isEmpty }.joined(separator: " — ")
+            info[MPMediaItemPropertyTitle] = l.text
+            info[MPMediaItemPropertyArtist] = l.sub.isEmpty ? song : l.sub
+            info[MPMediaItemPropertyAlbumTitle] = l.sub.isEmpty ? (c.album.isEmpty ? "دندنة" : c.album) : song
+        } else {
+            info[MPMediaItemPropertyTitle] = title.isEmpty ? "دندنة" : title
+            info[MPMediaItemPropertyArtist] = artist
+            info[MPMediaItemPropertyAlbumTitle] = c.album.isEmpty ? "دندنة" : c.album
+        }
         info[MPNowPlayingInfoPropertyIsLiveStream] = c.live
         info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
         if !c.live && duration > 0 {
@@ -589,6 +680,39 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             loadArtwork(artSource, key: wantKey)
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    // MARK: - lyrics on the car and lock screen
+
+    private var shownLine: LyricLine? {
+        guard carLyrics, current?.live != true, lines.indices.contains(lineIndex) else { return nil }
+        let l = lines[lineIndex]
+        return l.text.isEmpty ? nil : l
+    }
+
+    /// The line being sung at `t` (shown a moment early: car screens lag a little), or -1 before the first.
+    private func line(at t: Double) -> Int {
+        var lo = 0, hi = lines.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if lines[mid].time <= t + 0.35 { lo = mid + 1 } else { hi = mid }
+        }
+        return lo - 1
+    }
+
+    /// {"lines":[{"t":12.3,"text":"…","sub":"translation"}]}, written by the web app (lyricfiles.js).
+    private func loadLyrics(_ path: String?) {
+        lines = []
+        lineIndex = -1
+        guard let path = path, !path.isEmpty,
+              let data = FileManager.default.contents(atPath: path),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let list = json["lines"] as? [[String: Any]] else { return }
+        lines = list.compactMap { l in
+            guard let t = (l["t"] as? NSNumber)?.doubleValue else { return nil }
+            return LyricLine(time: t, text: l["text"] as? String ?? "", sub: l["sub"] as? String ?? "")
+        }.sorted { $0.time < $1.time }
+        lineIndex = line(at: currentTime)
     }
 
     private func loadArtwork(_ src: String?, key: String) {

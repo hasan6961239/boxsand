@@ -14,6 +14,7 @@ import * as api from './api.js';
 import { artURL, artBlob } from './art.js';
 import * as native from './native.js';
 import * as media from './media.js';
+import * as lyricFiles from './lyricfiles.js';
 import { watchNowPlaying } from './radio.js';
 import { segments as sponsorSegments } from './sponsor.js';
 import { toast, shuffle as shuffled } from './util.js';
@@ -335,7 +336,7 @@ class Player extends EventTarget {
   cycleRepeat() {
     const next = { off: 'all', all: 'one', one: 'off' }[this.repeat] || 'off';
     lib.setSetting('repeat', next);
-    if (NATIVE) native.Audio.setRepeat({ mode: next }).catch(() => {});
+    if (NATIVE) { native.Audio.setRepeat({ mode: next }).catch(() => {}); this.pushNeighbors(); }
     this.emit('mode');
     return next;
   }
@@ -440,6 +441,7 @@ class Player extends EventTarget {
     this.prune();
     this.prefetchNext();
     this.saveQueue();
+    this.topUp();
   }
 
   play() {
@@ -608,6 +610,7 @@ class Player extends EventTarget {
   onVisibility() {
     if (NATIVE && !document.hidden) this.nativeSync();
     if (document.hidden) {
+      if (NATIVE) this.pushNeighbors(true);
       this.saveQueue();
       if (this.el === this.video && this.wantPlaying && lib.settings.bgAudio) {
         this.switchElement(false);
@@ -669,6 +672,10 @@ class Player extends EventTarget {
    * song, but on iOS they then replace next/previous on the lock screen.
    */
   applyCarButtons() {
+    if (NATIVE) {
+      if (native.Audio.setOptions) native.Audio.setOptions({ carButtons: lib.settings.carButtons, carLyrics: !!lib.settings.carLyrics }).catch(() => {});
+      return;
+    }
     if (!MS) return;
     const seek = lib.settings.carButtons === 'seek';
     const set = (a, fn) => { try { navigator.mediaSession.setActionHandler(a, fn); } catch { /* unsupported */ } };
@@ -761,7 +768,10 @@ class Player extends EventTarget {
       }
     } else if (/^https?:/.test(src.art || '')) artwork = src.art;
     else if (src.station && /^https?:/.test(src.station.favicon || '')) artwork = src.station.favicon;
-    return { title: src.title || '', artist: src.artist || '', album: src.album || 'دندنة', artwork, duration: src.duration || 0, live: !!src.live };
+    return {
+      title: src.title || '', artist: src.artist || '', album: src.album || 'دندنة', artwork, duration: src.duration || 0, live: !!src.live,
+      ...(src.trackId ? { tid: src.trackId, lyrics: lyricFiles.pathOf(src.trackId) } : {}),
+    };
   }
 
   /** One queue entry for the engine's own list, or null when it needs the page (YouTube not fetched yet, radio). */
@@ -775,6 +785,7 @@ class Player extends EventTarget {
       return {
         key, url: native.absPath(f), title: t.title || '', artist: t.artist || '', album: t.album || 'دندنة',
         artwork: native.artPath(t.art, artBlob), duration: t.duration || 0,
+        tid: t.id, lyrics: lyricFiles.pathOf(t.id),
       };
     }
     const r = this.cache.get(it);
@@ -800,26 +811,78 @@ class Player extends EventTarget {
         if (j === this.index) break;
       }
       const x = this.nativeItem(this.queue[j]);
-      if (!x) break;
-      upcoming.push(x);
+      if (x) { upcoming.push(x); continue; }
+      // Not fetched yet (YouTube). While the page is awake it plays such a song
+      // itself when its turn comes; asleep, the engine goes past it so the
+      // music doesn't stop with the phone locked.
+      if (k === 1 && !document.hidden) break;
     }
     for (let k = 1; k <= 10 && this.index - k >= 0; k++) {
       const x = this.nativeItem(this.queue[this.index - k]);
-      if (!x) break;
-      history.unshift(x);
+      if (x) history.unshift(x);
     }
-    return { upcoming, history };
+    return { upcoming, history, loop: this.repeat === 'all' && n === 1 };
   }
 
-  pushNeighbors() {
+  pushNeighbors(now = false) {
     if (!NATIVE) return;
     clearTimeout(this._nbT);
-    this._nbT = setTimeout(() => {
+    const push = () => {
       const a = this.audio;
       if (this.el !== a || !a.key || a.getAttribute('src') == null) return;
       const nb = this.nativeNeighbors();
-      native.Audio.setNeighbors({ key: a.key, upcoming: nb.upcoming, history: nb.history }).catch(() => {});
-    }, 250);
+      native.Audio.setNeighbors({ key: a.key, upcoming: nb.upcoming, history: nb.history, loop: nb.loop }).catch(() => {});
+    };
+    if (now) push(); else this._nbT = setTimeout(push, 250);
+  }
+
+  /** Endless queues: with the phone locked nobody can ask for more songs, so keep a long list ready. */
+  async topUp() {
+    if (!NATIVE || !this.feeder || this.feeding) return;
+    const feeder = this.feeder;
+    this.feeding = true;
+    try {
+      while (this.feeder === feeder && this.queue.length - this.index < 60) {
+        const more = await feeder();
+        if (!more || !more.length || this.feeder !== feeder) break;
+        this.queue.push(...more); this.original.push(...more);
+      }
+    } catch { /* what we have is enough for now */ } finally { this.feeding = false; }
+    this.emit('queue');
+  }
+
+  /** A song's lyrics or translation were saved: the engine shows them from now on. */
+  lyricsChanged(id) {
+    if (!NATIVE || !native.Audio.setLyrics) return;
+    if (this.current && this.current.trackId === id && this.el.isNative && this.el.key) {
+      native.Audio.setLyrics({ key: this.el.key, lyrics: lyricFiles.pathOf(id) || undefined }).catch(() => {});
+    } else if (this.queue.some((it) => it.type === 'track' && it.id === id)) this.pushNeighbors();
+  }
+
+  /** Songs were deleted from the library: take them out of the queue, and move on if one is playing. */
+  dropDeleted(ids) {
+    const gone = new Set(ids);
+    const is = (it) => it.type === 'track' && gone.has(it.id);
+    if (!this.queue.some(is)) return;
+    const curGone = !!this.item && is(this.item);
+    const playing = this.wantPlaying && this.playing;
+    const before = this.queue.slice(0, this.index).filter((it) => !is(it)).length;
+    const cur = this.item;
+    this.queue = this.queue.filter((it) => !is(it));
+    this.original = this.original.filter((it) => !is(it));
+    if (!curGone) { this.index = this.queue.indexOf(cur); this.emit('queue'); this.saveQueue(); return; }
+    if (this.queue.length) { this.load(Math.min(before, this.queue.length - 1), playing); return; }
+    this.index = -1;
+    this.current = null;
+    this.wantPlaying = false;
+    this.token++;
+    this.el.pause();
+    this.el.removeAttribute('src');
+    this.el.load();
+    db.kvSet('queue', null);
+    this.emit('track', null);
+    this.emit('queue');
+    this.emit('state');
   }
 
   /** The engine moved to another song by itself (song ended, or next/previous in the car). */
@@ -840,6 +903,11 @@ class Player extends EventTarget {
       artURL(src.artId, 'full').then((u) => { src.art = u; if (this.current === src) this.emit('track', src); });
     }
     if (!src) return;
+    this.nativeNow(i, src);
+  }
+
+  /** The engine is on queue item i: show it. */
+  nativeNow(i, src) {
     this.index = i;
     this.current = src;
     this.listened = 0; this.lastT = null; this.counted = false; this.skips = null;
@@ -854,6 +922,7 @@ class Player extends EventTarget {
     this.prune();
     this.prefetchNext();
     this.saveQueue();
+    this.topUp();
     if (src.isVideo && lib.settings.videoMode && this.npOpen && !document.hidden) this.switchElement(true);
   }
 
@@ -876,8 +945,38 @@ class Player extends EventTarget {
     });
   }
 
+  /**
+   * iOS restarted the page while the engine kept playing (it does that when
+   * memory is short): carry on with that song instead of stopping it.
+   */
+  adoptNative(s, q) {
+    if (!s || !s.key || !s.tid || !lib.tracks.has(s.tid) || !media.fileOf(s.tid)) return false;
+    let ids = ((q && q.ids) || []).filter((id) => lib.tracks.has(id));
+    let i = q && ids[q.index] === s.tid ? q.index : ids.indexOf(s.tid);
+    if (i < 0) { ids = [s.tid]; i = 0; }
+    this.context = (q && q.context) || '';
+    this.queue = ids.map((id) => ({ type: 'track', id }));
+    this.original = this.queue.slice();
+    const item = this.queue[i];
+    item._nk = s.key;
+    const src = this.trackSrc(item);
+    this.cache.set(item, src);
+    this.audio.adopt(s);
+    this.nativeNow(i, src);
+    this.wantPlaying = !!s.wantPlaying;
+    this.emit('time');
+    this.emit('state');
+    artURL(src.artId, 'full').then((u) => { src.art = u; if (this.current === src) this.emit('track', src); });
+    return true;
+  }
+
   async restore() {
     const q = await db.kvGet('queue', null);
+    if (NATIVE) {
+      await this.audio.boot;
+      const s = await native.Audio.getState({ since: 1e9 }).catch(() => null);
+      if (s && this.adoptNative(s, q)) { this.audio.seq = s.seq || 0; return; }
+    }
     if (!q || !q.ids || !q.ids.length) return;
     const ids = q.ids.filter((id) => lib.tracks.has(id));
     if (!ids.length) return;

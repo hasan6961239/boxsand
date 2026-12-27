@@ -2,13 +2,14 @@
 // the cached copy is used only when offline (or the network is very slow).
 // Media lives in IndexedDB, never here. API/relay/radio requests always go
 // straight to the network.
-const VERSION = 'dandana-v1.5.0';
+const VERSION = 'dandana-v1.6.0';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/version.js', 'js/util.js', 'js/icons.js', 'js/db.js', 'js/library.js', 'js/tags.js', 'js/zip.js',
   'js/art.js', 'js/importer.js', 'js/api.js', 'js/player.js', 'js/radio.js', 'js/lyrics.js',
   'js/taste.js', 'js/ui.js', 'js/nowplaying.js', 'js/views.js', 'js/reels.js',
   'js/cobalt.js', 'js/ytapi.js', 'js/themes.js', 'js/ailyrics.js', 'js/sponsor.js', 'js/native.js', 'js/media.js', 'js/claude.js', 'js/claudeui.js',
+  'js/vault.js', 'js/backup.js', 'js/lyricfiles.js', 'js/lyricsprep.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 

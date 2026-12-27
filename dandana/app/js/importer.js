@@ -78,11 +78,16 @@ function probe(src, video) {
  * extra: metadata overrides (YouTube downloads pass source/ytId/title/artist).
  */
 export async function importOne(item, extra = {}, knownArtists = null) {
+  const release = media.hold();
+  try { return await importItem(item, extra, knownArtists); } finally { release(); }
+}
+
+async function importItem(item, extra, knownArtists) {
   if (!extra.force) {
     const dup = lib.findDuplicate(item.name, item.size);
     if (dup) {
-      // a copy we just saved (download, Files folder) goes; a library song's own file never does
-      if (item.file && !media.isKnownFile(item.file)) native.Files.remove({ path: item.file }).catch(() => {});
+      // a copy we just made goes; a library song's own file, or one the user put there, never does
+      if (item.file && !item.keep && !media.isKnownFile(item.file)) native.Files.remove({ path: item.file }).catch(() => {});
       return { skipped: 'dup', track: dup };
     }
   }
@@ -163,16 +168,27 @@ export async function importOne(item, extra = {}, knownArtists = null) {
  */
 export async function importAll(items, onProgress, signal) {
   const known = new Set(lib.list().map((t) => normLite(t.artist)).filter(Boolean));
-  const res = { total: items.length, done: 0, added: 0, skipped: 0, failed: 0, errors: [] };
+  const res = { total: items.length, done: 0, added: 0, skipped: 0, failed: 0, errors: [], ids: [] };
+  const release = media.hold();
+  try { return await importItems(items, known, res, onProgress, signal); } finally { release(); }
+}
+
+async function importItems(items, known, res, onProgress, signal) {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   for (let item of items) {
     if (signal && signal.aborted) break;
     onProgress && onProgress({ ...res, current: item.name });
     try {
       if (item.inbox) item = await claimInbox(item);
+      else if (item.from) {
+        // a song in a folder outside the app: skip copying the ones we have
+        if (item.size && lib.findDuplicate(item.name, item.size)) { res.skipped++; res.done++; continue; }
+        const f = await native.Files.copyIn({ ...item.from, to: `${native.SONGS}/${native.safeName(item.name)}` });
+        item = { name: item.name, size: f.size, folder: item.folder, file: f.path };
+      }
       const r = await importOne(item, {}, known);
       if (r.skipped === 'dup') res.skipped++;
-      else { res.added++; if (r.track.artist) known.add(normLite(r.track.artist)); }
+      else { res.added++; res.ids.push(r.track.id); if (r.track.artist) known.add(normLite(r.track.artist)); }
     } catch (e) {
       console.error('import', item.name, e);
       res.failed++;
@@ -190,29 +206,53 @@ export async function importAll(items, onProgress, signal) {
   return res;
 }
 
+const baseName = (n) => n.replace(/ \(\d+\)(\.[^.]+)$/, '$1'); // "a (2).mp3" → "a.mp3"
+
 /**
- * iPhone app: songs the user dropped into the app's folder in the Files app
- * ("On My iPhone › دندنة"). They move into the songs folder and get imported.
+ * iPhone / Android app: songs on disk the library doesn't have. Two kinds:
+ *  - dropped into the app's folder in the Files app ("On My iPhone › دندنة"):
+ *    they move into the songs folder and get imported (`inbox`);
+ *  - already inside the songs folder (put there by hand, or left when the
+ *    library's database was lost): imported where they are (`file`, `keep`).
+ * A library song whose file was renamed in the Files app is linked again.
  */
 export async function inboxItems() {
   if (!native.isNative) return [];
+  const mark = media.settled();
   let entries = [];
   try { entries = (await native.Files.list({ path: '', recursive: true })).entries || []; } catch { return []; }
-  const items = [];
+  // a song being saved right now is in the folder but not in the library yet: leave that folder for next time
+  const scanSongs = mark != null && media.settled() === mark;
+  const items = [], strays = [];
   const songs = native.SONGS.normalize('NFC');
   const known = media.knownFiles();
+  const onDisk = new Set();
   for (const en of entries) {
     const p = String(en.path || '').normalize('NFC');
     const name = String(en.name || '').normalize('NFC');
-    // only files outside the songs folder that the library doesn't already use
-    if (en.dir || !p || p.startsWith('/') || p.split('/').includes(songs) || known.has(p) || name.startsWith('.')) continue;
-    if (!isMediaName(name)) continue;
+    if (en.dir || !p || p.startsWith('/') || name.startsWith('.') || p.split('/').some((x) => x.startsWith('.'))) continue;
+    onDisk.add(p);
+    if (known.has(p) || !isMediaName(name)) continue;
     const parts = p.split('/');
+    const inSongs = parts[0] === songs;
     parts.pop();
-    items.push({
-      name, size: en.size, folder: parts.pop() || '',
-      inbox: p,
-    });
+    const folder = parts.pop() || '';
+    if (inSongs) strays.push({ name, size: en.size, folder: folder === songs ? '' : folder, file: p, keep: true });
+    else items.push({ name, size: en.size, folder, inbox: p });
+  }
+  if (!scanSongs || !strays.length) return items;
+  // songs whose file is gone, by size: a stray of the same size and type is that song, renamed
+  const gone = new Map();
+  for (const t of lib.tracks.values()) {
+    const f = media.fileOf(t.id);
+    if (f && t.size && !onDisk.has(f.normalize('NFC'))) gone.set(t.size + '|' + ext(f), t);
+  }
+  for (const it of strays) {
+    const k = it.size + '|' + ext(it.name);
+    const t = gone.get(k);
+    if (t) { gone.delete(k); await media.relink(t.id, it.file); continue; }
+    if (lib.findDuplicate(it.name, it.size) || lib.findDuplicate(baseName(it.name), it.size)) continue; // a second copy
+    items.push(it);
   }
   return items;
 }

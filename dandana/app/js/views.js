@@ -9,13 +9,15 @@ import * as ytapi from './ytapi.js';
 import * as themes from './themes.js';
 import * as ai from './ailyrics.js';
 import * as native from './native.js';
+import * as backup from './backup.js';
+import * as prep from './lyricsprep.js';
 import * as claude from './claude.js';
 import { fixNamesFlow, textPlaylistFlow, needKey } from './claudeui.js';
 import { VERSION } from './version.js';
 import { player } from './player.js';
 import { coverEl } from './art.js';
 import {
-  trackRow, markPlaying, tile, openImport, playAllButtons, addToPlaylistSheet, deleteTracksFlow,
+  trackRow, markPlaying, tile, openImport, runRestore, playAllButtons, addToPlaylistSheet, deleteTracksFlow,
   ytRow, ytSheet, ytToItem, recRow, go, stationInfoSheet, ashellSetupSheet,
 } from './ui.js';
 import {
@@ -844,6 +846,9 @@ export function settings(root) {
       p.append(...group('تطبيق الآيفون',
         pad('أغانيك في تطبيق «الملفات»', 'كل أغنية ملف حقيقي في: الملفات ← على الـiPhone ← دندنة ← الأغاني. انسخ أي أغاني أو فيديوهات (MP3، M4A، MP4…) لمجلد «دندنة» وتنضاف للمكتبة وحدها لما تفتح التطبيق.'),
         scan('افحص «الملفات» الآن', 'يضيف الأغاني الجديدة اللي حطيتها في مجلد دندنة'),
+        backup.canPick ? backupRow() : null,
+        pad('في السيارة (CarPlay أو بلوتوث)', 'شغّل أغنية من دندنة، وفي شاشة السيارة افتح «قيد التشغيل» (Now Playing): تطلع الأغنية وصورتها وأزرار التشغيل والتالي والسابق. أيقونة التطبيق نفسها وسط CarPlay تحتاج موافقة خاصة من Apple.'),
+        toggle('carLyrics', 'كلمات الأغنية على شاشة السيارة والقفل', 'السطر اللي يتغنى يظهر مكان اسم الأغنية، وترجمته تحته. للراكب — السايق عينه على الطريق.', 'mic', () => player.applyCarButtons()),
         pad('المشاركة من يوتيوب مباشرة', 'اعمل اختصار مرة وحدة: الاختصارات ← ＋ ← إجراء «فتح عناوين URL» واكتب الرابط اللي تحت، وبعده اختر المتغيّر «مدخل الاختصار». من تفاصيل الاختصار فعّل «إظهار في ورقة المشاركة». بعدها من يوتيوب: مشاركة ← الاختصار، ودندنة تفتح على صفحة التحميل.',
           h('div.row.gap', { style: { marginTop: '8px' } }, h('div.code.grow.ltr', SC),
             btn('paste', 'نسخ', async () => { try { await navigator.clipboard.writeText(SC); toast('انسخ ✓'); } catch { toast('انسخه يدوياً'); } }, 'sm'))),
@@ -911,16 +916,19 @@ export function settings(root) {
     aiDot.className = 'status-dot'; aiStatus.textContent = 'يختبر…';
     try { const m = await ai.testKey(prov); aiDot.className = 'status-dot ok'; aiStatus.textContent = `يشتغل ✓ — ${m}`; } catch (e) { aiDot.className = 'status-dot bad'; aiStatus.textContent = e.message; }
   };
-  const batchBtn = btn('sparkle', 'اكتب كلمات كل الأغاني', () => runLyricsBatch(), 'sm');
-  p.append(...group('الذكاء الاصطناعي (كلمات الأغاني)',
+  const left = prep.notReady().length;
+  const batchBtn = btn('sparkle', 'ابدأ', () => runLyricsBatch(), 'sm');
+  p.append(...group('كلمات الأغاني وترجمتها',
     h('div.set-pad',
-      h('p.muted', { style: { fontSize: '12.5px', marginBottom: '10px' } }, 'الذكاء الاصطناعي يسمع الأغنية من ملفها ويكتب الكلمات متزامنة مع الصوت، للأغاني اللي ما لقينا كلماتها. مفتاح مجاني واحد يكفي:'),
+      h('p.muted', { style: { fontSize: '12.5px', marginBottom: '10px' } }, 'دندنة تدوّر كلمات الأغنية في الإنترنت أولاً. لو ما لقتهاش، الذكاء الاصطناعي يسمع الأغنية من ملفها ويكتب كلماتها مع التوقيت. الكلمات تنحفظ مع الأغنية وتشتغل بدون إنترنت. مفتاح مجاني واحد يكفي:'),
       h('label.field', h('span', 'مفتاح Gemini — من aistudio.google.com/apikey'), gKey),
       h('label.field', h('span', 'أو مفتاح Groq — من console.groq.com/keys'), qKey),
       h('div.row.gap', aiDot, h('div.grow', aiStatus), btn(null, 'حفظ واختبار', testAI, 'sm primary'))),
     choice('المزوّد المفضّل', 'sparkle', [['gemini', 'Gemini (أدق للعربي غالباً)'], ['groq', 'Groq Whisper (أسرع، توقيت أدق)']], 'aiProvider'),
-    toggle('aiAuto', 'اكتب الكلمات تلقائياً', 'لما تفتح الكلمات وما لقيناها، الذكاء الاصطناعي يكتبها', 'mic'),
-    h('div.set-row', ic('library'), h('div.lbl', h('b', 'كل المكتبة'), h('small', 'يجيب الكلمات من الإنترنت أولاً، والباقي بالذكاء الاصطناعي. خلي التطبيق مفتوح.')), batchBtn),
+    toggle('aiAuto', 'جهّز الكلمات وحدها', 'للأغنية اللي تشتغل واللي بعدها، ولكل أغنية جديدة', 'mic'),
+    toggle('trAuto', 'ترجم الأغاني الأجنبية وحدها', 'للعربي عن طريق Claude (أو Gemini لو ما فيش مفتاح Claude)', 'globe'),
+    toggle('showTr', 'اظهر الترجمة تحت كل سطر', null, 'info'),
+    h('div.set-row', ic('library'), h('div.lbl', h('b', 'جهّز كل المكتبة'), h('small', left ? `${songsCount(left)} مازالت ناقصة كلمات أو ترجمة. خلي التطبيق مفتوح لين يكمّل.` : 'كل الأغاني جاهزة ✓')), left ? batchBtn : null),
   ));
   if (ai.hasAI()) testAI();
 
@@ -937,7 +945,7 @@ export function settings(root) {
   };
   p.append(...group('Claude (ذكاء اصطناعي من Anthropic)',
     h('div.set-pad',
-      h('p.muted', { style: { fontSize: '12.5px', marginBottom: '10px' } }, 'Claude يرتب أسماء أغانيك، يسوّي قوائم تشغيل من وصف تكتبه («مكتبتي» ← «القوائم» ← «قائمة بالكلام»)، يترجم ويشرح الكلمات (زر ✨ تحت الكلمات)، ويقترح أغاني جديدة في «على ذوقي». ما يسمعش الصوت: كتابة الكلمات من الأغنية تبقى على Gemini أو Groq.'),
+      h('p.muted', { style: { fontSize: '12.5px', marginBottom: '10px' } }, 'Claude يترجم الأغاني الأجنبية سطر بسطر ويشرحها، يرتب أسماء أغانيك، يسوّي قوائم تشغيل من وصف تكتبه («مكتبتي» ← «القوائم» ← «قائمة بالكلام»)، ويقترح أغاني جديدة في «على ذوقي». ما يسمعش الصوت: كتابة الكلمات من الأغنية تبقى على Gemini أو Groq.'),
       h('label.field', h('span', 'مفتاح Claude API — من platform.claude.com ← API Keys'), cKey),
       h('div.row.gap', cDot, h('div.grow', cStatus), btn(null, 'حفظ واختبار', testClaude, 'sm primary')),
       h('p.muted', { style: { fontSize: '12px', marginTop: '10px' } }, 'الاستعمال مدفوع من رصيدك في Anthropic (منفصل عن اشتراك تطبيق Claude). المفتاح يتخزن في جهازك بس، ويروح لـ Anthropic مباشرة، وما يدخلش في النسخة الاحتياطية.')),
@@ -1053,18 +1061,61 @@ export function settings(root) {
   ));
 }
 
+/** Settings row: the permanent copy of the songs in a folder the user picks. */
+function backupRow() {
+  const title = h('b'), sub = h('small'), box = h('div.btn-row', { style: { marginTop: '10px', flexWrap: 'wrap', overflow: 'visible' } });
+  const el = h('div.set-pad', { id: 'set-backup' }, h('b', { style: { display: 'block' } }, 'نسخة دائمة من أغانيك'),
+    h('p.muted', { style: { fontSize: '12.5px', margin: '6px 0 10px' } }, 'لو مسحت التطبيق، الآيفون يمسح مجلده معاه. اختار مجلد من عندك مرة وحدة (مثلاً في iCloud Drive)، وكل أغنية جديدة تنتسخ فيه وحدها مع المفضلة والقوائم والكلمات. وبعد أي تثبيت جديد اختار نفس المجلد وترجع كل شي.'),
+    h('div', title, h('div', sub)), box);
+  const draw = () => {
+    const st = backup.status, on = backup.isOn();
+    title.textContent = on ? `المجلد: ${backup.folderName()}` : 'مش مفعّلة';
+    sub.style.color = st.error ? 'var(--danger)' : '';
+    sub.textContent = !on ? '' : st.busy ? 'ينسخ الجديد…' : st.error || (st.at ? 'كل الأغاني منسوخة ✓' : 'تنتسخ وحدها بعد كل تغيير');
+    box.replaceChildren(
+      btn('folder', on ? 'غيّر المجلد' : 'اختار المجلد', pick, on ? 'sm' : 'sm primary'),
+      ...(on ? [
+        btn('refresh', 'انسخ الآن', async () => { const r = await backup.sync(); toast(r && !r.failed ? (r.copied ? `انتسخت ${songsCount(r.copied)} ✓` : 'كل شي منسوخ ✓') : backup.status.error || 'ما كملتش النسخة', { error: !r || !!r.failed }); }, 'sm'),
+        btn('download', 'رجّع منه', back, 'sm'),
+        btn('close', 'أوقفها', async () => { if (await confirmDialog('نوقفو النسخ لهذا المجلد؟ الأغاني اللي فيه تبقى فيه.', { ok: 'أوقفها' })) { await backup.forget(); draw(); } }, 'sm ghost'),
+      ] : []));
+  };
+  const pick = async () => {
+    let r;
+    try { r = await backup.choose(); } catch (e) { toast(e.message, { error: true, ms: 7000 }); return; }
+    if (!r) return;
+    draw();
+    try {
+      const n = backup.missing(r).length;
+      if (n && await confirmDialog(`في هذا المجلد ${songsCount(n)} مش موجودة في التطبيق. نرجّعوها؟`, { ok: 'رجّعها' })) await runRestore(r);
+    } finally { backup.close(r); }
+    backup.sync();
+  };
+  const back = async () => {
+    let r;
+    try { r = await backup.reopen(); } catch { toast('ما قدرنا نفتح المجلد — اختاره من جديد', { error: true }); return; }
+    try {
+      const n = backup.missing(r).length;
+      if (!n) toast('كل أغاني المجلد موجودة عندك ✓'); else await runRestore(r);
+    } finally { backup.close(r); }
+  };
+  const off = backup.onStatus(() => { if (el.isConnected) draw(); else off(); });
+  draw();
+  return el;
+}
+
 function runLyricsBatch() {
-  if (!ai.hasAI()) return toast('أضف مفتاح Gemini أو Groq أولاً', { error: true });
+  if (!ai.hasAI() && !prep.canTranslate()) toast('بدون مفتاح ذكاء اصطناعي ندوّرو على الكلمات في الإنترنت بس', { ms: 5000 });
   const ctl = new AbortController();
   const bar = h('div.bar', h('i'));
   const line = h('p.muted', { style: { fontSize: '13px', minHeight: '38px' } }, 'يبدأ…');
   const stats = h('p', { style: { fontWeight: '700' } }, '');
   const stopBtn = h('button.btn.wide', { onclick: () => ctl.abort() }, 'إيقاف');
-  sheet(() => h('div.dialog', stats, bar, line, h('div.row.gap', stopBtn)), { title: 'كلمات كل الأغاني', onClose: () => ctl.abort() });
-  ai.batch((st) => {
+  sheet(() => h('div.dialog', stats, bar, line, h('div.row.gap', stopBtn)), { title: 'كلمات وترجمة كل الأغاني', onClose: () => ctl.abort() });
+  prep.batch((st) => {
     bar.firstChild.style.width = (st.total ? (st.done / st.total) * 100 : 100) + '%';
-    stats.textContent = `${st.done} من ${st.total} · لقينا ${st.ok} · فشل ${st.failed}`;
-    line.textContent = st.current ? `الآن: ${st.current}` : (st.error || (st.total ? 'انتهى ✓' : 'كل الأغاني عندها كلمات ✓'));
+    stats.textContent = `${st.done} من ${st.total} · كلمات ${st.ok} · ترجمة ${st.translated} · بدون كلمات ${st.failed}`;
+    line.textContent = st.current ? `الآن: ${st.current}` : (st.error || (st.total ? 'انتهى ✓' : 'كل الأغاني جاهزة ✓'));
     if (!st.current) stopBtn.textContent = 'تم';
   }, ctl.signal);
 }
@@ -1075,12 +1126,13 @@ async function exportBackup() {
     tracks: lib.list().map((t) => ({
       fileName: t.fileName, size: t.size, ytId: t.ytId, title: t.title, artist: t.artist, album: t.album,
       liked: t.liked, likedAt: t.likedAt, plays: t.plays, lastPlayed: t.lastPlayed, skips: t.skips, lyrics: t.lyrics, addedAt: t.addedAt,
+      lyricsData: t.lyricsData, lyricsTr: t.lyricsTr,
     })),
     playlists: [...lib.playlists.values()].map((pl) => ({
       name: pl.name, createdAt: pl.createdAt,
       items: pl.trackIds.map((id) => lib.tracks.get(id)).filter(Boolean).map((t) => ({ fileName: t.fileName, size: t.size, ytId: t.ytId })),
     })),
-    settings: { ...lib.settings, serverKey: '', claudeKey: '' },
+    settings: lib.settingsWithoutKeys(),
   };
   const name = `dandana-backup-${new Date().toISOString().slice(0, 10)}.json`;
   const file = new File([JSON.stringify(data)], name, { type: 'application/json' });
@@ -1115,6 +1167,7 @@ function importBackup() {
           title: x.title || t.title, artist: x.artist ?? t.artist, album: x.album ?? t.album,
           liked: x.liked || t.liked, likedAt: x.likedAt || t.likedAt, plays: Math.max(t.plays || 0, x.plays || 0),
           lastPlayed: Math.max(t.lastPlayed || 0, x.lastPlayed || 0) || null, skips: x.skips || t.skips, lyrics: x.lyrics || t.lyrics,
+          ...(x.lyricsData && !t.lyricsData ? { lyricsData: x.lyricsData, lyricsTr: x.lyricsTr || null } : {}),
         }, { silent: true });
         n++;
       }

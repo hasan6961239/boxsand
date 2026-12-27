@@ -15,6 +15,7 @@ export const Audio = isNative ? cap.Plugins.DandanaAudio : null;
 /** 'ios' | 'android' | 'web' */
 export const platform = isNative ? cap.getPlatform() : 'web';
 export const isAndroid = platform === 'android';
+export const isIOS = platform === 'ios';
 /** Updates come as a new install file. */
 export const installFile = isAndroid ? 'APK' : 'IPA';
 export const Files = isNative ? cap.Plugins.DandanaFiles : null;
@@ -37,6 +38,8 @@ export async function init() {
   } catch { /* first run */ }
 }
 
+/** What the app told us at start: folder locations and the backup folder's name. */
+export const appInfo = () => roots;
 export const absPath = (rel, root = 'documents') => roots[root] + '/' + rel;
 
 /** URL the web view can load (video element, fetch) for a file. */
@@ -120,6 +123,13 @@ export async function readBlob(rel, type = '', root = 'documents') {
   return type && b.type !== type ? new Blob([b], { type }) : b;
 }
 
+/** A small text file's contents. Throws when it isn't there. */
+export async function readText(rel, root = 'documents') {
+  const r = await fetch(fileSrc(rel, root) + '?t=' + Date.now(), { cache: 'no-store' });
+  if (!r.ok) throw new Error('no file');
+  return r.text();
+}
+
 /**
  * Download straight to a file. onProgress(got, total).
  * Resolves {path, absolute, size, mime, filename}.
@@ -169,6 +179,8 @@ export function artPath(artId, loadBlob) {
   if (loadBlob) ensureArt(artId, loadBlob);
   return null;
 }
+/** A cover file was put in place by other code (restore). */
+export const artSaved = (artId) => artOnDisk.add(artId);
 export function ensureArt(artId, loadBlob) {
   if (!artId || artOnDisk.has(artId)) return Promise.resolve(true);
   if (artWriting.has(artId)) return artWriting.get(artId);
@@ -249,6 +261,22 @@ export class NativeMedia extends EventTarget {
     });
     for (const n of ['advanced', 'ended', 'looped', 'remote']) on(n, (d) => this.onLogged(d.type ? d : { ...d, type: n }));
     on('sleep', () => this.fire('nativesleep'));
+    // After iOS restarted the page, the engine may still be playing: start from
+    // where it is, without replaying events meant for the page that is gone.
+    this.boot = Audio.getState({ since: 1e9 }).then((s) => { this.seq = Math.max(this.seq, s.seq || 0); return s; }, () => null);
+  }
+
+  /** Take over a song the engine is already playing (page restarted). */
+  adopt(s) {
+    this.key = s.key;
+    this._src = 'native:' + s.key;
+    this._t = s.time || 0;
+    this.duration = s.duration > 0 ? s.duration : NaN;
+    this.readyState = 4;
+    this.paused = !s.playing;
+    this.ended = false;
+    this.error = null;
+    this._pending = null;
   }
 
   fire(type, detail) {
@@ -286,6 +314,7 @@ export class NativeMedia extends EventTarget {
 
   /** Catch up after the page slept: replay missed events, return the engine's state. */
   async sync() {
+    await this.boot;
     const s = await Audio.getState({ since: this.seq });
     for (const d of s.log || []) this.onLogged(d);
     if (s.key && s.key === this.key) {
@@ -351,6 +380,7 @@ export class NativeMedia extends EventTarget {
       startAt: p.startAt || 0,
       upcoming: n.upcoming || [],
       history: n.history || [],
+      loop: !!n.loop,
     }).catch((e) => {
       if (this.key !== p.key) return;
       this.error = { code: 4, message: e.message || '' };

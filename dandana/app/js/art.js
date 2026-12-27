@@ -60,6 +60,18 @@ export async function storeArt(input, mime = 'image/jpeg') {
   }
 }
 
+/** Put a cover back under its old id (from the copy on disk). */
+export async function restoreArt(id, blob) {
+  if (!blob || blob.size < 200) return false;
+  if (await db.get('art', id)) return true;
+  const img = await decode(blob);
+  const thumb = await resize(img, 160);
+  if (img.close) img.close();
+  if (!thumb) return false;
+  await db.put('art', { id, full: blob, thumb });
+  return true;
+}
+
 /** The stored cover image itself (the iPhone app copies it to disk for the lock screen). */
 export async function artBlob(id, size = 'full') {
   if (!id) return null;

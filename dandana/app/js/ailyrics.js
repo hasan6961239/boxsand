@@ -16,6 +16,8 @@ export const PROVIDERS = { gemini: 'Gemini (جوجل)', groq: 'Groq (Whisper)' }
 const keyOf = (p) => (p === 'groq' ? lib.settings.groqKey : lib.settings.geminiKey) || '';
 export const provider = () => (keyOf(lib.settings.aiProvider) ? lib.settings.aiProvider : keyOf('gemini') ? 'gemini' : keyOf('groq') ? 'groq' : null);
 export const hasAI = () => !!provider();
+/** The preferred service first, then the other one when it has a key too. */
+const providers = () => { const p = provider(); return p ? [p, p === 'groq' ? 'gemini' : 'groq'].filter((x) => keyOf(x)) : []; };
 
 // ---------------------------------------------------------------- audio prep
 
@@ -63,7 +65,7 @@ function kind(t, blob) {
   if (/\.wav$/.test(n) || m.includes('wav')) return { ext: 'wav', mime: 'audio/wav' };
   if (/\.flac$/.test(n) || m.includes('flac')) return { ext: 'flac', mime: 'audio/flac' };
   if (/\.(ogg|oga|opus)$/.test(n) || m.includes('ogg')) return { ext: 'ogg', mime: 'audio/ogg' };
-  if (/\.m4a$/.test(n) || m === 'audio/mp4' || m === 'audio/x-m4a') return { ext: 'm4a', mime: 'audio/mp4' };
+  if (/\.m4a$/.test(n) || m === 'audio/mp4' || m === 'audio/x-m4a') return { ext: 'm4a', mime: 'audio/m4a' };
   if (/\.aac$/.test(n) || m === 'audio/aac') return { ext: 'aac', mime: 'audio/aac' };
   return { ext: 'mp4', mime: m || 'video/mp4' };
 }
@@ -73,7 +75,7 @@ async function audioFor(trackId, prov, onStatus) {
   const blob = t ? await media.blob(trackId, t.mime || '') : null;
   if (!t || !blob) throw new Error('ملف الأغنية مفقود');
   const k = kind(t, blob);
-  const okGemini = ['mp3', 'wav', 'flac', 'ogg', 'aac'].includes(k.ext) && blob.size <= GEMINI_INLINE_MAX;
+  const okGemini = ['mp3', 'wav', 'flac', 'ogg', 'aac', 'm4a'].includes(k.ext) && blob.size <= GEMINI_INLINE_MAX;
   const okGroq = ['mp3', 'wav', 'flac', 'ogg', 'm4a', 'mp4'].includes(k.ext) && blob.size <= GROQ_MAX;
   if (prov === 'gemini' ? okGemini : okGroq) return { blob, mime: k.mime, ext: k.ext, t };
   if (blob.size > 150 * 1024 * 1024) throw new Error('الملف كبير جداً على الذكاء الاصطناعي');
@@ -108,8 +110,8 @@ async function gemini(path, body, key, ms = 120000) {
   if (!r.ok) {
     const e = d.error || {};
     const reasons = (e.details || []).map((x) => x.reason).filter(Boolean);
-    if (reasons.includes('API_KEY_INVALID') || /API key not valid/i.test(e.message)) throw new Error('مفتاح Gemini غير صحيح');
-    if (r.status === 429) throw new Error('وصلت حد Gemini المجاني الآن — جرّب بعد دقيقة');
+    if (reasons.includes('API_KEY_INVALID') || /API key not valid/i.test(e.message)) throw Object.assign(new Error('مفتاح Gemini غير صحيح'), { badKey: true });
+    if (r.status === 429) throw Object.assign(new Error('وصلت حد Gemini المجاني الآن — جرّب بعد دقيقة'), { limit: true });
     if (r.status === 404) throw Object.assign(new Error('النموذج غير متاح'), { model404: true });
     throw new Error((e.message || `خطأ من Gemini (${r.status})`).slice(0, 200));
   }
@@ -120,18 +122,19 @@ async function gemini(path, body, key, ms = 120000) {
 async function geminiModel(key, refresh = false) {
   const cached = await db.kvGet('geminiModel', null);
   if (!refresh && cached && Date.now() - cached.at < 3 * 86400e3) return cached.name;
-  let name = 'gemini-2.5-flash';
+  let name = 'gemini-3.8-flash';
   try {
     const d = await gemini('models?pageSize=200', null, key, 15000);
-    const ok = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
-      .map((m) => m.name.replace(/^models\//, ''))
-      .filter((n) => /^gemini-\d+(\.\d+)?-flash(-lite)?(-preview[\w-]*|-\d{3})?$/.test(n) && !/image|tts|live|audio|thinking/.test(n));
+    const all = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map((m) => m.name.replace(/^models\//, ''));
+    const ok = all.filter((n) => /^gemini-\d+(\.\d+)?-flash(-lite)?(-preview[\w-]*|-\d{3})?$/.test(n) && !/image|tts|live|audio|thinking/.test(n));
     const score = (n) => {
       const v = parseFloat(n.match(/gemini-(\d+(?:\.\d+)?)/)[1]);
       return v * 100 - (/-lite/.test(n) ? 30 : 0) - (/preview/.test(n) ? 5 : 0);
     };
     ok.sort((a, b) => score(b) - score(a));
-    if (ok[0]) name = ok[0];
+    // Gemini 4 dropped the "flash" name: Hydrogen is its everyday model with a free tier
+    name = ok[0] || all.find((n) => /^gemini-\d+(\.\d+)?-hydrogen$/.test(n)) || name;
   } catch (e) {
     if (/غير صحيح/.test(e.message)) throw e;
   }
@@ -147,33 +150,46 @@ Rules:
 - Do not write a title, artist, notes, explanations or lyrics you cannot hear.
 - If there are no vocals at all, output exactly: NO_LYRICS`;
 
-async function viaGemini(trackId, onStatus) {
+/**
+ * Request settings. The model's thinking counts toward maxOutputTokens, so a
+ * small limit cuts the lyrics off in the middle; keep it high and think little.
+ */
+const genConfig = (model, extra = {}) => ({
+  maxOutputTokens: 32768,
+  ...(parseFloat((model.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1]) >= 3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
+  ...extra,
+});
+
+/** generateContent on the newest model, asking for the model list again when that model is gone. */
+async function generate(parts, extra) {
   const key = lib.settings.geminiKey;
-  const a = await audioFor(trackId, 'gemini', onStatus);
-  onStatus && onStatus('يرفع الأغنية…');
-  const data = await b64(a.blob);
+  const run = (model) => gemini(`models/${model}:generateContent`, { contents: [{ role: 'user', parts }], generationConfig: genConfig(model, extra) }, key);
   let model = await geminiModel(key);
-  const req = {
-    contents: [{ role: 'user', parts: [{ inline_data: { mime_type: a.mime, data } }, { text: PROMPT }] }],
-    generationConfig: { temperature: 0.1, maxOutputTokens: 4096 },
-  };
-  onStatus && onStatus('يسمع الأغنية ويكتب الكلمات… (حتى دقيقة)');
   let d;
-  try {
-    d = await gemini(`models/${model}:generateContent`, req, key);
-  } catch (e) {
+  try { d = await run(model); } catch (e) {
     if (!e.model404) throw e;
     model = await geminiModel(key, true);
-    d = await gemini(`models/${model}:generateContent`, req, key);
+    d = await run(model);
   }
   const c = d.candidates && d.candidates[0];
   if (!c) {
     const why = d.promptFeedback && d.promptFeedback.blockReason;
-    throw new Error(why ? `Gemini رفض الطلب (${why})` : 'Gemini ما رجّع شيء');
+    throw Object.assign(new Error(why ? `Gemini رفض الطلب (${why})` : 'Gemini ما رجّع شيء'), { declined: true });
   }
-  if (c.finishReason === 'RECITATION') throw new Error('Gemini رفض كتابة كلمات هذي الأغنية (حقوق النشر). جرّب Groq من الإعدادات.');
-  const text = (c.content && c.content.parts || []).map((p) => p.text || '').join('').trim();
-  return { text, source: `ذكاء اصطناعي · ${model}` };
+  if (c.finishReason === 'RECITATION') throw Object.assign(new Error('Gemini رفض كتابة كلمات هذي الأغنية (حقوق النشر). جرّب Groq من الإعدادات.'), { declined: true });
+  const text = ((c.content && c.content.parts) || []).filter((p) => !p.thought).map((p) => p.text || '').join('').trim();
+  if (!text) throw Object.assign(new Error('Gemini ما رجّع شيء'), { declined: true });
+  return { text, model, cut: c.finishReason === 'MAX_TOKENS' };
+}
+
+async function viaGemini(trackId, onStatus, known) {
+  const a = await audioFor(trackId, 'gemini', onStatus);
+  onStatus && onStatus('يرفع الأغنية…');
+  const data = await b64(a.blob);
+  onStatus && onStatus('يسمع الأغنية ويكتب الكلمات… (حتى دقيقة)');
+  const prompt = known ? `${PROMPT}\n- These are this song's words without timing. Use their wording and line breaks, and add the time each line is sung (leave out lines you don't hear):\n${known}` : PROMPT;
+  const r = await generate([{ inline_data: { mime_type: a.mime, data } }, { text: prompt }]);
+  return { text: r.text, source: `ذكاء اصطناعي · ${r.model}` };
 }
 
 // ---------------------------------------------------------------- Groq (Whisper)
@@ -200,8 +216,8 @@ async function viaGroq(trackId, onStatus) {
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
     const m = (d.error && d.error.message) || '';
-    if (r.status === 401) throw new Error('مفتاح Groq غير صحيح');
-    if (r.status === 429) throw new Error('وصلت حد Groq المجاني الآن — جرّب بعد شوية');
+    if (r.status === 401) throw Object.assign(new Error('مفتاح Groq غير صحيح'), { badKey: true });
+    if (r.status === 429) throw Object.assign(new Error('وصلت حد Groq المجاني الآن — جرّب بعد شوية'), { limit: true });
     if (r.status === 413) throw new Error('الملف كبير على Groq');
     throw new Error((m || `خطأ من Groq (${r.status})`).slice(0, 200));
   }
@@ -221,18 +237,33 @@ async function viaGroq(trackId, onStatus) {
 
 const busy = new Map();
 
-/** Transcribe a library track; saves and returns {synced, plain, source}. */
-export function transcribe(trackId, onStatus) {
+/**
+ * Transcribe a library track; saves and returns {synced, plain, source}.
+ * known: the song's words when we have them without timing (the result is timed).
+ */
+export function transcribe(trackId, onStatus, { known = '' } = {}) {
   if (busy.has(trackId)) return busy.get(trackId);
   const p = (async () => {
-    const prov = provider();
-    if (!prov) throw new Error('أضف مفتاح الذكاء الاصطناعي من الإعدادات');
-    const { text, source } = prov === 'groq' ? await viaGroq(trackId, onStatus) : await viaGemini(trackId, onStatus);
+    const order = providers();
+    if (!order.length) throw new Error('أضف مفتاح الذكاء الاصطناعي من الإعدادات');
+    let out = null, err = null;
+    for (const prov of order) {
+      try {
+        out = prov === 'groq' ? await viaGroq(trackId, onStatus) : await viaGemini(trackId, onStatus, known);
+        break;
+      } catch (e) {
+        err = err || e;
+        if (!(e.limit || e.declined || e.badKey)) break; // the other service would fail the same way
+      }
+    }
+    if (!out) throw err;
+    const { text, source } = out;
     if (!text || /^NO_LYRICS/.test(text)) {
-      await lib.updateTrack(trackId, { lyricsData: null, lyricsChecked: true, aiNoLyrics: true }, { silent: true });
-      throw new Error('ما فيش غناء واضح في هذا المقطع');
+      if (!known) await lib.updateTrack(trackId, { lyricsData: null, lyricsChecked: true, lyricsCheckedAt: Date.now(), aiNoLyrics: true }, { silent: true });
+      throw Object.assign(new Error('ما فيش غناء واضح في هذا المقطع'), { noVocals: true });
     }
     const synced = parseLRC(text).filter((l) => l.text && !/^NO_LYRICS/.test(l.text));
+    if (known && synced.length < 3) throw new Error('ما قدرنا نوقّت الكلمات');
     const plain = synced.length ? synced.map((l) => l.text).join('\n') : text.replace(/^\s*\[[^\]]*\]\s*/gm, '');
     const data = { synced: synced.length > 2 ? synced : null, plain, source, ai: true };
     await lib.updateTrack(trackId, { lyricsData: data, lyricsChecked: true, aiNoLyrics: false }, { silent: true });
@@ -240,6 +271,19 @@ export function transcribe(trackId, onStatus) {
   })().finally(() => busy.delete(trackId));
   busy.set(trackId, p);
   return p;
+}
+
+/** Gemini's translation of numbered lines, for when there is no Claude key. Returns Map(n → text). */
+export async function translateNumbered(meta, numbered) {
+  const r = await generate([{ text: `Translate these song lyrics into simple Modern Standard Arabic for the listeners of a music app. Translate the meaning naturally, not word for word; keep names as they are.
+Return a JSON array with one item per line: {"n": the line's number, "ar": its translation}. Every line gets an item.
+
+Song: ${meta.title || ''} — ${meta.artist || ''}
+${numbered}` }], { responseMimeType: 'application/json' });
+  let list;
+  try { list = JSON.parse(r.text); } catch { throw new Error('ترجمة Gemini وصلت ناقصة — جرّب مرة ثانية'); }
+  if (!Array.isArray(list)) list = list.lines || [];
+  return new Map(list.map((x) => [Number(x.n), String(x.ar || '').trim()]));
 }
 
 export async function testKey(prov) {
@@ -250,34 +294,4 @@ export async function testKey(prov) {
     return 'Groq · whisper-large-v3';
   }
   return 'Gemini · ' + (await geminiModel(lib.settings.geminiKey, true));
-}
-
-/**
- * Lyrics for the whole library: LRCLIB first (free, exact), AI for the rest.
- * Runs while the app stays open; onProgress({done,total,ok,failed,current}).
- */
-export async function batch(onProgress, signal) {
-  const { getLyrics } = await import('./lyrics.js');
-  const todo = lib.list().filter((t) => !t.lyricsData && !t.lyrics && !t.aiNoLyrics && t.kind !== 'video');
-  const st = { done: 0, total: todo.length, ok: 0, failed: 0, current: '' };
-  for (const t of todo) {
-    if (signal && signal.aborted) break;
-    st.current = t.title;
-    onProgress && onProgress({ ...st });
-    try {
-      let data = t.lyricsChecked ? null : await getLyrics({ trackId: t.id, title: t.title, artist: t.artist, duration: t.duration });
-      if (!data) {
-        data = await transcribe(t.id);
-        await new Promise((r) => setTimeout(r, 4000)); // stay under the free per-minute limit
-      }
-      if (data) st.ok++;
-    } catch (e) {
-      st.failed++;
-      if (/حد|غير صحيح/.test(e.message)) { st.error = e.message; break; }
-    }
-    st.done++;
-  }
-  st.current = '';
-  onProgress && onProgress({ ...st });
-  return st;
 }

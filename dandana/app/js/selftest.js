@@ -8,6 +8,9 @@ import * as media from './media.js';
 import { importOne, inboxItems } from './importer.js';
 import { player } from './player.js';
 import { h } from './util.js';
+import * as db from './db.js';
+import * as vault from './vault.js';
+import * as backup from './backup.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -92,6 +95,88 @@ export async function run() {
       const s = await native.Audio.getState({});
       return !s.playing;
     });
+    const until = async (ok, ms = 6000) => { const end = Date.now() + ms; for (;;) { const s = await native.Audio.getState({}); if (ok(s) || Date.now() > end) return s; await sleep(250); } };
+    if (native.isIOS) {
+      await check('lyrics + translation on the lock / car screen', async () => {
+        const data = { synced: [{ t: 0, text: 'First line' }, { t: 3, text: 'Second line' }], plain: '', source: 'test' };
+        const { textHash, linesOf } = await import('./lyrics.js');
+        await lib.updateTrack(made[0], { lyricsData: data, lyricsTr: { lang: 'ar', by: 'test', of: textHash(linesOf(data)), lines: ['السطر الأول', 'السطر الثاني'] } }, { silent: true });
+        await sleep(600);
+        await player.playTracks(made, 0, { shuffle: false });
+        const a = await until((s) => s.playing && s.shownTitle === 'First line');
+        const b = await until((s) => s.shownTitle === 'Second line');
+        return a.shownTitle === 'First line' && a.shownArtist === 'السطر الأول' && b.shownTitle === 'Second line' && b.shownArtist === 'السطر الثاني'
+          ? `${b.lyricLines} lines` : (() => { throw new Error(JSON.stringify([a.shownTitle, a.shownArtist, b.shownTitle, b.shownArtist, b.lyricLines])); })();
+      });
+      await check('lyrics off: the song name shows', async () => {
+        await native.Audio.setOptions({ carLyrics: false, carButtons: 'seek' });
+        const s = await until((x) => /Selftest/.test(x.shownTitle), 2000);
+        await native.Audio.setOptions({ carLyrics: true, carButtons: 'tracks' });
+        const s2 = await native.Audio.getState({});
+        return /Selftest/.test(s.shownTitle) && s.skipButtons && !s2.skipButtons ? s.shownTitle : (() => { throw new Error(JSON.stringify([s.shownTitle, s.skipButtons, s2.skipButtons])); })();
+      });
+      await check('page restarted while playing: the music goes on', async () => {
+        player.play();
+        const s = await until((x) => x.playing);
+        player.queue = []; player.index = -1; player.current = null;
+        const ok = player.adoptNative(s, { ids: made, index: 0, context: '' });
+        await sleep(700);
+        const s2 = await native.Audio.getState({});
+        if (!ok || !s2.playing || s2.key !== s.key || !player.current || player.current.trackId !== s.tid) throw new Error(JSON.stringify([ok, s2.playing, s2.key === s.key, s.tid]));
+        return 'same song, still playing';
+      });
+      player.pause();
+    }
+    await check('library copy on disk', async () => {
+      await vault.save();
+      const v = await vault.read();
+      const n = made.filter((id) => v && v.tracks.some((t) => t.id === id && t.file)).length;
+      if (n !== made.length) throw new Error(`${n} of ${made.length}`);
+      if (/sk-ant-|gsk_|AIza/.test(JSON.stringify(v))) throw new Error('a key is in the copy');
+      return `${v.tracks.length} songs`;
+    });
+    await check('database emptied: the songs come back', async () => {
+      const files = made.map((id) => media.fileOf(id));
+      await lib.updateTrack(made[1], { liked: true }, { silent: true });
+      await vault.save();
+      await db.deleteAtomic(made.flatMap((id) => [['tracks', id], ['media', id]]));
+      for (const id of made) { lib.tracks.delete(id); media.unlink(id); }
+      const r = await vault.restoreMissing();
+      if (r.tracks < made.length || made.some((id, i) => !lib.tracks.has(id) || media.fileOf(id) !== files[i])) throw new Error(JSON.stringify(r));
+      if (!lib.tracks.get(made[1]).liked || !(await db.get('tracks', made[1]))) throw new Error('favourite lost');
+      return `${r.tracks} songs, favourite kept`;
+    });
+    await check('song put straight into the songs folder is found', async () => {
+      const p = `${native.SONGS}/Selftest D - Stray.wav`;
+      await native.writeBlob(p, tone(2, 330));
+      const it = (await inboxItems()).filter((i) => i.name === 'Selftest D - Stray.wav');
+      await native.Files.remove({ path: p });
+      if (it.length !== 1 || !it[0].keep) throw new Error(JSON.stringify(it));
+      return 'found';
+    });
+    if (backup.canPick) {
+      await check('backup folder: copy, then bring a deleted song back', async () => {
+        const where = { path: 'selftest-backup', root: 'caches' };
+        const a = await native.Files.pickFolder(where);
+        const snap = vault.snapshot();
+        snap.tracks = snap.tracks.filter((t) => made.includes(t.id));
+        const s = await native.Files.backupSync({ token: a.token, files: snap.tracks.map((t) => t.file), library: JSON.stringify(snap) });
+        const again = await native.Files.backupSync({ token: a.token, files: snap.tracks.map((t) => t.file) });
+        await backup.close(a);
+        const size = lib.tracks.get(made[1]).size;
+        await lib.deleteTracks([made[1]]);
+        await sleep(500);
+        const r = await native.Files.pickFolder(where);
+        const n = backup.missing(r).length;
+        const x = await backup.restore(r);
+        await backup.close(r);
+        await native.Files.remove(where);
+        const t = lib.tracks.get(made[1]);
+        const st = t && await native.Files.stat({ path: media.fileOf(t.id) });
+        if (s.copied !== 2 || again.copied !== 0 || n !== 1 || x.songs !== 1 || !t || !t.liked || st.size !== size) throw new Error(JSON.stringify([s, again.copied, n, x, !!t, t && t.liked, st && st.size]));
+        return 'copied 2, restored 1 with its favourite';
+      });
+    }
     await check('native HTTP (no CORS)', async () => {
       const r = await native.request('https://api.github.com/zen', { headers: { 'User-Agent': 'dandana' } });
       return r.status === 200 ? 'status 200' : `status ${r.status}`;

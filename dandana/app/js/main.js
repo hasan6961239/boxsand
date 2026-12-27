@@ -5,7 +5,7 @@ import { initPlayerUI, dismissNP } from './nowplaying.js';
 import { icon } from './icons.js';
 import * as themes from './themes.js';
 import { VERSION } from './version.js';
-import { $, $$, toast } from './util.js';
+import { $, $$, h, toast } from './util.js';
 import * as views from './views.js';
 import { reelsView } from './reels.js';
 import * as native from './native.js';
@@ -13,6 +13,11 @@ import * as media from './media.js';
 import { inboxItems } from './importer.js';
 import { runImport } from './ui.js';
 import { artBlob } from './art.js';
+import * as db from './db.js';
+import * as vault from './vault.js';
+import * as backup from './backup.js';
+import * as lyricFiles from './lyricfiles.js';
+import * as prep from './lyricsprep.js';
 
 const routes = [
   [/^home$/, views.home],
@@ -70,21 +75,48 @@ function updateBadge() {
   b.classList.toggle('show', n > 0);
 }
 
+/** Read everything the app needs to start. Throws when the database can't be opened. */
+async function openLibrary() {
+  await lib.loadSettings();
+  themes.apply();
+  if (native.isNative) {
+    await native.init();
+    await media.load();
+  }
+  await lib.load();
+  if (!native.isNative) return null;
+  await lyricFiles.init((id) => player.lyricsChanged(id));
+  let r = null;
+  try { r = await vault.recover(); } catch (e) { console.error('recover', e); }
+  lyricFiles.watch();
+  if (r && r.settings) themes.apply();
+  return r;
+}
+
+/** The songs are still on the phone: say so instead of showing an empty library. */
+function cannotOpen(e) {
+  const b = $('#boot');
+  const again = h('button.btn.primary', { onclick: () => location.reload() }, 'حاول مرة ثانية');
+  b.replaceChildren(h('div.boot-err',
+    h('b', 'ما قدرنا نفتح مكتبتك توّا'),
+    h('p', 'أغانيك مازالت على الجهاز وما راح منها شي. سكّر التطبيق وافتحه من جديد، أو اضغط الزر.'),
+    again,
+    h('small', (e && e.message) || '')));
+}
+
 async function boot() {
   for (const el of $$('[data-ic]')) el.innerHTML = icon(el.dataset.ic);
-  try {
-    await lib.loadSettings();
-    themes.apply();
-    if (native.isNative) {
-      document.documentElement.classList.add('native-app');
-      await native.init();
-      await media.load();
+  if (native.isNative) document.documentElement.classList.add('native-app');
+  // iOS sometimes refuses the database for a moment right after launch
+  let restored = null;
+  for (let i = 0; ; i++) {
+    try { restored = await openLibrary(); break; } catch (e) {
+      console.error(e);
+      if (i >= 4) { cannotOpen(e); return; }
+      await new Promise((r) => setTimeout(r, 400 * (i + 1)));
     }
-    await lib.load();
-  } catch (e) {
-    console.error(e);
-    toast('تعذّر فتح قاعدة البيانات: ' + e.message, { error: true, ms: 8000 });
   }
+  if (restored && restored.tracks) setTimeout(() => toast(`رجّعنا ${restored.tracks} أغنية من النسخة المحفوظة على الجهاز ✓`, { ms: 6000 }), 1200);
   lib.on('settings', (k) => { if (k === 'theme' || k === 'accent') themes.apply(); });
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (lib.settings.theme === 'auto') themes.apply(); });
   if (lib.repairedOnLoad) setTimeout(() => toast(`صلّحنا أسماء ${lib.repairedOnLoad} أغنية كانت تظهر برموز غريبة ✓`, { ms: 5000 }), 1200);
@@ -96,6 +128,8 @@ async function boot() {
   $('#boot').classList.add('done');
   setTimeout(() => $('#boot').remove(), 400);
 
+  lib.on('deleted', (ids) => player.dropDeleted(ids));
+  prep.init();
   api.onDownloads(updateBadge);
   api.restoreDownloads().catch(console.error);
   player.restore().catch(console.error);
@@ -115,6 +149,8 @@ async function boot() {
     setupNativeApp();
     return;
   }
+  // ask the browser to keep the songs when the phone runs low on space
+  if (navigator.storage && navigator.storage.persist && lib.tracks.size) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
@@ -133,6 +169,18 @@ function setupNativeApp() {
     if (document.visibilityState === 'visible') setTimeout(checkInbox, 800);
   });
   setTimeout(warmArt, 6000);
+  setTimeout(() => lyricFiles.fill().catch(console.error), 9000);
+  backup.init(native.appInfo());
+  setTimeout(offerBackup, 20000);
+}
+
+/** Once: suggest the permanent copy to someone with songs and no backup folder. */
+async function offerBackup() {
+  if (!backup.canPick || backup.isOn() || lib.tracks.size < 5 || (await db.kvGet('backupOffered', false))) return;
+  await db.kvSet('backupOffered', true);
+  toast('احمِ أغانيك: خلي نسخة دائمة منها في مجلد تختاره', {
+    action: { label: 'اختار', fn: () => { location.hash = '#/settings'; setTimeout(() => $('#set-backup')?.scrollIntoView({ block: 'center' }), 400); } }, ms: 9000,
+  });
 }
 
 let lastLink = '';
@@ -164,7 +212,7 @@ export async function checkInbox(manual = false) {
   inboxBusy = true;
   try {
     const items = await inboxItems();
-    if (items.length) await runImport(null, items);
+    if (items.length) await runImport(null, items, { quiet: !manual });
     else if (manual) toast('ما فيش ملفات جديدة في مجلد دندنة');
   } catch (e) {
     console.error('inbox', e);

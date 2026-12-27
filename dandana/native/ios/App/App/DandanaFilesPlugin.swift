@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import UniformTypeIdentifiers
 import Capacitor
 
 /// Files and network for دندنة's iPhone app.
@@ -9,7 +10,7 @@ import Capacitor
 /// network to a file (no browser limits, nothing passes through the web view),
 /// and `request` makes API calls without the browser's cross-site rules.
 @objc(DandanaFilesPlugin)
-public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloadDelegate {
+public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownloadDelegate, UIDocumentPickerDelegate {
     public let identifier = "DandanaFilesPlugin"
     public let jsName = "DandanaFiles"
     public let pluginMethods: [CAPPluginMethod] = [
@@ -24,6 +25,12 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "request", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "share", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pickFolder", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openBackup", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "forgetBackup", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "backupSync", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "copyIn", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "closeFolder", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "takeOpenUrl", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "nativeLog", returnType: CAPPluginReturnPromise)
     ]
@@ -39,6 +46,12 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
     }()
     private var jobs: [Int: Job] = [:]
     private let lock = NSLock()
+    private let downloadTime = BackgroundTime()
+
+    // folders the user picked, outside the app (see "folders outside the app")
+    private var folders: [String: URL] = [:]
+    private var pickCall: CAPPluginCall?
+    private let copies = DispatchQueue(label: "dandana.copies", qos: .utility)
 
     final class Job {
         let id: String
@@ -48,15 +61,39 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         init(id: String, call: CAPPluginCall, dest: URL) { self.id = id; self.call = call; self.dest = dest }
     }
 
+    /// Extra time from iOS to finish something after the user leaves the app. Main thread only.
+    final class BackgroundTime {
+        private var id = UIBackgroundTaskIdentifier.invalid
+        func begin() {
+            guard id == .invalid else { return }
+            id = UIApplication.shared.beginBackgroundTask { [weak self] in self?.end() }
+        }
+        func end() {
+            guard id != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(id)
+            id = .invalid
+        }
+    }
+
     private var handledUrl: URL?
     private var launchTaken = false
 
     override public func load() {
+        clearUnfinished()
         // dandana://add?url=… (from a Shortcut on YouTube's share button)
         NotificationCenter.default.addObserver(forName: .capacitorOpenURL, object: nil, queue: .main) { [weak self] n in
             guard let self = self, let d = n.object as? [String: Any], let url = d["url"] as? URL else { return }
             self.handledUrl = url
             self.notifyListeners("openUrl", data: ["url": url.absoluteString], retainUntilConsumed: true)
+        }
+    }
+
+    /// Halves of downloads that were cut off when the app was closed last time.
+    private func clearUnfinished() {
+        let dir = root(nil).appendingPathComponent(Self.songsName, isDirectory: true)
+        let names = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+        for n in names where n.hasPrefix(".part-") || n.hasPrefix(".incoming-") {
+            try? fm.removeItem(at: dir.appendingPathComponent(n))
         }
     }
 
@@ -149,7 +186,8 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
             "documents": root(nil).path,
             "caches": root("caches").path,
             "library": root("library").path,
-            "free": free
+            "free": free,
+            "backup": UserDefaults.standard.string(forKey: Self.backupNameKey) ?? NSNull()
         ])
     }
 
@@ -273,7 +311,21 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         }
         let task = session.downloadTask(with: req)
         lock.lock(); jobs[task.taskIdentifier] = Job(id: id, call: call, dest: dest); lock.unlock()
+        updateBackgroundTask()
         task.resume()
+    }
+
+    /// Ask iOS for time to finish downloads when the user leaves the app.
+    private func updateBackgroundTask() {
+        DispatchQueue.main.async {
+            self.lock.lock(); let busy = !self.jobs.isEmpty; self.lock.unlock()
+            if busy { return self.downloadTime.begin() }
+            // the web app may start the next step (or the next song) right away
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                self.lock.lock(); let still = !self.jobs.isEmpty; self.lock.unlock()
+                if !still { self.downloadTime.end() }
+            }
+        }
     }
 
     @objc func cancel(_ call: CAPPluginCall) {
@@ -322,6 +374,246 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         }
     }
 
+    // MARK: - folders outside the app
+    //
+    // The app's own folder goes away when the app is deleted. The user can pick
+    // a folder of their own (iCloud Drive, On My iPhone…): the app keeps
+    // permission to it (a bookmark) and copies every song and the library's
+    // list there, so everything can come back after a reinstall. Nothing is
+    // ever deleted from it. The same picker imports a whole folder of songs.
+
+    private static let backupKey = "dandana.backupFolder"
+    private static let backupNameKey = "dandana.backupName"
+    private static let folderName = "دندنة"
+    private static let songsName = "الأغاني"
+    private static let listName = "dandana-library.json"
+    private static let mediaTypes: Set<String> = ["mp3", "m4a", "aac", "wav", "flac", "aif", "aiff", "caf", "ogg", "opus", "oga", "alac", "mp4", "m4v", "mov", "webm", "3gp"]
+
+    /// remember: keep it as the backup folder. root + path: a folder inside the app (self-test), no picker.
+    @objc func pickFolder(_ call: CAPPluginCall) {
+        if call.getString("path") != nil {
+            guard let u = resolve(call) else { return call.reject("bad path") }
+            copies.async {
+                try? self.fm.createDirectory(at: u, withIntermediateDirectories: true)
+                self.open(u, call: call, remember: false)
+            }
+            return
+        }
+        DispatchQueue.main.async {
+            guard let vc = self.bridge?.viewController else { return call.reject("no view") }
+            self.pickCall?.reject("cancelled", "abort")
+            self.pickCall = call
+            let p = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+            p.delegate = self
+            p.allowsMultipleSelection = false
+            vc.present(p, animated: true)
+        }
+    }
+
+    public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        pickCall?.reject("cancelled", "abort")
+        pickCall = nil
+    }
+
+    public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let call = pickCall else { return }
+        pickCall = nil
+        guard let u = urls.first else { return call.reject("cancelled", "abort") }
+        let remember = call.getBool("remember", false)
+        copies.async { self.open(u, call: call, remember: remember) }
+    }
+
+    /// Open the backup folder picked earlier.
+    @objc func openBackup(_ call: CAPPluginCall) {
+        copies.async {
+            guard let u = self.backupFolder() else { return call.reject("no backup folder", "none") }
+            self.open(u, call: call, remember: false)
+        }
+    }
+
+    @objc func forgetBackup(_ call: CAPPluginCall) {
+        UserDefaults.standard.removeObject(forKey: Self.backupKey)
+        UserDefaults.standard.removeObject(forKey: Self.backupNameKey)
+        call.resolve()
+    }
+
+    @objc func closeFolder(_ call: CAPPluginCall) {
+        let token = call.getString("token") ?? ""
+        copies.async {
+            self.folders.removeValue(forKey: token)?.stopAccessingSecurityScopedResource()
+            call.resolve()
+        }
+    }
+
+    private func backupFolder() -> URL? {
+        guard let data = UserDefaults.standard.data(forKey: Self.backupKey) else { return nil }
+        var stale = false
+        guard let u = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
+        if stale {
+            let ok = u.startAccessingSecurityScopedResource()
+            if let d = try? u.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) { UserDefaults.standard.set(d, forKey: Self.backupKey) }
+            if ok { u.stopAccessingSecurityScopedResource() }
+        }
+        return u
+    }
+
+    private func isInsideApp(_ u: URL) -> Bool {
+        let p = u.resolvingSymlinksInPath().path, d = root(nil).resolvingSymlinksInPath().path
+        return p == d || p.hasPrefix(d + "/")
+    }
+
+    /// Where the backup lives in a picked folder: the folder itself when it is called دندنة, else دندنة inside it.
+    private func backupBase(_ u: URL) -> URL {
+        let name = u.lastPathComponent.precomposedStringWithCanonicalMapping
+        return name == Self.folderName ? u : u.appendingPathComponent(Self.folderName, isDirectory: true)
+    }
+
+    /// Runs on `copies`. Answers {token, name, files:[{path,name,size}], library}.
+    private func open(_ u: URL, call: CAPPluginCall, remember: Bool) {
+        if remember, isInsideApp(u) { return call.reject("inside the app", "inside") }
+        _ = u.startAccessingSecurityScopedResource()
+        if remember {
+            do {
+                try fm.createDirectory(at: backupBase(u).appendingPathComponent(Self.songsName, isDirectory: true), withIntermediateDirectories: true)
+                let d = try u.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+                UserDefaults.standard.set(d, forKey: Self.backupKey)
+                UserDefaults.standard.set(u.lastPathComponent.precomposedStringWithCanonicalMapping, forKey: Self.backupNameKey)
+            } catch {
+                u.stopAccessingSecurityScopedResource()
+                return call.reject("folder not writable: \(error.localizedDescription)", "readonly")
+            }
+        }
+        let token = UUID().uuidString
+        folders[token] = u
+        var files: [[String: Any]] = []
+        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey]
+        let base = u.standardizedFileURL.path
+        if let e = fm.enumerator(at: u, includingPropertiesForKeys: keys) {
+            for case let f as URL in e {
+                let v = try? f.resourceValues(forKeys: Set(keys))
+                if v?.isDirectory == true { continue }
+                var name = f.lastPathComponent
+                var size = v?.fileSize ?? 0
+                // a song still in iCloud, not on the phone: ".song.mp3.icloud"
+                if name.hasPrefix("."), name.hasSuffix(".icloud") {
+                    name = String(name.dropFirst().dropLast(".icloud".count))
+                    size = 0
+                } else if name.hasPrefix(".") { continue }
+                guard Self.mediaTypes.contains((name as NSString).pathExtension.lowercased()) else { continue }
+                let dir = f.deletingLastPathComponent().standardizedFileURL.path
+                let rel = dir == base ? name : String(dir.dropFirst(base.count + 1)) + "/" + name
+                files.append(["path": rel, "name": name.precomposedStringWithCanonicalMapping, "size": size])
+            }
+        }
+        var library: String?
+        for d in [backupBase(u), u] where library == nil {
+            library = readCoordinated(d.appendingPathComponent(Self.listName)).flatMap { String(data: $0, encoding: .utf8) }
+        }
+        call.resolve([
+            "token": token,
+            "name": u.lastPathComponent.precomposedStringWithCanonicalMapping,
+            "base": backupBase(u) == u ? "" : Self.folderName + "/",
+            "files": files,
+            "library": library ?? NSNull()
+        ])
+    }
+
+    /// Reads through the file coordinator, which fetches the file from iCloud when it isn't on the phone.
+    private func readCoordinated(_ u: URL) -> Data? {
+        var out: Data?
+        var err: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: u, options: [], error: &err) { out = try? Data(contentsOf: $0) }
+        return out
+    }
+
+    /// Copy one file from an opened folder into the app. {token, path, to} → {path, size}
+    @objc func copyIn(_ call: CAPPluginCall) {
+        guard let token = call.getString("token"), let rel = call.getString("path"), let toRel = call.getString("to"),
+              !rel.split(separator: "/").contains(".."), let to = resolve(toRel, root: call.getString("root")) else { return call.reject("bad path") }
+        copies.async {
+            guard let base = self.folders[token] else { return call.reject("folder closed") }
+            let from = base.appendingPathComponent(rel)
+            var err: NSError?
+            var failure: Error?
+            var dest = to
+            NSFileCoordinator().coordinate(readingItemAt: from, options: [], error: &err) { src in
+                do {
+                    try self.ensureParent(to)
+                    dest = self.unique(to)
+                    try self.fm.copyItem(at: src, to: dest)
+                } catch { failure = error }
+            }
+            if let e = failure ?? err { return call.reject("copy failed: \(e.localizedDescription)") }
+            call.resolve(["path": self.relative(dest, root: call.getString("root")), "size": self.fileSize(dest)])
+        }
+    }
+
+    /// Copy songs the backup doesn't have yet, and the library's list.
+    /// {files:[path under the app's folder], covers:[cover id], library, token?} → {copied, failed, total}
+    @objc func backupSync(_ call: CAPPluginCall) {
+        let files = call.getArray("files") as? [String] ?? []
+        let covers = call.getArray("covers") as? [String] ?? []
+        let library = call.getString("library")
+        let token = call.getString("token")
+        copies.async {
+            let opened = token.flatMap { self.folders[$0] }
+            guard let u = opened ?? self.backupFolder() else { return call.reject("no backup folder", "none") }
+            let scoped = opened == nil && u.startAccessingSecurityScopedResource()
+            defer { if scoped { u.stopAccessingSecurityScopedResource() } }
+            let time = BackgroundTime()
+            DispatchQueue.main.async { time.begin() }
+            defer { DispatchQueue.main.async { time.end() } }
+            let base = self.backupBase(u)
+            let songs = base.appendingPathComponent(Self.songsName, isDirectory: true)
+            do { try self.fm.createDirectory(at: songs, withIntermediateDirectories: true) } catch {
+                return call.reject("folder not available: \(error.localizedDescription)", "gone")
+            }
+            // what is there already, also songs iCloud moved off the phone (".name.icloud")
+            var have = Set<String>()
+            for n in (try? self.fm.contentsOfDirectory(atPath: songs.path)) ?? [] {
+                var name = n
+                if name.hasPrefix("."), name.hasSuffix(".icloud") { name = String(name.dropFirst().dropLast(".icloud".count)) }
+                have.insert(name.precomposedStringWithCanonicalMapping)
+            }
+            var copied = 0, failed = 0
+            var lastError = ""
+            for (i, rel) in files.enumerated() {
+                guard let from = self.resolve(rel, root: nil), self.fm.fileExists(atPath: from.path) else { continue }
+                let name = from.lastPathComponent.precomposedStringWithCanonicalMapping
+                if have.contains(name) { continue }
+                let tmp = songs.appendingPathComponent(".part-" + UUID().uuidString)
+                do {
+                    try self.fm.copyItem(at: from, to: tmp)
+                    try self.fm.moveItem(at: tmp, to: songs.appendingPathComponent(name))
+                    have.insert(name)
+                    copied += 1
+                } catch {
+                    try? self.fm.removeItem(at: tmp)
+                    failed += 1
+                    lastError = error.localizedDescription
+                    if (error as NSError).code == NSFileWriteOutOfSpaceError { break }
+                }
+                if copied % 5 == 0 { self.notifyListeners("backupProgress", data: ["done": i + 1, "total": files.count]) }
+            }
+            let art = base.appendingPathComponent("covers", isDirectory: true)
+            if !covers.isEmpty { try? self.fm.createDirectory(at: art, withIntermediateDirectories: true) }
+            for id in covers {
+                guard let from = self.resolve("art/\(id).jpg", root: "library") else { continue }
+                let to = art.appendingPathComponent(id + ".jpg")
+                if !self.fm.fileExists(atPath: to.path), !self.fm.fileExists(atPath: art.appendingPathComponent(".\(id).jpg.icloud").path) {
+                    try? self.fm.copyItem(at: from, to: to)
+                }
+            }
+            if let text = library, let data = text.data(using: .utf8) {
+                do { try data.write(to: base.appendingPathComponent(Self.listName), options: .atomic) } catch {
+                    failed += 1
+                    lastError = error.localizedDescription
+                }
+            }
+            call.resolve(["copied": copied, "failed": failed, "total": files.count, "error": lastError])
+        }
+    }
+
     // MARK: - download delegate
 
     private func job(_ task: URLSessionTask) -> Job? {
@@ -330,8 +622,11 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
     }
 
     private func finish(_ task: URLSessionTask) -> Job? {
-        lock.lock(); defer { lock.unlock() }
-        return jobs.removeValue(forKey: task.taskIdentifier)
+        lock.lock()
+        let j = jobs.removeValue(forKey: task.taskIdentifier)
+        lock.unlock()
+        if j != nil { updateBackgroundTask() }
+        return j
     }
 
     public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {

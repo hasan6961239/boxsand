@@ -1,9 +1,11 @@
 // Mini player + full-screen Now Playing (artwork/video, lyrics, queue, timer).
 import * as lib from './library.js';
 import * as native from './native.js';
+import * as media from './media.js';
 import { player } from './player.js';
 import { coverEl, dominantColor } from './art.js';
-import { getLyrics } from './lyrics.js';
+import { getLyrics, lyricsOf, linesOf, translationFor, isForeign } from './lyrics.js';
+import * as prep from './lyricsprep.js';
 import * as ai from './ailyrics.js';
 import * as claude from './claude.js';
 import { lyricsMenu } from './claudeui.js';
@@ -23,6 +25,8 @@ export function initPlayerUI() {
   player.addEventListener('track', () => { refreshTrack(); });
   player.addEventListener('state', refreshState);
   player.addEventListener('time', refreshTime);
+  // lyrics or a translation arrived from the background
+  lib.on('prepared', (id) => { const c = player.current; if (panel === 'lyrics' && c && c.trackId === id) renderLyrics(true); });
   player.addEventListener('mode', refreshModes);
   player.addEventListener('sleep', refreshModes);
   player.addEventListener('queue', () => { if (panel === 'queue') renderQueue(); });
@@ -180,7 +184,7 @@ async function refreshTrack() {
   const c = player.current;
   document.body.classList.toggle('no-mini', !c);
   mini.classList.toggle('hidden', !c);
-  if (!c) return;
+  if (!c) { dismissNP(); return; }
   mCover.replaceWith(mCover = coverEl({ title: c.title, art: c.trackId ? lib.tracks.get(c.trackId)?.art : null, artUrl: c.trackId ? null : c.art }, { eager: true }));
   mT.textContent = c.title || '';
   mA.textContent = c.artist || (c.live ? 'بث مباشر' : '');
@@ -303,47 +307,81 @@ function togglePanel(name) {
 }
 
 let lyr = null, lyrFor = null;
+const streamTr = new Map(); // translations of songs that aren't in the library: text → lines
+
 async function renderLyrics(force) {
   const c = player.current;
   if (!c) return;
   if (!force && lyrFor === c && nPanel.firstChild) return;
   lyrFor = c;
-  nPanel.innerHTML = '';
-  nPanel.append(h('div.spinner'));
+  lyr = null; lastLine = -1;
+  if (!force) { nPanel.innerHTML = ''; nPanel.append(h('div.spinner')); }
   const data = c.live ? null : await getLyrics({ trackId: c.trackId, title: c.title, artist: c.artist, duration: c.duration || player.el.duration });
   if (player.current !== c || panel !== 'lyrics') return;
-  lyr = null;
+  const t = c.trackId && lib.tracks.get(c.trackId);
   if (!data) {
-    const t = c.trackId && lib.tracks.get(c.trackId);
-    if (t && ai.hasAI() && lib.settings.aiAuto && !t.aiNoLyrics) return writeWithAI(c);
+    if (t && ai.hasAI() && lib.settings.aiAuto && !t.aiNoLyrics) { writeWithAI(c); return; }
     nPanel.innerHTML = '';
     nPanel.append(h('div.empty', ic('mic'), h('h3', 'لا توجد كلمات'),
-      h('p', c.live ? 'الراديو بث مباشر بدون كلمات.' : !c.trackId ? 'الكلمات بالذكاء الاصطناعي متاحة لأغاني مكتبتك.' : 'ما لقيت كلمات لهذه الأغنية.'),
+      h('p', c.live ? 'الراديو بث مباشر بدون كلمات.' : !c.trackId ? 'الكلمات بالذكاء الاصطناعي متاحة لأغاني مكتبتك.' : t && t.aiNoLyrics ? 'الذكاء الاصطناعي سمعها وما لقاش فيها غناء واضح.' : 'ما لقيت كلمات لهذه الأغنية.'),
       c.trackId ? aiButton(c) : null));
     return;
   }
+  const lines = linesOf(data);
+  const saved = t ? translationFor(t, data) : streamTr.get(lines.join('\n')) || null;
+  const tr = saved && lib.settings.showTr ? saved : null;
+  const line = (text, i) => h('p', { dir: 'auto' }, text || (data.synced ? '♪' : '\u00a0'), tr && tr[i] ? h('small.tr', { dir: 'rtl' }, tr[i]) : null);
+  const keep = force ? nPanel.scrollTop : 0;
   nPanel.innerHTML = '';
-  const text = data.synced && data.synced.length ? data.synced.map((l) => l.text).join('\n') : (data.plain || '');
-  const foot = h('div.src', 'الكلمات: ' + data.source,
-    claude.hasClaude() && text.trim() ? h('button.ai-again', { onclick: () => lyricsMenu({ title: c.title, artist: c.artist }, text) }, '✨ ترجمة وشرح (Claude)') : null,
-    c.trackId && ai.hasAI() ? h('button.ai-again', { onclick: () => writeWithAI(c) }, '✨ اكتبها بالذكاء الاصطناعي') : null);
+  const box = h('div.lyrics' + (data.synced && data.synced.length ? '' : '.plain'));
   if (data.synced && data.synced.length) {
-    const box = h('div.lyrics');
-    lyr = data.synced.map((l) => {
-      const p = h('p', l.text || '♪');
-      p.addEventListener('click', () => player.seek(l.t));
-      box.append(p);
-      return { ...l, el: p };
+    lyr = data.synced.map((l, i) => {
+      const el = line(l.text, i);
+      el.addEventListener('click', () => player.seek(l.t));
+      box.append(el);
+      return { ...l, el };
     });
-    box.append(foot);
-    nPanel.append(box);
-    syncLyrics(player.el.currentTime, true);
-  } else {
-    const box = h('div.lyrics.plain');
-    for (const line of (data.plain || '').split('\n')) box.append(h('p', line || '\u00a0'));
-    box.append(foot);
-    nPanel.append(box);
+  } else lines.forEach((l, i) => box.append(line(l, i)));
+  box.append(lyricsFoot(c, t, data, lines, saved));
+  nPanel.append(box);
+  if (lyr) syncLyrics(player.el.currentTime, true); else nPanel.scrollTop = keep;
+  if (t && !saved && lib.settings.trAuto && prep.canTranslate() && isForeign(data) && !trFailed.has(c.trackId)) translateHere(c, data);
+}
+
+function lyricsFoot(c, t, data, lines, saved) {
+  const text = lines.join('\n');
+  const b = (label, fn) => h('button.ai-again', { onclick: fn }, label);
+  const foreign = isForeign(data);
+  const working = t && prep.isTranslating(c.trackId);
+  return h('div.src', { id: 'lyr-foot' }, 'الكلمات: ' + data.source + (saved && t && t.lyricsTr.by ? ' · الترجمة: ' + t.lyricsTr.by : ''),
+    working ? h('span', 'يترجم الكلمات…') : null,
+    foreign && !saved && !working ? b('🌍 ترجمها للعربي', () => { if (prep.canTranslate()) translateHere(c, data, true); else needTrKey(); }) : null,
+    saved ? b(lib.settings.showTr ? 'اخفِ الترجمة' : '🌍 اظهر الترجمة', async () => { await lib.setSetting('showTr', !lib.settings.showTr); renderLyrics(true); }) : null,
+    t && !data.synced && lib.settings.geminiKey ? b('⏱ زامنها مع الصوت', () => writeWithAI(c, (data.plain || '').slice(0, 8000))) : null,
+    claude.hasClaude() && text.trim() ? b('✨ اشرح الأغنية (Claude)', () => lyricsMenu({ title: c.title, artist: c.artist }, text)) : null,
+    t && ai.hasAI() ? b('🎧 اسمعها واكتبها من جديد', () => writeWithAI(c)) : null);
+}
+
+function needTrKey() {
+  toast('الترجمة تحتاج مفتاح Claude (أو Gemini)', { action: { label: 'الإعدادات', fn: () => { closeNP(); go('#/settings'); } }, ms: 5000 });
+}
+
+const trFailed = new Set(); // don't try again on every opening
+async function translateHere(c, data, asked = false) {
+  const foot = $('#lyr-foot');
+  if (foot) foot.replaceChildren('يترجم الكلمات…');
+  try {
+    if (c.trackId) await prep.translateTrack(c.trackId);
+    else {
+      const lines = linesOf(data);
+      streamTr.set(lines.join('\n'), (await prep.translateLines({ title: c.title, artist: c.artist }, lines)).lines);
+    }
+    if (asked && !lib.settings.showTr) await lib.setSetting('showTr', true);
+  } catch (e) {
+    if (c.trackId) trFailed.add(c.trackId);
+    if (player.current === c && panel === 'lyrics') toast(e.message, { error: true, ms: 5000 });
   }
+  if (player.current === c && panel === 'lyrics') renderLyrics(true);
 }
 
 function aiButton(c) {
@@ -354,15 +392,18 @@ function aiButton(c) {
   return h('button.btn.primary', { onclick: () => writeWithAI(c) }, '✨ اكتب الكلمات بالذكاء الاصطناعي');
 }
 
-async function writeWithAI(c) {
+async function writeWithAI(c, known = '') {
   const status = h('p', 'يجهّز…');
+  lyr = null;
   nPanel.innerHTML = '';
-  nPanel.append(h('div.empty', h('div.spinner'), h('h3', 'الذكاء الاصطناعي يسمع الأغنية'), status));
+  nPanel.append(h('div.empty', h('div.spinner'), h('h3', known ? 'الذكاء الاصطناعي يزامن الكلمات' : 'الذكاء الاصطناعي يسمع الأغنية'), status));
   try {
-    await ai.transcribe(c.trackId, (s) => { status.textContent = s; });
+    await ai.transcribe(c.trackId, (s) => { status.textContent = s; }, { known });
+    trFailed.delete(c.trackId);
     if (player.current === c && panel === 'lyrics') renderLyrics(true);
   } catch (e) {
     if (player.current !== c || panel !== 'lyrics') return;
+    if (lyricsOf(lib.tracks.get(c.trackId))) { toast(e.message, { error: true, ms: 5000 }); renderLyrics(true); return; } // the words we had are still there
     nPanel.innerHTML = '';
     nPanel.append(h('div.empty', ic('mic'), h('h3', 'ما قدرت نكتب الكلمات'), h('p', e.message),
       h('button.btn', { onclick: () => writeWithAI(c) }, 'جرّب مرة ثانية')));
@@ -478,15 +519,20 @@ async function saveStream(c) {
 
 /** iPhone app: the song is already a file in the cache; copy it into the library. */
 async function saveStreamFile(c) {
+  const release = media.hold();
+  try { await copyStreamFile(c); } finally { release(); }
+}
+async function copyStreamFile(c) {
   const names = c.album === 'اكتشاف على ذوقك' ? { title: c.title, artist: c.artist } : cleanYouTubeTitle(c.title, c.artist);
   const ext = ((c.streamName || '').match(/\.([a-z0-9]{2,4})$/i) || [])[1] || 'mp3';
   const nice = native.safeName(`${names.artist ? names.artist + ' - ' : ''}${names.title || 'song'}.${ext}`);
   let artBlob = null;
   try { const r = await fetch(`https://i.ytimg.com/vi/${c.ytId}/hqdefault.jpg`); if (r.ok) artBlob = await r.blob(); } catch { /* optional */ }
   const cp = await native.Files.move({ from: c.streamFile, root: 'caches', to: `${native.SONGS}/${nice}`, toRoot: 'documents', copy: true });
-  await importOne({ name: nice, size: cp.size || 0, type: ext === 'mp3' ? 'audio/mpeg' : 'audio/mp4', file: cp.path },
+  const r = await importOne({ name: nice, size: cp.size || 0, type: ext === 'mp3' ? 'audio/mpeg' : 'audio/mp4', file: cp.path },
     { title: names.title, artist: names.artist, source: 'youtube', ytId: c.ytId, artBlob, force: true });
   lib.emit('tracks');
+  lib.emit('added', [r.track.id]);
   toast('انحفظت في مكتبتك ✓');
 }
 

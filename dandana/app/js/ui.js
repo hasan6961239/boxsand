@@ -9,6 +9,8 @@ import * as radioApi from './radio.js';
 import { player } from './player.js';
 import { coverEl, storeArt } from './art.js';
 import { collect, importAll } from './importer.js';
+import * as backup from './backup.js';
+import * as prep from './lyricsprep.js';
 import {
   h, ic, btn, iconBtn, toast, sheet, actionSheet, confirmDialog, promptDialog, onLongPress,
   fmtTime, fmtCount, songsCount, $,
@@ -293,6 +295,47 @@ export function ytSheet(it) {
 // ---------------------------------------------------------------- import
 
 export function openImport() {
+  if (!backup.canPick) { pickFiles(); return; }
+  actionSheet([
+    { icon: 'folder', label: 'مجلد كامل فيه أغاني', hint: 'الملفات / iCloud', fn: importFolder },
+    { icon: 'note', label: 'ملفات أختارها', hint: 'أغاني، فيديو، ZIP', fn: pickFiles },
+  ], { title: 'أضف أغاني لمجلد دندنة' });
+}
+
+async function importFolder() {
+  let r;
+  try { r = await backup.pickSongs(); } catch (e) { toast('ما قدرنا نفتح المجلد: ' + (e.message || e), { error: true }); return; }
+  if (!r) return;
+  try {
+    if (r.library && backup.missing(r).length) { await runRestore(r); return; }
+    const items = backup.itemsFrom(r);
+    if (!items.length) { toast('ما فيش أغاني في هذا المجلد', { error: true }); return; }
+    await runImport(null, items);
+  } finally { backup.close(r); }
+}
+
+/** Bring songs back from a backup folder, with a progress sheet. */
+export async function runRestore(r) {
+  const ctl = new AbortController();
+  const bar = h('div.bar', h('i'));
+  const line = h('p.muted.ellipsis', { style: { fontSize: '13px' } }, '…');
+  const close = sheet(h('div.dialog', bar, line, h('button.btn.wide', { onclick: () => close() }, 'إيقاف')), { title: 'نرجّعو في أغانيك', onClose: () => ctl.abort() });
+  try {
+    const x = await backup.restore(r, (p) => {
+      bar.firstChild.style.width = (p.total ? (p.done / p.total) * 100 : 100) + '%';
+      line.textContent = `${p.done} من ${p.total} ${p.current ? '· ' + p.current : ''}`;
+    }, ctl.signal);
+    close();
+    toast(`رجعت ${songsCount(x.songs)}${x.playlists ? ` و${x.playlists} قائمة` : ''}${x.failed ? ` · فشل ${x.failed}` : ' ✓'}`, { ms: 5000, error: !!x.failed });
+    return x;
+  } catch (e) {
+    close();
+    toast('ما قدرنا نرجّعو الأغاني: ' + (e.message || e), { error: true, ms: 6000 });
+    return null;
+  }
+}
+
+function pickFiles() {
   const input = $('#file-input');
   input.value = '';
   input.onchange = () => {
@@ -303,7 +346,14 @@ export function openImport() {
 }
 
 /** Import picked files — or, with `preItems`, items already collected (iPhone app's Files inbox). */
-export async function runImport(files, preItems = null) {
+export async function runImport(files, preItems = null, { quiet = false } = {}) {
+  // a few songs found in the app's folder: add them without covering the screen
+  if (quiet && preItems && preItems.length <= 3) {
+    const r = await importAll(preItems, null);
+    if (r.added) toast(`أُضيفت ${songsCount(r.added)} من مجلد دندنة ✓`);
+    prep.want(r.ids);
+    return;
+  }
   const ov = $('#importer');
   ov.classList.remove('hidden');
   ov.innerHTML = '';
@@ -344,6 +394,7 @@ export async function runImport(files, preItems = null) {
     st.append(h('span', 'أُضيف ', h('b', String(p.added))), h('span', 'مكرر ', h('b', String(p.skipped))));
     if (p.failed) st.append(h('span', 'فشل ', h('b', String(p.failed))));
   }, ctl.signal);
+  if (res.ids.length <= 25) prep.want(res.ids); // for more there is "كل المكتبة" in the settings
   title.textContent = ctl.signal.aborted ? 'تم الإيقاف' : 'اكتمل الاستيراد 🎉';
   cur.textContent = res.errors.length ? res.errors.slice(0, 3).join('\n') : 'أغانيك جاهزة في المكتبة.';
   cancel.textContent = 'تم';

@@ -31,6 +31,9 @@ export const DEFAULTS = {
   groqKey: '',
   claudeKey: '',
   aiAuto: true,
+  trAuto: true,
+  showTr: true,
+  carLyrics: true,
   ashellOn: false,
   carButtons: 'tracks',
   sponsorSkip: true,
@@ -55,9 +58,19 @@ export const DEFAULTS = {
 };
 export const settings = { ...DEFAULTS };
 
+/** True when no settings were saved yet: a new install, or the database was lost. */
+export let freshSettings = false;
 export async function loadSettings() {
-  const s = await db.kvGet('settings', {});
+  const s = await db.kvGet('settings', null);
+  freshSettings = !s;
   Object.assign(settings, DEFAULTS, s || {});
+}
+/** Keys and passwords: they stay in the app's own database and go into no copy or backup. */
+export const SECRETS = ['serverKey', 'cobaltKey', 'ytKey', 'geminiKey', 'groqKey', 'claudeKey'];
+export function settingsWithoutKeys() {
+  const s = { ...settings };
+  for (const k of SECRETS) s[k] = '';
+  return s;
 }
 export async function setSetting(k, v) {
   settings[k] = v;
@@ -116,25 +129,30 @@ export async function saveTrack(t, { silent } = {}) {
 export async function updateTrack(id, patch, opts) {
   const t = tracks.get(id);
   if (!t) return;
+  // a corrected name deserves a new lyrics search
+  if (!t.lyricsData && t.lyricsChecked && !('lyricsChecked' in patch) && ((patch.title ?? t.title) !== t.title || (patch.artist ?? t.artist) !== t.artist)) patch = { ...patch, lyricsChecked: false };
   Object.assign(t, patch);
   await saveTrack(t, opts);
+  if ('lyricsData' in patch || 'lyrics' in patch || 'lyricsTr' in patch) emit('lyrics', id);
   return t;
 }
 
+/** True after the user deleted songs: an empty library is then what they asked for. */
+export let userDeleted = false;
+
 export async function deleteTracks(ids) {
   const idset = new Set(ids);
-  const d = await db.db();
-  const tx = d.transaction(['tracks', 'media', 'art'], 'readwrite');
   const stillUsedArt = new Set();
   for (const t of tracks.values()) if (!idset.has(t.id) && t.art) stillUsedArt.add(t.art);
+  const ops = [];
   for (const id of ids) {
     const t = tracks.get(id);
-    tx.objectStore('tracks').delete(id);
-    tx.objectStore('media').delete(id);
-    if (t && t.art && !stillUsedArt.has(t.art)) tx.objectStore('art').delete(t.art);
-    tracks.delete(id);
+    ops.push(['tracks', id], ['media', id]);
+    if (t && t.art && !stillUsedArt.has(t.art)) ops.push(['art', t.art]);
   }
-  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  await db.deleteAtomic(ops);
+  userDeleted = true;
+  for (const id of ids) tracks.delete(id);
   media.forget(ids);
   let touched = false;
   for (const p of playlists.values()) {
@@ -142,6 +160,7 @@ export async function deleteTracks(ids) {
     p.trackIds = p.trackIds.filter((x) => !idset.has(x));
     if (p.trackIds.length !== before) { touched = true; await db.put('playlists', p); }
   }
+  emit('deleted', ids);
   emit('tracks');
   if (touched) emit('playlists');
 }

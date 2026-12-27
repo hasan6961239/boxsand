@@ -41,11 +41,11 @@ function friendly(e) {
   const A = sdk && sdk.default;
   if (!A || !(e instanceof A.AnthropicError)) return e;
   if (e instanceof A.APIUserAbortError) return Object.assign(new Error('أُلغي'), { aborted: true });
-  if (e instanceof A.AuthenticationError) return new Error('مفتاح Claude غير صحيح — راجعه في الإعدادات');
-  if (e instanceof A.PermissionDeniedError) return new Error('المفتاح ما عندهش صلاحية: ' + apiMessage(e));
+  if (e instanceof A.AuthenticationError) return Object.assign(new Error('مفتاح Claude غير صحيح — راجعه في الإعدادات'), { badKey: true });
+  if (e instanceof A.PermissionDeniedError) return Object.assign(new Error('المفتاح ما عندهش صلاحية: ' + apiMessage(e)), { badKey: true });
   if (e instanceof A.NotFoundError) return new Error('النموذج مش متاح لهذا المفتاح');
-  if (e instanceof A.RateLimitError) return new Error('طلبات كثيرة على المفتاح — استنى دقيقة وجرّب');
-  if (e instanceof A.BadRequestError) return new Error('Anthropic رفضت الطلب (تأكد من الرصيد في platform.claude.com): ' + apiMessage(e));
+  if (e instanceof A.RateLimitError) return Object.assign(new Error('طلبات كثيرة على المفتاح — استنى دقيقة وجرّب'), { limit: true });
+  if (e instanceof A.BadRequestError) return Object.assign(new Error('Anthropic رفضت الطلب (تأكد من الرصيد في platform.claude.com): ' + apiMessage(e)), { limit: /credit|balance|billing/i.test(apiMessage(e)) });
   if (e instanceof A.InternalServerError) return new Error('خوادم Claude مشغولة — جرّب بعد شوي');
   if (e instanceof A.APIConnectionError) return new Error('ما قدرت نوصل لـ Claude — تأكد من الإنترنت');
   if (e instanceof A.APIError) return new Error(`خطأ من Claude (${e.status}): ${apiMessage(e)}`);
@@ -192,6 +192,22 @@ export async function playlistFrom(request, { signal } = {}) {
 // ---------------------------------------------------------------- 3. lyrics
 
 const LANGS = { ar: 'Arabic (simple Modern Standard Arabic)', en: 'English' };
+
+const LINES_SCHEMA = obj({ lines: { type: 'array', items: obj({ n: { type: 'integer' }, ar: { type: 'string' } }) } });
+
+/** Arabic for numbered lyric lines ("1. …"), shown under each line. Returns Map(n → text). */
+export async function translateNumbered({ title, artist }, numbered, { signal } = {}) {
+  const r = await askJSON({
+    system: `You translate song lyrics for the listeners of a music app; the translation is shown under each line while the song plays.
+Translate every numbered line into ${LANGS.ar}. Give each line's meaning naturally rather than word for word, short enough to read while it is sung, and keep names as they are.
+Return one item per line with its number. If a line is only sounds ("la la", "oh") or is already Arabic, return it as it is.`,
+    content: `Song: ${clean(title)} — ${clean(artist)}\n\n${numbered}`,
+    schema: LINES_SCHEMA,
+    effort: 'low',
+    signal,
+  });
+  return new Map((r.lines || []).map((x) => [x.n, clean(x.ar)]));
+}
 
 /** Streams a translation of `lyrics` into `to` ('ar' | 'en'). */
 export function translateLyrics({ title, artist }, lyrics, to, opts = {}) {

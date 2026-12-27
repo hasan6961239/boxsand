@@ -10,6 +10,7 @@ import { importOne } from './importer.js';
 import { cleanYouTubeTitle, cleanChannel } from './tags.js';
 import { fetchTimeout, uid, sleep } from './util.js';
 import * as native from './native.js';
+import * as media from './media.js';
 
 export function base() {
   let u = (lib.settings.serverUrl || '').trim();
@@ -301,6 +302,7 @@ async function viaCobalt(d, signal) {
 
 async function process(d) {
   const ctl = new AbortController();
+  let release = () => {};
   d.abort = () => ctl.abort();
   d.error = null;
   try {
@@ -313,6 +315,7 @@ async function process(d) {
       }
     }
     if (!got) got = await viaCobalt(d, ctl.signal);
+    release = media.hold();
 
     d.status = 'saving'; d.progress = 0.99; d.detail = 'يحفظ في المكتبة…'; changed();
     const m = got.meta || {};
@@ -346,6 +349,7 @@ async function process(d) {
         duration: m.duration, width: m.width, height: m.height, force: true },
     );
     lib.emit('tracks');
+    lib.emit('added', [res.track.id]);
     d.trackId = res.track.id;
     d.status = 'done'; d.progress = 1; d.title = names.title; d.artist = names.artist; d.detail = '';
     changed();
@@ -360,6 +364,7 @@ async function process(d) {
     }
     changed();
   } finally {
+    release();
     delete d.abort;
   }
 }

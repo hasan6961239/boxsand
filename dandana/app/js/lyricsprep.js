@@ -1,0 +1,175 @@
+// Gets a song's lyrics and Arabic translation ready before they are needed:
+// LRCLIB first (free), then the AI that listens to the song, then the
+// translation when the words aren't Arabic. Everything is saved with the
+// song, so the phone, the lock screen and the car screen have it offline.
+//
+// It runs while the app is open: for the song playing and the next few, for
+// new songs, and for the whole library from the settings.
+import * as lib from './library.js';
+import * as ai from './ailyrics.js';
+import * as claude from './claude.js';
+import { getLyrics, lyricsOf, translationFor, linesOf, textHash, isForeign } from './lyrics.js';
+import { player } from './player.js';
+import { sleep, toast } from './util.js';
+
+const AI_MAX_VIDEO = 80 * 1024 * 1024; // bigger clips would have to be decoded in memory first
+
+export const canTranslate = () => claude.hasClaude() || !!lib.settings.geminiKey;
+
+// ---------------------------------------------------------------- translation
+
+const translating = new Map();
+
+/** Arabic for lyric lines, one for one (repeated lines are asked once). */
+export async function translateLines(meta, lines, opts = {}) {
+  const uniq = [...new Set(lines.map((l) => (l || '').trim()).filter((l) => /\p{L}/u.test(l)))];
+  if (!uniq.length) return { lines: lines.map(() => ''), by: '' };
+  const numbered = uniq.map((l, i) => `${i + 1}. ${l}`).join('\n');
+  let map, by;
+  if (claude.hasClaude()) {
+    try { map = await claude.translateNumbered(meta, numbered, opts); by = 'Claude'; } catch (e) {
+      if (e.aborted || !lib.settings.geminiKey) throw e;
+    }
+  }
+  if (!map) {
+    if (!lib.settings.geminiKey) throw new Error('الترجمة تحتاج مفتاح Claude (أو Gemini) من الإعدادات');
+    map = await ai.translateNumbered(meta, numbered); by = 'Gemini';
+  }
+  const of = new Map(uniq.map((l, i) => [l, map.get(i + 1) || '']));
+  if (![...of.values()].some(Boolean)) throw new Error('الترجمة وصلت فاضية — جرّب مرة ثانية');
+  return { lines: lines.map((l) => { const s = (l || '').trim(); const tr = of.get(s) || ''; return tr === s ? '' : tr; }), by };
+}
+
+/** Translate a library song's lyrics and save them with it. */
+export function translateTrack(id, opts) {
+  if (translating.has(id)) return translating.get(id);
+  const p = (async () => {
+    const t = lib.tracks.get(id);
+    const data = lyricsOf(t);
+    if (!data) throw new Error('ما فيش كلمات لهذه الأغنية');
+    const src = linesOf(data);
+    const r = await translateLines({ title: t.title, artist: t.artist }, src, opts);
+    const tr = { lang: 'ar', by: r.by, of: textHash(src), lines: r.lines };
+    await lib.updateTrack(id, { lyricsTr: tr }, { silent: true });
+    return tr;
+  })().finally(() => translating.delete(id));
+  translating.set(id, p);
+  return p;
+}
+export const isTranslating = (id) => translating.has(id);
+
+export const needsTranslation = (t) => { const d = lyricsOf(t); return !!d && isForeign(d) && !translationFor(t, d); };
+
+// ---------------------------------------------------------------- one song
+
+/**
+ * Lyrics, timing and translation for one song, as far as the keys allow.
+ * Returns {lyrics, translated, usedAI, error}.
+ */
+export async function prepare(id, { useAI = true, translate = true } = {}) {
+  const out = { lyrics: false, translated: false, usedAI: false, error: null };
+  let t = lib.tracks.get(id);
+  if (!t) return out;
+  let data = await getLyrics({ trackId: id, title: t.title, artist: t.artist, duration: t.duration });
+  t = lib.tracks.get(id);
+  if (!t) return out;
+  const listen = useAI && ai.hasAI() && (t.kind !== 'video' || (t.size || 0) <= AI_MAX_VIDEO);
+  if (!data && listen && !t.aiNoLyrics) {
+    out.usedAI = true;
+    try { data = await ai.transcribe(id); } catch (e) { out.error = e; }
+  } else if (data && !data.synced && listen && lib.settings.geminiKey && !t.timingTried) {
+    // words without timing can't follow the song (or show in the car): let the AI time them
+    out.usedAI = true;
+    try { data = await ai.transcribe(id, null, { known: (data.plain || '').slice(0, 8000) }); } catch (e) { if (e.limit || e.badKey) out.error = e; }
+    if (!out.error && lib.tracks.has(id)) await lib.updateTrack(id, { timingTried: true }, { silent: true });
+  }
+  out.lyrics = !!data;
+  if (data && translate && canTranslate() && lib.tracks.has(id) && needsTranslation(lib.tracks.get(id))) {
+    try { await translateTrack(id); out.translated = true; } catch (e) { out.error = out.error || e; }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- automatic, in the background
+
+const queue = [];
+let running = false;
+let pausedUntil = 0;
+let told = false;
+const tried = new Set(); // once per session for songs that didn't work out
+
+/** Ready these songs one after another (`first` puts them ahead of the rest). */
+export function want(ids, { first = false } = {}) {
+  const add = ids.filter((id) => lib.tracks.has(id) && !tried.has(id) && !ready(lib.tracks.get(id)));
+  for (const id of add) { const i = queue.indexOf(id); if (i >= 0) queue.splice(i, 1); }
+  if (first) queue.unshift(...add); else queue.push(...add);
+  if (!running) pump();
+}
+
+function ready(t) {
+  const d = lyricsOf(t);
+  if (!d) return false;
+  if (lib.settings.trAuto && canTranslate() && needsTranslation(t)) return false;
+  return !!d.synced || !!t.timingTried || !lib.settings.aiAuto || !lib.settings.geminiKey;
+}
+
+async function pump() {
+  running = true;
+  try {
+    while (queue.length) {
+      if (!navigator.onLine || Date.now() < pausedUntil) { queue.length = 0; break; }
+      const id = queue.shift();
+      tried.add(id);
+      const r = await prepare(id, { useAI: lib.settings.aiAuto, translate: lib.settings.trAuto }).catch((e) => ({ error: e }));
+      lib.emit('prepared', id);
+      if (r.error && (r.error.limit || r.error.badKey)) {
+        pausedUntil = Date.now() + 10 * 60e3;
+        tried.delete(id);
+        if (!told) { told = true; toast('الكلمات: ' + r.error.message, { error: true, ms: 6000 }); }
+      }
+      await sleep(r.usedAI ? 4000 : 400); // stay under the free per-minute limits
+    }
+  } finally { running = false; }
+}
+
+export function init() {
+  player.addEventListener('track', () => {
+    const c = player.current;
+    if (!c || c.live) return;
+    const next = player.queue.slice(player.index, player.index + 4).filter((x) => x.type === 'track').map((x) => x.id);
+    if (next.length) want(next, { first: true });
+  });
+  lib.on('added', (ids) => want(ids));
+  // a new key can do what was not possible before
+  lib.on('settings', (k) => { if (['geminiKey', 'groqKey', 'claudeKey', 'aiAuto', 'trAuto'].includes(k)) { tried.clear(); pausedUntil = 0; told = false; } });
+}
+
+// ---------------------------------------------------------------- the whole library
+
+export const notReady = () => lib.list().filter((t) => !ready(t) && !(t.aiNoLyrics && !lyricsOf(t)));
+
+/** Every song that still misses lyrics or translation. onProgress({done,total,ok,translated,failed,current,error}). */
+export async function batch(onProgress, signal) {
+  const todo = notReady();
+  const st = { done: 0, total: todo.length, ok: 0, translated: 0, failed: 0, current: '', error: '' };
+  let limits = 0;
+  for (const t of todo) {
+    if (signal && signal.aborted) break;
+    st.current = t.title;
+    onProgress && onProgress({ ...st });
+    const r = await prepare(t.id).catch((e) => ({ error: e }));
+    if (r.lyrics) st.ok++; else st.failed++;
+    if (r.translated) st.translated++;
+    st.done++;
+    if (r.error && r.error.badKey) { st.error = r.error.message; break; }
+    if (r.error && r.error.limit) {
+      if (++limits >= 3) { st.error = r.error.message + '. الباقي يتكمّل لما تضغط الزر مرة ثانية.'; break; }
+      st.current = 'ننتظر دقيقة (حد الاستعمال)…';
+      onProgress && onProgress({ ...st });
+      for (let i = 0; i < 62 && !(signal && signal.aborted); i++) await sleep(1000);
+    } else { limits = 0; if (r.usedAI) await sleep(4000); }
+  }
+  st.current = '';
+  onProgress && onProgress({ ...st });
+  return st;
+}

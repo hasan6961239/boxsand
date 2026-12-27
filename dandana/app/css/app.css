@@ -350,6 +350,10 @@ label.field > span { display: block; font-size: 13px; color: var(--muted); margi
 .lyrics { padding: 6px 4px 40vh; font-size: 22px; font-weight: 800; line-height: 1.5; text-align: center; }
 .lyrics p { margin: 0 0 14px; opacity: .38; transition: opacity .3s, transform .3s; cursor: pointer; }
 .lyrics p.on { opacity: 1; transform: scale(1.03); }
+.lyrics .tr { display: block; margin-top: 3px; font-size: .68em; font-weight: 600; line-height: 1.55; opacity: .85; }
+.boot-err { max-width: 340px; padding: 28px; text-align: center; line-height: 1.8; }
+.boot-err .btn { margin: 14px auto; }
+.boot-err small { display: block; opacity: .55; }
 .lyrics.plain p { opacity: .92; font-size: 18px; font-weight: 600; cursor: default; }
 .lyrics .src { font-size: 11px; opacity: .6; font-weight: 600; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .lyrics .ai-again { font-size: 13px; font-weight: 700; color: #fff; background: rgba(255,255,255,.12); padding: 7px 14px; border-radius: 16px; }
