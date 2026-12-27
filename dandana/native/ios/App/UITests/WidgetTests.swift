@@ -37,7 +37,13 @@ final class WidgetTests: XCTestCase {
         home.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
     }
 
-    func testWidget() {
+    /// The Home Screen can be slow, or restart, while it draws a new widget.
+    private func settle(_ seconds: UInt32) {
+        sleep(seconds)
+        _ = home.wait(for: .runningForeground, timeout: 30)
+    }
+
+    func test1AddWidget() {
         app.launchArguments = ["-dandanaWidgetDemo"]
         app.launch()
         XCTAssertTrue(app.staticTexts["DEMO READY"].waitForExistence(timeout: 150), "the demo song plays")
@@ -62,38 +68,47 @@ final class WidgetTests: XCTestCase {
         let row = home.cells.matching(NSPredicate(format: "label CONTAINS 'دندنة' OR label CONTAINS[c] 'dandana'")).firstMatch
         let any = home.descendants(matching: .any).matching(NSPredicate(format: "label == 'دندنة' AND elementType != %d", XCUIElement.ElementType.searchField.rawValue)).firstMatch
         XCTAssertTrue(tap(row.waitForExistence(timeout: 6) ? row : any, "row"))
-        sleep(2)
+        sleep(4)
         shot("4-choose")
         let add = home.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Add Widget'")).firstMatch
         XCTAssertTrue(tap(add, "add"))
-        sleep(2)
-        if button("Done").exists { button("Done").tap() } else { XCUIDevice.shared.press(.home) }
-        sleep(4)
-        shot("5-widget")
-        dump("5-widget")
+        settle(6)
+        shot("5-added")
+        XCUIDevice.shared.press(.home)
+        settle(5)
+        shot("6-widget")
+    }
 
-        // the demo's words change every 5 seconds
-        XCTAssertTrue(text("السطر رقم").waitForExistence(timeout: 20), "the line being sung is on the widget")
+    // the demo's words change every 5 seconds
+    func test2Lyrics() {
+        settle(2)
+        XCTAssertTrue(text("السطر رقم").waitForExistence(timeout: 25), "the line being sung is on the widget")
+        shot("7-line")
         sleep(6)
-        shot("6-next-line")
+        shot("8-next-line")
+        dump("8-next-line")
+    }
 
+    func test3Buttons() {
         XCTAssertTrue(tap(button("إيقاف"), "pause"))
-        XCTAssertTrue(button("تشغيل").waitForExistence(timeout: 10), "pause works from the widget")
-        shot("7-paused")
+        XCTAssertTrue(button("تشغيل").waitForExistence(timeout: 15), "pause works from the widget")
+        shot("9-paused")
         XCTAssertTrue(tap(button("التالية"), "next"))
-        XCTAssertTrue(text("أغنية ثانية").waitForExistence(timeout: 10), "next works from the widget")
+        XCTAssertTrue(text("أغنية ثانية").waitForExistence(timeout: 15), "next works from the widget")
         sleep(2)
-        shot("8-next-song")
+        shot("10-next-song")
+    }
 
-        // the app is closed: the button must start the music without opening it
+    /// The app is closed: the button must start the music without opening it.
+    func test4PlayWhileClosed() {
         app.terminate()
         sleep(3)
-        shot("9-closed")
+        shot("11-closed")
         let play = button("تشغيل")
         XCTAssertTrue(tap(play.waitForExistence(timeout: 15) ? play : button("إيقاف"), "play"))
         XCTAssertTrue(button("إيقاف").waitForExistence(timeout: 20), "play works with the app closed")
         sleep(3)
-        shot("10-played-while-closed")
+        shot("12-played-while-closed")
         XCTAssertNotEqual(app.state, .runningForeground, "the app stays in the background")
         XCTAssertNotEqual(app.state, .notRunning, "the app plays in the background")
     }

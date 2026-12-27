@@ -121,6 +121,8 @@ export async function run() {
         const a = await native.Audio.getWidget({ press: 'toggle' });
         const b = await native.Audio.getWidget({ press: 'toggle' });
         const c = await native.Audio.getWidget({ press: 'next' });
+        await sleep(500);
+        await player.playTracks(made, 0, { shuffle: false }); // the next checks start from the first
         if (a.playing || !b.playing || c.title !== 'Tone 660') throw new Error(JSON.stringify([a.playing, b.playing, c.title]));
         return 'pause, play, next';
       });
