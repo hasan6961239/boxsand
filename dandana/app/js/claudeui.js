@@ -2,7 +2,10 @@
 // a playlist from a sentence, and translating / explaining lyrics.
 import * as lib from './library.js';
 import * as claude from './claude.js';
-import { h, ic, toast, sheet, actionSheet, confirmDialog, promptDialog, songsCount, spinner } from './util.js';
+import * as db from './db.js';
+import * as jobs from './jobs.js';
+import { show } from './jobsui.js';
+import { h, ic, plural, toast, sheet, actionSheet, confirmDialog, promptDialog, songsCount, spinner } from './util.js';
 
 const go = (hash) => { location.hash = hash; };
 
@@ -27,25 +30,60 @@ function busy(title, text) {
 
 // ---------------------------------------------------------------- names
 
-/** Claude proposes better names for these songs (all when no ids); the user picks what to save. */
-export async function fixNamesFlow(ids) {
+const FOUND = 'namesFound'; // {ids: the songs asked about, seen: [], fixes: [{id, was, title, artist, album}]}, kept while the work goes on
+const found = async () => {
+  const k = await db.kvGet(FOUND, null);
+  // songs deleted or renamed meanwhile are left out
+  return k && { ...k, fixes: k.fixes.map((f) => ({ ...f, t: lib.tracks.get(f.id) })).filter((f) => f.t && lib.nameKey(f.t) === f.was) };
+};
+export const forgetNames = () => db.kvSet(FOUND, null);
+const fixCount = (n) => plural(n, 'تصحيح واحد', 'تصحيحين', 'تصحيحات', 'تصحيح');
+
+/** Claude proposes better names for these songs (all when no ids), behind the screen; the user picks what to save. */
+export async function fixNamesFlow(ids, { goOn = false } = {}) {
   if (!claude.hasClaude()) return needKey();
-  const list = (ids || [...lib.tracks.keys()]).map((id) => lib.tracks.get(id)).filter(Boolean);
+  const old = jobs.find('names');
+  if (old && jobs.active(old)) return show(old);
+  if (old && old.state === 'ready' && !goOn) return reviewFound();
+  let keep = old && goOn ? await db.kvGet(FOUND, null) : null;
+  const list = (keep ? keep.ids : ids || [...lib.tracks.keys()]).map((id) => lib.tracks.get(id)).filter(Boolean);
   if (!list.length) return toast('ما فيش أغاني');
-  const ok = await confirmDialog(`Claude يراجع أسماء ${songsCount(list.length)} ويقترح تصحيحات (يشيل «Official Video» وأسماء القنوات، ويطلّع اسم الفنان من العنوان…). ما يتغير شي إلا اللي تختاره انت.`, { ok: 'ابدأ', title: 'رتّب الأسماء' });
-  if (!ok) return;
-  const b = busy('Claude يراجع الأسماء', `0 من ${list.length}`);
-  let fixes;
-  try {
-    fixes = await claude.suggestNames(list, { signal: b.signal, onProgress: (n, total) => b.status(`${n} من ${total}`) });
-  } catch (e) {
-    b.done();
-    if (!e.aborted) toast(e.message, { error: true, ms: 6000 });
-    return;
+  if (!keep) {
+    const ok = await confirmDialog(`Claude يراجع أسماء ${songsCount(list.length)} ويقترح تصحيحات (يشيل «Official Video» وأسماء القنوات، ويطلّع اسم الفنان من العنوان…). ما يتغير شي إلا اللي تختاره انت.`, { ok: 'ابدأ', title: 'رتّب الأسماء' });
+    if (!ok) return;
+    keep = { ids: list.map((t) => t.id), seen: [], fixes: [] };
   }
-  b.done();
-  if (!fixes.length) return toast('الأسماء كلها مرتبة ✓');
-  reviewNames(fixes);
+  const seen = new Set(keep.seen), todo = list.filter((t) => !seen.has(t.id)), before = list.length - todo.length;
+  show(jobs.start('names', { title: 'ترتيب الأسماء', run: async (job) => {
+    const tell = (n) => job.tell({ done: before + n, total: list.length, text: 'Claude يراجع الأسماء', has: keep.fixes.length, stats: keep.fixes.length ? `لقينا ${fixCount(keep.fixes.length)}` : '' });
+    tell(0);
+    let err = null;
+    try {
+      await claude.suggestNames(todo, { signal: job.signal, bg: true, onProgress: (n) => tell(n), onPart: (part, fixes) => {
+        keep.seen.push(...part.map((t) => t.id));
+        keep.fixes.push(...fixes.map((f) => ({ id: f.t.id, was: lib.nameKey(f.t), title: f.title, artist: f.artist, album: f.album })));
+        db.kvSet(FOUND, keep);
+      } });
+    } catch (e) { if (!e.aborted) err = e; }
+    const n = keep.fixes.length;
+    if (err) return { state: 'paused', note: err.message };
+    if (n) return { state: 'ready', note: `لقينا ${fixCount(n)}، شوفها` };
+    forgetNames();
+    return job.signal.aborted ? { state: 'gone' } : { state: 'done', note: 'الأسماء كلها مرتبة ✓' };
+  } }));
+}
+
+/** The fixes found so far. */
+export async function reviewFound() {
+  const k = await found();
+  if (k && k.fixes.length) return reviewNames(k.fixes);
+  namesDone();
+  toast('الأسماء كلها مرتبة ✓');
+}
+function namesDone() {
+  const j = jobs.find('names');
+  if (j) jobs.drop(j);
+  forgetNames();
 }
 
 function reviewNames(fixes) {
@@ -69,6 +107,7 @@ function reviewNames(fixes) {
         h('button.btn.primary.wide', {
           onclick: async () => {
             const pick = rows.filter((r) => r.cb.checked).map((r) => r.f);
+            namesDone();
             close();
             for (let i = 0; i < pick.length; i++) {
               const f = pick[i];
@@ -77,7 +116,7 @@ function reviewNames(fixes) {
             if (pick.length) toast(`اتصلّحت ${songsCount(pick.length)} ✓`);
           },
         }, count),
-        h('button.btn.ghost.wide', { onclick: close }, 'إلغاء')));
+        h('button.btn.ghost.wide', { onclick: close }, 'بعدين')));
   }, { title: 'تصحيحات Claude', cls: 'tall' });
 }
 

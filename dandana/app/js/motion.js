@@ -159,47 +159,70 @@ export async function heart(b, liked) {
 
 // ---------------------------------------------------------------- letters
 
-const NO_NEXT = /[اأإآدذرزوؤىةء]/; // letters that never join the one after them
-/** Split into pieces that can move on their own while Arabic letters keep their joined shapes. */
+/** The letters of a text, with their marks; لا is one. */
 export function letters(text) {
-  const raw = [];
+  const out = [];
   for (const c of text) {
-    const last = raw[raw.length - 1];
-    if (last && (/\p{M}/u.test(c) || (last === 'ل' && /[اأإآ]/.test(c)))) raw[raw.length - 1] += c; else raw.push(c);
+    const last = out[out.length - 1];
+    if (last && (/\p{M}/u.test(c) || (last === 'ل' && /[اأإآ]/.test(c)))) out[out.length - 1] += c; else out.push(c);
   }
-  const J = '\u200d', bare = (s) => s.replace(/\p{M}/gu, ''), ar = (s) => !!s && /[\u0621-\u064a]/.test(s);
-  return raw.map((c, i) => {
-    const prev = raw[i - 1], next = raw[i + 1];
-    const joinsPrev = ar(c) && ar(prev) && !NO_NEXT.test(bare(prev).slice(-1)) && bare(c) !== 'ء';
-    const joinsNext = ar(c) && ar(next) && !NO_NEXT.test(bare(c).slice(-1)) && bare(next) !== 'ء';
-    return (joinsPrev ? J : '') + c + (joinsNext ? J : '');
-  });
+  return out;
 }
 
-const pieces = (text) => letters(text).map((c) => h('span.lt', c === ' ' ? '\u00a0' : c));
+/**
+ * Cut the word in `el` into pieces that can move on their own. Every piece is
+ * the whole word with all but one letter clipped away, so Arabic letters keep
+ * exactly the shape and the place they have in the word, in every browser's
+ * own font. Returns [{el, box}] (box: the letter's place on the screen), or
+ * null when the text takes more than one line.
+ */
+export function cut(el) {
+  const text = el.textContent, node = el.firstChild, whole = el.getBoundingClientRect(), r = document.createRange(), out = [];
+  if (!node || node.nodeType !== 3) return null;
+  let at = 0;
+  for (const c of letters(text)) {
+    r.setStart(node, at); r.setEnd(node, at += c.length);
+    const box = r.getBoundingClientRect();
+    if (!c.trim() || !box.width) continue;
+    if (out.length && Math.abs(box.top - out[0].box.top) > box.height / 2) return null;
+    const x = box.left - whole.left;
+    out.push({ box, el: h('span.lt', { 'aria-hidden': 'true', style: {
+      clipPath: `inset(-30% ${(whole.right - box.right - 0.4).toFixed(2)}px -30% ${(x - 0.4).toFixed(2)}px)`,
+      transformOrigin: `${(x + box.width / 2).toFixed(1)}px 60%`,
+    } }, text) });
+  }
+  if (!out.length) return null;
+  el.classList.add('cut');
+  el.replaceChildren(h('span.ghost', text), ...out.map((p) => p.el));
+  return out;
+}
+/** Put the plain text back. */
+function mend(el, text) {
+  if (!el.classList.contains('cut')) return;
+  el.classList.remove('cut');
+  if (el.querySelector(':scope > .ghost')) el.textContent = text;
+}
 
 /** The words on a button take a small wave of jumps when it is pressed. */
 function hopLabel(b) {
-  const label = b.querySelector(':scope > span') || (b.children.length ? null : b);
+  let label = b.querySelector(':scope > span') || (b.children.length ? null : b);
   if (!label || label.children.length || b._hop) return;
   const text = label.textContent;
   if (!text.trim() || text.length > 26) return;
-  const parts = pieces(text);
+  const bare = label === b;
+  if (bare) { label = h('span', text); b.replaceChildren(label); }
+  const parts = cut(label);
+  if (!parts) { if (bare) b.textContent = text; return; }
   b._hop = true;
-  if (label !== b) label.style.width = label.getBoundingClientRect().width + 'px';
-  label.classList.add('hopping');
-  label.setAttribute('aria-label', text);
-  label.replaceChildren(...parts);
   const gap = Math.min(26, 260 / parts.length);
-  parts.forEach((p, i) => p.animate([
+  parts.forEach((p, i) => p.el.animate([
     { transform: 'none' }, { transform: 'scaleY(.82)', offset: 0.18 }, { transform: 'translateY(-6px) scaleY(1.06)', offset: 0.5 }, { transform: 'translateY(0) scaleY(.93)', offset: 0.8 }, { transform: 'none' },
   ], { duration: 340, delay: i * gap, easing: 'ease-in-out' }));
   setTimeout(() => {
     b._hop = false;
-    if (!label.classList.contains('hopping')) return;
-    label.classList.remove('hopping'); label.removeAttribute('aria-label');
-    label.style.width = '';
-    if (label.children.length === parts.length) label.textContent = text;
+    if (label.parentNode !== b) return; // the button has been drawn again meanwhile
+    mend(label, text);
+    if (bare && label.textContent === text) b.textContent = text;
   }, 360 + gap * parts.length);
 }
 
@@ -208,21 +231,22 @@ function hopLabel(b) {
 /** The bin on a delete button swallows the word letter by letter. Resolves when it has shut. */
 async function gulp(b) {
   const text = b.textContent.trim();
-  const rtl = hasArabic(text), parts = pieces(text);
+  const rtl = hasArabic(text);
   const bin = svg('0 0 24 26', '<g class="lid"><path d="M4 7.5h16M9.5 7.5V5h5v2.5"/></g><path d="M5.7 11l1.1 12h10.4l1.1-12"/><path class="fill" d="M6.9 12.4l.9 9.8h8.4l.9-9.8z"/>', 'bin');
-  const word = h('span.word', parts);
+  const word = h('span.word', text);
   b.style.width = b.getBoundingClientRect().width + 'px';
   b.classList.add('gulping');
   b.replaceChildren(bin, word);
+  const parts = cut(word) || [];
   b.setAttribute('aria-label', text);
   const lid = bin.querySelector('.lid'), fill = bin.querySelector('.fill');
   const mouth = bin.getBoundingClientRect(), mx = mouth.left + mouth.width / 2, my = mouth.top + mouth.height * 0.3;
   lid.animate([{ transform: 'none' }, { transform: `translate(0,-3px) rotate(${rtl ? 28 : -28}deg)` }], { duration: 130, fill: 'forwards', easing: 'ease-out' });
-  const gap = Math.min(75, 420 / parts.length), fly = 300;
+  const gap = Math.min(75, 420 / Math.max(1, parts.length)), fly = 300;
   let last = null;
   parts.forEach((p, i) => {
-    const r = p.getBoundingClientRect(), dx = mx - (r.left + r.width / 2), dy = my - (r.top + r.height / 2);
-    last = p.animate([
+    const r = p.box, dx = mx - (r.left + r.width / 2), dy = my - (r.top + r.height / 2);
+    last = p.el.animate([
       { transform: 'none', opacity: 1, easing: 'cubic-bezier(.2,.7,.5,1)' },
       { transform: `translate(${dx * 0.5}px, -24px) rotate(${rtl ? 40 : -40}deg) scale(.9)`, opacity: 1, offset: 0.5, easing: 'cubic-bezier(.5,0,.9,.5)' },
       { transform: `translate(${dx}px, ${dy}px) rotate(${rtl ? 110 : -110}deg) scale(.2)`, opacity: 0 }], { duration: fly, delay: 90 + i * gap, fill: 'forwards' });
@@ -230,7 +254,7 @@ async function gulp(b) {
     fill.animate([{ transform: `scaleY(${i / parts.length})` }, { transform: `scaleY(${(i + 1) / parts.length})` }], { duration: 110, delay: at, fill: 'forwards', easing: 'ease-out' });
     bin.animate([{ transform: 'none' }, { transform: 'scale(1.08,.94)' }, { transform: 'none' }], { duration: 110, delay: at });
   });
-  await over(last, 90 + parts.length * gap + fly);
+  if (last) await over(last, 90 + parts.length * gap + fly);
   const shut = lid.animate([{ transform: `translate(0,-3px) rotate(${rtl ? 28 : -28}deg)` }, { transform: 'none' }], { duration: 110, fill: 'forwards', easing: 'ease-in' });
   await over(shut, 110);
   await new Promise((r) => setTimeout(r, 90));

@@ -36,16 +36,15 @@ struct CarEntry: TimelineEntry {
     var date: Date
     var title = ""
     var artist = ""
-    /// The words being sung and their translation ("" when there are none).
-    var line = ""
-    var sub = ""
+    /// The words being sung: one line, or a few when they come fast (none: the song's name shows).
+    var lines: [CarNow.Line] = []
     var playing = false
     var art: Data?
     /// Nothing has been played yet.
     var empty = false
 
     static func sample(_ date: Date = Date()) -> CarEntry {
-        CarEntry(date: date, title: "دندنة", artist: "أغانيك", line: "السطر اللي يتغنى", sub: "وترجمته تحته", playing: true)
+        CarEntry(date: date, title: "دندنة", artist: "أغانيك", lines: [CarNow.Line(t: 0, text: "السطر اللي يتغنى", sub: "وترجمته تحته")], playing: true)
     }
 }
 
@@ -53,32 +52,50 @@ extension CarNow {
     /// A line shows a moment early: drawing it takes iOS a moment. The app asks for
     /// a new drawing with the same lead, so the new line is already the one to show.
     static let lead = 0.6
-    /// Lines handed over ahead of time. The app asks again with every line; these are
+    /// Pages handed over ahead of time. The app asks again with every page; these are
     /// for when it can't. More would only slow the drawing down (iOS draws them all first).
     private static let ahead = 12
 
-    private func index(at t: Double) -> Int { Self.index(lines.map(\.t), at: t) }
+    /// A real iPhone draws a widget again about every 5 seconds at most (measured in
+    /// CarPlay). Lines sung faster than that are shown together, a page at a time, so
+    /// none of them is skipped.
+    static let least = 5.2
 
-    /// Which of the lines (their times) shows at `t`; -1 before the first.
-    static func index(_ times: [Double], at t: Double) -> Int {
-        (times.firstIndex { $0 > t + lead } ?? times.count) - 1
+    /// The first line of each page, for lines at these times.
+    static func pages(_ times: [Double], rate: Double) -> [Int] {
+        let span = least * max(rate, 1)
+        var out: [Int] = []
+        for i in times.indices where out.isEmpty || times[i] - times[out[out.count - 1]] >= span { out.append(i) }
+        return out
     }
 
-    private func entry(_ date: Date, _ i: Int) -> CarEntry {
-        let l = lines.indices.contains(i) ? lines[i] : nil
-        return CarEntry(date: date, title: title, artist: artist, line: l?.text ?? "", sub: l?.sub ?? "", playing: playing,
-                        art: (l?.text ?? "").isEmpty ? art : nil) // the cover only shows without words
+    /// Which of the pages (the times they start) shows at `t`; -1 before the first.
+    static func index(_ starts: [Double], at t: Double) -> Int {
+        (starts.firstIndex { $0 > t + lead } ?? starts.count) - 1
     }
 
-    /// One entry now, and one for each of the next lines.
+    /// Which page shows at `t`, for the app, which asks for a new drawing with each.
+    static func page(_ times: [Double], rate: Double, at t: Double) -> Int {
+        index(pages(times, rate: rate).map { times[$0] }, at: t)
+    }
+
+    private func entry(_ date: Date, _ page: ArraySlice<Line>) -> CarEntry {
+        let words = page.filter { !$0.text.isEmpty }
+        return CarEntry(date: date, title: title, artist: artist, lines: Array(words), playing: playing,
+                        art: words.isEmpty ? art : nil) // the cover only shows without words
+    }
+
+    /// One entry now, and one for each of the next pages.
     func entries(from now: Date) -> [CarEntry] {
         let pos = position(at: now)
-        let first = index(at: pos)
-        var out = [entry(now, first)]
+        let starts = Self.pages(lines.map(\.t), rate: rate)
+        let page = { (i: Int) in i < 0 ? lines[0..<0] : lines[starts[i]..<(i + 1 < starts.count ? starts[i + 1] : lines.count)] }
+        let first = Self.index(starts.map { lines[$0].t }, at: pos)
+        var out = [entry(now, page(first))]
         guard playing, rate > 0 else { return out }
-        for i in lines.indices where i > first && out.count <= Self.ahead {
-            let wait = (lines[i].t - Self.lead - pos) / rate
-            if wait > 0 { out.append(entry(now.addingTimeInterval(wait), i)) }
+        for i in starts.indices where i > first && out.count <= Self.ahead {
+            let wait = (lines[starts[i]].t - Self.lead - pos) / rate
+            if wait > 0 { out.append(entry(now.addingTimeInterval(wait), page(i))) }
         }
         return out
     }

@@ -15,6 +15,8 @@ import { coverEl, storeArt } from './art.js';
 import { collect, importAll } from './importer.js';
 import * as backup from './backup.js';
 import * as prep from './lyricsprep.js';
+import * as jobs from './jobs.js';
+import { show, watch } from './jobsui.js';
 import {
   h, ic, btn, iconBtn, toast, sheet, actionSheet, confirmDialog, promptDialog, onLongPress,
   fmtTime, fmtCount, songsCount, $, spinner } from './util.js';
@@ -351,25 +353,31 @@ async function importFolder() {
   } finally { backup.close(r); }
 }
 
-/** Bring songs back from a backup folder, with a progress sheet. */
+/** Bring songs back from a backup folder, behind the screen. The folder stays open until it resolves. */
 export async function runRestore(r) {
-  const ctl = new AbortController();
-  const bar = h('div.bar', h('i'));
-  const line = h('p.muted.ellipsis', { style: { fontSize: '13px' } }, '…');
-  const close = sheet(h('div.dialog', bar, line, h('button.btn.wide', { onclick: () => close() }, 'إيقاف')), { title: 'نرجّعو في أغانيك', onClose: () => ctl.abort() });
+  const job = jobs.start('restore', { title: 'ترجيع الأغاني', lane: 'files', run: async (j) => {
+    try {
+      const x = await backup.restore(r, (p) => j.tell({ done: p.done, total: p.total, text: p.current || '' }), j.signal);
+      j.result = x;
+      return { state: 'done', bad: !!x.failed, note: `رجعت ${songsCount(x.songs)}${x.playlists ? ` و${x.playlists} قائمة` : ''}${x.failed ? ` · فشل ${x.failed}` : ' ✓'}` };
+    } catch (e) { return { state: 'done', bad: true, note: 'ما قدرنا نرجّعو الأغاني: ' + (e.message || e) }; }
+  } });
+  show(job);
+  await job.promise;
+  return job.result || null;
+}
+
+/** The backup folder again: after the app was closed in the middle, or from the settings. */
+export async function restoreAgain() {
+  if (!backup.isOn()) return importFolder();
+  let r;
+  try { r = await backup.reopen(); } catch { toast('ما قدرنا نفتح المجلد — اختاره من جديد', { error: true }); return; }
   try {
-    const x = await backup.restore(r, (p) => {
-      bar.firstChild.style.width = (p.total ? (p.done / p.total) * 100 : 100) + '%';
-      line.textContent = `${p.done} من ${p.total} ${p.current ? '· ' + p.current : ''}`;
-    }, ctl.signal);
-    close();
-    toast(`رجعت ${songsCount(x.songs)}${x.playlists ? ` و${x.playlists} قائمة` : ''}${x.failed ? ` · فشل ${x.failed}` : ' ✓'}`, { ms: 5000, error: !!x.failed });
-    return x;
-  } catch (e) {
-    close();
-    toast('ما قدرنا نرجّعو الأغاني: ' + (e.message || e), { error: true, ms: 6000 });
-    return null;
-  }
+    if (backup.missing(r).length) { await runRestore(r); return; }
+    const old = jobs.find('restore');
+    if (old) jobs.drop(old);
+    toast('كل أغاني المجلد موجودة عندك ✓');
+  } finally { backup.close(r); }
 }
 
 function pickFiles() {
@@ -382,61 +390,64 @@ function pickFiles() {
   input.click();
 }
 
-/** Import picked files — or, with `preItems`, items already collected (iPhone app's Files inbox). */
+/**
+ * Import picked files — or, with `preItems`, items already collected (iPhone app's Files inbox).
+ * quiet: they were found by themselves, so nothing covers the screen. Resolves when the songs are in.
+ */
 export async function runImport(files, preItems = null, { quiet = false } = {}) {
-  // a few songs found in the app's folder: add them without covering the screen
   if (quiet && preItems && preItems.length <= 3) {
     const r = await importAll(preItems, null);
     if (r.added) toast(`أُضيفت ${songsCount(r.added)} من مجلد دندنة ✓`);
     prep.want(r.ids);
     return;
   }
+  const job = jobs.start('import', { title: 'إضافة أغاني', lane: 'files', many: true, run: async (j) => {
+    let items;
+    try { items = preItems || await collect(files, (s) => j.tell({ text: s })); } catch (e) { return { state: 'done', bad: true, note: e.message || 'تعذّر قراءة الملفات' }; }
+    if (!items.length) return { state: 'done', bad: true, note: 'لم أجد ملفات صوت أو فيديو' };
+    const res = await importAll(items, (p) => j.tell({ done: p.done, total: p.total, text: p.current || '', stats: [`أُضيف ${p.added}`, p.skipped ? `مكرر ${p.skipped}` : '', p.failed ? `فشل ${p.failed}` : ''].filter(Boolean).join(' · ') }), j.signal);
+    j.result = res;
+    if (res.ids.length <= 25) prep.want(res.ids); // for more there is "كل المكتبة" in the settings
+    return { state: 'done', bad: !res.added && !!res.failed, note: `${j.signal.aborted ? 'وقفنا. ' : ''}أُضيفت ${songsCount(res.added)}${res.skipped ? ` · مكرر ${res.skipped}` : ''}${res.failed ? ` · فشل ${res.failed}` : ' ✓'}` };
+  } });
+  if (quiet && lib.settings.bgJobs) toast(`لقينا ${songsCount(preItems.length)} في مجلد دندنة، نضيفو فيها`);
+  else importScreen(job);
+  await job.promise;
+}
+
+/** The big circle over the whole screen while songs are added. Leaving it doesn't stop the work. */
+function importScreen(job) {
   const ov = $('#importer');
-  ov.classList.remove('hidden');
-  ov.innerHTML = '';
-  const ctl = new AbortController();
+  if (ov._off) ov._off(); // the one before goes on behind the screen
   const R = 50, C = 2 * Math.PI * R;
-  const arc = h('circle', {});
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 120 120');
   svg.innerHTML = `<circle cx="60" cy="60" r="${R}" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="9"/>
     <circle class="arc" cx="60" cy="60" r="${R}" fill="none" stroke="var(--accent)" stroke-width="9" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C}" style="transition:stroke-dashoffset .3s"/>`;
-  void arc;
-  const pct = h('b', '0%');
-  const title = h('h3', 'جاري تجهيز الملفات…');
-  const cur = h('p', '');
-  const st = h('div.stats');
-  const cancel = h('button.btn.ghost', { onclick: () => ctl.abort() }, 'إيقاف');
-  ov.append(h('div.imp', h('div.ring', svg, pct), title, cur, st, cancel));
-  let items;
-  try {
-    items = preItems || await collect(files, (s) => { cur.textContent = s; });
-  } catch (e) {
-    ov.classList.add('hidden');
-    toast(e.message || 'تعذّر قراءة الملفات', { error: true });
-    return;
-  }
-  if (!items.length) {
-    ov.classList.add('hidden');
-    toast('لم أجد ملفات صوت أو فيديو', { error: true });
-    return;
-  }
-  title.textContent = `جاري إضافة ${songsCount(items.length)}`;
-  const res = await importAll(items, (p) => {
-    const f = p.total ? p.done / p.total : 0;
-    svg.querySelector('.arc').setAttribute('stroke-dashoffset', String(C * (1 - f)));
-    pct.textContent = `${p.done}/${p.total}`;
-    cur.textContent = p.current || '';
-    st.innerHTML = '';
-    st.append(h('span', 'أُضيف ', h('b', String(p.added))), h('span', 'مكرر ', h('b', String(p.skipped))));
-    if (p.failed) st.append(h('span', 'فشل ', h('b', String(p.failed))));
-  }, ctl.signal);
-  if (res.ids.length <= 25) prep.want(res.ids); // for more there is "كل المكتبة" in the settings
-  title.textContent = ctl.signal.aborted ? 'تم الإيقاف' : 'اكتمل الاستيراد 🎉';
-  cur.textContent = res.errors.length ? res.errors.slice(0, 3).join('\n') : 'أغانيك جاهزة في المكتبة.';
-  cancel.textContent = 'تم';
-  cancel.className = 'btn primary';
-  cancel.onclick = () => { ov.classList.add('hidden'); if (location.hash !== '#/library') go('#/library'); };
+  const pct = h('b', '0%'), title = h('h3', 'جاري تجهيز الملفات…'), cur = h('p', ''), st = h('div.stats'), foot = h('div.row.gap');
+  const unwatch = watch(job);
+  let off = null, state = '';
+  const leave = () => { unwatch(); if (off) off(); ov._off = null; ov.classList.add('hidden'); };
+  const draw = () => {
+    if (job.state === 'gone') { leave(); return; }
+    const on = jobs.active(job), p = jobs.part(job);
+    svg.querySelector('.arc').setAttribute('stroke-dashoffset', String(C * (1 - (on ? p || 0 : 1))));
+    pct.textContent = on ? (job.total ? `${job.done}/${job.total}` : '…') : job.bad ? '!' : '✓';
+    title.textContent = job.state === 'waiting' ? 'يستنى دوره…' : on ? (job.total ? `جاري إضافة ${songsCount(job.total)}` : 'جاري تجهيز الملفات…') : job.signal.aborted ? 'تم الإيقاف' : job.bad ? 'ما انضافتش' : 'اكتمل الاستيراد 🎉';
+    st.textContent = on ? job.stats : '';
+    cur.textContent = on ? job.text : [job.note, ...((job.result && job.result.errors) || []).slice(0, 3)].join('\n');
+    if (state === job.state) return;
+    state = job.state;
+    foot.replaceChildren(...(on ? [
+      lib.settings.bgJobs ? h('button.btn.primary', { onclick: leave }, 'كمّل في الخلفية') : null,
+      h('button.btn.ghost', { onclick: () => jobs.stop(job) }, 'إيقاف'),
+    ].filter(Boolean) : [h('button.btn.primary', { onclick: () => { leave(); if (job.result && job.result.added && location.hash !== '#/library') go('#/library'); } }, 'تم')]));
+  };
+  ov.replaceChildren(h('div.imp', h('div.ring', svg, pct), title, cur, st, foot));
+  ov.classList.remove('hidden');
+  draw();
+  off = jobs.on((j) => { if (j === job) draw(); });
+  ov._off = leave;
 }
 
 export function playAllButtons(getIds, context) {

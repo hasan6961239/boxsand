@@ -97,6 +97,9 @@ export const GROUPS = [
     { key: 'aiExplain', label: 'اشرح الأغنية' },
     { key: 'aiRecs', label: 'اقتراحات في «على ذوقي»' },
   ] },
+  { id: 'work', name: 'الشغل الطويل', icon: 'clock', items: [
+    { key: 'bgJobs', label: 'يكمّل في الخلفية', since: '2.1.0', sub: 'الصور والكلمات والأسماء تكمّل وانت تتصفح، وزر صغير فوق يوريك لوين وصلت' },
+  ] },
   { id: 'radio', name: 'الراديو', icon: 'radio', items: [
     { key: 'radioNow', label: 'اسم الأغنية اللي في المحطة' },
   ] },

@@ -599,7 +599,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
                 lineIndex = i
                 if carLyrics { updateNowPlaying() }
             }
-            let w = CarNow.index(lines.map(\.time), at: t)
+            let w = CarNow.page(lines.map(\.time), rate: Double(player.rate), at: t)
             if w != widgetLine {
                 widgetLine = w
                 if player.timeControlStatus == .playing { widgetNewLine() }
@@ -949,10 +949,10 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
     }
 
-    /// Another line is sung. iOS doesn't keep to a list of lines a few seconds apart
+    /// Other lines are sung (a page of them, see CarNow.pages). iOS doesn't keep to a list of lines a few seconds apart
     /// (Apple: "at least about 5 minutes"), so the widget is drawn again for each one,
     /// which costs nothing while دندنة is the app that plays (Apple: "Keeping a widget
-    /// up to date"). Lines close together share one drawing.
+    /// up to date").
     private func widgetNewLine() {
         guard widgetOn, widgetLyrics, widgetLineWork == nil else { return }
         let since = Date().timeIntervalSince(widgetReloaded)
@@ -1056,7 +1056,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             call.resolve([
                 "reloads": self.widgetReloads,
                 "title": n.title, "playing": n.playing, "position": n.position(at: Date()), "art": n.art?.count ?? 0,
-                "lines": list.map { ["in": $0.date.timeIntervalSinceNow, "text": $0.line, "sub": $0.sub] as [String: Any] }
+                "lines": list.map { ["in": $0.date.timeIntervalSinceNow, "text": $0.lines.map(\.text).joined(separator: "\n"), "sub": $0.lines.map(\.sub).joined(separator: "\n")] as [String: Any] }
             ])
         }
     }

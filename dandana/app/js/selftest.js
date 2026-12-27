@@ -103,9 +103,9 @@ export async function run() {
     const until = async (ok, ms = 6000) => { const end = Date.now() + ms; for (;;) { const s = await native.Audio.getState({}); if (ok(s) || Date.now() > end) return s; await sleep(250); } };
     if (native.isIOS) {
       await check('lyrics + translation on the lock / car screen', async () => {
-        const data = { synced: [{ t: 0, text: 'First line' }, { t: 3, text: 'Second line' }], plain: '', source: 'test' };
+        const data = { synced: [{ t: 0, text: 'First line' }, { t: 3, text: 'Second line' }, { t: 6, text: 'Third line' }], plain: '', source: 'test' };
         const { textHash, linesOf } = await import('./lyrics.js');
-        await lib.updateTrack(made[0], { lyricsData: data, lyricsTr: { lang: 'ar', by: 'test', of: textHash(linesOf(data)), lines: ['السطر الأول', 'السطر الثاني'] } }, { silent: true });
+        await lib.updateTrack(made[0], { lyricsData: data, lyricsTr: { lang: 'ar', by: 'test', of: textHash(linesOf(data)), lines: ['السطر الأول', 'السطر الثاني', 'السطر الثالث'] } }, { silent: true });
         await sleep(600);
         await player.playTracks(made, 0, { shuffle: false });
         const a = await until((s) => s.playing && s.shownTitle === 'First line');
@@ -119,20 +119,21 @@ export async function run() {
         await sleep(600);
         const w = await native.Audio.getWidget({});
         const [now, next] = w.lines;
-        if (!w.playing || now.text !== 'First line' || now.sub !== 'السطر الأول' || !next || next.text !== 'Second line' || next.in < 0.5 || next.in > 3) throw new Error(JSON.stringify(w));
-        return `next line in ${next.in.toFixed(1)}s, cover ${w.art} bytes`;
+        // lines 3 seconds apart come together: iOS draws a widget again about every 5 seconds at most
+        if (!w.playing || now.text !== 'First line\nSecond line' || now.sub !== 'السطر الأول\nالسطر الثاني' || !next || next.text !== 'Third line' || next.in < 2.5 || next.in > 5.5) throw new Error(JSON.stringify(w));
+        return `two lines together, the next in ${next.in.toFixed(1)}s, cover ${w.art} bytes`;
       });
-      await check('widget: drawn again for every line, not only at first', async () => {
+      await check('widget: drawn again for the next lines, not only at first', async () => {
         await player.playTracks(made, 0, { shuffle: false });
         await until((x) => x.playing && x.time > 1.2);
         const a = await native.Audio.getWidget({});
-        await until((x) => x.time > 3.2);
+        await until((x) => x.time > 5.9, 9000);
         const b = await native.Audio.getWidget({});
         await native.Audio.setOptions({ widgetLyrics: false });
         const c = await native.Audio.getWidget({});
         await native.Audio.setOptions({ widgetLyrics: true });
-        if (b.reloads <= a.reloads || a.lines[0].text !== 'First line' || b.lines[0].text !== 'Second line' || c.lines[0].text) throw new Error(JSON.stringify([a.reloads, b.reloads, a.lines, b.lines, c.lines]));
-        return `${b.reloads - a.reloads} for the second line`;
+        if (b.reloads <= a.reloads || a.lines[0].text !== 'First line\nSecond line' || b.lines[0].text !== 'Third line' || c.lines[0].text) throw new Error(JSON.stringify([a.reloads, b.reloads, a.lines, b.lines, c.lines]));
+        return `${b.reloads - a.reloads} for the third line`;
       });
       await check('widget: its buttons work', async () => {
         const a = await native.Audio.getWidget({ press: 'toggle' });
@@ -364,11 +365,14 @@ async function webChecks(check, note) {
     if (!m.on('mTabs')) return 'switched off, or the phone asks for less motion';
     const r = document.querySelector('.tab-ring').getBoundingClientRect(), t = document.querySelector('#tabs a.on .tab-ic').getBoundingClientRect();
     if (Math.abs(r.left + r.width / 2 - t.left - t.width / 2) > 2) throw new Error('the ring is off its tab');
-    // Arabic letters moved one by one must keep their joined shapes, so the word keeps its width
-    const wide = (nodes) => { const d = h('span', { style: { position: 'fixed', left: 0, top: 0, font: '700 40px -apple-system, sans-serif', whiteSpace: 'nowrap' } }, ...nodes); document.body.append(d); const w = d.getBoundingClientRect().width; d.remove(); return w; };
+    // Arabic letters moved one by one are cut out of the word itself: its width stays, and the pieces cover all of it
     for (const word of ['احذف', 'الآن', 'تنزيل', 'خلّيها']) {
-      const a = wide([word]), b = wide(m.letters(word).map((c) => h('span.lt', c)));
-      if (Math.abs(a - b) > a * 0.08) throw new Error(`${word}: ${a.toFixed(0)} → ${b.toFixed(0)}`);
+      const el = h('span', { style: { position: 'fixed', left: 0, top: 0, font: '700 40px -apple-system, sans-serif', whiteSpace: 'nowrap' } }, word);
+      document.body.append(el);
+      const a = el.getBoundingClientRect().width, parts = m.cut(el), b = el.getBoundingClientRect().width;
+      el.remove();
+      const sum = (parts || []).reduce((n, p) => n + p.box.width, 0);
+      if (!parts || parts.length !== m.letters(word).length || Math.abs(a - b) > 0.6 || Math.abs(sum - a) > a * 0.06) throw new Error(`${word}: ${a.toFixed(1)} → ${b.toFixed(1)}, ${parts && parts.map((p) => p.box.width.toFixed(1))}`);
     }
     const hj = o.hijri(new Date(2027, 1, 8));
     if (!hj || hj.m !== 9 || hj.d !== 1 || hj.y !== 1448) throw new Error('8 Feb 2027 is ' + JSON.stringify(hj));
@@ -420,7 +424,7 @@ async function webChecks(check, note) {
   } catch (e) { note(`YouTube from this machine: no (${e.code || ''} ${e.message || ''})`); }
 }
 
-/** For the widget's test on the build machine: two songs, the first with a line of lyrics every 5 seconds. */
+/** For the widget's test on the build machine: two songs, the first with a line of lyrics every 2 or 3 seconds. */
 export async function widgetDemo() {
   const { textHash, linesOf } = await import('./lyrics.js');
   const ids = [];
@@ -430,8 +434,8 @@ export async function widgetDemo() {
     ids.push(r.track.id);
     await lib.updateTrack(r.track.id, { title, artist: 'دندنة' }, { silent: true });
   }
-  const n = Array.from({ length: 48 }, (_, i) => i + 1);
-  const data = { synced: n.map((i) => ({ t: (i - 1) * 5, text: `هذا السطر رقم ${i}` })), plain: '', source: 'test' };
+  const n = Array.from({ length: 94 }, (_, i) => i + 1);
+  const data = { synced: n.map((i) => ({ t: Math.floor((i - 1) / 2) * 5 + ((i - 1) % 2) * 2, text: `هذا السطر رقم ${i}` })), plain: '', source: 'test' };
   await lib.updateTrack(ids[0], { lyricsData: data, lyricsTr: { lang: 'en', by: 'test', of: textHash(linesOf(data)), lines: n.map((i) => `This is line number ${i}`) } }, { silent: true });
   await sleep(1500);
   lib.emit('tracks');

@@ -17,7 +17,7 @@ struct CarWidgetView: View {
         VStack(spacing: 4) {
             if entry.empty {
                 nothing
-            } else if entry.line.isEmpty {
+            } else if entry.lines.isEmpty {
                 song
             } else {
                 lyrics
@@ -38,22 +38,40 @@ struct CarWidgetView: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(accent)
                 .lineLimit(1)
-            Spacer(minLength: 0)
-            Text(entry.line)
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(main)
-                .lineLimit(entry.sub.isEmpty ? 4 : 3)
-                .minimumScaleFactor(0.6)
-            if !entry.sub.isEmpty {
-                Text(entry.sub)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(soft)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.7)
+            // the biggest that fits: long lines and several lines are written smaller
+            ViewThatFits(in: .vertical) {
+                words(18, 13, rows: 4)
+                words(16, 12, rows: 3)
+                words(14, 11, rows: 2)
+                words(13, 10, rows: 1)
+                words(11, 9, rows: 1)
+                words(12, 0, rows: 1)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .multilineTextAlignment(.center)
+    }
+
+    /// The lines with their translations (small 0: without them).
+    private func words(_ big: CGFloat, _ small: CGFloat, rows: Int) -> some View {
+        VStack(spacing: big > 14 ? 6 : 3) {
+            ForEach(Array(entry.lines.enumerated()), id: \.offset) { _, l in
+                VStack(spacing: 1) {
+                    Text(l.text)
+                        .font(.system(size: big, weight: .bold))
+                        .foregroundStyle(main)
+                        .lineLimit(rows)
+                        .minimumScaleFactor(0.6)
+                    if small > 0 && !l.sub.isEmpty {
+                        Text(l.sub)
+                            .font(.system(size: small, weight: .medium))
+                            .foregroundStyle(soft)
+                            .lineLimit(max(1, rows - 1))
+                            .minimumScaleFactor(0.7)
+                    }
+                }
+            }
+        }
     }
 
     private var song: some View {

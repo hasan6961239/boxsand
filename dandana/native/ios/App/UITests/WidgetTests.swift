@@ -93,38 +93,57 @@ final class WidgetTests: HomeScreenTests {
         addWidget(search: "دندنة", shots: "")
     }
 
-    // the demo's words change every 5 seconds
+    // the demo has a line every 2 or 3 seconds, which the widget shows a few at a time
     func test2Lyrics() {
         settle(2)
         XCTAssertTrue(text("السطر رقم").waitForExistence(timeout: 25), "the line being sung is on the widget")
         shot("7-line")
-        sleep(6)
+        sleep(8)
         shot("8-next-line")
         dump("8-next-line")
     }
 
-    /// The line keeps up with the song for more than a minute, not only at first.
+    /// The numbers of the lines on the widget now, in one look at the screen.
+    func shown() -> [Int] {
+        guard let all = try? home.snapshot(), let re = try? NSRegularExpression(pattern: "رقم (\\d+)") else { return [] }
+        var out = Set<Int>()
+        func walk(_ e: XCUIElementSnapshot) {
+            for m in re.matches(in: e.label, range: NSRange(e.label.startIndex..., in: e.label)) {
+                if let r = Range(m.range(at: 1), in: e.label), let n = Int(e.label[r]) { out.insert(n) }
+            }
+            e.children.forEach(walk)
+        }
+        walk(all)
+        return out.sorted()
+    }
+
+    /// When line `n` of the demo is sung.
+    func sung(_ n: Int) -> Double { Double((n - 1) / 2 * 5 + (n - 1) % 2 * 2) }
+
+    /// For more than a minute: every line is seen, and the widget changes no faster than a real iPhone allows.
     func test2Steady() {
-        let line = text("السطر رقم")
-        XCTAssertTrue(line.waitForExistence(timeout: 20))
-        var got: [(at: Date, n: Int)] = []
+        XCTAssertTrue(text("السطر رقم").waitForExistence(timeout: 20))
+        var got: [(at: Date, lines: [Int])] = []
         let from = Date()
         while Date().timeIntervalSince(from) < 75 {
-            let digits = line.exists ? line.label.components(separatedBy: "رقم").last?.split(whereSeparator: { !$0.isNumber }).first : nil
-            if let d = digits, let n = Int(d), got.last?.n != n {
-                got.append((Date(), n))
-                print("STEADY \(String(format: "%.1f", Date().timeIntervalSince(from)))s line \(n)")
+            let l = shown()
+            if !l.isEmpty, got.last?.lines != l {
+                got.append((Date(), l))
+                print("STEADY \(String(format: "%.1f", Date().timeIntervalSince(from)))s lines \(l)")
             }
-            usleep(250_000)
+            usleep(200_000)
         }
         shot("8b-steady")
-        guard let a = got.first, let b = got.last else { return XCTFail("no line was read") }
-        // a line every 5 seconds: how far behind the last one came, against the first change
-        let base = got.count > 1 ? got[1] : a
-        let late = got.dropFirst().map { $0.at.timeIntervalSince(base.at) - Double($0.n - base.n) * 5 }
-        print("STEADY latest by \(String(format: "%.1f", late.max() ?? 0))s, \(got.count) lines seen of \(b.n - a.n + 1)")
-        XCTAssertGreaterThanOrEqual(b.n - a.n, 12, "the line goes on changing")
-        XCTAssertLessThan(Date().timeIntervalSince(b.at), 9, "the last line is not an old one")
+        guard got.count > 2, let a = got.first?.lines.first, let b = got.last?.lines.last else { return XCTFail("the lines don't change") }
+        let seen = Set(got.flatMap(\.lines)), missed = (a...b).filter { !seen.contains($0) }
+        // how far behind each page came, against the first change
+        let late = got.dropFirst().map { $0.at.timeIntervalSince(got[1].at) - (sung($0.lines[0]) - sung(got[1].lines[0])) }
+        let gaps = zip(got.dropFirst(2), got.dropFirst()).map { sung($0.lines[0]) - sung($1.lines[0]) }
+        print("STEADY \(seen.count) lines seen of \(b - a + 1), missed \(missed), \(got.count) pages, at least \(gaps.min() ?? 0)s apart, latest by \(String(format: "%.1f", late.max() ?? 0))s")
+        XCTAssertGreaterThanOrEqual(b - a, 24, "the lines go on changing")
+        XCTAssertTrue(missed.isEmpty, "every line is seen, missed \(missed)")
+        XCTAssertGreaterThanOrEqual(gaps.min() ?? 0, 5, "no page is shorter than what a real iPhone draws")
+        XCTAssertLessThan(Date().timeIntervalSince(got[got.count - 1].at), 12, "the last lines are not old ones")
     }
 
     func test3Buttons() {

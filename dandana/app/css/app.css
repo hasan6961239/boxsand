@@ -85,6 +85,51 @@ body.reels-mode #tabs a.on { color: #fff; }
 .section-head h2 { font-size: 20px; }
 .section-head a, .section-head button { color: var(--accent); font-size: 14px; font-weight: 600; }
 
+/* ------------------------------------------------------------ long work: the small button on top, its list and window */
+#jobs {
+  position: fixed; z-index: 28; top: calc(var(--safe-t) + 5px); left: 50%; transform: translateX(-50%);
+  height: 34px; max-width: calc(100vw - 32px); padding: 0 13px 0 9px; border-radius: 17px;
+  background: color-mix(in srgb, var(--card-2) 88%, transparent); border: 1px solid var(--line); color: var(--text);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5); backdrop-filter: blur(20px) saturate(1.5);
+  box-shadow: 0 5px 18px rgba(0, 0, 0, .28); font-size: 13px; font-weight: 700; animation: jobIn .3s cubic-bezier(.2, .9, .3, 1.2) both;
+}
+#jobs::before { content: ''; position: absolute; inset: -6px -8px; } /* easier to hit */
+#jobs:active { transform: translateX(-50%) scale(.95); }
+@keyframes jobIn { from { opacity: 0; transform: translate(-50%, -14px) scale(.9); } }
+.jin { display: flex; align-items: center; gap: 7px; height: 100%; }
+.jlabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#jobs[data-state="ready"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+#jobs[data-state="ready"] .jring { color: inherit; }
+#jobs.dot::after { content: ''; position: absolute; top: -2px; inset-inline-end: 3px; width: 10px; height: 10px; border-radius: 50%; background: var(--rose); border: 2px solid var(--bg); }
+body.has-jobs #view { padding-top: calc(var(--safe-t) + 46px); }
+body.reels-mode.has-jobs #view { padding-top: 0; }
+body.reels-mode #jobs { left: auto; right: 12px; transform: none; padding: 0 7px; background: rgba(0, 0, 0, .5); color: #fff; }
+body.reels-mode #jobs .jlabel { display: none; }
+.jring { width: 20px; height: 20px; flex: none; color: var(--accent); }
+.jring svg { width: 100%; height: 100%; display: block; transform: rotate(-90deg); fill: none; stroke: currentColor; stroke-width: 3.4; stroke-linecap: round; }
+.jring circle:first-child { opacity: .25; }
+.jring .a { transition: stroke-dashoffset .4s; }
+.jring.free svg { animation: jspin 1.1s linear infinite; }
+@keyframes jspin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+.jrow { padding: 14px 2px; border-bottom: 1px solid var(--line); }
+.jrow:last-child { border-bottom: 0; }
+.jrow small { display: block; font-size: 13px; color: var(--muted); }
+.jrow small:empty { display: none; }
+.jicon { position: relative; width: 44px; height: 44px; flex: none; display: grid; place-items: center; }
+.jicon .jring { position: absolute; inset: 0; width: 44px; height: 44px; }
+.jicon .jring svg { stroke-width: 2.2; }
+.jicon .ic { width: 20px; height: 20px; }
+.jpct { font-size: 15px; font-variant-numeric: tabular-nums; }
+.jacts { display: flex; gap: 8px; margin: 10px 54px 0 0; }
+[dir="ltr"] .jacts { margin: 10px 0 0 54px; }
+.dialog p.jcount { font-size: 20px; font-weight: 800; color: var(--text); margin: 0; font-variant-numeric: tabular-nums; }
+.dialog p.jcount:empty, .dialog p.jstats:empty { display: none; }
+.dialog p.jstats { margin: 12px 0 0; font-weight: 700; color: var(--text); font-size: 14px; }
+.dialog p.jline { margin: 8px 0 16px; font-size: 13px; min-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dialog p.jline.big { white-space: normal; font-size: 16px; font-weight: 700; color: var(--text); margin-top: 0; }
+.jwin .bar { margin-top: 12px; }
+.jfoot .btn { padding-inline: 10px; }
+
 /* ------------------------------------------------------------ tabs */
 #tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
@@ -447,7 +492,8 @@ label.field > span { display: block; font-size: 13px; color: var(--muted); margi
 .imp .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .imp .ring b { position: absolute; inset: 0; display: grid; place-items: center; font-size: 22px; font-variant-numeric: tabular-nums; }
 .imp h3 { font-size: 19px; margin-bottom: 6px; }
-.imp p { color: var(--muted); font-size: 13.5px; min-height: 40px; word-break: break-word; }
+.imp p { color: var(--muted); font-size: 13.5px; min-height: 40px; word-break: break-word; white-space: pre-line; }
+.imp .row { justify-content: center; }
 .imp .stats { display: flex; justify-content: center; gap: 16px; margin: 12px 0 18px; font-size: 13px; color: var(--muted); }
 .imp .stats b { color: var(--text); }
 
@@ -624,7 +670,7 @@ a.set-row { color: inherit; text-decoration: none; }
 
 /* a setting with a number */
 .set-row.ranged { display: block; }
-.set-row.ranged[hidden] { display: none; }
+[hidden] { display: none !important; }
 .set-top { display: flex; align-items: center; gap: 12px; }
 .set-row.ranged input[type=range] { width: 100%; height: 28px; margin: 6px 0 0; accent-color: var(--accent); }
 
@@ -654,8 +700,9 @@ a.set-row { color: inherit; text-decoration: none; }
 .leap .well { inset: auto 2% -6% 2%; height: 26%; border-radius: 50%; background: radial-gradient(closest-side, rgba(0, 0, 0, .75) 30%, rgba(0, 0, 0, .35) 65%, transparent); opacity: 0; }
 
 /* letters that move one by one */
-.lt { display: inline-block; white-space: pre; will-change: transform; }
-.btn > .hopping { display: inline-block; white-space: nowrap; text-align: center; }
+.cut { display: inline-block; position: relative; white-space: nowrap; }
+.cut .ghost { visibility: hidden; }
+.lt { position: absolute; inset: 0; white-space: pre; will-change: transform; pointer-events: none; }
 
 /* the delete button */
 .btn.gulping { overflow: visible; gap: 9px; background: var(--danger); color: #fff; pointer-events: none; transition: background .2s, color .2s; }

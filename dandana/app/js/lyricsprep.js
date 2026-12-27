@@ -10,7 +10,8 @@ import * as ai from './ailyrics.js';
 import * as claude from './claude.js';
 import { getLyrics, lyricsOf, translationFor, linesOf, textHash, isForeign } from './lyrics.js';
 import { player } from './player.js';
-import { canSpell, needsSpelling, spell } from './spell.js';
+import { BATCH as SPELL, canSpell, needsSpelling, spell } from './spell.js';
+import { back, orStop, stopped, timesAway } from './turns.js';
 import { sleep, toast } from './util.js';
 
 const AI_MAX_VIDEO = 80 * 1024 * 1024; // bigger clips would have to be decoded in memory first
@@ -34,7 +35,7 @@ export async function translateLines(meta, lines, opts = {}) {
   }
   if (!map) {
     if (!lib.key('geminiKey')) throw new Error('الترجمة تحتاج مفتاح Claude (أو Gemini) من الإعدادات');
-    map = await ai.translateNumbered(meta, numbered); by = 'Gemini';
+    map = await ai.translateNumbered(meta, numbered, opts); by = 'Gemini';
   }
   const of = new Map(uniq.map((l, i) => [l, map.get(i + 1) || '']));
   if (![...of.values()].some(Boolean)) throw new Error('الترجمة وصلت فاضية — جرّب مرة ثانية');
@@ -43,7 +44,8 @@ export async function translateLines(meta, lines, opts = {}) {
 
 /** Translate a library song's lyrics and save them with it. */
 export function translateTrack(id, opts) {
-  if (translating.has(id)) return translating.get(id);
+  // (the job that asked may be stopped: then ask again for whoever still wants it)
+  if (translating.has(id)) return translating.get(id).catch((e) => { if (e.aborted && !(opts && opts.signal && opts.signal.aborted)) return translateTrack(id, opts); throw e; });
   const p = (async () => {
     const t = lib.tracks.get(id);
     const data = lyricsOf(t);
@@ -63,38 +65,49 @@ export const needsTranslation = (t) => { const d = lyricsOf(t); return !!d && is
 
 // ---------------------------------------------------------------- one song
 
+const going = new Map(); // song → the work on it, so two jobs never ask for the same song
+
 /**
  * Lyrics, timing and translation for one song, as far as the keys allow.
- * Returns {lyrics, translated, usedAI, error}.
+ * Returns {lyrics, translated, usedAI, error}. Its AI requests wait for their turn.
  */
-export async function prepare(id, { useAI = true, translate = true } = {}) {
+export async function prepare(id, opts = {}) {
+  while (going.has(id)) await orStop(going.get(id).catch(() => {}), opts.signal);
+  const p = one(id, opts);
+  going.set(id, p);
+  try { return await p; } finally { going.delete(id); }
+}
+
+async function one(id, { useAI = true, translate = true, signal } = {}) {
+  const bg = { signal, bg: true };
   const out = { lyrics: false, translated: false, usedAI: false, error: null };
   let t = lib.tracks.get(id);
   if (!t) return out;
-  const look = () => getLyrics({ trackId: id, title: t.title, artist: t.artist, duration: t.duration });
+  const look = () => orStop(getLyrics({ trackId: id, title: t.title, artist: t.artist, duration: t.duration }), signal);
   let data = await look();
   if (!data && canSpell() && lib.tracks.has(id) && needsSpelling(t)) {
     // ask once with the other spelling too; the songs that come next go in the same question
     try {
-      await spell([...new Set([id, ...queue, ...notReady().map((x) => x.id)])].map((x) => lib.tracks.get(x)).filter((x) => x && !lyricsOf(x) && needsSpelling(x)).slice(0, 50));
+      await spell([...new Set([id, ...queue, ...notReady().map((x) => x.id)])].map((x) => lib.tracks.get(x)).filter((x) => x && !lyricsOf(x) && needsSpelling(x)).slice(0, SPELL), { signal });
       if (lib.altOf(t)?.title) data = await look();
-    } catch (e) { if (e.limit || e.badKey) console.warn('spelling', e); }
+    } catch (e) { if (e.aborted) throw e; console.warn('spelling', e); } // it goes on with the written name
   }
   t = lib.tracks.get(id);
   if (!t) return out;
   const listen = useAI && ai.hasAI() && (t.kind !== 'video' || (t.size || 0) <= AI_MAX_VIDEO);
   if (!data && listen && !t.aiNoLyrics) {
     out.usedAI = true;
-    try { data = await ai.transcribe(id); } catch (e) { out.error = e; }
+    try { data = await ai.transcribe(id, null, bg); } catch (e) { out.error = e; }
   } else if (data && (!data.synced || data.near) && listen && lib.key('geminiKey') && !t.timingTried) {
     // words without timing (or timed for another recording) can't follow the song or show in the car: let the AI time them
     out.usedAI = true;
-    try { data = await ai.transcribe(id, null, { known: (data.plain || '').slice(0, 8000) }); } catch (e) { if (e.limit || e.badKey) out.error = e; }
+    try { data = await ai.transcribe(id, null, { ...bg, known: (data.plain || '').slice(0, 8000) }); } catch (e) { if (e.limit || e.badKey || e.aborted) out.error = e; }
     if (!out.error && lib.tracks.has(id)) await lib.updateTrack(id, { timingTried: true }, { silent: true });
   }
+  if (signal && signal.aborted) throw stopped();
   out.lyrics = !!data;
   if (data && translate && canTranslate() && lib.tracks.has(id) && needsTranslation(lib.tracks.get(id))) {
-    try { await translateTrack(id); out.translated = true; } catch (e) { out.error = out.error || e; }
+    try { await translateTrack(id, bg); out.translated = true; } catch (e) { out.error = out.error || e; }
   }
   return out;
 }
@@ -137,7 +150,7 @@ async function pump() {
         tried.delete(id);
         if (!told) { told = true; toast('الكلمات: ' + r.error.message, { error: true, ms: 6000 }); }
       }
-      await sleep(r.usedAI ? 4000 : 400); // stay under the free per-minute limits
+      await sleep(400);
     }
   } finally { running = false; }
 }
@@ -159,28 +172,46 @@ export function init() {
 
 export const notReady = () => lib.list().filter((t) => !ready(t) && !(t.aiNoLyrics && !lyricsOf(t)));
 
-/** Every song that still misses lyrics or translation. onProgress({done,total,ok,translated,failed,current,error}). */
+/**
+ * Every song that still misses lyrics or translation. onProgress({done,total,ok,translated,failed,current,note}).
+ * Returns the same, with `error` when it stopped before the end. Songs already
+ * done stay done, so starting again goes on from there.
+ */
 export async function batch(onProgress, signal) {
   const todo = notReady();
-  const st = { done: 0, total: todo.length, ok: 0, translated: 0, failed: 0, current: '', error: '' };
+  const st = { done: 0, total: todo.length, ok: 0, translated: 0, failed: 0, current: '', note: '', error: '' };
+  const tell = () => onProgress && onProgress({ ...st });
+  const on = () => !(signal && signal.aborted);
   let limits = 0;
-  for (const t of todo) {
-    if (signal && signal.aborted) break;
-    st.current = t.title;
-    onProgress && onProgress({ ...st });
-    const r = await prepare(t.id).catch((e) => ({ error: e }));
+  for (let i = 0; i < todo.length && on(); i++) {
+    const t = todo[i];
+    st.current = t.title; st.note = '';
+    tell();
+    let r = {};
+    if (lib.tracks.has(t.id) && !ready(t)) { // (the song playing may have been done meanwhile)
+      for (let again = 0; again < 3; again++) {
+        const was = timesAway();
+        r = await prepare(t.id, { signal }).catch((e) => ({ error: e }));
+        if (!on() || !r.error || r.error.limit || r.error.badKey || was === timesAway()) break;
+        await back(signal).catch(() => {}); // the phone slept or lost the connection in the middle: ask again
+      }
+    } else r.lyrics = true;
+    if (!on()) break;
+    if (r.error && r.error.badKey) { st.error = r.error.message; break; }
+    if (r.error && r.error.limit) {
+      if (++limits >= 3) { st.error = r.error.message; break; }
+      st.note = 'وصلنا حد الاستعمال، ننتظرو دقيقة';
+      tell();
+      await orStop(sleep(62000), signal).catch(() => {});
+      i--; // the same song again
+      continue;
+    }
+    limits = 0;
     if (r.lyrics) st.ok++; else st.failed++;
     if (r.translated) st.translated++;
     st.done++;
-    if (r.error && r.error.badKey) { st.error = r.error.message; break; }
-    if (r.error && r.error.limit) {
-      if (++limits >= 3) { st.error = r.error.message + '. الباقي يتكمّل لما تضغط الزر مرة ثانية.'; break; }
-      st.current = 'ننتظر دقيقة (حد الاستعمال)…';
-      onProgress && onProgress({ ...st });
-      for (let i = 0; i < 62 && !(signal && signal.aborted); i++) await sleep(1000);
-    } else { limits = 0; if (r.usedAI) await sleep(4000); }
   }
-  st.current = '';
-  onProgress && onProgress({ ...st });
+  st.current = ''; st.note = '';
+  tell();
   return st;
 }

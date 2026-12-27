@@ -13,10 +13,12 @@ import * as covers from './covers.js';
 import * as occasions from './occasions.js';
 import { GROUPS, all, feature } from './features.js';
 import { ICONS, thumb } from './appicons.js';
+import * as jobs from './jobs.js';
+import { show } from './jobsui.js';
 import { fixNamesFlow } from './claudeui.js';
 import { VERSION } from './version.js';
 import { player } from './player.js';
-import { runRestore, go } from './ui.js';
+import { runRestore, restoreAgain, go } from './ui.js';
 import { page, head } from './views.js';
 import { h, ic, btn, iconBtn, toast, sheet, actionSheet, confirmDialog, emptyState, debounce, fmtBytes, songsCount, norm, spinner } from './util.js';
 
@@ -98,9 +100,11 @@ function playPage(p) {
 
 function lyricsPage(p) {
   const left = prep.notReady().length;
+  const start = left || jobs.find('lyrics') ? btn(null, 'ابدأ', lyricsFlow, 'sm primary') : null;
   p.append(...group(null,
-    h('div.set-row', ic('library'), h('div.lbl', h('b', 'جهّز كل المكتبة'), h('small', left ? `${songsCount(left)} ناقصة كلمات أو ترجمة` : 'كل الأغاني جاهزة ✓')),
-      left ? btn(null, 'ابدأ', runLyricsBatch, 'sm primary') : null)));
+    follow(h('div.set-row', ic('library'), h('div.lbl', h('b', 'جهّز كل المكتبة'), h('small')), start), 'lyrics',
+      () => { const n = prep.notReady().length; return n ? `${songsCount(n)} ناقصة كلمات أو ترجمة` : 'كل الأغاني جاهزة ✓'; }, start),
+    row('bgJobs')));
   p.append(...group(null, ...['lyrLang', 'aiAuto', 'trAuto', 'bothNames', 'aiProvider'].map((k) => row(k))));
   if (!ai.hasAI()) p.append(h('p.set-note', 'باش دندنة تسمع الأغنية وتكتب كلماتها تحتاج مفتاح Gemini أو Groq. ', h('a', { href: '#/settings/keys' }, 'المفاتيح')));
 }
@@ -112,12 +116,15 @@ function songsPage(p) {
       row('autoInbox')));
     if (backup.canPick) p.append(...group('نسخة دائمة من أغانيك', backupRow()));
   }
-  const m = covers.missing();
+  const without = () => {
+    const m = covers.missing();
+    return m.songs || m.artists ? [m.songs ? `${songsCount(m.songs)} بلا صورة` : '', m.artists ? `${m.artists} فنان بلا صورة` : ''].filter(Boolean).join('، ') : 'كلها عندها صور ✓';
+  };
   p.append(...group('الصور',
-    line('image', 'صور الأغاني والفنانين', m.songs || m.artists ? [m.songs ? `${songsCount(m.songs)} بلا صورة` : '', m.artists ? `${m.artists} فنان بلا صورة` : ''].filter(Boolean).join('، ') : 'كلها عندها صور ✓', async () => { (await import('./coversui.js')).coversFlow(); }),
+    follow(line('image', 'صور الأغاني والفنانين', ' ', async () => { (await import('./coversui.js')).coversFlow(); }), 'covers', without),
     row('autoArt')));
   p.append(...group('الأسماء',
-    claude.hasClaude() && lib.settings.aiNames ? line('sparkle', 'رتّب أسماء المكتبة', 'Claude يقترح، وانت تختار', () => fixNamesFlow()) : null,
+    claude.hasClaude() && lib.settings.aiNames ? follow(line('sparkle', 'رتّب أسماء المكتبة', ' ', () => fixNamesFlow()), 'names', () => 'Claude يقترح، وانت تختار') : null,
     line('edit', 'صلّح الأسماء المشوّهة', 'اللي تظهر برموز مثل ÚãÑæ', async () => {
       const n = await lib.repairNames();
       lib.emit('tracks');
@@ -287,7 +294,7 @@ function backupRow() {
       btn('folder', on ? 'غيّر المجلد' : 'اختار المجلد', pick, on ? 'sm' : 'sm primary'),
       ...(on ? [
         btn('refresh', 'انسخ الآن', async () => { const r = await backup.sync(); toast(r && !r.failed ? (r.copied ? `انتسخت ${songsCount(r.copied)} ✓` : 'كل شي منسوخ ✓') : backup.status.error || 'ما كملتش النسخة', { error: !r || !!r.failed }); }, 'sm'),
-        btn('download', 'رجّع منه', back, 'sm'),
+        btn('download', 'رجّع منه', restoreAgain, 'sm'),
         btn('close', 'أوقفها', async () => { if (await confirmDialog('نوقفو النسخ لهذا المجلد؟ الأغاني اللي فيه تبقى فيه.', { ok: 'أوقفها' })) { await backup.forget(); draw(); } }, 'sm ghost'),
       ] : []));
   };
@@ -302,33 +309,40 @@ function backupRow() {
     } finally { backup.close(r); }
     backup.sync();
   };
-  const back = async () => {
-    let r;
-    try { r = await backup.reopen(); } catch { toast('ما قدرنا نفتح المجلد — اختاره من جديد', { error: true }); return; }
-    try {
-      const n = backup.missing(r).length;
-      if (!n) toast('كل أغاني المجلد موجودة عندك ✓'); else await runRestore(r);
-    } finally { backup.close(r); }
-  };
   const off = backup.onStatus(() => { if (el.isConnected) draw(); else off(); });
   draw();
   return el;
 }
 
-function runLyricsBatch() {
+/** Lyrics and translation for every song that misses them, behind the screen. Starting again goes on from there. */
+export function lyricsFlow() {
+  const old = jobs.find('lyrics');
+  if (old && jobs.active(old)) return show(old);
+  if (!prep.notReady().length) { if (old) jobs.drop(old); return toast('كل الأغاني جاهزة ✓'); }
   if (!ai.hasAI() && !prep.canTranslate()) toast('بدون مفتاح ذكاء اصطناعي ندوّرو على الكلمات في الإنترنت بس', { ms: 5000 });
-  const ctl = new AbortController();
-  const bar = h('div.bar', h('i'));
-  const line = h('p.muted', { style: { fontSize: '13px', minHeight: '38px' } }, 'يبدأ…');
-  const stats = h('p', { style: { fontWeight: '700' } }, '');
-  const stopBtn = h('button.btn.wide', { onclick: () => ctl.abort() }, 'إيقاف');
-  sheet(() => h('div.dialog', stats, bar, line, h('div.row.gap', stopBtn)), { title: 'كلمات وترجمة كل الأغاني', onClose: () => ctl.abort() });
-  prep.batch((st) => {
-    bar.firstChild.style.width = (st.total ? (st.done / st.total) * 100 : 100) + '%';
-    stats.textContent = `${st.done} من ${st.total} · كلمات ${st.ok} · ترجمة ${st.translated} · بدون كلمات ${st.failed}`;
-    line.textContent = st.current ? `الآن: ${st.current}` : (st.error || (st.total ? 'انتهى ✓' : 'كل الأغاني جاهزة ✓'));
-    if (!st.current) stopBtn.textContent = 'تم';
-  }, ctl.signal);
+  return show(jobs.start('lyrics', { title: 'كلمات وترجمة كل الأغاني', run: async (job) => {
+    const say = (st) => [st.ok ? `كلمات ${st.ok}` : '', st.translated ? `ترجمة ${st.translated}` : '', st.failed ? `بدون كلمات ${st.failed}` : ''].filter(Boolean).join(' · ');
+    const st = await prep.batch((x) => job.tell({ done: x.done, total: x.total, text: x.note || x.current, stats: say(x) }), job.signal);
+    if (st.error) return { state: 'paused', note: `${st.error}. الباقي يتكمّل بعدين` };
+    if (job.signal.aborted) return st.done ? { state: 'done', note: `وقفنا. ${say(st)}` } : { state: 'gone' };
+    return { state: 'done', note: `خلصنا ✓ ${say(st)}` };
+  } }));
+}
+
+/** Keeps the small text of a row (and its button) in step with the job behind it. */
+function follow(el, kind, idle, button) {
+  const text = el.querySelector('small'), first = button && button.textContent;
+  let shown = false;
+  const tell = () => {
+    const j = jobs.find(kind), p = j && jobs.part(j);
+    text.textContent = !j ? idle() : jobs.active(j) ? `شغّال توا${p == null ? '' : `: ${Math.floor(p * 100)}%`}` : j.note || idle();
+    if (button) button.querySelector('span').textContent = j && jobs.active(j) ? 'شوف' : j && j.state === 'paused' ? 'كمّل' : first;
+    if (button) button.hidden = !j && !prep.notReady().length; // nothing left to do
+  };
+  tell();
+  const off = jobs.on((j) => { if (shown && !document.contains(el)) off(); else if (j.kind === kind) tell(); });
+  requestAnimationFrame(() => { shown = document.contains(el); });
+  return el;
 }
 
 async function exportBackup() {

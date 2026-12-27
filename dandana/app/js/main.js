@@ -18,6 +18,7 @@ import * as vault from './vault.js';
 import * as backup from './backup.js';
 import * as lyricFiles from './lyricfiles.js';
 import * as prep from './lyricsprep.js';
+import * as jobsui from './jobsui.js';
 import * as covers from './covers.js';
 import { settings } from './settings.js';
 import * as motion from './motion.js';
@@ -159,6 +160,7 @@ async function boot() {
 
   lib.on('deleted', (ids) => player.dropDeleted(ids));
   prep.init();
+  jobsui.init().catch((e) => console.error('jobs', e));
   covers.init();
   api.onDownloads(updateBadge);
   api.restoreDownloads().catch(console.error);

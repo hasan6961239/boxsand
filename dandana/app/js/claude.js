@@ -7,6 +7,7 @@
 // first time one of these is used. Requests go straight from the device to
 // api.anthropic.com.
 import * as lib from './library.js';
+import { steady, turn } from './turns.js';
 import { norm } from './util.js';
 
 export const MODEL = 'claude-opus-5-5';
@@ -57,8 +58,9 @@ function checkStop(msg) {
   if (msg.stop_reason === 'max_tokens') throw new Error('الرد طلع أطول من اللازم — جرّب بعدد أقل');
 }
 
-/** One request whose answer must match `schema`. Returns the parsed object. */
-async function askJSON({ system, content, schema, effort = 'low', signal }) {
+/** One request whose answer must match `schema`. Returns the parsed object. bg: behind the screen, it waits for its turn. */
+async function askJSON({ system, content, schema, effort = 'low', signal, bg }) {
+  if (bg) return turn('claude', () => askJSON({ system, content, schema, effort, signal }), signal);
   const c = await getClient();
   try {
     const msg = await c.beta.messages.parse({
@@ -130,21 +132,23 @@ const NAMES_SCHEMA = obj({
 /**
  * Proposed name fixes for `tracks`, asked in batches.
  * Returns [{t, title, artist, album}] for songs where something changes.
+ * onPart(songs looked at, their fixes) after every answer, so nothing is lost when it stops.
  */
-export async function suggestNames(tracks, { onProgress, signal } = {}) {
-  const BATCH = 60;
+export async function suggestNames(tracks, { onProgress, onPart, signal, bg } = {}) {
+  const BATCH = 40;
   const out = [];
   for (let i = 0; i < tracks.length; i += BATCH) {
     const part = tracks.slice(i, i + BATCH);
     const lines = part.map((t, k) => [k + 1, t.fileName, t.title, t.artist, t.album].map(clean).join('\t')).join('\n');
-    const r = await askJSON({
+    const r = await steady(() => askJSON({
       system: NAMES_SYSTEM,
       content: `Number\tFile\tTitle\tArtist\tAlbum\n${lines}`,
       schema: NAMES_SCHEMA,
       effort: 'low',
       signal,
-    });
-    const seen = new Set();
+      bg,
+    }), signal);
+    const seen = new Set(), from = out.length;
     for (const f of r.fixes || []) {
       const t = part[f.n - 1];
       if (!t || seen.has(t.id)) continue;
@@ -152,6 +156,7 @@ export async function suggestNames(tracks, { onProgress, signal } = {}) {
       const fix = { t, title: clean(f.title) || t.title, artist: clean(f.artist), album: clean(f.album) };
       if (fix.title !== (t.title || '') || fix.artist !== (t.artist || '') || fix.album !== (t.album || '')) out.push(fix);
     }
+    onPart && onPart(part, out.slice(from));
     onProgress && onProgress(Math.min(tracks.length, i + BATCH), tracks.length);
   }
   return out;
@@ -170,8 +175,8 @@ export const SPELL_LINES = (tracks) => tracks.map((t, k) => [k + 1, t.title, t.a
 const SPELL_SCHEMA = obj({ songs: { type: 'array', items: obj({ n: { type: 'integer' }, title: { type: 'string' }, artist: { type: 'string' } }) } });
 
 /** Map(line number → {title, artist}) in the other script. */
-export async function otherSpelling(tracks, { signal } = {}) {
-  const r = await askJSON({ system: SPELL_SYSTEM, content: SPELL_LINES(tracks), schema: SPELL_SCHEMA, effort: 'low', signal });
+export async function otherSpelling(tracks, { signal, bg } = {}) {
+  const r = await askJSON({ system: SPELL_SYSTEM, content: SPELL_LINES(tracks), schema: SPELL_SCHEMA, effort: 'low', signal, bg });
   return new Map((r.songs || []).map((x) => [x.n, { title: clean(x.title), artist: clean(x.artist) }]));
 }
 
@@ -180,12 +185,12 @@ Return the numbers of the lines where the catalogue entry is the same song by th
 const SAME_SCHEMA = obj({ same: { type: 'array', items: { type: 'integer' } } });
 
 /** pairs: [{t, found: {title, artist, album}}] → Set of indexes that are the same song. */
-export async function sameSongs(pairs, { signal } = {}) {
+export async function sameSongs(pairs, { signal, bg } = {}) {
   const out = new Set();
   for (let i = 0; i < pairs.length; i += 80) {
     const part = pairs.slice(i, i + 80);
     const lines = part.map((p, k) => [k + 1, p.t.title, p.t.artist, p.found.title, p.found.artist, p.found.album].map(clean).join('\t')).join('\n');
-    const r = await askJSON({ system: SAME_SYSTEM, content: `Number\tTitle\tArtist\tFound title\tFound artist\tFound album\n${lines}`, schema: SAME_SCHEMA, effort: 'low', signal });
+    const r = await askJSON({ system: SAME_SYSTEM, content: `Number\tTitle\tArtist\tFound title\tFound artist\tFound album\n${lines}`, schema: SAME_SCHEMA, effort: 'low', signal, bg });
     for (const n of r.same || []) if (part[n - 1]) out.add(i + n - 1);
   }
   return out;
@@ -230,7 +235,7 @@ const LANGS = { ar: 'Arabic (simple Modern Standard Arabic)', en: 'English' };
 const LINES_SCHEMA = obj({ lines: { type: 'array', items: obj({ n: { type: 'integer' }, ar: { type: 'string' } }) } });
 
 /** Arabic for numbered lyric lines ("1. …"), shown under each line. Returns Map(n → text). */
-export async function translateNumbered({ title, artist }, numbered, { signal } = {}) {
+export async function translateNumbered({ title, artist }, numbered, { signal, bg } = {}) {
   const r = await askJSON({
     system: `You translate song lyrics for the listeners of a music app; the translation is shown under each line while the song plays.
 Translate every numbered line into ${LANGS.ar}. Give each line's meaning naturally rather than word for word, short enough to read while it is sung, and keep names as they are.
@@ -239,6 +244,7 @@ Return one item per line with its number. If a line is only sounds ("la la", "oh
     schema: LINES_SCHEMA,
     effort: 'low',
     signal,
+    bg,
   });
   return new Map((r.lines || []).map((x) => [x.n, clean(x.ar)]));
 }

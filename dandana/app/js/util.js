@@ -328,6 +328,6 @@ export function emptyState(iconName, title, text, action) {
 export function fetchTimeout(url, opts = {}, ms = 15000) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), ms);
-  if (opts.signal) opts.signal.addEventListener('abort', () => ctl.abort());
+  if (opts.signal) { if (opts.signal.aborted) ctl.abort(); else opts.signal.addEventListener('abort', () => ctl.abort(), { once: true }); }
   return fetch(url, { ...opts, signal: ctl.signal }).finally(() => clearTimeout(t));
 }

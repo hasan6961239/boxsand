@@ -36,6 +36,7 @@ export const DEFAULTS = {
   lyrLang: 'both', // both | ar | orig
   bothNames: true,
   autoArt: true,
+  bgJobs: true,
   carLyrics: true,
   voiceFirst: true,
   carButtons: 'tracks',
