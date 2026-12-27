@@ -107,8 +107,10 @@ jobs:
           xcrun simctl install "$DEV" "$APP"
           xcrun simctl spawn "$DEV" log stream --style compact --level debug --predicate 'process == "App"' > "$RUNNER_TEMP/check/app.log" 2>&1 &
           LOGPID=$!
+          # the first web page in a fresh simulator can take half a minute to start
           xcrun simctl launch "$DEV" ly.dandana.app
-          sleep 25
+          for i in $(seq 1 45); do grep -q "didFinishLoadForFrame" "$RUNNER_TEMP/check/app.log" && break; sleep 2; done
+          sleep 8
           xcrun simctl io "$DEV" screenshot "$RUNNER_TEMP/check/1-home.png"
           # self-test: started by a launch argument (a dandana:// link would ask "Open in …?")
           xcrun simctl terminate "$DEV" ly.dandana.app || true

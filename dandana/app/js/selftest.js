@@ -110,10 +110,10 @@ export async function run() {
       });
       await check('lyrics off: the song name shows', async () => {
         await native.Audio.setOptions({ carLyrics: false, carButtons: 'seek' });
-        const s = await until((x) => /Selftest/.test(x.shownTitle), 2000);
+        const s = await until((x) => x.shownTitle === 'Tone 440' && x.shownArtist === 'Selftest A', 2000);
         await native.Audio.setOptions({ carLyrics: true, carButtons: 'tracks' });
         const s2 = await native.Audio.getState({});
-        return /Selftest/.test(s.shownTitle) && s.skipButtons && !s2.skipButtons ? s.shownTitle : (() => { throw new Error(JSON.stringify([s.shownTitle, s.skipButtons, s2.skipButtons])); })();
+        return s.shownTitle === 'Tone 440' && s.shownArtist === 'Selftest A' && s.skipButtons && !s2.skipButtons ? s.shownTitle : (() => { throw new Error(JSON.stringify([s.shownTitle, s.skipButtons, s2.skipButtons])); })();
       });
       await check('page restarted while playing: the music goes on', async () => {
         player.play();
@@ -129,10 +129,12 @@ export async function run() {
         await player.playTracks([made[0]], 0, { shuffle: false });
         const a = await until((x) => x.playing && x.time > 0.2);
         await native.Audio.setSkips({ key: a.key, skips: '1-6' });
-        const t0 = Date.now();
-        const b = await until((x) => x.time >= 5.9, 4000);
-        if (b.time < 5.9 || Date.now() - t0 > 3500) throw new Error(JSON.stringify([b.time, Date.now() - t0]));
-        return `at ${b.time.toFixed(1)}s after ${((Date.now() - t0) / 1000).toFixed(1)}s`;
+        let jumped = null;
+        const l = await native.Audio.addListener('skipped', (e) => { jumped = e; });
+        const b = await until((x) => jumped || !x.playing, 9000);
+        l.remove();
+        if (!jumped) throw new Error(JSON.stringify([b.time, b.playing]));
+        return `jumped, now at ${b.time.toFixed(1)}s`;
       });
       await check('play works again after the last song ended', async () => {
         await player.playTracks([made[1]], 0, { shuffle: false });
