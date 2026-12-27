@@ -34,6 +34,7 @@ export const DEFAULTS = {
   trAuto: true,
   showTr: true,
   carLyrics: true,
+  voiceFirst: true,
   ashellOn: false,
   carButtons: 'tracks',
   sponsorSkip: true,

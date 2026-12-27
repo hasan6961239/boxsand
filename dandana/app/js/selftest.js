@@ -175,6 +175,23 @@ export async function run() {
         if (!jumped) throw new Error(JSON.stringify([b.time, b.playing]));
         return `jumped, now at ${b.time.toFixed(1)}s`;
       });
+      await check('a voice note is not cut off by the car, and the music comes back', async () => {
+        if (!(await native.Audio.pretend({ what: '' })).on) return 'only in test builds';
+        await player.playTracks([made[0]], 0, { shuffle: false });
+        await until((x) => x.playing && x.time > 0.2);
+        await native.Audio.pretend({ what: 'voice' });
+        await until((x) => !x.playing, 2000);
+        await native.Audio.pretend({ what: 'play' }); // the car sends "play" when the volume goes up
+        await sleep(800);
+        const during = await native.Audio.getState({});
+        await native.Audio.pretend({ what: 'quiet' });
+        const after = await until((x) => x.playing, 4000);
+        await native.Audio.pause(); await sleep(300);
+        await native.Audio.pretend({ what: 'play' }); // nobody talks: the button works as always
+        const press = await until((x) => x.playing, 3000);
+        if (during.playing || !after.playing || !press.playing) throw new Error(JSON.stringify([during.playing, after.playing, press.playing]));
+        return 'kept quiet, then played on';
+      });
       await check('play works again after the last song ended', async () => {
         await player.playTracks([made[1]], 0, { shuffle: false });
         await until((x) => x.playing && x.time > 0.2);

@@ -32,7 +32,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setOptions", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSkips", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "getWidget", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "getWidget", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pretend", returnType: CAPPluginReturnPromise)
     ]
 
     /// One engine for the page, the widget's buttons and Siri. The last two can
@@ -133,6 +134,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private var lastSkip = Date.distantPast
     private var seekButtons = false
     private var carLyrics = true
+    private var voiceFirst = true
+    private var pretendVoice = false
     private var lines: [LyricLine] = []
     private var lineIndex = -1
     private var listened: Double = 0
@@ -340,11 +343,14 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// carLyrics: the line being sung on the car and lock screen.
     /// carButtons: "tracks" (next/previous) or "seek" (15 seconds forward/back).
+    /// voiceFirst: a play command from outside waits while another app talks.
     @objc func setOptions(_ call: CAPPluginCall) {
         let lyrics = call.getBool("carLyrics")
         let buttons = call.getString("carButtons")
+        let voice = call.getBool("voiceFirst")
         DispatchQueue.main.async {
             if let l = lyrics { self.carLyrics = l }
+            if let v = voice { self.voiceFirst = v }
             if let b = buttons { self.seekButtons = b == "seek" }
             self.updateCommands()
             if self.current != nil { self.updateNowPlaying(); self.saveLast() }
@@ -653,12 +659,13 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private func setupRemote() {
         UIApplication.shared.beginReceivingRemoteControlEvents()
         let cc = MPRemoteCommandCenter.shared()
-        cc.playCommand.addTarget { [weak self] _ in self?.doPlay(); return .success }
+        cc.playCommand.addTarget { [weak self] _ in self?.outsidePlay() ?? .commandFailed }
         cc.pauseCommand.addTarget { [weak self] _ in self?.doPause(); return .success }
         cc.stopCommand.addTarget { [weak self] _ in self?.doPause(); return .success }
         cc.togglePlayPauseCommand.addTarget { [weak self] _ in
             guard let self = self else { return .commandFailed }
-            if self.player.timeControlStatus == .paused { self.doPlay() } else { self.doPause() }
+            if self.player.timeControlStatus == .paused { return self.outsidePlay() }
+            self.doPause()
             return .success
         }
         cc.nextTrackCommand.addTarget { [weak self] _ in
@@ -695,6 +702,52 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         cc.bookmarkCommand.isEnabled = false
         cc.changeRepeatModeCommand.isEnabled = false
         cc.changeShuffleModeCommand.isEnabled = false
+    }
+
+    /// Another app is talking right now: a WhatsApp voice note, a call.
+    private var othersTalk: Bool {
+        if pretendVoice { return true }
+        guard player.timeControlStatus == .paused else { return false }
+        let s = AVAudioSession.sharedInstance()
+        return s.secondaryAudioShouldBeSilencedHint || (interruptedWhilePlaying && s.isOtherAudioPlaying)
+    }
+
+    /// "Play" from the car, headphones or the lock screen. Some car screens send
+    /// it by themselves, for example when the volume is turned up during a voice
+    /// note; obeying would cut the voice note off. The music comes back on its
+    /// own when it ends (onInterruption), or with the next press after it.
+    private func outsidePlay() -> MPRemoteCommandHandlerStatus {
+        if voiceFirst && othersTalk {
+            NSLog("DANDANA play from outside ignored: another app is talking")
+            return .commandFailed
+        }
+        doPlay()
+        return .success
+    }
+
+    /// The self-test: "voice" / "quiet" stand for another app talking; "play" for the car's button.
+    @objc func pretend(_ call: CAPPluginCall) {
+        let what = call.getString("what", "")
+        DispatchQueue.main.async {
+            #if DEBUG
+            switch what {
+            case "voice", "quiet":
+                self.pretendVoice = what == "voice"
+                NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: what == "voice"
+                    ? [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]
+                    : [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue,
+                       AVAudioSessionInterruptionOptionKey: AVAudioSession.InterruptionOptions.shouldResume.rawValue])
+                if what == "voice" { self.player.pause() }
+            case "play":
+                _ = self.outsidePlay()
+            default:
+                break
+            }
+            call.resolve(["on": true])
+            #else
+            call.resolve(["on": false])
+            #endif
+        }
     }
 
     /// Holding fast-forward/rewind (car buttons, some head units).
@@ -893,7 +946,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             let d: [String: Any] = [
                 "current": c.saved, "upcoming": self.upcoming.prefix(40).map(\.saved), "history": self.history.suffix(10).map(\.saved),
                 "loop": self.loopSingle, "repeatOne": self.repeatOne, "rate": Double(self.rate),
-                "carLyrics": self.carLyrics, "seekButtons": self.seekButtons
+                "carLyrics": self.carLyrics, "seekButtons": self.seekButtons, "voiceFirst": self.voiceFirst
             ]
             guard let data = try? JSONSerialization.data(withJSONObject: d) else { return }
             DispatchQueue.global(qos: .utility).async { try? data.write(to: Self.lastFile, options: .atomic) }
@@ -930,6 +983,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         rate = Float(d["rate"] as? Double ?? 1)
         carLyrics = d["carLyrics"] as? Bool ?? true
         seekButtons = d["seekButtons"] as? Bool ?? false
+        voiceFirst = d["voiceFirst"] as? Bool ?? true
         start(first, autoplay: true, startAt: at)
         return true
     }

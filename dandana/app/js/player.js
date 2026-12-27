@@ -811,7 +811,7 @@ class Player extends EventTarget {
    */
   applyCarButtons() {
     if (NATIVE) {
-      if (native.Audio.setOptions) native.Audio.setOptions({ carButtons: lib.settings.carButtons, carLyrics: !!lib.settings.carLyrics }).catch(() => {});
+      if (native.Audio.setOptions) native.Audio.setOptions({ carButtons: lib.settings.carButtons, carLyrics: !!lib.settings.carLyrics, voiceFirst: !!lib.settings.voiceFirst }).catch(() => {});
       return;
     }
     if (!MS) return;
