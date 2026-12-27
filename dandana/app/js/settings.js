@@ -64,7 +64,7 @@ function row(key, { fresh } = {}) {
     requestAnimationFrame(() => { el._shown = document.contains(el); });
     return el;
   };
-  const text = h('div.lbl', h('b', f.label, fresh ? h('span.badge-new', 'جديد') : null), f.sub ? h('small', f.sub) : null);
+  const text = h('div.lbl', h('b', f.label, fresh ? ' ' : null, fresh ? h('span.badge-new', 'جديد') : null), f.sub ? h('small', f.sub) : null);
   if (f.opts) {
     const now = () => (f.opts.find((o) => o[0] === S[key]) || f.opts[0])[1];
     const val = h('span.muted.set-val', now());
