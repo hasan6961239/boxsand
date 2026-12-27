@@ -9,6 +9,7 @@ import * as native from './native.js';
 import * as backup from './backup.js';
 import * as prep from './lyricsprep.js';
 import * as claude from './claude.js';
+import * as covers from './covers.js';
 import { GROUPS, all, feature } from './features.js';
 import { fixNamesFlow } from './claudeui.js';
 import { VERSION } from './version.js';
@@ -81,7 +82,7 @@ function lyricsPage(p) {
   p.append(...group(null,
     h('div.set-row', ic('library'), h('div.lbl', h('b', 'جهّز كل المكتبة'), h('small', left ? `${songsCount(left)} ناقصة كلمات أو ترجمة` : 'كل الأغاني جاهزة ✓')),
       left ? btn(null, 'ابدأ', runLyricsBatch, 'sm primary') : null)));
-  p.append(...group(null, ...['aiAuto', 'trAuto', 'showTr', 'aiProvider'].map((k) => row(k))));
+  p.append(...group(null, ...['lyrLang', 'aiAuto', 'trAuto', 'bothNames', 'aiProvider'].map((k) => row(k))));
   if (!ai.hasAI()) p.append(h('p.set-note', 'باش دندنة تسمع الأغنية وتكتب كلماتها تحتاج مفتاح Gemini أو Groq. ', h('a', { href: '#/settings/keys' }, 'المفاتيح')));
 }
 
@@ -92,6 +93,10 @@ function songsPage(p) {
       row('autoInbox')));
     if (backup.canPick) p.append(...group('نسخة دائمة من أغانيك', backupRow()));
   }
+  const m = covers.missing();
+  p.append(...group('الصور',
+    line('image', 'صور الأغاني والفنانين', m.songs || m.artists ? [m.songs ? `${songsCount(m.songs)} بلا صورة` : '', m.artists ? `${m.artists} فنان بلا صورة` : ''].filter(Boolean).join('، ') : 'كلها عندها صور ✓', async () => { (await import('./coversui.js')).coversFlow(); }),
+    row('autoArt')));
   p.append(...group('الأسماء',
     claude.hasClaude() && lib.settings.aiNames ? line('sparkle', 'رتّب أسماء المكتبة', 'Claude يقترح، وانت تختار', () => fixNamesFlow()) : null,
     line('edit', 'صلّح الأسماء المشوّهة', 'اللي تظهر برموز مثل ÚãÑæ', async () => {

@@ -300,6 +300,16 @@ ${numbered}` }], { responseMimeType: 'application/json' });
   return new Map(list.map((x) => [Number(x.n), String(x.ar || '').trim()]));
 }
 
+/** Gemini's answer to claude.otherSpelling, for when there is no Claude key. */
+export async function otherSpelling(tracks) {
+  const { SPELL_SYSTEM, SPELL_LINES } = await import('./claude.js');
+  const r = await generate([{ text: `${SPELL_SYSTEM}\nReturn a JSON array: [{"n": number, "title": "…", "artist": "…"}].\n\n${SPELL_LINES(tracks)}` }], { responseMimeType: 'application/json' });
+  let list;
+  try { list = JSON.parse(r.text); } catch { throw new Error('رد Gemini وصل ناقص — جرّب مرة ثانية'); }
+  if (!Array.isArray(list)) list = list.songs || [];
+  return new Map(list.map((x) => [Number(x.n), { title: String(x.title || '').trim(), artist: String(x.artist || '').trim() }]));
+}
+
 export async function testKey(prov) {
   if (prov === 'groq') {
     const r = await fetchTimeout('https://api.groq.com/openai/v1/models', { headers: { Authorization: 'Bearer ' + lib.key('groqKey') } }, 15000);

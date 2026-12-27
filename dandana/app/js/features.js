@@ -26,6 +26,7 @@ export const GROUPS = [
     { key: 'libVideos', label: 'قسم الفيديو' },
     { key: 'libArtists', label: 'قسم الفنانين' },
     { key: 'libAlbums', label: 'قسم الألبومات' },
+    { key: 'autoArt', label: 'يجيب صورة للأغنية الجديدة', sub: 'لو ما عندهاش صورة' },
     { key: 'autoInbox', label: 'يلقى الأغاني الجديدة وحده', sub: 'اللي تحطها في مجلد دندنة', native: true },
     { key: 'similar', label: 'أغاني مشابهة', sub: 'في قائمة كل أغنية' },
   ] },
@@ -51,7 +52,8 @@ export const GROUPS = [
     { key: 'npLyrics', label: 'زر الكلمات في المشغّل' },
     { key: 'aiAuto', label: 'يجهّز الكلمات وحده', sub: 'للأغنية اللي تشتغل واللي بعدها' },
     { key: 'trAuto', label: 'يترجم الأغاني الأجنبية وحده' },
-    { key: 'showTr', label: 'الترجمة تحت كل سطر' },
+    { key: 'lyrLang', label: 'لغة الكلمات', sub: 'هني وفي CarPlay والودجت', opts: [['both', 'الأصلية وتحتها العربي'], ['ar', 'العربي بس'], ['orig', 'الأصلية بس (إنجليزي…)']] },
+    { key: 'bothNames', label: 'يدوّر بالاسم العربي والإنجليزي', sub: 'يلقى كلمات وصور أكثر. يحتاج مفتاح Claude أو Gemini' },
     { key: 'lyrTap', label: 'الضغط على سطر ينقلك له' },
     { key: 'aiProvider', label: 'اللي يسمع ويكتب الكلمات', opts: [['gemini', 'Gemini'], ['groq', 'Groq']] },
   ] },
@@ -70,7 +72,7 @@ export const GROUPS = [
 ];
 
 // had a switch before this list was made
-const OLD = ['videoMode', 'bgAudio', 'sponsorSkip', 'mixNew', 'carButtons', 'voiceFirst', 'carLyrics', 'aiAuto', 'trAuto', 'showTr', 'aiProvider', 'videoQuality'];
+const OLD = ['videoMode', 'bgAudio', 'sponsorSkip', 'mixNew', 'carButtons', 'voiceFirst', 'carLyrics', 'aiAuto', 'trAuto', 'aiProvider', 'videoQuality'];
 const ALL = GROUPS.flatMap((g) => g.items.map((f) => ({ ...f, since: f.since || (OLD.includes(f.key) ? '1.7.0' : '1.8.0'), group: g })));
 export const feature = (key) => ALL.find((f) => f.key === key);
 export const all = () => ALL;

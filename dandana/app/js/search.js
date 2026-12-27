@@ -155,3 +155,32 @@ export function find(q, items, of, { fuzzy = true } = {}) {
   const lim = near.length ? near[0][0] + 0.6 : 0;
   return { items: near.filter((x) => x[0] <= lim).map((x) => x[1]), close: near.length > 0 };
 }
+
+// ---------------------------------------------------------------- the same song under another spelling
+
+const JUNK = /^(official|video|audio|lyrics?|lyric|clip|music|hd|hq|4k|feat|ft|with|and|the|a|el|al|topic|exclusive|visualizer|remaster(ed)?|version|من|مع|و|ال|كلمات|كليب|فيديو|حصري(ا)?|النسخه|اصليه|الاصليه|رسمي)$/;
+const wordList = (s) => { const w = canon(norm(s)).split(' ').filter(Boolean); const k = w.filter((x) => !JUNK.test(x)); return k.length ? k : w; };
+
+const sameWord = (a, b) => {
+  if (a === b) return true;
+  const said = sounds(a).some((x) => sounds(b).some((y) => sameSound(x, y) && (x.s.length > 1 || hasArabic(a) === hasArabic(b))));
+  if (hasArabic(a) !== hasArabic(b)) return said;
+  const d = distance(a, b, 2);
+  return d <= (Math.min(a.length, b.length) < 5 ? 0 : 1) || (said && d <= (Math.min(a.length, b.length) > 3 ? 2 : 1) && a.length > 2 && b.length > 2);
+};
+
+/** How much of each name is in the other, 0…1: { of: a's words found in b, back: b's words found in a }. */
+export function alike(a, b) {
+  const x = wordList(a), y = wordList(b);
+  if (!x.length || !y.length) return { of: 0, back: 0 };
+  if (x.join('') === y.join('')) return { of: 1, back: 1 };
+  const share = (p, q) => p.filter((w) => q.some((v) => sameWord(w, v))).length / p.length;
+  return { of: share(x, y), back: share(y, x) };
+}
+
+/** Two spellings of one singer (محمد عبده = Mohammed Abdo). Several singers in one field: one in common is enough. */
+export function sameArtist(a, b) {
+  const split = (s) => (s || '').split(/\s*(?:,|،|&|\/|;| feat\.? | ft\.? | x | و(?=\s))\s*/i).filter((v) => norm(v));
+  const x = split(a), y = split(b);
+  return [...x, a].some((p) => [...y, b].some((q) => { if (!norm(p) || !norm(q)) return false; const r = alike(p, q); return Math.max(r.of, r.back) >= 0.99 && Math.min(r.of, r.back) >= 0.5; }));
+}

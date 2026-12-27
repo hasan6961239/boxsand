@@ -167,7 +167,7 @@ async function restoreTracks(back, v, res) {
 
 async function restoreExtras(list) {
   let n = 0;
-  for (const id of new Set(list.map((t) => t.art).filter(Boolean))) {
+  for (const id of new Set(list.flatMap(lib.artsOf))) {
     try {
       if (!native.artPath(id)) continue;
       if (await restoreArt(id, await native.readBlob(`art/${id}.jpg`, 'image/jpeg', 'library')) && ++n % 25 === 0) lib.emit('tracks');
@@ -176,7 +176,7 @@ async function restoreExtras(list) {
   for (const t of list) {
     const d = await lyricFiles.read(t.id);
     if (!d || !lib.tracks.has(t.id) || t.lyricsData) continue;
-    await lib.updateTrack(t.id, { lyricsData: d.data, lyricsTr: d.tr || null, lyricsChecked: true }, { silent: true });
+    await lib.updateTrack(t.id, { lyricsData: d.data, lyricsTr: d.tr || null, lyrShift: t.lyrShift || 0, lyricsChecked: true }, { silent: true });
   }
   if (n) lib.emit('tracks');
 }

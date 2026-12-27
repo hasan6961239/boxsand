@@ -170,7 +170,7 @@ export async function importAll(items, onProgress, signal) {
   const known = new Set(lib.list().map((t) => normLite(t.artist)).filter(Boolean));
   const res = { total: items.length, done: 0, added: 0, skipped: 0, failed: 0, errors: [], ids: [] };
   const release = media.hold();
-  try { return await importItems(items, known, res, onProgress, signal); } finally { release(); }
+  try { return await importItems(items, known, res, onProgress, signal); } finally { release(); if (res.ids.length) lib.emit('imported', [...res.ids]); }
 }
 
 async function importItems(items, known, res, onProgress, signal) {

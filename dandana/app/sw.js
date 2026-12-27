@@ -9,7 +9,7 @@ const SHELL = [
   'js/art.js', 'js/importer.js', 'js/api.js', 'js/player.js', 'js/radio.js', 'js/lyrics.js',
   'js/taste.js', 'js/ui.js', 'js/nowplaying.js', 'js/views.js', 'js/reels.js',
   'js/cobalt.js', 'js/ytapi.js', 'js/themes.js', 'js/ailyrics.js', 'js/sponsor.js', 'js/native.js', 'js/media.js', 'js/claude.js', 'js/claudeui.js',
-  'js/vault.js', 'js/settings.js', 'js/features.js', 'js/search.js', 'js/backup.js', 'js/lyricfiles.js', 'js/lyricsprep.js',
+  'js/vault.js', 'js/settings.js', 'js/features.js', 'js/search.js', 'js/spell.js', 'js/covers.js', 'js/coversui.js', 'js/backup.js', 'js/lyricfiles.js', 'js/lyricsprep.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 

@@ -33,7 +33,9 @@ export const DEFAULTS = {
   claudeKey: '',
   aiAuto: true,
   trAuto: true,
-  showTr: true,
+  lyrLang: 'both', // both | ar | orig
+  bothNames: true,
+  autoArt: true,
   carLyrics: true,
   voiceFirst: true,
   ashellOn: false,
@@ -101,6 +103,8 @@ export async function loadSettings() {
   Object.assign(settings, DEFAULTS, s || {});
   // the home server is gone from the app; an address saved long ago must not get in the way
   Object.assign(settings, { serverUrl: '', serverKey: '', dlEngine: 'auto' });
+  if (s && s.showTr === false && !s.lyrLang) settings.lyrLang = 'orig'; // the switch before 1.8
+  delete settings.showTr;
   await loadBuiltinKeys();
 }
 
@@ -166,8 +170,13 @@ export async function load() {
 }
 
 export function searchKey(t) {
-  return norm(`${t.title} ${t.artist} ${t.album} ${t.fileName || ''}`);
+  const alt = altOf(t);
+  return norm(`${t.title} ${t.artist} ${t.album} ${t.fileName || ''}${alt ? ` ${alt.title} ${alt.artist}` : ''}`);
 }
+
+/** The same song in the other alphabet (see spell.js), as long as its name hasn't changed since. */
+export const nameKey = (t) => norm(t.title) + '|' + norm(t.artist);
+export const altOf = (t) => (t && t.alt && t.alt.of === nameKey(t) ? t.alt : null);
 
 export function list() {
   return [...tracks.values()];
@@ -186,11 +195,15 @@ export async function updateTrack(id, patch, opts) {
   if (!t) return;
   // a corrected name deserves a new lyrics search
   if (!t.lyricsData && t.lyricsChecked && !('lyricsChecked' in patch) && ((patch.title ?? t.title) !== t.title || (patch.artist ?? t.artist) !== t.artist)) patch = { ...patch, lyricsChecked: false };
+  if ('lyricsData' in patch && t.lyrShift && !('lyrShift' in patch)) patch = { ...patch, lyrShift: 0 }; // other words, other timing
   Object.assign(t, patch);
   await saveTrack(t, opts);
   if ('lyricsData' in patch || 'lyrics' in patch || 'lyricsTr' in patch) emit('lyrics', id);
   return t;
 }
+
+/** Every picture kept for a song: its cover and its singer's. */
+export const artsOf = (t) => [t.art, t.artistArt].filter(Boolean);
 
 /** True after the user deleted songs: an empty library is then what they asked for. */
 export let userDeleted = false;
@@ -198,12 +211,12 @@ export let userDeleted = false;
 export async function deleteTracks(ids) {
   const idset = new Set(ids);
   const stillUsedArt = new Set();
-  for (const t of tracks.values()) if (!idset.has(t.id) && t.art) stillUsedArt.add(t.art);
+  for (const t of tracks.values()) if (!idset.has(t.id)) for (const a of artsOf(t)) stillUsedArt.add(a);
   const ops = [];
   for (const id of ids) {
     const t = tracks.get(id);
     ops.push(['tracks', id], ['media', id]);
-    if (t && t.art && !stillUsedArt.has(t.art)) ops.push(['art', t.art]);
+    if (t) for (const a of artsOf(t)) if (!stillUsedArt.has(a)) ops.push(['art', a]);
   }
   await db.deleteAtomic(ops);
   userDeleted = true;
@@ -245,8 +258,11 @@ export function artists() {
     a.tracks.push(t);
     a.plays += t.plays || 0;
     if (t.liked) a.likes++;
+    if (!a.pic && t.artistArt) a.pic = t.artistArt;
     if (!a.art && t.art) a.art = t.art;
   }
+  // their own picture when there is one, else the cover of one of their songs
+  for (const a of map.values()) a.art = a.pic || a.art;
   return [...map.values()];
 }
 

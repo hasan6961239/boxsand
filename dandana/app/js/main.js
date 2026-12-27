@@ -18,6 +18,7 @@ import * as vault from './vault.js';
 import * as backup from './backup.js';
 import * as lyricFiles from './lyricfiles.js';
 import * as prep from './lyricsprep.js';
+import * as covers from './covers.js';
 import { settings } from './settings.js';
 
 const routes = [
@@ -151,6 +152,7 @@ async function boot() {
 
   lib.on('deleted', (ids) => player.dropDeleted(ids));
   prep.init();
+  covers.init();
   api.onDownloads(updateBadge);
   api.restoreDownloads().catch(console.error);
   if (lib.settings.resumeLast) player.restore().catch(console.error);
@@ -246,7 +248,7 @@ export async function checkInbox(manual = false) {
 
 /** Copy covers to disk ahead of time so the lock screen has them even while the page sleeps. */
 async function warmArt() {
-  const ids = [...new Set(lib.list().map((t) => t.art).filter(Boolean))];
+  const ids = [...new Set(lib.list().flatMap(lib.artsOf))];
   for (const id of ids) {
     if (native.artPath(id)) continue;
     await native.ensureArt(id, artBlob);

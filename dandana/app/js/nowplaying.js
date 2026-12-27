@@ -4,7 +4,8 @@ import * as native from './native.js';
 import * as media from './media.js';
 import { player } from './player.js';
 import { coverEl, dominantColor } from './art.js';
-import { getLyrics, lyricsOf, linesOf, translationFor, isForeign } from './lyrics.js';
+import { feature } from './features.js';
+import { getLyrics, lyricsOf, linesOf, shownLines, translationFor, isForeign } from './lyrics.js';
 import * as prep from './lyricsprep.js';
 import * as ai from './ailyrics.js';
 import * as claude from './claude.js';
@@ -344,19 +345,19 @@ async function renderLyrics(force) {
   }
   const lines = linesOf(data);
   const saved = t ? translationFor(t, data) : streamTr.get(lines.join('\n')) || null;
-  const tr = saved && lib.settings.showTr ? saved : null;
-  const line = (text, i) => h('p', { dir: 'auto' }, text || (data.synced ? '♪' : '\u00a0'), tr && tr[i] ? h('small.tr', { dir: 'rtl' }, tr[i]) : null);
+  const show = shownLines(data, saved);
+  const line = (i) => h('p', { dir: 'auto' }, show[i].text || (data.synced ? '♪' : '\u00a0'), show[i].sub ? h('small.tr', { dir: 'rtl' }, show[i].sub) : null);
   const keep = force ? nPanel.scrollTop : 0;
   nPanel.innerHTML = '';
   const box = h('div.lyrics' + (data.synced && data.synced.length ? '' : '.plain'));
   if (data.synced && data.synced.length) {
     lyr = data.synced.map((l, i) => {
-      const el = line(l.text, i);
+      const el = line(i);
       el.addEventListener('click', () => { if (lib.settings.lyrTap) player.seek(l.t); });
       box.append(el);
       return { ...l, el };
     });
-  } else lines.forEach((l, i) => box.append(line(l, i)));
+  } else lines.forEach((l, i) => box.append(line(i)));
   box.append(lyricsFoot(c, t, data, lines, saved));
   nPanel.append(box);
   if (lyr) syncLyrics(player.el.currentTime, true); else nPanel.scrollTop = keep;
@@ -368,13 +369,32 @@ function lyricsFoot(c, t, data, lines, saved) {
   const b = (label, fn) => h('button.ai-again', { onclick: fn }, label);
   const foreign = isForeign(data);
   const working = t && prep.isTranslating(c.trackId);
-  return h('div.src', { id: 'lyr-foot' }, 'الكلمات: ' + data.source + (saved && t && t.lyricsTr.by ? ' · الترجمة: ' + t.lyricsTr.by : ''),
+  return h('div.src', { id: 'lyr-foot' }, 'الكلمات: ' + data.source + (data.near ? ' (أقرب تسجيل)' : '') + (saved && t && t.lyricsTr.by ? ' · الترجمة: ' + t.lyricsTr.by : ''),
     working ? h('span', 'يترجم الكلمات…') : null,
     foreign && !saved && !working ? b('🌍 ترجمها للعربي', () => { if (prep.canTranslate()) translateHere(c, data, true); else needTrKey(); }) : null,
-    saved ? b(lib.settings.showTr ? 'اخفِ الترجمة' : '🌍 اظهر الترجمة', async () => { await lib.setSetting('showTr', !lib.settings.showTr); renderLyrics(true); }) : null,
+    saved ? b('🌍 ' + feature('lyrLang').opts.find((o) => o[0] === lib.settings.lyrLang)[1], () => actionSheet(feature('lyrLang').opts.map(([v, label]) => ({
+      icon: v === lib.settings.lyrLang ? 'check' : 'mic', label, fn: async () => { await lib.setSetting('lyrLang', v); renderLyrics(true); },
+    })), { title: 'لغة الكلمات' })) : null,
+    t && data.synced ? shiftButtons(t) : null,
     t && !data.synced && lib.key('geminiKey') ? b('⏱ زامنها مع الصوت', () => writeWithAI(c, (data.plain || '').slice(0, 8000))) : null,
     claude.hasClaude() && lib.settings.aiExplain && text.trim() ? b('✨ اشرح الأغنية (Claude)', () => lyricsMenu({ title: c.title, artist: c.artist }, text)) : null,
     t && ai.hasAI() ? b('🎧 اسمعها واكتبها من جديد', () => writeWithAI(c)) : null);
+}
+
+/** Words that run ahead of the singer, or behind: move them half a second at a time. */
+function shiftButtons(t) {
+  const val = h('span', { dir: 'ltr' });
+  const tell = () => { const s = t.lyrShift || 0; val.textContent = s ? (s > 0 ? '+' : '−') + Math.abs(s).toFixed(1) + 's' : '0s'; };
+  const by = (d) => async () => {
+    await lib.updateTrack(t.id, { lyrShift: Math.round(((t.lyrShift || 0) + d) * 2) / 2 }, { silent: true });
+    lib.emit('lyrics', t.id);
+    tell();
+    const data = lyricsOf(t);
+    if (lyr && data && data.synced) lyr.forEach((l, i) => { if (data.synced[i]) l.t = data.synced[i].t; });
+    lastLine = -1; syncLyrics(player.el.currentTime, true);
+  };
+  tell();
+  return h('div.lyr-shift', h('button.ai-again', { onclick: by(-0.5) }, 'الكلمات أبدر'), val, h('button.ai-again', { onclick: by(0.5) }, 'أخّرها'));
 }
 
 function needTrKey() {
@@ -391,7 +411,7 @@ async function translateHere(c, data, asked = false) {
       const lines = linesOf(data);
       streamTr.set(lines.join('\n'), (await prep.translateLines({ title: c.title, artist: c.artist }, lines)).lines);
     }
-    if (asked && !lib.settings.showTr) await lib.setSetting('showTr', true);
+    if (asked && lib.settings.lyrLang === 'orig') await lib.setSetting('lyrLang', 'both');
   } catch (e) {
     if (c.trackId) trFailed.add(c.trackId);
     if (player.current === c && panel === 'lyrics') toast(e.message, { error: true, ms: 5000 });

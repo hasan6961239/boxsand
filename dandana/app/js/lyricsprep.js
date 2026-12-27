@@ -10,6 +10,7 @@ import * as ai from './ailyrics.js';
 import * as claude from './claude.js';
 import { getLyrics, lyricsOf, translationFor, linesOf, textHash, isForeign } from './lyrics.js';
 import { player } from './player.js';
+import { canSpell, needsSpelling, spell } from './spell.js';
 import { sleep, toast } from './util.js';
 
 const AI_MAX_VIDEO = 80 * 1024 * 1024; // bigger clips would have to be decoded in memory first
@@ -70,15 +71,23 @@ export async function prepare(id, { useAI = true, translate = true } = {}) {
   const out = { lyrics: false, translated: false, usedAI: false, error: null };
   let t = lib.tracks.get(id);
   if (!t) return out;
-  let data = await getLyrics({ trackId: id, title: t.title, artist: t.artist, duration: t.duration });
+  const look = () => getLyrics({ trackId: id, title: t.title, artist: t.artist, duration: t.duration });
+  let data = await look();
+  if (!data && canSpell() && lib.tracks.has(id) && needsSpelling(t)) {
+    // ask once with the other spelling too; the songs that come next go in the same question
+    try {
+      await spell([...new Set([id, ...queue, ...notReady().map((x) => x.id)])].map((x) => lib.tracks.get(x)).filter((x) => x && !lyricsOf(x) && needsSpelling(x)).slice(0, 50));
+      if (lib.altOf(t)?.title) data = await look();
+    } catch (e) { if (e.limit || e.badKey) console.warn('spelling', e); }
+  }
   t = lib.tracks.get(id);
   if (!t) return out;
   const listen = useAI && ai.hasAI() && (t.kind !== 'video' || (t.size || 0) <= AI_MAX_VIDEO);
   if (!data && listen && !t.aiNoLyrics) {
     out.usedAI = true;
     try { data = await ai.transcribe(id); } catch (e) { out.error = e; }
-  } else if (data && !data.synced && listen && lib.key('geminiKey') && !t.timingTried) {
-    // words without timing can't follow the song (or show in the car): let the AI time them
+  } else if (data && (!data.synced || data.near) && listen && lib.key('geminiKey') && !t.timingTried) {
+    // words without timing (or timed for another recording) can't follow the song or show in the car: let the AI time them
     out.usedAI = true;
     try { data = await ai.transcribe(id, null, { known: (data.plain || '').slice(0, 8000) }); } catch (e) { if (e.limit || e.badKey) out.error = e; }
     if (!out.error && lib.tracks.has(id)) await lib.updateTrack(id, { timingTried: true }, { silent: true });
@@ -111,7 +120,7 @@ function ready(t) {
   if (!d) return false;
   if (lib.settings.trAuto && canTranslate() && needsTranslation(t)) return false;
   if (!d.synced && !t.lyricsData && !t.lyricsChecked) return false; // the file's own words: there may be timed ones online
-  return !!d.synced || !!t.timingTried || !lib.settings.aiAuto || !lib.key('geminiKey');
+  return (!!d.synced && !d.near) || !!t.timingTried || !lib.settings.aiAuto || !lib.key('geminiKey');
 }
 
 async function pump() {
@@ -141,6 +150,7 @@ export function init() {
     if (next.length) want(next, { first: true });
   });
   lib.on('added', (ids) => want(ids));
+  lib.on('imported', (ids) => { if (ids.length <= 30) want(ids); }); // a whole library waits for the button in the settings
   // a new key can do what was not possible before
   lib.on('settings', (k) => { if (['geminiKey', 'groqKey', 'claudeKey', 'aiAuto', 'trAuto'].includes(k)) { tried.clear(); pausedUntil = 0; told = false; } });
 }

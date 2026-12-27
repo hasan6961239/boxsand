@@ -57,7 +57,7 @@ export function sync({ token = null } = {}) {
         const h = hash(text) + ':' + text.length;
         r = await F.backupSync({
           files: snap.tracks.map((t) => t.file).filter(Boolean),
-          covers: [...new Set(snap.tracks.map((t) => t.art).filter((id) => id && native.artPath(id)))],
+          covers: [...new Set(snap.tracks.flatMap(lib.artsOf).filter((id) => native.artPath(id)))],
           // an empty library must not replace a full list in the folder
           ...(snap.tracks.length && (h !== lastHash || token) ? { library: JSON.stringify(snap) } : {}),
           ...(token ? { token } : {}),
@@ -156,7 +156,7 @@ export async function restore(r, onProgress, signal) {
     if (v) {
       const m = await vault.merge(v, (t) => got.get(inSongs(t.file)) || null);
       out.songs += m.tracks; out.playlists = m.playlists;
-      for (const id of new Set(v.tracks.filter((t) => lib.tracks.has(t.id)).map((t) => t.art).filter(Boolean))) {
+      for (const id of new Set(v.tracks.filter((t) => lib.tracks.has(t.id)).flatMap(lib.artsOf))) {
         try {
           if (!native.artPath(id)) {
             await F.copyIn({ token: r.token, path: `${r.base}covers/${id}.jpg`, to: `art/${id}.jpg`, root: 'library' });

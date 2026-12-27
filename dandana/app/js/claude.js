@@ -157,6 +157,40 @@ export async function suggestNames(tracks, { onProgress, signal } = {}) {
   return out;
 }
 
+// ---------------------------------------------------------------- the other spelling of a name
+
+export const SPELL_SYSTEM = `You help a music app find lyrics and covers. Online catalogues list Arabic songs under an Arabic or a Latin spelling, so the app needs the other one.
+Each line is one song: its number, title, artist and file name, tab-separated.
+For every song sung in Arabic (any dialect) return:
+- title and artist in the other script. Written in Arabic: the usual Latin spelling, the way Spotify, Apple Music or the singer's own releases write it (تملي معاك → Tamally Maak, أم كلثوم → Umm Kulthum). Written in Latin letters: the original Arabic (Ya Lili → يا ليلي, Balti → بلطي).
+- Only the song's real title and the singer: ignore words like "Official Video", "Lyrics", "كليب", a channel name, or the singer's name repeated in the title. When the artist is missing but the title or file name shows it, use that.
+Leave out songs that aren't Arabic. Never guess a different song from the one written.`;
+export const SPELL_LINES = (tracks) => tracks.map((t, k) => [k + 1, t.title, t.artist, t.fileName].map(clean).join('\t')).join('\n');
+
+const SPELL_SCHEMA = obj({ songs: { type: 'array', items: obj({ n: { type: 'integer' }, title: { type: 'string' }, artist: { type: 'string' } }) } });
+
+/** Map(line number → {title, artist}) in the other script. */
+export async function otherSpelling(tracks, { signal } = {}) {
+  const r = await askJSON({ system: SPELL_SYSTEM, content: SPELL_LINES(tracks), schema: SPELL_SCHEMA, effort: 'low', signal });
+  return new Map((r.songs || []).map((x) => [x.n, { title: clean(x.title), artist: clean(x.artist) }]));
+}
+
+const SAME_SYSTEM = `You check covers for a music app. Each line has a number, a song from the user's library (title, artist) and what a music catalogue returned for it (title, artist, album), tab-separated. The two may be spelled in different alphabets.
+Return the numbers of the lines where the catalogue entry is the same song by the same singer (another recording or a live version of it counts; a remix, a cover by someone else or a karaoke version doesn't). Leave out lines you aren't sure about.`;
+const SAME_SCHEMA = obj({ same: { type: 'array', items: { type: 'integer' } } });
+
+/** pairs: [{t, found: {title, artist, album}}] → Set of indexes that are the same song. */
+export async function sameSongs(pairs, { signal } = {}) {
+  const out = new Set();
+  for (let i = 0; i < pairs.length; i += 80) {
+    const part = pairs.slice(i, i + 80);
+    const lines = part.map((p, k) => [k + 1, p.t.title, p.t.artist, p.found.title, p.found.artist, p.found.album].map(clean).join('\t')).join('\n');
+    const r = await askJSON({ system: SAME_SYSTEM, content: `Number\tTitle\tArtist\tFound title\tFound artist\tFound album\n${lines}`, schema: SAME_SCHEMA, effort: 'low', signal });
+    for (const n of r.same || []) if (part[n - 1]) out.add(i + n - 1);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- 2. playlist from a sentence
 
 const PLAYLIST_SYSTEM = `You build playlists from the user's own music library in a music app used mostly by Arabic speakers.

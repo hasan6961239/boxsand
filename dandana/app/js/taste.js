@@ -38,7 +38,7 @@ export function tasteOrder(pool = lib.list()) {
 // ---------------------------------------------------------------- Deezer
 
 let cbn = 0;
-function jsonp(url, ms = 12000) {
+export function jsonp(url, ms = 12000) {
   return new Promise((resolve, reject) => {
     const name = `__dz${Date.now().toString(36)}${++cbn}`;
     const s = document.createElement('script');
@@ -46,11 +46,11 @@ function jsonp(url, ms = 12000) {
     const t = setTimeout(() => { cleanup(); reject(new Error('timeout')); }, ms);
     window[name] = (d) => { cleanup(); d && d.error ? reject(new Error(d.error.message || 'deezer')) : resolve(d); };
     s.onerror = () => { cleanup(); reject(new Error('network')); };
-    s.src = url + (url.includes('?') ? '&' : '?') + 'output=jsonp&callback=' + name;
+    s.src = url + (url.includes('?') ? '&' : '?') + 'callback=' + name;
     document.head.appendChild(s);
   });
 }
-const dz = (path) => jsonp('https://api.deezer.com' + path);
+export const dz = (path) => jsonp('https://api.deezer.com' + path + (path.includes('?') ? '&' : '?') + 'output=jsonp');
 
 let artistCache = null;
 async function dzArtist(name) {

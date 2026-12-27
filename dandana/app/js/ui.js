@@ -137,18 +137,21 @@ export function editTrack(t) {
     lyrics.value = t.lyrics || '';
     const cover = coverEl(t, { size: 'full' });
     cover.style.cssText = 'width:96px;height:96px;border-radius:14px;font-size:34px';
+    let shown = cover;
     const picker = h('input', { type: 'file', accept: 'image/*', hidden: true });
     let newArt = null;
     picker.onchange = async () => {
       const f = picker.files[0];
       if (!f) return;
       newArt = await storeArt(f, f.type);
-      if (newArt) { cover.replaceWith(coverEl({ ...t, art: newArt }, { size: 'full' })); toast('تم تجهيز الغلاف'); }
+      if (newArt) { const c = coverEl({ ...t, art: newArt }, { size: 'full' }); c.style.cssText = shown.style.cssText; shown.replaceWith(c); shown = c; }
     };
     return h('div',
       h('div.row.gap', { style: { marginBottom: '14px' } }, cover, h('div.grow',
-        btn('folder', 'غلاف من الصور', () => picker.click(), 'sm'), picker,
-        h('p.muted', { style: { fontSize: '12px', marginTop: '6px' } }, 'تقدر تختار أي صورة من ألبوم الصور'))),
+        btn('search', 'دوّر على صورة', async () => {
+          (await import('./coversui.js')).chooseCover({ ...t, title: title.value.trim() || t.title, artist: artist.value.trim() }, (id) => { newArt = id; const c = coverEl({ ...t, art: id }, { size: 'full' }); c.style.cssText = shown.style.cssText; shown.replaceWith(c); shown = c; });
+        }, 'sm'),
+        btn('folder', 'من صوري', () => picker.click(), 'sm'), picker)),
       h('label.field', h('span', 'اسم الأغنية'), title),
       h('label.field', h('span', 'الفنان'), artist),
       h('label.field', h('span', 'الألبوم'), album),
