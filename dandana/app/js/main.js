@@ -125,6 +125,15 @@ async function boot() {
   document.body.classList.add('no-mini');
   window.addEventListener('hashchange', route);
   route();
+  let tapped = 0;
+  $('#tabs a[data-tab="library"]').addEventListener('click', (e) => {
+    const twice = e.timeStamp - tapped < 700;
+    tapped = twice ? 0 : e.timeStamp;
+    if (!twice || !lib.settings.tabReset) return;
+    e.preventDefault();
+    for (const k of scrolls.keys()) if (/^library/.test(k)) scrolls.delete(k);
+    views.resetLibrary();
+  });
   $('#boot').classList.add('done');
   setTimeout(() => $('#boot').remove(), 400);
 

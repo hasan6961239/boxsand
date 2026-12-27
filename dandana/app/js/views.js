@@ -1,5 +1,6 @@
 // Screens. Each view renders into the scroll container and returns a cleanup.
 import * as lib from './library.js';
+import { find } from './search.js';
 import * as db from './db.js';
 import * as api from './api.js';
 import * as taste from './taste.js';
@@ -170,6 +171,15 @@ export function playTaste() {
 // ================================================================ LIBRARY
 
 let libQuery = '';
+/** Two taps on the tab: the whole library again, from the top (easy to hit while driving). */
+export function resetLibrary() {
+  const was = libQuery;
+  libQuery = '';
+  if (location.hash !== '#/library' && location.hash !== '#/library/songs') { go('#/library'); return; }
+  const input = document.querySelector('#view .search input');
+  if (was && input) { input.value = ''; input.blur(); input.dispatchEvent(new Event('input')); }
+  $('#view').scrollTo({ top: 0, behavior: 'smooth' });
+}
 const selection = new Set();
 
 export function library(root, tab = 'songs') {
@@ -223,13 +233,14 @@ export function library(root, tab = 'songs') {
     if (tab === 'songs' || tab === 'videos') {
       let pool = lib.list();
       if (tab === 'videos') pool = pool.filter((t) => t.kind === 'video');
-      pool = lib.sorted(lib.search(libQuery, pool), lib.settings.librarySort);
+      const found = lib.lookFor(libQuery, lib.sorted(pool, lib.settings.librarySort));
+      pool = found.items;
       shown = pool;
       const sortChip = h('button.chip', { onclick: sortMenu }, ic('sliders'), lib.SORTS[lib.settings.librarySort]?.label || 'ترتيب');
       const namesChip = claude.hasClaude() && pool.length && !selecting
         ? h('button.chip', { onclick: () => fixNamesFlow(pool.map((t) => t.id)) }, ic('sparkle'), 'رتّب الأسماء') : null;
       body.append(h('div.row', { style: { justifyContent: 'space-between', marginBottom: '8px', gap: '8px' } },
-        h('span.muted', { style: { fontSize: '13px' } }, songsCount(pool.length)), h('div.row.gap', namesChip, sortChip)));
+        h('span.muted', { style: { fontSize: '13px' } }, found.close ? 'أقرب نتيجة للي كتبته' : songsCount(pool.length)), h('div.row.gap', namesChip, sortChip)));
       if (!selecting && pool.length) body.append(playAllButtons(() => pool.map((t) => t.id), tab === 'videos' ? 'الفيديوهات' : 'مكتبتي'));
       if (!pool.length) { body.append(emptyState('search', 'لا نتائج', libQuery ? `لا شيء يطابق «${libQuery}»` : 'لا توجد فيديوهات بعد')); return; }
       const list = h('div.list');
@@ -244,15 +255,15 @@ export function library(root, tab = 'songs') {
       let arts = taste.profile();
       const unknown = lib.artists().find((a) => a.key === 'unknown');
       if (unknown) arts.push(unknown);
-      if (libQuery) { const q = norm(libQuery); arts = arts.filter((a) => a.key.includes(q)); }
       arts.sort((a, b) => b.tracks.length - a.tracks.length || a.name.localeCompare(b.name, 'ar'));
+      if (libQuery) arts = find(libQuery, arts, (a) => ({ all: a.key, names: [a.name] }), { fuzzy: lib.settings.nearSearch }).items;
       body.append(h('div.grid.artists', arts.map((a) => tile({ name: a.name, art: a.art }, {
         round: true, sub: songsCount(a.tracks.length), onClick: () => go('#/artist/' + encodeURIComponent(a.key)),
       }))));
     } else if (tab === 'albums') {
       let al = lib.albums();
-      if (libQuery) { const q = norm(libQuery); al = al.filter((a) => norm(a.name + ' ' + a.artist).includes(q)); }
       al.sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+      if (libQuery) al = find(libQuery, al, (a) => ({ all: norm(a.name + ' ' + a.artist), names: [a.name, a.artist] }), { fuzzy: lib.settings.nearSearch }).items;
       if (!al.length) { body.append(emptyState('disc', 'لا توجد ألبومات', 'تظهر الألبومات عندما تحتوي الأغاني على اسم ألبوم.')); return; }
       body.append(h('div.grid', al.map((a) => tile({ name: a.name, art: a.art }, { sub: a.artist, onClick: () => go('#/album/' + encodeURIComponent(a.key)) }))));
     } else if (tab === 'playlists') {
@@ -407,7 +418,7 @@ function pickSongs(pl) {
     const list = h('div.list');
     const draw = () => {
       const have = new Set(pl.trackIds);
-      const pool = lib.sorted(lib.search(input.value), 'title').filter((t) => !have.has(t.id));
+      const pool = lib.search(input.value, lib.sorted(lib.list(), 'title')).filter((t) => !have.has(t.id));
       renderRows(list, pool, (t) => trackRow(t, { selectable: true, selected: chosen.has(t.id), onSelect: (tid, on) => (on ? chosen.add(tid) : chosen.delete(tid)) }), 50, 100);
     };
     input.addEventListener('input', debounce(draw, 200));

@@ -4,6 +4,7 @@ import * as db from './db.js';
 import { norm, uid } from './util.js';
 import { fixMojibake } from './tags.js';
 import * as media from './media.js';
+import { find } from './search.js';
 
 export const tracks = new Map();
 export const playlists = new Map();
@@ -54,6 +55,8 @@ export const DEFAULTS = {
   librarySort: 'added',
   reelsSource: 'mix',
   recentSearches: [],
+  nearSearch: true,
+  tabReset: true,
   radioFavs: [],
   lastQueue: null,
 };
@@ -209,12 +212,11 @@ export function albums() {
   return [...map.values()].filter((a) => a.tracks.length > 0);
 }
 
-export function search(q, pool = list()) {
-  const nq = norm(q);
-  if (!nq) return pool;
-  const words = nq.split(' ');
-  return pool.filter((t) => words.every((w) => t._n.includes(w)));
+/** { items: best first, close: true when nothing fits and these are the nearest names }. */
+export function lookFor(q, pool = list()) {
+  return find(q, pool, (t) => ({ all: t._n, names: [t.title, t.artist, t.album] }), { fuzzy: settings.nearSearch });
 }
+export const search = (q, pool) => lookFor(q, pool).items;
 
 export const SORTS = {
   added: { label: 'الأحدث', fn: (a, b) => (b.addedAt || 0) - (a.addedAt || 0) },
