@@ -131,6 +131,24 @@ export async function run() {
         const s2 = await native.Audio.getState({});
         return s.shownTitle === 'Tone 440' && s.shownArtist === 'Selftest A' && s.skipButtons && !s2.skipButtons ? s.shownTitle : (() => { throw new Error(JSON.stringify([s.shownTitle, s.skipButtons, s2.skipButtons])); })();
       });
+      await check('a clip: sound from the engine, silent picture in step', async () => {
+        const b = await (await fetch(new URL('./selftest-clip.mp4', import.meta.url))).blob();
+        const r = await importOne({ name: 'Selftest V - Clip.mp4', size: b.size, type: 'video/mp4', get: async () => new Blob([b], { type: 'video/mp4' }) }, { force: true });
+        made.push(r.track.id);
+        await lib.setSetting('videoMode', true);
+        await player.playTracks([r.track.id], 0, { shuffle: false });
+        const s = await until((x) => x.playing && x.time > 0.3);
+        (await import('./nowplaying.js')).openNP();
+        const v = player.video;
+        let off = 9;
+        for (let i = 0; i < 40 && !(v.currentTime > 1 && !v.paused && off < 0.5); i++) { await sleep(250); off = Math.abs(v.currentTime - player.audio.currentTime); }
+        const s2 = await native.Audio.getState({});
+        const seen = [player.el.isNative, v.muted, !v.paused, v.videoWidth, off < 0.5, s2.playing, s2.shownTitle];
+        (await import('./nowplaying.js')).closeNP();
+        await sleep(300);
+        if (!s.playing || !seen.slice(0, 6).every(Boolean) || s2.shownTitle !== 'Clip' || v.getAttribute('src')) throw new Error(JSON.stringify([...seen, off, v.getAttribute('src')]));
+        return `${off.toFixed(2)}s apart`;
+      });
       await check('page restarted while playing: the music goes on', async () => {
         player.play();
         const s = await until((x) => x.playing);

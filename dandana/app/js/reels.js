@@ -11,7 +11,7 @@ import * as cobalt from './cobalt.js';
 import * as media from './media.js';
 import * as native from './native.js';
 import * as taste from './taste.js';
-import { player, unlockMedia } from './player.js';
+import { player, unlockMedia, pageControls } from './player.js';
 import { artURL } from './art.js';
 import { addToPlaylistSheet, ytSheet, ytToItem, openImport, go } from './ui.js';
 import { h, ic, toast, shuffle, placeholderArt, btn } from './util.js';
@@ -351,8 +351,21 @@ export function reelsView(root) {
       video.src = u;
       if (from) video.addEventListener('loadedmetadata', () => { try { video.currentTime = from; } catch { /* ignore */ } }, { once: true, signal: life.signal });
       slide.classList.add('playing');
+      showOnCar(it);
       video.play().catch((e) => { if (e.name === 'NotAllowedError') showGate(); });
     }
+  }
+
+  /** The clip's name and next/previous on the car and lock screen (the sound here comes from the page). */
+  async function showOnCar(it) {
+    const go = (d) => slides[active + d] && slides[active + d].scrollIntoView({ behavior: 'smooth' });
+    const show = (src) => pageControls({
+      title: (it.track ? it.track.title : it.title) || 'مقطع', artist: (it.track ? it.track.artist : it.channel) || '', album: 'دندنة',
+      artwork: src ? [{ src, sizes: '512x512', type: 'image/jpeg' }] : [],
+    }, { play: () => video.play().catch(() => {}), pause: () => video.pause(), nexttrack: () => go(1), previoustrack: () => go(-1) });
+    const my = token;
+    show(it.track ? null : it.thumbnail || null);
+    if (it.track && it.track.art) { const u = await artURL(it.track.art, 'full').catch(() => null); if (u && my === token) show(u); }
   }
 
   video.addEventListener('timeupdate', () => {
@@ -435,6 +448,9 @@ export function reelsView(root) {
     video.load();
     if (objURL) URL.revokeObjectURL(objURL);
     player.removeEventListener('state', onMainPlay);
+    pageControls(null);
+    player.setupMediaSession();
+    player.updateMediaSession();
     topBar.remove();
     if (gate) gate.remove();
     spinner.remove();

@@ -23,6 +23,10 @@ import { toast, shuffle as shuffled } from './util.js';
 // and car controls are native too, so the web Media Session stays unused.
 const NATIVE = native.isNative;
 const MS = 'mediaSession' in navigator && !NATIVE;
+// iPhone app: the engine plays the sound of clips too and the page only shows
+// their picture, silent. Sound from a <video> would take the car and the lock
+// screen away from the engine: no song name, next/previous, lyrics or widget.
+const PICTURE = native.isIOS;
 
 let silentURL = null;
 function silentWav() {
@@ -37,6 +41,19 @@ function silentWav() {
   w(36, 'data'); v.setUint32(40, n * 2, true);
   silentURL = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
   return silentURL;
+}
+
+/**
+ * Name and buttons on the car and lock screen for sound that comes from the
+ * page itself (reels, a clip the engine can't play). null: nothing to show.
+ */
+export function pageControls(meta, actions = {}) {
+  if (!('mediaSession' in navigator)) return;
+  const ms = navigator.mediaSession;
+  try { ms.metadata = meta ? new MediaMetadata(meta) : null; } catch { /* ignore */ }
+  for (const a of ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto']) {
+    try { ms.setActionHandler(a, (meta && actions[a]) || null); } catch { /* unsupported */ }
+  }
 }
 
 /**
@@ -92,9 +109,15 @@ class Player extends EventTarget {
     this.sleepAt = null;
     this.sleepEnd = false;
     this.npOpen = false;
+    this.picture = false; // iPhone app: the clip's picture is on, following the engine
+    this.webOnly = new Set(); // clips the engine couldn't open (WebM): the page plays them
     this.interrupted = false;
     this.userPaused = false;
     for (const el of [this.audio, this.video]) this.bind(el);
+    if (PICTURE) {
+      this.video.muted = true;
+      for (const ev of ['timeupdate', 'play', 'pause', 'seeked', 'ratechange']) this.audio.addEventListener(ev, () => this.followSound());
+    }
     if (NATIVE) this.setupNative();
     this.setupMediaSession();
     this.setupAudioSession();
@@ -145,6 +168,10 @@ class Player extends EventTarget {
     el.addEventListener('error', () => {
       if (el !== this.el || !this.current || !el.getAttribute('src') || this.bridging) return;
       const c = this.current;
+      if (PICTURE && el.isNative && c.isVideo && !this.webOnly.has(c.src)) {
+        this.webOnly.add(c.src);
+        if (!document.hidden) { this.switchElement(true); return; }
+      }
       const msg = c.live ? 'تعذّر تشغيل المحطة' : c.trackId ? 'تعذّر تشغيل هذا الملف (صيغة غير مدعومة؟)' : 'تعذّر تشغيل المقطع';
       toast(msg, { error: true });
       this.emit('error', msg);
@@ -455,13 +482,15 @@ class Player extends EventTarget {
         this.emit('meta', info);
       });
     }
-    const useVideo = src.isVideo && lib.settings.videoMode && !(document.hidden && lib.settings.bgAudio);
+    const useVideo = PICTURE ? this.webOnly.has(src.src) && !document.hidden
+      : src.isVideo && lib.settings.videoMode && !(document.hidden && lib.settings.bgAudio);
     const el = useVideo ? this.video : this.audio;
     if (el !== this.el) {
       this.el.pause();
       this.el.removeAttribute('src');
       this.el.load();
       this.el = el;
+      if (PICTURE) { this.picture = false; this.video.muted = !useVideo; if (!useVideo) pageControls(null); }
       this.emit('element');
     }
     el.loop = false;
@@ -484,6 +513,7 @@ class Player extends EventTarget {
       el.load();
     }
     this.updateMediaSession();
+    this.updatePicture();
     this.emit('track', src);
     this.emit('queue');
     this.prune();
@@ -636,8 +666,43 @@ class Player extends EventTarget {
   setVideoMode(on) {
     lib.setSetting('videoMode', on);
     const c = this.current;
-    if (c && c.isVideo) this.switchElement(on);
+    if (PICTURE) this.updatePicture(); else if (c && c.isVideo) this.switchElement(on);
     this.emit('mode');
+  }
+
+  /** The clip's picture is on the screen (from its own element, or beside the engine). */
+  get showsVideo() { return this.picture || this.el === this.video; }
+
+  /** iPhone app: show the picture of a clip while the big player is open, and drop it otherwise. */
+  updatePicture() {
+    if (!PICTURE || this.el === this.video) return;
+    const c = this.current, v = this.video;
+    const on = !!(c && c.isVideo && lib.settings.videoMode && this.npOpen && !document.hidden);
+    if (on && v.getAttribute('src') !== c.src) {
+      v.muted = true;
+      v.src = c.src;
+      v.addEventListener('loadedmetadata', () => this.followSound(), { once: true });
+    } else if (!on && this.picture) {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    }
+    if (on !== this.picture) { this.picture = on; this.emit('element'); }
+    this.followSound();
+  }
+
+  /** Keeps the silent picture in step with the engine's sound. */
+  followSound() {
+    if (!this.picture) return;
+    const v = this.video, a = this.audio;
+    if (a.paused && !v.paused) v.pause();
+    if (!a.paused && v.paused) v.play().catch(() => {});
+    if (v.readyState < 1 || v.seeking || a.readyState < 1) return;
+    const off = v.currentTime - a.currentTime;
+    if (Math.abs(off) > 0.4) { try { v.currentTime = a.currentTime; } catch { /* ignore */ } }
+    // small drifts are caught up by running a little faster or slower
+    const rate = (a.playbackRate || 1) * (Math.abs(off) > 0.4 || Math.abs(off) < 0.08 ? 1 : off > 0 ? 0.93 : 1.07);
+    if (Math.abs(v.playbackRate - rate) > 0.001) v.playbackRate = rate;
   }
 
   switchElement(useVideo) {
@@ -645,6 +710,7 @@ class Player extends EventTarget {
     if (from === to || !this.current) return;
     const t = from.currentTime, playing = !from.paused || this.wantPlaying;
     from.pause();
+    if (PICTURE) { this.picture = false; to.muted = false; if (to.isNative) pageControls(null); }
     if (to.isNative) { to.meta = this.nativeMeta(this.current); to.startAt = t; }
     to.src = this.current.src;
     this.tagItem(to);
@@ -659,11 +725,13 @@ class Player extends EventTarget {
     this.el = to;
     this.lastT = null;
     this.loadSkips(this.current);
+    this.updateMediaSession();
     this.emit('element');
   }
 
   async onVisibility() {
     if (document.hidden) {
+      this.updatePicture();
       if (NATIVE) this.pushNeighbors(true);
       this.saveQueue();
       if (this.el === this.video && this.wantPlaying && lib.settings.bgAudio) {
@@ -676,10 +744,12 @@ class Player extends EventTarget {
       const before = this.current;
       await this.nativeSync();
       if (document.hidden) return;
-      if (this.current !== before) this.autoSwitched = true; // a clip may have come on meanwhile
+      if (PICTURE) this.updatePicture();
+      else if (this.current !== before) this.autoSwitched = true; // a clip may have come on meanwhile
     }
     if (!this.autoSwitched) return;
     this.autoSwitched = false;
+    if (PICTURE) return;
     if (this.npOpen && this.current && this.current.isVideo && lib.settings.videoMode) this.switchElement(true);
   }
 
@@ -752,6 +822,13 @@ class Player extends EventTarget {
   }
 
   updateMediaSession() {
+    if (PICTURE && this.el === this.video && this.current) {
+      const c = this.current;
+      pageControls({ title: c.title || '', artist: c.artist || '', album: c.album || 'دندنة', artwork: c.art ? [{ src: c.art, sizes: '512x512', type: 'image/jpeg' }] : [] }, {
+        play: () => this.play(), pause: () => this.pause(), previoustrack: () => this.prev(), nexttrack: () => this.next(), seekto: (d) => this.seek(d.seekTime),
+      });
+      return;
+    }
     if (NATIVE) {
       // radio: show the song on air on the lock screen
       const c = this.current;
@@ -1009,7 +1086,8 @@ class Player extends EventTarget {
     this.prefetchNext();
     this.saveQueue();
     this.topUp();
-    if (!this.syncing && src.isVideo && lib.settings.videoMode && this.npOpen && !document.hidden) this.switchElement(true);
+    if (PICTURE) this.updatePicture();
+    else if (!this.syncing && src.isVideo && lib.settings.videoMode && this.npOpen && !document.hidden) this.switchElement(true);
   }
 
   /** Back from the background: catch up with what the engine did meanwhile. */

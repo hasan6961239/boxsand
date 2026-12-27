@@ -145,6 +145,7 @@ export function openNP() {
   np.classList.add('open');
   np.setAttribute('aria-hidden', 'false');
   player.npOpen = true;
+  player.updatePicture();
   history.pushState({ np: true }, '');
   placeMedia();
   if (panel === 'lyrics') renderLyrics();
@@ -155,12 +156,14 @@ export function dismissNP() {
   np.classList.remove('open');
   np.setAttribute('aria-hidden', 'true');
   player.npOpen = false;
+  player.updatePicture();
 }
 
 export function closeNP(fromPop) {
   np.classList.remove('open');
   np.setAttribute('aria-hidden', 'true');
   player.npOpen = false;
+  player.updatePicture();
   if (!fromPop && history.state && history.state.np) history.back();
 }
 
@@ -168,7 +171,7 @@ function placeMedia() {
   const c = player.current;
   nArtWrap.innerHTML = '';
   if (!c) return;
-  if (player.el === player.video) {
+  if (player.showsVideo) {
     const w = h('div.np-video-wrap');
     const t = c.trackId && lib.tracks.get(c.trackId);
     if (t && t.height > t.width) w.classList.add('portrait');
