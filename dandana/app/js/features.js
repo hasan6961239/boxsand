@@ -16,7 +16,7 @@ export const GROUPS = [
     { key: 'homeStations', label: 'محطاتك' },
   ] },
   { id: 'tabs', name: 'التبويبات تحت', icon: 'grip', items: [
-    { key: 'tabDiscover', label: 'اكتشف' },
+    { key: 'tabDiscover', label: 'تنزيل' },
     { key: 'tabReels', label: 'ريلز' },
     { key: 'tabRadio', label: 'راديو' },
   ] },
@@ -67,7 +67,9 @@ export const GROUPS = [
     { key: 'radioNow', label: 'اسم الأغنية اللي في المحطة' },
   ] },
   { id: 'download', name: 'التنزيل', icon: 'download', items: [
+    { key: 'audioFormat', label: 'صيغة الصوت', since: '1.9.0', opts: [['m4a', 'الأصلية (M4A)'], ['mp3', 'MP3']], ios: true },
     { key: 'videoQuality', label: 'جودة الفيديو', opts: [['360', '360p'], ['480', '480p'], ['720', '720p HD'], ['1080', '1080p Full HD']] },
+    { key: 'dlPhone', label: 'ينزّل من يوتيوب مباشرة', since: '1.9.0', sub: 'أسرع وبالجودة الأصلية. لو تعطّل يجرّب الخوادم المجانية', ios: true },
   ] },
 ];
 

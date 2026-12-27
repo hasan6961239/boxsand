@@ -127,3 +127,31 @@ final class WidgetTests: HomeScreenTests {
         XCTAssertNotEqual(app.state, .notRunning, "the app plays in the background")
     }
 }
+
+/// The «تنزيل» page's browser: a video's page, the button, the choices.
+final class BrowserTests: HomeScreenTests {
+    func testBrowser() {
+        let app = XCUIApplication(bundleIdentifier: "ly.dandana.app")
+        app.launchArguments = ["-dandanaBrowserDemo"]
+        app.launch()
+        let get = app.buttons["dandana.get"]
+        XCTAssertTrue(get.waitForExistence(timeout: 90), "the browser opens")
+        sleep(12)
+        shot("20-browser")
+        XCTAssertTrue(get.isEnabled, "a video's page: the button is on")
+        get.tap()
+        sleep(2)
+        shot("21-choices")
+        let song = app.buttons["أغنية (الجودة الأصلية)"].firstMatch
+        XCTAssertTrue(song.waitForExistence(timeout: 5), "the choices")
+        song.tap()
+        sleep(3)
+        shot("22-started")
+        sleep(25)
+        shot("23-after")
+        app.buttons["dandana.done"].tap()
+        sleep(3)
+        shot("24-page")
+        XCTAssertFalse(get.exists, "back in دندنة")
+    }
+}

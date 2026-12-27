@@ -10,6 +10,8 @@
 		04EE3DB20F8805B69037A9E0 /* DandanaWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 903B90CDFEA92F7A498871A3 /* DandanaWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		30256206C04FC85FFBDE4649 /* CarServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C71F26B4B5DCD5D8AF6D0CC /* CarServer.swift */; };
+		B7D1A0C04E5F4A6B8C9D0E11 /* DandanaWebPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7D1A0C04E5F4A6B8C9D0E12 /* DandanaWebPlugin.swift */; };
+		B7D1A0C04E5F4A6B8C9D0E13 /* YouTubeKit in Frameworks */ = {isa = PBXBuildFile; productRef = B7D1A0C04E5F4A6B8C9D0E14 /* YouTubeKit */; };
 		408868E8714AD6567D545D20 /* DandanaFilesPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEDD35C952E94620505068F2 /* DandanaFilesPlugin.swift */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
@@ -86,6 +88,7 @@
 		9575E848302683D5004C1ED7 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		B0DF561F8210A6E93AA231FE /* CarWidgetView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CarWidgetView.swift; sourceTree = "<group>"; };
 		C5E84D2AA46A00205A0E1566 /* DandanaUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DandanaUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B7D1A0C04E5F4A6B8C9D0E12 /* DandanaWebPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DandanaWebPlugin.swift; sourceTree = "<group>"; };
 		DEDD35C952E94620505068F2 /* DandanaFilesPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DandanaFilesPlugin.swift; sourceTree = "<group>"; };
 		F2198DC418B36E70C4738416 /* CarNow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CarNow.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -96,6 +99,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */,
+				B7D1A0C04E5F4A6B8C9D0E13 /* YouTubeKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -157,6 +161,7 @@
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				52A0AD1657A7DAFC45889A73 /* DandanaAudioPlugin.swift */,
 				DEDD35C952E94620505068F2 /* DandanaFilesPlugin.swift */,
+				B7D1A0C04E5F4A6B8C9D0E12 /* DandanaWebPlugin.swift */,
 				0D1EA546701BFBB355E50F8A /* MainViewController.swift */,
 				9575E848302683D5004C1ED7 /* SceneDelegate.swift */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
@@ -209,6 +214,7 @@
 			name = App;
 			packageProductDependencies = (
 				4D22ABE82AF431CB00220026 /* CapApp-SPM */,
+				B7D1A0C04E5F4A6B8C9D0E14 /* YouTubeKit */,
 			);
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
@@ -279,6 +285,7 @@
 			mainGroup = 504EC2FB1FED79650016851F;
 			packageReferences = (
 				D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */,
+				B7D1A0C04E5F4A6B8C9D0E15 /* XCRemoteSwiftPackageReference "YouTubeKit" */,
 			);
 			productRefGroup = 504EC3051FED79650016851F /* Products */;
 			projectDirPath = "";
@@ -329,6 +336,7 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				C94512A7A46261E67C3935B4 /* DandanaAudioPlugin.swift in Sources */,
 				408868E8714AD6567D545D20 /* DandanaFilesPlugin.swift in Sources */,
+				B7D1A0C04E5F4A6B8C9D0E11 /* DandanaWebPlugin.swift in Sources */,
 				A9D0A4356368FB509424A3F6 /* MainViewController.swift in Sources */,
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
@@ -401,7 +409,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.8.0;
+				MARKETING_VERSION = 1.9.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ly.dandana.app.widget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -531,7 +539,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.8.0;
+				MARKETING_VERSION = 1.9.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = ly.dandana.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -554,7 +562,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.8.0;
+				MARKETING_VERSION = 1.9.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ly.dandana.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
@@ -591,7 +599,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.8.0;
+				MARKETING_VERSION = 1.9.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ly.dandana.app.widget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -662,7 +670,23 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		B7D1A0C04E5F4A6B8C9D0E15 /* XCRemoteSwiftPackageReference "YouTubeKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/alexeichhorn/YouTubeKit";
+			requirement = {
+				kind = exactVersion;
+				version = 0.4.12;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
+		B7D1A0C04E5F4A6B8C9D0E14 /* YouTubeKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B7D1A0C04E5F4A6B8C9D0E15 /* XCRemoteSwiftPackageReference "YouTubeKit" */;
+			productName = YouTubeKit;
+		};
 		4D22ABE82AF431CB00220026 /* CapApp-SPM */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */;

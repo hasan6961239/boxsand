@@ -15,7 +15,7 @@ import { ICONS, thumb } from './appicons.js';
 import { fixNamesFlow } from './claudeui.js';
 import { VERSION } from './version.js';
 import { player } from './player.js';
-import { runRestore, go, ashellSetupSheet } from './ui.js';
+import { runRestore, go } from './ui.js';
 import { page, head } from './views.js';
 import { h, ic, btn, iconBtn, toast, sheet, actionSheet, confirmDialog, emptyState, debounce, fmtBytes, songsCount, norm } from './util.js';
 
@@ -138,19 +138,7 @@ function songsPage(p) {
 }
 
 function downloadPage(p) {
-  p.append(...group(null, row('videoQuality')));
-  if (native.isAndroid) return;
-  const SC = 'dandana://add?url=';
-  p.append(h('details.set-more', h('summary', 'طرق ثانية'),
-    ...group(null,
-      h('label.set-row', h('div.lbl', h('b', 'التنزيل عن طريق a-Shell'), h('small', 'زر «على الآيفون» في صفحة التنزيل')), h('span.switch', (() => {
-        const i = h('input', { type: 'checkbox', checked: !!lib.settings.ashellOn });
-        i.addEventListener('change', () => lib.setSetting('ashellOn', i.checked));
-        return i;
-      })(), h('i'))),
-      line('info', 'طريقة إعداد a-Shell', null, ashellSetupSheet),
-      native.isNative ? h('div.set-pad', h('b', 'اختصار المشاركة من يوتيوب'), h('p.muted', { style: { fontSize: '12.5px', margin: '6px 0 8px' } }, 'الاختصارات ← ＋ ← «فتح عناوين URL» ← حط الرابط هذا وبعده «مدخل الاختصار»، وفعّل «إظهار في ورقة المشاركة».'),
-        h('div.row.gap', h('div.code.grow.ltr', SC), btn('paste', 'نسخ', async () => { try { await navigator.clipboard.writeText(SC); toast('انسخ ✓'); } catch { toast('انسخه يدوياً'); } }, 'sm'))) : null)));
+  p.append(...group(null, row('audioFormat'), row('videoQuality'), row('dlPhone')));
 }
 
 function lookPage(p) {

@@ -47,6 +47,7 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         return URLSession(configuration: c, delegate: self, delegateQueue: nil)
     }()
     private var jobs: [Int: Job] = [:]
+    private var stopped: Set<String> = []
     private let lock = NSLock()
     private let downloadTime = BackgroundTime()
 
@@ -60,6 +61,12 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         let call: CAPPluginCall
         let dest: URL
         var lastReport = Date.distantPast
+        // in pieces: the request to repeat, what is already here and where
+        var piece: Int64 = 0
+        var request: URLRequest?
+        var got: Int64 = 0
+        var total: Int64 = 0
+        var sofar: URL?
         init(id: String, call: CAPPluginCall, dest: URL) { self.id = id; self.call = call; self.dest = dest }
     }
 
@@ -109,6 +116,9 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
             }
             if u == nil && !self.launchTaken && ProcessInfo.processInfo.arguments.contains("-dandanaWidgetDemo") {
                 u = URL(string: "dandana://widgetdemo")
+            }
+            if u == nil && !self.launchTaken && ProcessInfo.processInfo.arguments.contains("-dandanaBrowserDemo") {
+                u = URL(string: "dandana://browserdemo")
             }
             self.launchTaken = true
             call.resolve(["url": u?.absoluteString ?? NSNull()])
@@ -337,10 +347,49 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         if let headers = call.getObject("headers") {
             for (k, v) in headers { if let s = v as? String { req.setValue(s, forHTTPHeaderField: k) } }
         }
-        let task = session.downloadTask(with: req)
-        lock.lock(); jobs[task.taskIdentifier] = Job(id: id, call: call, dest: dest); lock.unlock()
+        let j = Job(id: id, call: call, dest: dest)
+        j.piece = Int64(call.getInt("piece") ?? 0)
+        j.request = req
+        begin(j)
         updateBackgroundTask()
+    }
+
+    /// Start a download, or its next piece.
+    private func begin(_ j: Job) {
+        guard var req = j.request else { return }
+        if j.piece > 0 { req.setValue("bytes=\(j.got)-\(j.got + j.piece - 1)", forHTTPHeaderField: "Range") }
+        let task = session.downloadTask(with: req)
+        lock.lock()
+        let stop = stopped.remove(j.id) != nil
+        if !stop { jobs[task.taskIdentifier] = j }
+        lock.unlock()
+        if stop {
+            if let f = j.sofar { try? fm.removeItem(at: f) }
+            return j.call.reject("cancelled", "abort")
+        }
         task.resume()
+    }
+
+    /// One piece arrived. True when more are on the way (or the download is over with an error).
+    private func addPiece(_ j: Job, _ file: URL, _ http: HTTPURLResponse?) throws -> Bool {
+        guard j.piece > 0, http?.statusCode == 206 else { return false } // the whole file came at once
+        if let r = http?.value(forHTTPHeaderField: "Content-Range"), let t = r.split(separator: "/").last, let n = Int64(t) { j.total = n }
+        let size = fileSize(file)
+        if j.got == 0 && size >= j.total { return false }
+        if let f = j.sofar {
+            let h = try FileHandle(forWritingTo: f)
+            defer { try? h.close() }
+            try h.seekToEnd()
+            try h.write(contentsOf: Data(contentsOf: file))
+        } else {
+            let f = fm.temporaryDirectory.appendingPathComponent("pieces-" + UUID().uuidString)
+            try fm.moveItem(at: file, to: f)
+            j.sofar = f
+        }
+        j.got += size
+        if size == 0 || j.got >= j.total { return false }
+        begin(j)
+        return true
     }
 
     /// Ask iOS for time to finish downloads when the user leaves the app.
@@ -360,6 +409,7 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         let id = call.getString("id")
         lock.lock()
         let ids = jobs.filter { $0.value.id == id }.map { $0.key }
+        if ids.isEmpty, let id = id { stopped.insert(id) } // between two pieces
         lock.unlock()
         session.getAllTasks { tasks in
             tasks.filter { ids.contains($0.taskIdentifier) }.forEach { $0.cancel() }
@@ -686,7 +736,9 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         if total == 0, let h = (downloadTask.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Estimated-Content-Length"), let v = Int64(h) {
             total = v
         }
-        notifyListeners("progress", data: ["id": j.id, "got": totalBytesWritten, "total": total])
+        if j.total > 0 { total = j.total }
+        else if j.piece > 0, let r = (downloadTask.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Range"), let t = r.split(separator: "/").last, let n = Int64(t) { total = n }
+        notifyListeners("progress", data: ["id": j.id, "got": j.got + totalBytesWritten, "total": total])
     }
 
     public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
@@ -694,10 +746,15 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         let http = downloadTask.response as? HTTPURLResponse
         let status = http?.statusCode ?? 0
         if status >= 400 {
+            if let f = j.sofar { try? fm.removeItem(at: f) }
             j.call.reject("HTTP \(status)", "http")
             return
         }
-        let size = fileSize(location)
+        do { if try addPiece(j, location, http) { return updateBackgroundTask() } } catch {
+            return j.call.reject("save failed: \(error.localizedDescription)")
+        }
+        let arrived = j.sofar ?? location
+        let size = fileSize(arrived)
         if size < 2048 {
             j.call.reject("empty file", "fetch.empty")
             return
@@ -705,7 +762,7 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         do {
             try ensureParent(j.dest)
             let dest = unique(j.dest)
-            try fm.moveItem(at: location, to: dest)
+            try fm.moveItem(at: arrived, to: dest)
             var filename = ""
             if let cd = http?.value(forHTTPHeaderField: "Content-Disposition") { filename = Self.filename(fromDisposition: cd) }
             j.call.resolve([
@@ -723,6 +780,7 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error = error, let j = finish(task) else { return }
+        if let f = j.sofar { try? fm.removeItem(at: f) }
         let ns = error as NSError
         if ns.code == NSURLErrorCancelled { j.call.reject("cancelled", "abort") }
         else if ns.code == NSURLErrorTimedOut { j.call.reject("stalled", "stall") }

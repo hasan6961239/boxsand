@@ -7,7 +7,7 @@
 import * as lib from './library.js';
 import * as db from './db.js';
 import * as api from './api.js';
-import * as cobalt from './cobalt.js';
+import * as tube from './tube.js';
 import * as media from './media.js';
 import * as native from './native.js';
 import * as taste from './taste.js';
@@ -22,7 +22,7 @@ let unlockedOnce = false;
 const clips = new Map(); // id -> Promise<objectURL|null>
 function clip(it) {
   if (!clips.has(it.id)) {
-    const p = cobalt.download(`https://www.youtube.com/shorts/${it.id}`, { kind: 'video', quality: '480', dest: { dir: 'reels', root: 'caches' } })
+    const p = tube.grab(`https://www.youtube.com/shorts/${it.id}`, { kind: 'video', quality: '480', quick: true, dest: { dir: 'reels', root: 'caches' } })
       .then((r) => (r.file ? native.fileSrc(r.file, 'caches') : URL.createObjectURL(r.blob)))
       .catch(() => null);
     clips.set(it.id, p);

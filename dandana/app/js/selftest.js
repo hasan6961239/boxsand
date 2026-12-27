@@ -44,6 +44,8 @@ export async function run() {
   const check = async (name, fn) => {
     try { const r = await fn(); log(r !== false, name, typeof r === 'string' ? r : ''); } catch (e) { log(false, name, e && (e.message || e.code || String(e))); }
   };
+  // tells something that depends on others (YouTube today), without failing
+  const note = (text) => { lines.push('NOTE ' + text); native.Files.nativeLog({ message: 'SELFTEST NOTE ' + text }).catch(() => {}); };
   const made = [];
   try {
     await check('native bridge', () => (native.isNative && !!native.Audio && !!native.Files ? native.platform : false));
@@ -264,6 +266,7 @@ export async function run() {
       await native.Files.remove({ path: 'selftest', root: 'caches' });
       return r.size > 2048 ? `${r.size} bytes` : false;
     });
+    if (native.Web) await webChecks(check, note);
     await check('Files-app folder: only new files count', async () => {
       const b = tone(2, 550);
       await native.writeBlob('Selftest C - Inbox.wav', b);
@@ -305,6 +308,54 @@ export async function run() {
     await native.writeBlob('selftest-result.txt', new Blob([lines.join('\n') + '\n' + done + '\n']), { root: 'caches' }).catch(() => {});
     setTimeout(() => { box.remove(); location.hash = '#/settings/dev'; }, 4000);
   }
+}
+
+/** iPhone app: icons, joining, downloading in pieces, the in-app browser. */
+async function webChecks(check, note) {
+  await check('icons to choose from', async () => { const r = await native.Files.getIcon(); return r.names.length >= 50 ? `${r.names.length}` : false; });
+  const { SOUND, PICTURE } = await import('./selftest-files.js');
+  const root = 'caches';
+  await native.Files.write({ path: 'stream/st-a.m4a', root, data: SOUND });
+  await native.Files.write({ path: 'stream/st-v.mp4', root, data: PICTURE });
+  await check('sound alone becomes a song file of the right length', async () => {
+    const r = await native.Web.join({ audio: 'stream/st-a.m4a', to: 'stream/st-1.m4a', root, seconds: 2, title: 'T', artist: 'A' });
+    if (Math.abs(r.duration - 2) > 0.1 || r.size < 2000) throw new Error(JSON.stringify(r));
+    return `${r.duration.toFixed(2)}s, ${r.size} bytes`;
+  });
+  await check('picture and sound put into one file that plays', async () => {
+    const r = await native.Web.join({ audio: 'stream/st-a.m4a', video: 'stream/st-v.mp4', to: 'stream/st-2.mp4', root, seconds: 2 });
+    const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto';
+    v.src = native.fileSrc('stream/st-2.mp4', root);
+    await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = () => no(new Error('does not load')); setTimeout(() => no(new Error('no answer')), 15000); });
+    return v.videoWidth === 64 && Math.abs(v.duration - 2) < 0.2 ? `${v.videoWidth}x${v.videoHeight}, ${r.duration.toFixed(2)}s` : false;
+  });
+  await native.Files.remove({ paths: ['stream/st-a.m4a', 'stream/st-v.mp4', 'stream/st-1.m4a', 'stream/st-2.mp4'], root }).catch(() => {});
+  await check('download in pieces = the same file', async () => {
+    const url = native.WEB_URL + 'icons/icon-512.png';
+    const a = await native.download(url, 'stream/st-w.png', { root });
+    const b = await native.download(url, 'stream/st-p.png', { root, piece: 9000 });
+    const [x, y] = await Promise.all([a, b].map(async (f) => new Uint8Array(await (await native.readBlob(f.path, '', root)).arrayBuffer())));
+    await native.Files.remove({ paths: [a.path, b.path], root }).catch(() => {});
+    if (x.length !== y.length || x.some((n, i) => n !== y[i])) throw new Error(`sizes ${x.length} ${y.length}`);
+    return `${y.length} bytes`;
+  });
+  await check('the in-app browser opens and closes', async () => {
+    const { ONE } = await import('./sites.js');
+    await native.Web.open({ url: 'https://m.youtube.com/', title: 'YouTube', match: ONE, choices: [{ id: 'audio:m4a', label: 'x' }] });
+    const up = (await native.Web.status({ text: 'test' })).open;
+    await sleep(1500);
+    await native.Web.close();
+    for (let i = 0; i < 20 && (await native.Web.status({ text: '' })).open; i++) await sleep(250);
+    return up && !(await native.Web.status({ text: '' })).open;
+  });
+  try {
+    const t0 = Date.now();
+    const r = await native.Web.streams({ id: 'jNQXAC9IVRw' });
+    const { choose } = await import('./tube.js');
+    const p = choose(r.streams, { kind: 'audio' });
+    note(`YouTube from this machine: ${r.streams.length} files in ${((Date.now() - t0) / 1000).toFixed(1)}s, «${r.title}»`);
+    if (p) { const f = await native.download(p.audio.url, 'stream/st-y.m4a', { root, piece: 8 << 20 }); note(`YouTube sound: ${f.size} bytes`); await native.Files.remove({ path: f.path, root }).catch(() => {}); }
+  } catch (e) { note(`YouTube from this machine: no (${e.code || ''} ${e.message || ''})`); }
 }
 
 /** For the widget's test on the build machine: two songs, the first with a line of lyrics every 5 seconds. */

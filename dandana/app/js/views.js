@@ -5,7 +5,6 @@ import * as db from './db.js';
 import * as api from './api.js';
 import * as taste from './taste.js';
 import * as radioApi from './radio.js';
-import * as cobalt from './cobalt.js';
 import * as themes from './themes.js';
 import * as native from './native.js';
 import * as claude from './claude.js';
@@ -14,8 +13,9 @@ import { player } from './player.js';
 import { coverEl } from './art.js';
 import {
   trackRow, markPlaying, tile, openImport, playAllButtons, addToPlaylistSheet, deleteTracksFlow,
-  ytRow, ytSheet, ytToItem, recRow, go, stationInfoSheet, ashellSetupSheet,
+  ytRow, ytSheet, ytToItem, recRow, go, stationInfoSheet,
 } from './ui.js';
+import { SITES, mark, openSite, isOne, inside } from './sites.js';
 import {
   h, ic, btn, iconBtn, toast, sheet, actionSheet, confirmDialog, promptDialog, emptyState, debounce,
   fmtTime, fmtBytes, fmtDuration, songsCount, isStandalone, isIOS, norm, $,
@@ -97,8 +97,8 @@ export function home(root) {
             : native.isNative
               ? h('li', 'عندك مئات الأغاني؟ انسخها في «الملفات» ← على الـiPhone ← دندنة، وتنضاف وحدها لما ترجع للتطبيق.')
               : h('li', 'عندك مئات الأغاني؟ اضغط مطولاً على المجلد في «الملفات» ← «ضغط»، ثم اختر ملف ZIP هنا مرة وحدة.'),
-          h('li', 'أو حمّل مباشرة من يوتيوب من تبويب «اكتشف».')),
-        h('div.row.gap', btn('upload', 'أضف أغاني', openImport, 'primary'), btn('compass', 'من يوتيوب', () => go('#/discover'), 'ghost'))));
+          h('li', 'أو نزّل من يوتيوب من تبويب «تنزيل».')),
+        h('div.row.gap', btn('upload', 'أضف أغاني', openImport, 'primary'), btn('download', 'من يوتيوب', () => go('#/discover'), 'ghost'))));
       return;
     }
 
@@ -224,7 +224,7 @@ export function library(root, tab = 'songs') {
     selBtn.classList.toggle('hidden', !(tab === 'songs' || tab === 'videos'));
     if (!lib.tracks.size && tab !== 'playlists') {
       body.append(emptyState('note', 'مكتبتك فاضية', 'أضف أغانيك من الملفات أو حمّلها من يوتيوب.',
-        h('div.row.gap', { style: { justifyContent: 'center' } }, btn('upload', 'أضف أغاني', openImport, 'primary'), btn('compass', 'يوتيوب', () => go('#/discover'), 'ghost'))));
+        h('div.row.gap', { style: { justifyContent: 'center' } }, btn('upload', 'أضف أغاني', openImport, 'primary'), btn('download', 'يوتيوب', () => go('#/discover'), 'ghost'))));
       return;
     }
     if (tab === 'songs' || tab === 'videos') {
@@ -448,49 +448,36 @@ export function smart(root, key) {
   return subs(lib.on('tracks', debounce(render, 500)), onPlayer('track', () => markPlaying(p)));
 }
 
-// ================================================================ DISCOVER (YouTube)
+// ================================================================ «تنزيل»
 
 let lastQuery = '';
 let lastResults = null;
 
 export function discover(root) {
   const p = page(root);
-  const dlBtn = btn('download', 'التحميلات', () => go('#/downloads'), 'sm ghost');
-  const updDl = () => {
-    const n = api.activeCount();
-    dlBtn.querySelector('span').textContent = n ? `التحميلات (${n})` : 'التحميلات';
-  };
-  p.append(head('اكتشف', { actions: [dlBtn] }));
-  updDl();
-
+  p.append(head('تنزيل'));
   const searchable = api.canSearch();
-  const input = h('input', { type: 'search', placeholder: searchable ? 'ابحث في يوتيوب أو الصق رابط' : 'الصق رابط يوتيوب أو تيك توك أو إنستغرام', value: lastQuery, enterkeyhint: 'search', autocapitalize: 'off', autocorrect: 'off' });
+  const input = h('input', { type: 'search', placeholder: searchable ? 'اسم أغنية، أو الصق رابط' : 'الصق رابط الأغنية', value: lastQuery, enterkeyhint: 'search', autocapitalize: 'off', autocorrect: 'off' });
   const form = h('form.search', { onsubmit: (e) => { e.preventDefault(); input.blur(); run(input.value); } }, ic('search'), input,
     iconBtn('paste', async () => {
       try {
         const txt = native.isAndroid ? (await native.Files.clipboard()).text : await navigator.clipboard.readText();
-        if (!txt) return toast('الحافظة فاضية');
+        if (!txt) return toast('ما فيش رابط منسوخ');
         input.value = txt.trim();
         run(input.value);
-      } catch { toast('اسمح بالوصول للحافظة أو الصق الرابط يدوياً'); input.focus(); }
+      } catch { toast('الصق الرابط بيدك في الخانة'); input.focus(); }
     }, 'لصق', 'sm clear'));
-  p.append(form);
+  p.append(form, h('div.sites', SITES.map((s) => h('button.site', { 'data-site': s.id, onclick: () => openSite(s).catch((e) => toast(e.message, { error: true })) }, mark(s), h('small', s.name)))));
   const chips = h('div.chips');
   if (searchable) p.append(chips);
   const results = h('div', { style: { marginTop: '12px' } });
-  p.append(results);
-  if (!searchable) {
-    p.append(h('div.card', { style: { marginTop: '6px' } },
-      h('h3', 'التحميل يشتغل الآن بدون كمبيوتر ✓'),
-      h('p', 'انسخ رابط أي فيديو من يوتيوب (مشاركة ← نسخ الرابط)، أو من تيك توك وإنستغرام وساوند كلاود، وارجع هنا واضغط زر اللصق 📋.'),
-      h('div.btn-row', { style: { marginTop: '12px' } },
-        btn('link', 'افتح يوتيوب', () => window.open('https://www.youtube.com/', '_blank'), 'primary'),
-        btn('paste', 'لصق رابط', () => form.querySelector('.clear').click()))),
-      h('div.card',
-        h('h3', 'تبي تبحث وتتصفح يوتيوب من داخل التطبيق؟'),
-        h('p', `أضف «مفتاح يوتيوب» المجاني من جوجل مرة وحدة (3 دقائق من ${native.isAndroid ? 'الجوال' : 'الآيفون'}). بعدها يشتغل البحث، القوائم، وريلز يوتيوب، والأغاني الجديدة في «على ذوقي».`),
-        h('div.btn-row', { style: { marginTop: '12px' } }, btn('info', 'طريقة الحصول على المفتاح', () => go('#/guide'), 'primary'), btn('sliders', 'أدخل المفتاح', () => go('#/settings/keys'), 'ghost'))));
-  }
+  const recent = h('div');
+  p.append(results, recent);
+  const drawRecent = () => {
+    const all = api.downloads.slice().reverse();
+    const show = lastResults ? all.filter((d) => ACTIVE_DL.includes(d.status)) : all.slice(0, 4);
+    recent.replaceChildren(...(show.length ? [section('التنزيلات', h('a.more', { href: '#/downloads' }, 'الكل'), h('div', show.map(downloadRow)))] : []));
+  };
 
   const drawChips = () => {
     chips.innerHTML = '';
@@ -520,11 +507,12 @@ export function discover(root) {
           const m = await api.meta(q);
           lastResults = null;
           results.innerHTML = '';
+          drawRecent();
           ytSheet({ ...m, url: q });
           return;
         }
       } else {
-        if (!searchable) throw new Error('البحث يحتاج مفتاح يوتيوب — أو الصق رابط مباشرة');
+        if (!searchable) throw new Error(inside() ? 'البحث بالاسم يحتاج مفتاح يوتيوب. اضغط أيقونة يوتيوب ودوّر من غادي، أو الصق رابط.' : 'البحث بالاسم يحتاج مفتاح يوتيوب. الصق رابط الأغنية.');
         const items = await api.search(q, 25);
         lastResults = { kind: 'search', items, q };
         const rs = [q, ...(lib.settings.recentSearches || []).filter((x) => x !== q)].slice(0, 10);
@@ -540,16 +528,17 @@ export function discover(root) {
 
   function drawResults() {
     results.innerHTML = '';
+    drawRecent();
     if (!lastResults) return;
     const { items, kind } = lastResults;
     if (!items.length) { results.append(emptyState('search', 'لا نتائج')); return; }
     if (kind === 'playlist') {
       results.append(h('div.card', { style: { marginBottom: '10px' } },
         h('h3', `قائمة تشغيل · ${items.length} مقطع`),
-        h('p', 'تقدر تحمّل القائمة كلها دفعة وحدة كصوت.'),
+        h('p', 'تقدر تنزّل القائمة كلها مرة وحدة كصوت.'),
         h('div.btn-row', { style: { marginTop: '10px' } },
-          btn('download', 'حمّل الكل (صوت)', async () => {
-            if (!(await confirmDialog(`تحمّل ${items.length} مقطع كصوت؟ خلي التطبيق مفتوح أثناء النقل.`, { ok: 'ابدأ' }))) return;
+          btn('download', 'نزّل الكل (صوت)', async () => {
+            if (!(await confirmDialog(`تنزّل ${items.length} مقطع كصوت؟ خلي دندنة مفتوحة لين يكمّلوا.`, { ok: 'ابدأ' }))) return;
             for (const it of items) if (!lib.findByYt(it.id)) api.startDownload({ ...it, kind: 'audio' });
             go('#/downloads');
           }, 'primary'),
@@ -557,47 +546,39 @@ export function discover(root) {
     }
     results.append(h('div.list', items.map((it) => ytRow(it, ytSheet))));
   }
-  if (lastResults) drawResults();
-  return subs(api.onDownloads(updDl), lib.on('tracks', debounce(() => lastResults && drawResults(), 600)));
+  drawResults();
+  // cleared by hand: back to the plain page
+  input.addEventListener('input', () => { if (!input.value.trim() && lastResults) { lastResults = null; lastQuery = ''; drawResults(); } });
+  return subs(api.onDownloads(drawRecent), lib.on('tracks', debounce(() => lastResults && drawResults(), 600)));
+}
+
+const ACTIVE_DL = ['queued', 'server', 'cobalt', 'transfer', 'saving'];
+function downloadRow(d) {
+  const label = {
+    queued: 'تستنى دورها…', server: d.detail || 'يجهّز الملف…', cobalt: d.detail || 'يجهّز الملف…', transfer: d.detail || 'ينزل…',
+    saving: 'يحفظها في المكتبة…', done: 'في مكتبتك ✓', error: d.error || 'ما نزلتش', cancelled: 'وقّفتها',
+  }[d.status] || d.status;
+  const what = d.kind === 'video' ? 'فيديو' + (d.quality && d.quality !== 'max' && d.vid ? ' ' + d.quality + 'p' : '') : 'صوت' + (d.ext ? ' ' + d.ext.toUpperCase() : '');
+  return h('div.dl',
+    h('div.thumb', d.thumbnail ? h('img', { src: d.thumbnail, alt: '' }) : null),
+    h('div.grow',
+      h('div.t', d.title || d.url),
+      h('div.s' + (d.status === 'error' ? '.err' : ''), [d.site && d.site !== 'يوتيوب' ? d.site : '', what, label].filter(Boolean).join(' · ')),
+      ACTIVE_DL.includes(d.status) ? h('div.bar', h('i', { style: { width: Math.round(d.progress * 100) + '%' } })) : null),
+    ['queued', 'server', 'cobalt', 'transfer'].includes(d.status) ? iconBtn('close', () => api.cancelDownload(d), 'إلغاء', 'sm') : null,
+    ['error', 'cancelled'].includes(d.status) ? iconBtn('refresh', () => api.retryDownload(d), 'جرّب مرة ثانية', 'sm') : null,
+    d.status === 'done' && d.trackId && lib.tracks.has(d.trackId) ? iconBtn('play', () => player.playTracks([d.trackId], 0, { context: 'التنزيلات' }), 'شغّل', 'sm') : null);
 }
 
 export function downloads(root) {
   const p = page(root);
-  p.append(head('التحميلات', { back: '#/discover', actions: [btn(null, 'مسح المنتهية', () => api.clearFinished(), 'sm ghost')] }));
-  p.append(h('p.muted', { style: { fontSize: '13px', marginBottom: '8px' } }, native.isAndroid ? 'خلي التطبيق مفتوحاً أثناء التحميل — الجوال ممكن يوقف التطبيقات في الخلفية.' : 'خلي التطبيق مفتوحاً أثناء التحميل — آيفون يوقف التطبيقات في الخلفية.'));
-  if (lib.settings.ashellOn) {
-    p.append(h('div.banner', ic('folder'), h('div.grow', h('b', 'حمّلت بالآيفون (a-Shell)؟'), 'استورد الملفات من «الملفات» ← a-Shell ← Dandana'),
-      btn('upload', 'استيراد', () => { toast('اختر: تصفح ← a-Shell ← Dandana', { ms: 5000 }); openImport(); }, 'sm primary')));
-  }
+  p.append(head('التنزيلات', { back: '#/discover', actions: [btn(null, 'امسح اللي كمّلوا', () => api.clearFinished(), 'sm ghost')] }));
+  p.append(h('p.muted', { style: { fontSize: '13px', marginBottom: '8px' } }, 'خلي دندنة مفتوحة لين يكمّل التنزيل.'));
   const list = h('div');
   p.append(list);
-  const label = (d) => ({
-    queued: 'في الانتظار…',
-    server: d.detail || 'على خادم البيت…',
-    cobalt: d.detail || 'يجهّز الملف…',
-    transfer: d.detail || (native.isAndroid ? 'ينقل للجوال…' : 'ينقل للآيفون…'),
-    saving: 'يحفظ في المكتبة…',
-    done: 'تم ✓ في مكتبتك',
-    error: d.error || 'فشل',
-    cancelled: 'أُلغي',
-  }[d.status] || d.status);
   const draw = () => {
-    list.innerHTML = '';
     const ds = api.downloads.slice().reverse();
-    if (!ds.length) { list.append(emptyState('download', 'لا توجد تحميلات', 'ابحث في «اكتشف» واضغط على أي فيديو لتحميله.')); return; }
-    for (const d of ds) {
-      const actions = [];
-      if (['queued', 'server', 'cobalt', 'transfer'].includes(d.status)) actions.push(iconBtn('close', () => api.cancelDownload(d), 'إلغاء', 'sm'));
-      if (['error', 'cancelled'].includes(d.status)) actions.push(iconBtn('refresh', () => api.retryDownload(d), 'إعادة', 'sm'));
-      if (d.status === 'done' && d.trackId && lib.tracks.has(d.trackId)) actions.push(iconBtn('play', () => player.playTracks([d.trackId], 0, { context: 'التحميلات' }), 'تشغيل', 'sm'));
-      list.append(h('div.dl',
-        h('div.thumb', d.thumbnail ? h('img', { src: d.thumbnail, alt: '' }) : null),
-        h('div.grow',
-          h('div.t', d.title || d.url),
-          h('div.s' + (d.status === 'error' ? '.err' : ''), `${d.site && d.site !== 'يوتيوب' ? d.site + ' · ' : ''}${d.kind === 'video' ? 'فيديو' + (d.quality && d.quality !== 'max' && d.vid ? ' ' + d.quality + 'p' : '') : 'صوت ' + (d.engine === 'cobalt' ? 'MP3' : (d.format || '').toUpperCase())} · ${label(d)}`),
-          ['server', 'cobalt', 'transfer', 'saving', 'queued'].includes(d.status) ? h('div.bar', h('i', { style: { width: Math.round(d.progress * 100) + '%' } })) : null),
-        ...actions));
-    }
+    list.replaceChildren(...(ds.length ? ds.map(downloadRow) : [emptyState('download', 'ما فيش تنزيلات', 'افتح يوتيوب من صفحة «تنزيل» واختار أغنية.')]));
   };
   draw();
   return subs(api.onDownloads(draw));
@@ -918,19 +899,15 @@ export function guide(root) {
       h('li', 'التطبيق يقرأ اسم الأغنية والفنان والغلاف من الملف نفسه، وإذا ما فيه يستنتجها من اسم الملف (مثل «عمرو دياب - تملي معاك.mp3»).'),
       h('li', 'تقدر تعدّل أي معلومة أو تختار غلاف من الصور: اضغط ⋯ بجانب الأغنية ← «عدّل المعلومات».')),
 
-    h('h2', '٣) التحميل من يوتيوب وتيك توك وإنستغرام — بدون كمبيوتر'),
-    h('p', 'التحميل مدمج في التطبيق ويشتغل مباشرة: يعتمد على خوادم «cobalt» المجانية (برنامج تحميل مفتوح المصدر يشغّله متطوعون). لو خادم فشل، التطبيق يجرّب اللي بعده تلقائياً.'),
-    h('ol',
-      h('li', 'في تطبيق يوتيوب (أو تيك توك/إنستغرام): «مشاركة» ← «نسخ الرابط».'),
-      h('li', 'في دندنة: «اكتشف» ← زر اللصق 📋.'),
-      h('li', 'اختر: صوت MP3، أو فيديو 360/480/720/1080. يتحفظ في مكتبتك ويشتغل بدون إنترنت.')),
-    h('p', 'ملاحظة صريحة: هذه الخوادم مجانية ويديرها متطوعون، ويوتيوب يحجب بعضها من وقت لآخر، فبعض الأغاني ممكن تفشل أحياناً. جرّب بعد شوية، أو استعمل خادم البيت (الفقرة ٥).'),
-
-    ...(native.isAndroid ? [] : [
-      h('h2', '٣ب) التحميل على الآيفون نفسه — أثبت ليوتيوب'),
-      h('p', 'يوتيوب يحجب كثير من أغاني الشركات (روتانا، مزيكا…) على الخوادم المجانية. الحل: تطبيق a-Shell المجاني يشغّل yt-dlp على الآيفون نفسه وبإنترنتك، فيوتيوب يتعامل معه كجوال عادي. تجهيز مرة وحدة، وبعدها تشارك من يوتيوب ← «دندنة».'),
-      h('div.btn-row', btn('download', 'خطوات الإعداد', ashellSetupSheet, 'primary')),
-    ]),
+    h('h2', '٣) التنزيل من يوتيوب وغيره'),
+    h('ol', ...(native.isIOS ? [
+      h('li', 'افتح «تنزيل» واضغط أيقونة الموقع: يوتيوب، تيك توك، إنستغرام…'),
+      h('li', 'دوّر على الأغنية وافتحها، واضغط «نزّل» تحت.'),
+      h('li', 'اختار أغنية ولا فيديو. تقدر تكمّل تختار غيرها وهي تنزل.')] : [
+      h('li', 'من يوتيوب أو تيك توك أو إنستغرام: «مشاركة» ← «نسخ الرابط».'),
+      h('li', 'في دندنة: «تنزيل» ← زر اللصق.'),
+      h('li', 'اختار أغنية ولا فيديو. تنحفظ في مكتبتك وتشتغل بدون إنترنت.')])),
+    h('p', 'مش كل أغنية تنزل كل مرة: يوتيوب يبدّل حاجات ويقفل على بعض الأغاني. لو وحدة ما نزلتش، جرّبها بعد شوية.'),
 
     h('h2', '٣ج) كلمات الأغاني وترجمتها'),
     h('p', 'دندنة تدوّر الكلمات في الإنترنت، ولو ما لقتهاش الذكاء الاصطناعي يسمع الأغنية من ملفها ويكتب الكلمات مع التوقيت. الأغاني الأجنبية تترجم للعربي تحت كل سطر. تحتاج مفتاح مجاني واحد للسماع:'),

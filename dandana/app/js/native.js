@@ -19,9 +19,11 @@ export const isIOS = platform === 'ios';
 /** Updates come as a new install file. */
 export const installFile = isAndroid ? 'APK' : 'IPA';
 export const Files = isNative ? cap.Plugins.DandanaFiles : null;
+/** iPhone app: the in-app browser and YouTube's files. */
+export const Web = (isIOS && cap.Plugins.DandanaWeb) || null;
 
 export const SONGS = 'الأغاني';
-/** The web app's address (a-Shell script, YouTube keys limited to the site). */
+/** The web app's address (YouTube keys limited to the site). */
 export const WEB_URL = 'https://visionary-lolly-96be0f.netlify.app/';
 const ART = 'art';
 let roots = null;
@@ -131,10 +133,10 @@ export async function readText(rel, root = 'documents') {
 }
 
 /**
- * Download straight to a file. onProgress(got, total).
+ * Download straight to a file. onProgress(got, total). piece: ask for this many bytes at a time.
  * Resolves {path, absolute, size, mime, filename}.
  */
-export async function download(url, rel, { root = 'documents', headers, onProgress, signal } = {}) {
+export async function download(url, rel, { root = 'documents', headers, onProgress, signal, piece = 0 } = {}) {
   const id = 'dl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const sub = Files.addListener('progress', (e) => { if (e && e.id === id && onProgress) onProgress(e.got || 0, e.total || 0); });
   const stop = () => Files.cancel({ id }).catch(() => {});
@@ -143,7 +145,7 @@ export async function download(url, rel, { root = 'documents', headers, onProgre
     signal.addEventListener('abort', stop);
   }
   try {
-    return await Files.download({ id, url, path: rel, root, headers: headers || {} });
+    return await Files.download({ id, url, path: rel, root, headers: headers || {}, piece });
   } catch (e) {
     if (signal && signal.aborted) throw new DOMException('abort', 'AbortError');
     throw e;

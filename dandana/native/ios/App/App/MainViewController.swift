@@ -8,6 +8,7 @@ class MainViewController: CAPBridgeViewController {
         DandanaAudioPlugin.shared.eventListeners?.removeAllObjects() // of a page that is gone
         bridge?.registerPluginInstance(DandanaAudioPlugin.shared)
         bridge?.registerPluginInstance(DandanaFilesPlugin())
+        bridge?.registerPluginInstance(DandanaWebPlugin())
     }
 
     override func viewDidLoad() {

@@ -107,7 +107,7 @@ async function importItem(item, extra, knownArtists) {
   let kind = VIDEO.test(item.name) || /^video\//.test(mime) ? 'video' : 'audio';
   if (kind === 'video' && tags.hasVideo === false && e !== 'webm' && e !== 'mkv') kind = 'audio';
 
-  // files saved by yt-dlp (a-Shell / computer) end in "[videoId]"
+  // files saved by yt-dlp (on a computer) end in "[videoId]"
   const ytm = item.name.match(/\s*\[([\w-]{11})\]\.[^.]+$/);
   if (ytm && !extra.ytId) {
     if (!extra.force && lib.findByYt(ytm[1])) return { skipped: 'dup', track: lib.findByYt(ytm[1]) };

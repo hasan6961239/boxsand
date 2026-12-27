@@ -74,7 +74,7 @@ jobs:
           xcrun simctl spawn "$DEV" log stream --style compact --level debug --predicate 'process == "DandanaWidget" OR (process == "App" AND eventMessage CONTAINS "DANDANA") OR (process == "chronod" AND eventMessage CONTAINS[c] "dandana")' > "$OUT/widget.log" 2>&1 &
           xcrun simctl spawn "$DEV" log stream --style compact --predicate 'process == "SpringBoard" AND (messageType == error OR messageType == fault)' > "$OUT/springboard.log" 2>&1 &
           (n=100; while true; do n=$((n+1)); xcrun simctl io "$DEV" screenshot --type=jpeg "$OUT/live-$n-$(date +%H%M%S).jpg" >/dev/null 2>&1; sleep 4; done) &
-          for t in AppleWidgetTests WidgetTests; do
+          for t in AppleWidgetTests WidgetTests BrowserTests; do
             xcodebuild test-without-building -project ios/App/App.xcodeproj -scheme App -configuration Debug \
               -derivedDataPath "$RUNNER_TEMP/sim" -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/$t.xcresult" \
               -only-testing:DandanaUITests/$t > "$OUT/$t.log" 2>&1 && echo "$t passed" || echo "$t FAILED"

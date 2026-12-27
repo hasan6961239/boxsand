@@ -5,6 +5,7 @@
 import * as lib from './library.js';
 import * as db from './db.js';
 import * as cobalt from './cobalt.js';
+import * as tube from './tube.js';
 import * as ytapi from './ytapi.js';
 import { importOne } from './importer.js';
 import { cleanYouTubeTitle, cleanChannel } from './tags.js';
@@ -140,8 +141,8 @@ export async function playableURL(id, { video = false, onStatus } = {}) {
   if (hasServer()) return { url: streamURL(id, video ? 'video' : 'audio'), stream: true };
   const k = id + (video ? ':v' : ':a');
   if (playCache.has(k)) return playCache.get(k);
-  const res = await cobalt.download(`https://www.youtube.com/watch?v=${id}`, {
-    kind: video ? 'video' : 'audio', quality: '480', bitrate: '128', onStatus, dest: { dir: 'stream', root: 'caches' },
+  const res = await tube.grab(`https://www.youtube.com/watch?v=${id}`, {
+    kind: video ? 'video' : 'audio', quality: '480', quick: true, bitrate: '128', onStatus, dest: { dir: 'stream', root: 'caches' },
   });
   const out = res.file
     ? { url: native.fileSrc(res.file, 'caches'), file: res.file, fileRoot: 'caches', filename: res.filename }
@@ -197,7 +198,7 @@ export function startDownload(opts) {
     lid: uid(), vid, url, site: siteName(url),
     title: opts.title || '', channel: opts.channel || '', thumbnail: opts.thumbnail || (vid ? `https://i.ytimg.com/vi/${vid}/hqdefault.jpg` : ''),
     kind: opts.kind || 'audio', quality: opts.quality || lib.settings.videoQuality, format: opts.format || lib.settings.audioFormat,
-    hint: opts.hint || null, status: 'queued', progress: 0, created: Date.now(),
+    hint: opts.hint || null, duration: opts.duration || 0, status: 'queued', progress: 0, created: Date.now(),
   };
   downloads.push(d);
   changed();
@@ -278,8 +279,10 @@ async function viaCobalt(d, signal) {
   d.engine = 'cobalt';
   d.status = 'cobalt'; d.progress = 0.02; d.detail = 'يجهّز الملف…'; changed();
   let lastTick = 0;
-  const res = await cobalt.download(d.url, {
-    kind: d.kind, quality: d.quality, dest: { dir: native.SONGS, root: 'documents' },
+  const names = d.hint || (d.vid && d.title ? cleanYouTubeTitle(d.title, d.channel || '') : { title: d.title, artist: '' });
+  const res = await tube.grab(d.url, {
+    kind: d.kind, quality: d.quality, format: d.format, dest: { dir: native.SONGS, root: 'documents' },
+    title: names.title, artist: names.artist, seconds: d.duration,
     onStatus: (s) => { d.detail = s; changed(); },
     onProgress: (f, got) => {
       if (Date.now() - lastTick < 250) return;
@@ -294,7 +297,8 @@ async function viaCobalt(d, signal) {
   const got = res.file ? res.mime : res.blob.type;
   const type = got && got !== 'application/octet-stream' ? got
     : ({ mp3: 'audio/mpeg', mp4: 'video/mp4', m4a: 'audio/mp4', webm: 'video/webm', opus: 'audio/ogg', ogg: 'audio/ogg' }[ext] || '');
-  const meta = { title: d.title || cobalt.titleFromFilename(res.filename) };
+  d.ext = ext;
+  const meta = { title: d.title || res.title || cobalt.titleFromFilename(res.filename) };
   const filename = res.filename || `download.${ext}`;
   if (res.file) return { file: res.file, size: res.size, type, meta, filename, server: res.server };
   return { blob: new Blob([res.blob], { type }), type, meta, filename, server: res.server };

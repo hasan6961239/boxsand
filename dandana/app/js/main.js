@@ -217,6 +217,7 @@ function openAppLink(url) {
   try { u = new URL(url); } catch { return; }
   const what = (u.host || u.pathname.replace(/^\/+/, '')).toLowerCase();
   if (what === 'widgetdemo') { import('./selftest.js').then((m) => m.widgetDemo()).catch((e) => console.error('SELFTEST demo', e)); return; }
+  if (what === 'browserdemo') { import('./sites.js').then((m) => { location.hash = '#/discover'; return m.openYouTube('jNQXAC9IVRw'); }).catch((e) => console.error('SELFTEST browser', e)); return; }
   if (what === 'selftest') { import('./selftest.js').then((m) => m.run()).catch((e) => console.error('SELFTEST load', e)); return; }
   const raw = u.searchParams.get('url') || u.searchParams.get('text') || decodeURIComponent(u.search.slice(1));
   const m = (raw || '').match(/https?:\/\/\S+/);
