@@ -90,10 +90,38 @@ function item(id, snippet, v) {
   };
 }
 
-const memo = new Map();
+// What was already looked up, kept on the device: a search costs 100 of the
+// key's 10,000 units a day, and one key can be shared by several people.
+const KEEP = { v: 24 * 3600e3, s: 6 * 3600e3, list: 6 * 3600e3 };
+const MOST = 120;
+let saved = null, savedP = null, saveT;
+const load = () => (savedP ||= db.kvGet('ytSeen', {}).then((d) => { saved = d || {}; }, () => { saved = {}; }));
+async function remembered(k) {
+  await load();
+  const hit = saved[k];
+  return hit && Date.now() - hit.at < KEEP[k.split(':')[0]] ? hit.items : null;
+}
+function remember(k, items) {
+  if (!items.length) return;
+  saved[k] = { at: Date.now(), items };
+  const keys = Object.keys(saved);
+  if (keys.length > MOST) for (const o of keys.sort((a, b) => saved[a].at - saved[b].at).slice(0, keys.length - MOST)) delete saved[o];
+  clearTimeout(saveT);
+  saveT = setTimeout(() => db.kvSet('ytSeen', saved), 500);
+}
+/** The same words typed with other spaces, capitals or vowel marks are one search. */
+const asked = (q) => q.toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '').replace(/\s+/g, ' ').trim();
+const running = new Map(); // the same search twice at once is one request
+
 export async function search(q, limit = 20, { short = false } = {}) {
-  const k = `${short ? 's' : 'v'}:${limit}:${q}`;
-  if (memo.has(k)) return memo.get(k);
+  const k = `${short ? 's' : 'v'}:${limit}:${asked(q)}`;
+  const hit = await remembered(k);
+  if (hit) return hit;
+  if (!running.has(k)) running.set(k, ask(q, limit, short).then((out) => { remember(k, out); return out; }).finally(() => running.delete(k)));
+  return running.get(k);
+}
+
+async function ask(q, limit, short) {
   const params = { part: 'snippet', type: 'video', maxResults: String(Math.min(50, limit)), q: short ? `${q} #shorts` : q, relevanceLanguage: 'ar', safeSearch: 'none' };
   if (short) { params.videoDuration = 'short'; params.videoEmbeddable = 'true'; }
   const d = await call('search', params);
@@ -101,7 +129,6 @@ export async function search(q, limit = 20, { short = false } = {}) {
   const info = await details(hits.map((x) => x.id.videoId)).catch(() => new Map());
   let out = hits.map((x) => item(x.id.videoId, x.snippet, info.get(x.id.videoId)));
   if (short) out = out.filter((x) => !x.duration || x.duration <= 180);
-  memo.set(k, out);
   return out;
 }
 
@@ -112,6 +139,9 @@ export async function video(id) {
 }
 
 export async function playlist(listId, max = 200) {
+  const key = `list:${max}:${listId}`;
+  const hit = await remembered(key);
+  if (hit) return hit;
   const out = [];
   let pageToken;
   do {
@@ -132,6 +162,7 @@ export async function playlist(listId, max = 200) {
       if (v) { x.duration = isoSeconds(v.contentDetails.duration); x.views = +v.statistics.viewCount || null; }
     }
   }
+  remember(key, out);
   return out;
 }
 

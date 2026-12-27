@@ -1,5 +1,5 @@
-// Reels: a vertical, swipeable feed. "مكتبتي" plays hooks from your own songs
-// and videos; "يوتيوب" shows short clips for the artists you listen to —
+// Reels: a vertical, swipeable feed with two sources. "مكتبتي" plays hooks from
+// your own songs and videos; "يوتيوب" shows short clips for the artists you listen to —
 // streamed by the home server when there is one, otherwise fetched as small
 // files through cobalt so they play in the same <video> element as everything
 // else (one tap enables sound for the session). YouTube's embedded player,
@@ -57,26 +57,27 @@ export function reelsView(root) {
   const life = new AbortController();
   const sig = { signal: life.signal };
   let muted = false;
+  let want = true; // the clip on screen should be playing (false: the person paused it)
   video.muted = false;
 
-  const sources = [['local', 'مكتبتي'], ['mix', 'الكل'], ['yt', 'يوتيوب']];
-  let source = lib.settings.reelsSource || 'mix';
+  // two buttons, always there; each shows only its own clips
+  const sources = [['yt', 'يوتيوب'], ['local', 'مكتبتي']];
   const ytOn = api.canSearch();
+  let source = lib.settings.reelsSource;
+  if (!sources.some(([k]) => k === source)) source = ytOn ? 'yt' : 'local'; // never chosen, or the old "all"
   const viaServer = api.hasServer(); // otherwise: clip files via cobalt, embed as last resort
-  if (!ytOn) source = 'local';
   const topBar = h('div.reels-top');
   const drawTop = () => {
     topBar.innerHTML = '';
     for (const [k, label] of sources) {
-      if (k !== 'local' && !ytOn) continue;
-      topBar.append(h('button' + (k === source ? '.on' : ''), { onclick: () => { if (k === source) return; source = k; lib.setSetting('reelsSource', k); reset(); drawTop(); } }, label));
+      topBar.append(h('button' + (k === source ? '.on' : ''), { 'aria-pressed': String(k === source), onclick: () => { if (k === source) return; source = k; lib.setSetting('reelsSource', k); reset(); drawTop(); } }, label));
     }
   };
   root.append(topBar);
   drawTop();
 
   let items = [], slides = [], active = -1, loading = false, objURL = null, win = null, token = 0;
-  let localQ = [], localPos = 0, ytQ = [], ytSeen = new Set(), ytQueries = [], exhaustedYT = false;
+  let localQ = [], localPos = 0, ytQ = [], ytSeen = new Set(), ytQueries = [], exhaustedYT = false, ytProblem = '';
 
   // ------------------------------------------------------------ feeds
   function buildLocal() {
@@ -125,7 +126,8 @@ export function reelsView(root) {
     }
     if (!ok && !ytQ.length) {
       const err = results.find((r) => r.status === 'rejected');
-      toast(err ? err.reason.message : 'تعذّر جلب مقاطع يوتيوب', { error: true });
+      ytProblem = err ? err.reason.message : 'تعذّر جلب مقاطع يوتيوب';
+      if (items.length) toast(ytProblem, { error: true });
       exhaustedYT = true;
     }
   }
@@ -136,16 +138,13 @@ export function reelsView(root) {
     loading = true;
     const g = feedGen;
     if (!items.length) root.append(spinner);
-    if (source !== 'yt') for (const it of nextLocal(source === 'local' ? 8 : 4)) addSlide(it);
-    if (source !== 'local') {
-      await fetchYT();
-      if (g !== feedGen) return; // tab switched while loading
-      const yt = ytQ.splice(0, source === 'yt' ? 8 : 4);
-      if (source === 'yt') yt.forEach(addSlide);
-      else {
-        const loc = nextLocal(4);
-        for (let i = 0; i < Math.max(loc.length, yt.length); i++) { if (yt[i]) addSlide(yt[i]); if (loc[i]) addSlide(loc[i]); }
+    if (source === 'local') nextLocal(8).forEach(addSlide);
+    else {
+      for (let k = 0; k < 3 && ytQ.length < 8 && !exhaustedYT && ytOn; k++) {
+        await fetchYT();
+        if (g !== feedGen) return; // the other button was tapped while loading
       }
+      ytQ.splice(0, 8).forEach(addSlide);
     }
     spinner.remove();
     loading = false;
@@ -192,7 +191,7 @@ export function reelsView(root) {
     const side = h('div.side',
       likeBtn,
       t ? h('button', { onclick: (e) => { e.stopPropagation(); addToPlaylistSheet([t.id]); } }, h('span.c', ic('listplus')), 'قائمة')
-        : h('button', { onclick: (e) => { e.stopPropagation(); video.pause(); ytCmd('pauseVideo'); ytSheet(it); } }, h('span.c', ic('download')), 'تحميل'),
+        : h('button', { onclick: (e) => { e.stopPropagation(); want = false; video.pause(); ytCmd('pauseVideo'); ytSheet(it); } }, h('span.c', ic('download')), 'تحميل'),
       h('button', { onclick: (e) => { e.stopPropagation(); playFull(it); } }, h('span.c', ic('play')), 'كاملة'),
       h('button.mute', { onclick: (e) => { e.stopPropagation(); muted = !muted; video.muted = muted; ytCmd(muted ? 'mute' : 'unMute'); if (!muted) ytCmd('playVideo'); drawMute(); } }, h('span.c', ic(muted ? 'mute' : 'volume')), muted ? 'صامت' : 'صوت'));
     const info = h('div.info',
@@ -219,7 +218,8 @@ export function reelsView(root) {
       lastTap = now;
       tapT = setTimeout(() => {
         if (i !== active) return;
-        if (video.paused) { video.play().catch(() => {}); } else video.pause();
+        want = video.paused;
+        if (want) { video.play().catch(() => {}); ytCmd('playVideo'); } else { video.pause(); ytCmd('pauseVideo'); }
       }, 280);
     });
     slides.push(el);
@@ -255,6 +255,7 @@ export function reelsView(root) {
   }
 
   function playFull(it) {
+    want = false;
     video.pause();
     ytCmd('pauseVideo');
     if (it.kind === 'local') player.playTracks([it.track.id], 0, { context: 'من الريلز' });
@@ -273,6 +274,7 @@ export function reelsView(root) {
   async function activate(i) {
     if (i < 0 || i === active || !items[i]) return;
     active = i;
+    want = true;
     const my = ++token;
     for (const s of slides) s.classList.remove('playing', 'paused');
     const slide = slides[i];
@@ -396,7 +398,12 @@ export function reelsView(root) {
     if (it && it.kind === 'yt') toast('تعذّر تشغيل المقطع، ننتقل للتالي', { error: true });
     if (slides[active + 1]) setTimeout(() => slides[active + 1].scrollIntoView({ behavior: 'smooth' }), 800);
   }, sig);
-  const onMainPlay = () => { if (player.playing) video.pause(); };
+  const onMainPlay = () => { if (player.playing) { want = false; video.pause(); } };
+  // iOS stops the clip when the app is left: go on with it on the way back
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !want || gate || player.playing) return;
+    if (video.getAttribute('src') && video.paused) video.play().catch((e) => { if (e.name === 'NotAllowedError') showGate(); });
+  }, sig);
   player.addEventListener('state', onMainPlay);
 
   let gate = null;
@@ -404,7 +411,7 @@ export function reelsView(root) {
     if (gate) return;
     gate = h('div.reels-gate', h('button', {
       onclick: () => {
-        unlockMedia(video);
+        unlockMedia(video, () => want); // a clip already playing under the button goes on
         unlockedOnce = true;
         gate.remove(); gate = null;
         const i = active; active = -1; activate(i < 0 ? 0 : i);
@@ -414,11 +421,13 @@ export function reelsView(root) {
   }
 
   function showEmpty() {
+    if (gate) { gate.remove(); gate = null; }
     feed.innerHTML = '';
-    feed.append(h('div.reel.msg', h('div',
-      h('h3', 'ما في مقاطع للعرض'),
-      h('p', ytOn ? 'أضف أغاني لمكتبتك أو جرّب تبويب «يوتيوب».' : 'أضف أغاني أو فيديوهات لمكتبتك. ولمقاطع يوتيوب القصيرة أضف مفتاح يوتيوب المجاني من الإعدادات.'),
-      h('div.row.gap', { style: { justifyContent: 'center' } }, btn('upload', 'أضف أغاني', openImport, 'primary'), !ytOn ? btn('sliders', 'الإعدادات', () => go('#/settings/keys'), 'ghost') : null))));
+    const [title, text, ...btns] = source === 'local'
+      ? ['ما فيش مقاطع في مكتبتك', 'ضيف أغاني أو فيديوهات، وتطلع هنا.', btn('upload', 'ضيف أغاني', openImport, 'primary')]
+      : !ytOn ? ['يوتيوب يحتاج مفتاح', 'حط مفتاح يوتيوب مرة وحدة، وتطلع مقاطعه هنا.', btn('key', 'المفاتيح', () => go('#/settings/keys'), 'primary')]
+        : ['ما فيش مقاطع توّا', ytProblem || 'يوتيوب ما رجّع شي. جرّب مرة ثانية.', btn('refresh', 'جرّب مرة ثانية', () => reset(), 'primary')];
+    feed.append(h('div.reel.msg', h('div', h('h3', title), h('p', text), h('div.row.gap', { style: { justifyContent: 'center' } }, ...btns))));
   }
 
   function reset() {
@@ -431,9 +440,9 @@ export function reelsView(root) {
     for (const s of slides) io.unobserve(s);
     feed.innerHTML = '';
     items = []; slides = []; active = -1;
-    ytQ = []; exhaustedYT = false;
+    ytQ = []; exhaustedYT = false; ytProblem = '';
     feed.scrollTop = 0;
-    more().then(() => { if (!unlockedOnce) showGate(); });
+    more().then(() => { if (!unlockedOnce && items.length) showGate(); });
   }
 
   reset();

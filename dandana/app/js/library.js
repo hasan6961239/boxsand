@@ -55,7 +55,7 @@ export const DEFAULTS = {
   repeat: 'off',
   speed: 1,
   librarySort: 'added',
-  reelsSource: 'mix',
+  reelsSource: '', // 'yt' | 'local'; empty: YouTube when there is a key
   recentSearches: [],
   nearSearch: true,
   tabReset: true,
