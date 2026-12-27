@@ -18,10 +18,10 @@ let client = null;
 let clientKey = '';
 
 export const cleanKey = (k) => (k || '').replace(/\s+/g, '');
-export const hasClaude = () => !!cleanKey(lib.settings.claudeKey);
+export const hasClaude = () => !!cleanKey(lib.key('claudeKey'));
 
 async function getClient() {
-  const key = cleanKey(lib.settings.claudeKey);
+  const key = cleanKey(lib.key('claudeKey'));
   if (!key) throw new Error('أضف مفتاح Claude من الإعدادات أولاً');
   if (!sdk) {
     try { sdk = await import('./vendor/anthropic-sdk.js'); } catch { throw new Error('ما قدرت نحمّل Claude — تأكد من الإنترنت وجرّب مرة ثانية'); }

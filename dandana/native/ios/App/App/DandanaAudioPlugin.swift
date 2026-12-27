@@ -135,6 +135,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private var seekButtons = false
     private var carLyrics = true
     private var voiceFirst = true
+    private var widgetOn = true
     private var pretendVoice = false
     private var lines: [LyricLine] = []
     private var lineIndex = -1
@@ -344,13 +345,16 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     /// carLyrics: the line being sung on the car and lock screen.
     /// carButtons: "tracks" (next/previous) or "seek" (10 seconds forward/back).
     /// voiceFirst: a play command from outside waits while another app talks.
+    /// carWidget: the widget shows the song.
     @objc func setOptions(_ call: CAPPluginCall) {
         let lyrics = call.getBool("carLyrics")
         let buttons = call.getString("carButtons")
         let voice = call.getBool("voiceFirst")
+        let widget = call.getBool("carWidget")
         DispatchQueue.main.async {
             if let l = lyrics { self.carLyrics = l }
             if let v = voice { self.voiceFirst = v }
+            if let w = widget, w != self.widgetOn { self.widgetOn = w; self.updateWidget(force: true) }
             if let b = buttons { self.seekButtons = b == "seek" }
             self.updateCommands()
             if self.current != nil { self.updateNowPlaying(); self.saveLast() }
@@ -871,7 +875,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private func widgetState() -> CarNow {
         var n = CarNow()
         n.at = Date().timeIntervalSince1970
-        guard let c = current else { return n }
+        guard widgetOn, let c = current else { return n }
         n.key = c.key
         n.title = nowOverride?.title ?? c.title
         n.artist = nowOverride.map { $0.artist.isEmpty ? c.title : $0.artist } ?? c.artist
@@ -946,7 +950,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             let d: [String: Any] = [
                 "current": c.saved, "upcoming": self.upcoming.prefix(40).map(\.saved), "history": self.history.suffix(10).map(\.saved),
                 "loop": self.loopSingle, "repeatOne": self.repeatOne, "rate": Double(self.rate),
-                "carLyrics": self.carLyrics, "seekButtons": self.seekButtons, "voiceFirst": self.voiceFirst
+                "carLyrics": self.carLyrics, "seekButtons": self.seekButtons, "voiceFirst": self.voiceFirst, "carWidget": self.widgetOn
             ]
             guard let data = try? JSONSerialization.data(withJSONObject: d) else { return }
             DispatchQueue.global(qos: .utility).async { try? data.write(to: Self.lastFile, options: .atomic) }
@@ -984,6 +988,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         carLyrics = d["carLyrics"] as? Bool ?? true
         seekButtons = d["seekButtons"] as? Bool ?? false
         voiceFirst = d["voiceFirst"] as? Bool ?? true
+        widgetOn = d["carWidget"] as? Bool ?? true
         start(first, autoplay: true, startAt: at)
         return true
     }

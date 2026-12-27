@@ -6,19 +6,14 @@ import * as api from './api.js';
 import * as taste from './taste.js';
 import * as radioApi from './radio.js';
 import * as cobalt from './cobalt.js';
-import * as ytapi from './ytapi.js';
 import * as themes from './themes.js';
-import * as ai from './ailyrics.js';
 import * as native from './native.js';
-import * as backup from './backup.js';
-import * as prep from './lyricsprep.js';
 import * as claude from './claude.js';
 import { fixNamesFlow, textPlaylistFlow, needKey } from './claudeui.js';
-import { VERSION } from './version.js';
 import { player } from './player.js';
 import { coverEl } from './art.js';
 import {
-  trackRow, markPlaying, tile, openImport, runRestore, playAllButtons, addToPlaylistSheet, deleteTracksFlow,
+  trackRow, markPlaying, tile, openImport, playAllButtons, addToPlaylistSheet, deleteTracksFlow,
   ytRow, ytSheet, ytToItem, recRow, go, stationInfoSheet, ashellSetupSheet,
 } from './ui.js';
 import {
@@ -27,12 +22,12 @@ import {
 } from './util.js';
 
 
-function page(root, ...kids) {
+export function page(root, ...kids) {
   const p = h('div.page', ...kids);
   root.append(p);
   return p;
 }
-function head(title, { back, sub, actions = [] } = {}) {
+export function head(title, { back, sub, actions = [] } = {}) {
   return h('div.page-head',
     back ? h('button.back', { onclick: () => (history.length > 1 ? history.back() : go(back)) }, ic('chevR'), 'رجوع') : null,
     h('div.grow', back ? h('h1', { style: { fontSize: '22px' } }, title) : h('h1', title), sub ? h('div.sub', sub) : null),
@@ -68,14 +63,14 @@ function trackList(ids, context) {
 // ================================================================ HOME
 
 export function home(root) {
-  const p = page(root);
+  const p = page(root), S = lib.settings;
   const render = () => {
     p.innerHTML = '';
     const hr = new Date().getHours();
     const hello = hr < 5 ? 'سهرة طرب 🌙' : hr < 12 ? 'صباح الخير ☀️' : hr < 18 ? 'مساء الخير' : 'مساء الطرب 🌙';
     const st = lib.stats();
     p.append(h('div.page-head',
-      h('div.grow', h('div.hello', hello), h('div.hello-sub', st.count ? `${songsCount(st.count)} في مكتبتك` : 'مكتبتك جاهزة لأغانيك')),
+      h('div.grow', h('div.hello', lib.settings.homeHello ? hello : 'دندنة'), h('div.hello-sub', st.count ? `${songsCount(st.count)} في مكتبتك` : 'مكتبتك جاهزة لأغانيك')),
       iconBtn('palette', themes.themeSheet, 'الثيمات'),
       iconBtn('stats', () => go('#/stats'), 'إحصائيات'),
       iconBtn('sliders', () => go('#/settings'), 'الإعدادات')));
@@ -86,10 +81,10 @@ export function home(root) {
         'اضغط زر المشاركة ثم «إضافة إلى الشاشة الرئيسية». أضف أغانيك من داخل التطبيق بعد تثبيته — مكتبة سفاري منفصلة عنه.')));
     }
 
-    p.append(h('div.quick',
+    if (S.homeQuick) p.append(h('div.quick',
       h('button.qa.q1', { onclick: shuffleAll }, ic('dice'), h('div', h('b', 'عشوائي'), h('small', 'كل الأغاني'))),
       h('button.qa.q2', { onclick: playTaste }, ic('sparkle'), h('div', h('b', 'على ذوقي'), h('small', 'ميكس ذكي'))),
-      h('button.qa.q3', { onclick: () => go('#/reels') }, ic('reels'), h('div', h('b', 'ريلز'), h('small', 'مقاطع قصيرة')))));
+      S.tabReels ? h('button.qa.q3', { onclick: () => go('#/reels') }, ic('reels'), h('div', h('b', 'ريلز'), h('small', 'مقاطع قصيرة'))) : null));
 
     if (!st.count) {
       p.append(h('div.onboard',
@@ -108,28 +103,28 @@ export function home(root) {
     }
 
     const recent = lib.SMART.recent.get().slice(0, 15);
-    if (recent.length) p.append(section('استمعت مؤخراً', h('a', { href: '#/smart/recent' }, 'الكل'), rail(recent, 'استمعت مؤخراً')));
+    if (recent.length && S.homeRecent) p.append(section('استمعت مؤخراً', h('a', { href: '#/smart/recent' }, 'الكل'), rail(recent, 'استمعت مؤخراً')));
 
-    p.append(h('div.card', { style: { marginTop: '18px', display: 'flex', gap: '12px', alignItems: 'center' }, onclick: () => go('#/foryou') },
+    if (S.homeTaste) p.append(h('div.card', { style: { marginTop: '18px', display: 'flex', gap: '12px', alignItems: 'center' }, onclick: () => go('#/foryou') },
       h('div', { style: { width: '46px', height: '46px', borderRadius: '14px', display: 'grid', placeItems: 'center', background: 'linear-gradient(140deg,#f2b84b,#ef5d7e)', color: '#fff', flex: 'none' } }, ic('sparkle')),
       h('div.grow', h('h3', { style: { margin: 0 } }, 'اكتشف على ذوقك'), h('p', 'أغانٍ جديدة قريبة من اللي تسمعه، مش موجودة عندك')),
       ic('chevL')));
 
     const top = lib.SMART.top.get().slice(0, 15);
-    if (top.length >= 3) p.append(section('الأكثر استماعاً', h('a', { href: '#/smart/top' }, 'الكل'), rail(top, 'الأكثر استماعاً')));
+    if (top.length >= 3 && S.homeTop) p.append(section('الأكثر استماعاً', h('a', { href: '#/smart/top' }, 'الكل'), rail(top, 'الأكثر استماعاً')));
 
     const arts = taste.profile().slice(0, 14);
-    if (arts.length) {
+    if (arts.length && S.homeArtists) {
       p.append(section('فنانينك', h('a', { href: '#/library/artists' }, 'الكل'),
         h('div.hscroll', arts.map((a) => tile({ name: a.name, art: a.art }, {
           round: true, sub: songsCount(a.tracks.length), onClick: () => go('#/artist/' + encodeURIComponent(a.key)),
         })))));
     }
 
-    p.append(section('أُضيفت حديثاً', h('a', { href: '#/smart/added' }, 'الكل'), rail(lib.SMART.added.get().slice(0, 15), 'أُضيفت حديثاً')));
+    if (S.homeAdded) p.append(section('أُضيفت حديثاً', h('a', { href: '#/smart/added' }, 'الكل'), rail(lib.SMART.added.get().slice(0, 15), 'أُضيفت حديثاً')));
 
     const pls = [...lib.playlists.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 10);
-    if (pls.length) {
+    if (pls.length && S.homePlaylists) {
       p.append(section('قوائمك', h('a', { href: '#/library/playlists' }, 'الكل'),
         h('div.hscroll', pls.map((pl) => {
           const first = lib.tracks.get(pl.trackIds.find((id) => lib.tracks.get(id)?.art) || pl.trackIds[0]);
@@ -138,7 +133,7 @@ export function home(root) {
     }
 
     const favs = lib.settings.radioFavs || [];
-    if (favs.length) {
+    if (favs.length && S.homeStations) {
       p.append(section('محطاتك', h('a', { href: '#/radio' }, 'الكل'),
         h('div.hscroll', favs.slice(0, 12).map((s) => tile({ name: s.name, artUrl: s.favicon }, {
           sub: s.country || 'راديو', onClick: () => player.playItems([{ type: 'radio', station: s }], 0, { context: 'راديو' }),
@@ -185,7 +180,9 @@ const selection = new Set();
 export function library(root, tab = 'songs') {
   const p = page(root);
   let selecting = false;
-  const tabs = [['songs', 'الأغاني'], ['videos', 'الفيديو'], ['artists', 'الفنانون'], ['albums', 'الألبومات'], ['playlists', 'القوائم']];
+  const off = { videos: 'libVideos', artists: 'libArtists', albums: 'libAlbums' };
+  const tabs = [['songs', 'الأغاني'], ['videos', 'الفيديو'], ['artists', 'الفنانون'], ['albums', 'الألبومات'], ['playlists', 'القوائم']].filter(([k]) => !off[k] || lib.settings[off[k]]);
+  if (!tabs.some(([k]) => k === tab)) tab = 'songs';
   const selBtn = btn(null, 'تحديد', () => toggleSelect(), 'sm ghost');
   p.append(head('مكتبتي', { actions: [selBtn, iconBtn('plus', openImport, 'إضافة أغاني', 'filled')] }));
   const search = h('input', { type: 'search', placeholder: 'ابحث في أغانيك', value: libQuery, enterkeyhint: 'search' });
@@ -237,7 +234,7 @@ export function library(root, tab = 'songs') {
       pool = found.items;
       shown = pool;
       const sortChip = h('button.chip', { onclick: sortMenu }, ic('sliders'), lib.SORTS[lib.settings.librarySort]?.label || 'ترتيب');
-      const namesChip = claude.hasClaude() && pool.length && !selecting
+      const namesChip = claude.hasClaude() && lib.settings.aiNames && pool.length && !selecting
         ? h('button.chip', { onclick: () => fixNamesFlow(pool.map((t) => t.id)) }, ic('sparkle'), 'رتّب الأسماء') : null;
       body.append(h('div.row', { style: { justifyContent: 'space-between', marginBottom: '8px', gap: '8px' } },
         h('span.muted', { style: { fontSize: '13px' } }, found.close ? 'أقرب نتيجة للي كتبته' : songsCount(pool.length)), h('div.row.gap', namesChip, sortChip)));
@@ -269,7 +266,7 @@ export function library(root, tab = 'songs') {
     } else if (tab === 'playlists') {
       const list = h('div.list');
       list.append(h('div.trow', { onclick: newPlaylist }, h('div.cover', { style: { width: '48px', height: '48px', background: 'var(--card-2)', color: 'var(--accent)' } }, ic('plus')), h('div.meta', h('div.t', 'قائمة جديدة'))));
-      list.append(h('div.trow', { onclick: textPlaylistFlow }, h('div.cover', { style: { width: '48px', height: '48px', background: 'var(--card-2)', color: 'var(--accent)' } }, ic('sparkle')),
+      if (lib.settings.aiPlaylists) list.append(h('div.trow', { onclick: textPlaylistFlow }, h('div.cover', { style: { width: '48px', height: '48px', background: 'var(--card-2)', color: 'var(--accent)' } }, ic('sparkle')),
         h('div.meta', h('div.t', 'قائمة بالكلام'), h('div.s', claude.hasClaude() ? 'اكتب شن تبي تسمع وClaude يختار من أغانيك' : 'تحتاج مفتاح Claude من الإعدادات'))));
       for (const [k, s] of Object.entries(lib.SMART)) {
         const n = s.get().length;
@@ -492,7 +489,7 @@ export function discover(root) {
       h('div.card',
         h('h3', 'تبي تبحث وتتصفح يوتيوب من داخل التطبيق؟'),
         h('p', `أضف «مفتاح يوتيوب» المجاني من جوجل مرة وحدة (3 دقائق من ${native.isAndroid ? 'الجوال' : 'الآيفون'}). بعدها يشتغل البحث، القوائم، وريلز يوتيوب، والأغاني الجديدة في «على ذوقي».`),
-        h('div.btn-row', { style: { marginTop: '12px' } }, btn('info', 'طريقة الحصول على المفتاح', () => go('#/guide'), 'primary'), btn('sliders', 'أدخل المفتاح', () => go('#/settings'), 'ghost'))));
+        h('div.btn-row', { style: { marginTop: '12px' } }, btn('info', 'طريقة الحصول على المفتاح', () => go('#/guide'), 'primary'), btn('sliders', 'أدخل المفتاح', () => go('#/settings/keys'), 'ghost'))));
   }
 
   const drawChips = () => {
@@ -713,7 +710,7 @@ function recMenu(r) {
     r.preview ? { icon: 'note', label: 'استمع لمقطع 30 ثانية', fn: () => player.playItems([taste.previewItem(r)]) } : null,
     api.canSearch() ? { icon: 'download', label: 'حمّلها لمكتبتي', fn: () => downloadRec(r) } : null,
     api.canSearch() ? { icon: 'queue', label: 'أضف لقائمة الانتظار', fn: () => { player.addToQueue(taste.recToItem(r)); toast('أُضيفت'); } } : null,
-    !api.canSearch() ? { icon: 'info', label: 'للتحميل والتشغيل الكامل أضف مفتاح يوتيوب', fn: () => go('#/settings') } : null,
+    !api.canSearch() ? { icon: 'info', label: 'للتحميل والتشغيل الكامل أضف مفتاح يوتيوب', fn: () => go('#/settings/keys') } : null,
   ], { header });
 }
 
@@ -734,7 +731,7 @@ export function foryou(root) {
   const artBox = h('div');
   const refresh = btn('refresh', 'تحديث', () => load(true), 'sm ghost');
   p.append(section('أغانٍ قد تعجبك', refresh, recBox));
-  p.append(claudeRecs(prof));
+  if (lib.settings.aiRecs) p.append(claudeRecs(prof));
   p.append(artBox);
 
   const draw = (r) => {
@@ -812,394 +809,6 @@ function artistSheet(name) {
     }).catch(() => { box.innerHTML = ''; box.append(h('p.muted', 'تعذّر التحميل')); });
     return box;
   }, { title: name });
-}
-
-// ================================================================ SETTINGS
-
-export function settings(root) {
-  const p = page(root);
-  const S = lib.settings;
-  p.append(head('الإعدادات', { back: '#/home' }));
-  const group = (title, ...rows) => [h('div.set-title', title), h('div.set-group', ...rows)];
-  const toggle = (key, label, sub, iconName, after) => {
-    const input = h('input', { type: 'checkbox', checked: !!S[key] });
-    input.addEventListener('change', () => { lib.setSetting(key, input.checked); after && after(input.checked); });
-    return h('label.set-row', ic(iconName), h('div.lbl', h('b', label), sub ? h('small', sub) : null), h('span.switch', input, h('i')));
-  };
-  const choiceCb = (label, iconName, opts, key, after) => {
-    const cur = () => (opts.find((o) => o[0] === S[key]) || opts[0])[1];
-    const val = h('span.muted', cur());
-    return h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: () => actionSheet(opts.map(([v, l]) => ({
-      icon: v === S[key] ? 'check' : iconName, label: l, fn: async () => { await lib.setSetting(key, v); val.textContent = cur(); after && after(v); },
-    })), { title: label }) }, ic(iconName), h('div.lbl', h('b', label)), val);
-  };
-  const choice = (label, iconName, opts, key) => {
-    const cur = () => (opts.find((o) => o[0] === S[key]) || opts[0])[1];
-    const val = h('span.muted', cur());
-    return h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: () => actionSheet(opts.map(([v, l]) => ({
-      icon: v === S[key] ? 'check' : iconName, label: l, fn: () => { lib.setSetting(key, v); val.textContent = cur(); },
-    })), { title: label }) }, ic(iconName), h('div.lbl', h('b', label)), val);
-  };
-
-  // ---- the app itself (iPhone / Android)
-  if (native.isNative) {
-    const SC = 'dandana://add?url=';
-    const pad = (title, text, ...more) => h('div.set-pad', h('b', { style: { display: 'block' } }, title), h('p.muted', { style: { fontSize: '12.5px', marginTop: '6px' } }, text), ...more);
-    const scan = (label, sub) => h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: async () => { const m = await import('./main.js'); m.checkInbox(true); } },
-      ic('folder'), h('div.lbl', h('b', label), h('small', sub)));
-    const update = pad('التحديثات', `هذي نسخة ${VERSION}. التحديث يوصلك كملف ${native.installFile} جديد، تثبّته فوق القديم بنفس الطريقة وأغانيك وقوائمك تبقى.`);
-    if (native.isAndroid) {
-      p.append(...group('تطبيق أندرويد',
-        pad('المشاركة من يوتيوب مباشرة', 'في يوتيوب (أو تيك توك/إنستغرام): مشاركة ← «دندنة»، والتطبيق يفتح على صفحة التحميل. ما يحتاجش أي إعداد.'),
-        pad('أغانيك على الجوال', 'الأغاني محفوظة داخل التطبيق وتشتغل بدون إنترنت. للإضافة: مكتبتي ← ＋ واختر الملفات (أو ملف ZIP لمئات الأغاني). ومن الكمبيوتر: وصّل الجوال بالكابل وانسخ الأغاني لمجلد Android/data/ly.dandana.app/files ثم اضغط «افحص».'),
-        scan('افحص مجلد التطبيق الآن', 'يضيف الأغاني الجديدة اللي نسختها من الكمبيوتر'),
-        update,
-      ));
-    } else {
-      p.append(...group('تطبيق الآيفون',
-        pad('أغانيك في تطبيق «الملفات»', 'كل أغنية ملف حقيقي في: الملفات ← على الـiPhone ← دندنة ← الأغاني. انسخ أي أغاني أو فيديوهات (MP3، M4A، MP4…) لمجلد «دندنة» وتنضاف للمكتبة وحدها لما تفتح التطبيق.'),
-        scan('افحص «الملفات» الآن', 'يضيف الأغاني الجديدة اللي حطيتها في مجلد دندنة'),
-        backup.canPick ? backupRow() : null,
-        pad('في السيارة (CarPlay أو بلوتوث)', 'شغّل أغنية من دندنة، وفي شاشة السيارة افتح «قيد التشغيل» (Now Playing): تطلع الأغنية وصورتها وأزرار التشغيل والتالي والسابق. أيقونة التطبيق نفسها وسط CarPlay تحتاج موافقة خاصة من Apple.'),
-        pad('ودجت دندنة على شاشة CarPlay', 'يبي iOS 26 أو أحدث. من الآيفون: الإعدادات ← عام ← CarPlay ← سيارتك ← «الأدوات» وضيف دندنة. يطلع لك السطر اللي يتغنى وترجمته وأزرار السابق والتشغيل والتالي، وزر التشغيل يكمّل آخر أغنية حتى لو التطبيق مسكّر. ونفس الودجت ينحط على الشاشة الرئيسية للآيفون.'),
-        toggle('carLyrics', 'كلمات الأغنية على شاشة السيارة والقفل', 'السطر اللي يتغنى يظهر مكان اسم الأغنية، وترجمته تحته. للراكب — السايق عينه على الطريق.', 'mic', () => player.applyCarButtons()),
-        toggle('voiceFirst', 'الفويس والمكالمات أول', 'لما تسمع فويس واتساب في السيارة، دندنة ما ترجعش لين يكمّل، حتى لو شاشة السيارة بعتت أمر تشغيل وأنت تعلّي الصوت.', 'mic', () => player.applyCarButtons()),
-        pad('المشاركة من يوتيوب مباشرة', 'اعمل اختصار مرة وحدة: الاختصارات ← ＋ ← إجراء «فتح عناوين URL» واكتب الرابط اللي تحت، وبعده اختر المتغيّر «مدخل الاختصار». من تفاصيل الاختصار فعّل «إظهار في ورقة المشاركة». بعدها من يوتيوب: مشاركة ← الاختصار، ودندنة تفتح على صفحة التحميل.',
-          h('div.row.gap', { style: { marginTop: '8px' } }, h('div.code.grow.ltr', SC),
-            btn('paste', 'نسخ', async () => { try { await navigator.clipboard.writeText(SC); toast('انسخ ✓'); } catch { toast('انسخه يدوياً'); } }, 'sm'))),
-        update,
-      ));
-    }
-  }
-
-  // ---- download without a computer
-  const engDot = h('span.status-dot');
-  const engStatus = h('small', 'يفحص الخوادم…');
-  const checkEngines = async () => {
-    engDot.className = 'status-dot'; engStatus.textContent = 'يفحص الخوادم…';
-    const res = await cobalt.check();
-    const up = res.filter((r) => r.ok && r.youtube).length;
-    engDot.className = 'status-dot ' + (up ? 'ok' : 'bad');
-    engStatus.textContent = up ? `${up} من ${res.length} خوادم مجانية شغّالة الآن` : 'الخوادم المجانية لا ترد الآن — جرّب لاحقاً';
-  };
-  checkEngines();
-  const own = h('input.input.ltr', { value: S.cobaltUrl, placeholder: 'https://cobalt.example.com (اختياري)', inputmode: 'url', autocapitalize: 'off', autocorrect: 'off', spellcheck: false });
-  const ownKey = h('input.input.ltr', { value: S.cobaltKey, placeholder: 'Api-Key (اختياري)', autocapitalize: 'off', autocorrect: 'off', spellcheck: false, type: 'password' });
-  own.addEventListener('change', () => lib.setSetting('cobaltUrl', own.value.trim()));
-  ownKey.addEventListener('change', () => lib.setSetting('cobaltKey', ownKey.value.trim()));
-  p.append(...group('التحميل بدون كمبيوتر',
-    h('div.set-pad',
-      h('div.row.gap', engDot, h('div.grow', h('b', { style: { display: 'block' } }, 'خوادم cobalt المجانية'), engStatus), btn('refresh', 'فحص', checkEngines, 'sm ghost')),
-      h('p.muted', { style: { fontSize: '12.5px', marginTop: '10px' } }, 'تشتغل تلقائياً بدون أي إعداد: يوتيوب، تيك توك، إنستغرام، ساوند كلاود، فيسبوك، إكس. لو خادم فشل، التطبيق يجرّب اللي بعده.'),
-      h('details', { style: { marginTop: '10px' } }, h('summary', { style: { fontSize: '13px', color: 'var(--accent)', fontWeight: '700' } }, 'خادم cobalt خاص (اختياري)'),
-        h('div', { style: { marginTop: '10px' } }, own, h('div', { style: { height: '8px' } }), ownKey))),
-  ));
-
-  // ---- YouTube key (search, playlists, Shorts)
-  const ytKey = h('input.input.ltr', { value: S.ytKey, placeholder: 'AIza…', autocapitalize: 'off', autocorrect: 'off', spellcheck: false });
-  const keyDot = h('span.status-dot');
-  const keyStatus = h('small', S.ytKey ? '…' : 'غير مضاف — البحث داخل التطبيق متوقف');
-  const testKey = async () => {
-    const k = ytapi.cleanKey(ytKey.value);
-    ytKey.value = k;
-    await lib.setSetting('ytKey', k);
-    if (!k) { keyDot.className = 'status-dot'; keyStatus.textContent = 'غير مضاف — البحث داخل التطبيق متوقف'; return; }
-    const shape = ytapi.keyShapeProblem(k);
-    if (shape) { keyDot.className = 'status-dot bad'; keyStatus.textContent = shape; return; }
-    keyDot.className = 'status-dot'; keyStatus.textContent = 'يختبر…';
-    try { await ytapi.test(); keyDot.className = 'status-dot ok'; keyStatus.textContent = 'المفتاح يشتغل ✓ — البحث والقوائم والريلز مفعّلة'; } catch (e) { keyDot.className = 'status-dot bad'; keyStatus.textContent = e.message; }
-  };
-  p.append(...group('مفتاح يوتيوب (للبحث والتصفح)',
-    h('div.set-pad',
-      h('label.field', h('span', 'YouTube Data API key — مجاني من جوجل'), ytKey),
-      h('div.row.gap', keyDot, h('div.grow', keyStatus), btn(null, 'حفظ واختبار', testKey, 'sm primary')),
-      h('p.muted', { style: { fontSize: '12.5px', marginTop: '10px' } }, 'كيف أحصل عليه؟ ', h('a', { href: '#/guide', style: { color: 'var(--accent)' } }, 'الخطوات في الدليل'), ' (3 دقائق من الآيفون)')),
-  ));
-  if (S.ytKey) testKey();
-
-  // ---- AI lyrics
-  const gKey = h('input.input.ltr', { value: S.geminiKey, placeholder: 'Gemini: AIza…', autocapitalize: 'off', autocorrect: 'off', spellcheck: false });
-  const qKey = h('input.input.ltr', { value: S.groqKey, placeholder: 'Groq: gsk_…', autocapitalize: 'off', autocorrect: 'off', spellcheck: false });
-  const aiDot = h('span.status-dot');
-  const aiStatus = h('small', ai.hasAI() ? '…' : 'غير مضاف');
-  const testAI = async () => {
-    await lib.setSetting('geminiKey', ytapi.cleanKey(gKey.value));
-    await lib.setSetting('groqKey', qKey.value.replace(/\s+/g, ''));
-    gKey.value = S.geminiKey; qKey.value = S.groqKey;
-    const prov = ai.provider();
-    if (!prov) { aiDot.className = 'status-dot'; aiStatus.textContent = 'غير مضاف'; return; }
-    aiDot.className = 'status-dot'; aiStatus.textContent = 'يختبر…';
-    try { const m = await ai.testKey(prov); aiDot.className = 'status-dot ok'; aiStatus.textContent = `يشتغل ✓ — ${m}`; } catch (e) { aiDot.className = 'status-dot bad'; aiStatus.textContent = e.message; }
-  };
-  const left = prep.notReady().length;
-  const batchBtn = btn('sparkle', 'ابدأ', () => runLyricsBatch(), 'sm');
-  p.append(...group('كلمات الأغاني وترجمتها',
-    h('div.set-pad',
-      h('p.muted', { style: { fontSize: '12.5px', marginBottom: '10px' } }, 'دندنة تدوّر كلمات الأغنية في الإنترنت أولاً. لو ما لقتهاش، الذكاء الاصطناعي يسمع الأغنية من ملفها ويكتب كلماتها مع التوقيت. الكلمات تنحفظ مع الأغنية وتشتغل بدون إنترنت. مفتاح مجاني واحد يكفي:'),
-      h('label.field', h('span', 'مفتاح Gemini — من aistudio.google.com/apikey'), gKey),
-      h('label.field', h('span', 'أو مفتاح Groq — من console.groq.com/keys'), qKey),
-      h('div.row.gap', aiDot, h('div.grow', aiStatus), btn(null, 'حفظ واختبار', testAI, 'sm primary'))),
-    choice('المزوّد المفضّل', 'sparkle', [['gemini', 'Gemini (أدق للعربي غالباً)'], ['groq', 'Groq Whisper (أسرع، توقيت أدق)']], 'aiProvider'),
-    toggle('aiAuto', 'جهّز الكلمات وحدها', 'للأغنية اللي تشتغل واللي بعدها، ولكل أغنية جديدة', 'mic'),
-    toggle('trAuto', 'ترجم الأغاني الأجنبية وحدها', 'للعربي عن طريق Claude (أو Gemini لو ما فيش مفتاح Claude)', 'globe'),
-    toggle('showTr', 'اظهر الترجمة تحت كل سطر', null, 'info'),
-    h('div.set-row', ic('library'), h('div.lbl', h('b', 'جهّز كل المكتبة'), h('small', left ? `${songsCount(left)} مازالت ناقصة كلمات أو ترجمة. خلي التطبيق مفتوح لين يكمّل.` : 'كل الأغاني جاهزة ✓')), left ? batchBtn : null),
-  ));
-  if (ai.hasAI()) testAI();
-
-  // ---- Claude (Anthropic)
-  const cKey = h('input.input.ltr', { value: S.claudeKey, placeholder: 'sk-ant-…', autocapitalize: 'off', autocorrect: 'off', spellcheck: false, type: 'password', autocomplete: 'off' });
-  const cDot = h('span.status-dot');
-  const cStatus = h('small', claude.hasClaude() ? '…' : 'غير مضاف');
-  const testClaude = async () => {
-    await lib.setSetting('claudeKey', claude.cleanKey(cKey.value));
-    cKey.value = S.claudeKey;
-    if (!claude.hasClaude()) { cDot.className = 'status-dot'; cStatus.textContent = 'غير مضاف'; return; }
-    cDot.className = 'status-dot'; cStatus.textContent = 'يختبر…';
-    try { const m = await claude.testKey(); cDot.className = 'status-dot ok'; cStatus.textContent = `يشتغل ✓ — ${m}`; } catch (e) { cDot.className = 'status-dot bad'; cStatus.textContent = e.message; }
-  };
-  p.append(...group('Claude (ذكاء اصطناعي من Anthropic)',
-    h('div.set-pad',
-      h('p.muted', { style: { fontSize: '12.5px', marginBottom: '10px' } }, 'Claude يترجم الأغاني الأجنبية سطر بسطر ويشرحها، يرتب أسماء أغانيك، يسوّي قوائم تشغيل من وصف تكتبه («مكتبتي» ← «القوائم» ← «قائمة بالكلام»)، ويقترح أغاني جديدة في «على ذوقي». ما يسمعش الصوت: كتابة الكلمات من الأغنية تبقى على Gemini أو Groq.'),
-      h('label.field', h('span', 'مفتاح Claude API — من platform.claude.com ← API Keys'), cKey),
-      h('div.row.gap', cDot, h('div.grow', cStatus), btn(null, 'حفظ واختبار', testClaude, 'sm primary')),
-      h('p.muted', { style: { fontSize: '12px', marginTop: '10px' } }, 'الاستعمال مدفوع من رصيدك في Anthropic (منفصل عن اشتراك تطبيق Claude). المفتاح يتخزن في جهازك بس، ويروح لـ Anthropic مباشرة، وما يدخلش في النسخة الاحتياطية.')),
-    h('div.set-row', ic('sparkle'), h('div.lbl', h('b', 'رتّب أسماء المكتبة'), h('small', 'يقترح تصحيحات للأسماء المخربطة، وانت تختار شن يتحفظ')), btn(null, 'ابدأ', () => fixNamesFlow(), 'sm')),
-  ));
-  if (claude.hasClaude()) testClaude();
-
-  // ---- iPhone downloads via a-Shell (an iPhone app: not on Android)
-  if (!native.isAndroid) p.append(...group('التحميل على الآيفون نفسه (a-Shell)',
-    h('div.set-pad', h('p.muted', { style: { fontSize: '12.5px' } }, 'يحمّل يوتيوب وتيك توك وإنستغرام بإنترنت الآيفون نفسه عن طريق تطبيق a-Shell المجاني — أثبت من الخوادم المجانية لأغاني يوتيوب.'),
-      h('div.btn-row', { style: { marginTop: '10px' } }, btn('info', 'طريقة الإعداد', ashellSetupSheet, 'primary'))),
-    toggle('ashellOn', 'مفعّل', 'يظهر زر «على الآيفون» في صفحة التحميل', 'download'),
-  ));
-
-  // ---- home server (optional)
-  const url = h('input.input.ltr', { value: S.serverUrl, placeholder: 'https://xxxx.trycloudflare.com', inputmode: 'url', autocapitalize: 'off', autocorrect: 'off', spellcheck: false });
-  const key = h('input.input.ltr', { value: S.serverKey, placeholder: 'اختياري', autocapitalize: 'off', autocorrect: 'off', spellcheck: false, type: 'password' });
-  const dot = h('span.status-dot');
-  const status = h('small', 'غير مضبوط (اختياري)');
-  const test = async () => {
-    await lib.setSetting('serverUrl', url.value.trim());
-    await lib.setSetting('serverKey', key.value.trim());
-    if (!api.hasServer()) { dot.className = 'status-dot'; status.textContent = 'غير مضبوط (اختياري)'; return; }
-    dot.className = 'status-dot'; status.textContent = 'يتصل…';
-    try {
-      const hl = await api.health();
-      dot.className = 'status-dot ok';
-      const warn = [!hl.ffmpeg && 'ffmpeg غير مثبت', !hl.deno && 'deno غير مثبت'].filter(Boolean);
-      status.textContent = `متصل ✓ · yt-dlp ${hl.ytdlp}` + (warn.length ? ' · ⚠︎ ' + warn.join('، ') : '');
-    } catch (e) {
-      dot.className = 'status-dot bad';
-      status.textContent = e.message;
-    }
-  };
-  p.append(...group('خادم البيت (اختياري — الأكثر ثباتاً)',
-    h('div.set-pad',
-      h('label.field', h('span', 'رابط الخادم'), url),
-      h('label.field', h('span', 'مفتاح الخادم'), key),
-      h('div.row.gap', dot, h('div.grow', status), btn(null, 'حفظ واختبار', test, 'sm primary'))),
-    choice('طريقة التحميل', 'download', [['auto', 'تلقائي (خادم البيت ثم المجاني)'], ['cobalt', 'الخوادم المجانية فقط'], ['server', 'خادم البيت فقط']], 'dlEngine'),
-  ));
-  if (S.serverUrl) test();
-
-  p.append(...group('التحميل',
-    choice('صيغة الصوت (خادم البيت)', 'note', [['m4a', 'M4A (أفضل للآيفون)'], ['mp3', 'MP3']], 'audioFormat'),
-    choice('جودة الفيديو الافتراضية', 'video', [['360', '360p'], ['480', '480p'], ['720', '720p HD'], ['1080', '1080p Full HD']], 'videoQuality'),
-  ));
-
-  p.append(...group('التشغيل',
-    toggle('bgAudio', 'الفيديو يكمل كصوت عند قفل الشاشة', native.isAndroid ? 'الجوال يوقف الفيديو في الخلفية، فنحوّله لصوت تلقائياً' : 'آيفون يوقف الفيديو في الخلفية، فنحوّله لصوت تلقائياً', 'moon'),
-    choiceCb('أزرار السيارة والسماعات', 'radio', [['tracks', 'الأغنية التالية / السابقة'], ['seek', 'تقديم / ترجيع 10 ثواني']], 'carButtons', () => player.applyCarButtons()),
-    toggle('sponsorSkip', 'تخطّي الأجزاء اللي مش غناء', 'لأغاني يوتيوب: يتخطى المقدمات والكلام في الكليبات (من SponsorBlock)', 'next'),
-    toggle('mixNew', 'أغاني جديدة داخل «على ذوقي»', 'كل رابع أغنية اقتراح جديد من يوتيوب (يحتاج مفتاح يوتيوب)', 'sparkle'),
-  ));
-
-  p.append(h('div.set-title', 'الثيمات'), h('div.set-group', h('div.set-pad', themes.picker())));
-
-  // storage
-  const st = lib.stats();
-  const meter = h('div.meter', h('i', { style: { width: '0%' } }));
-  const used = h('small', `${songsCount(st.count)} · ${fmtBytes(st.size)}`);
-  const persistRow = h('small', '…');
-  if (native.isNative) {
-    native.Files.info().then((i) => {
-      if (!i.free) return;
-      meter.firstChild.style.width = Math.min(100, (st.size / (st.size + i.free)) * 100).toFixed(1) + '%';
-      used.textContent = `${songsCount(st.count)} · ${fmtBytes(st.size)} · باقي في ${native.isAndroid ? 'الجوال' : 'الآيفون'} ${fmtBytes(i.free)}`;
-    }).catch(() => {});
-  } else if (navigator.storage && navigator.storage.estimate) {
-    navigator.storage.estimate().then((e) => {
-      if (e.quota) {
-        meter.firstChild.style.width = Math.min(100, (e.usage / e.quota) * 100).toFixed(1) + '%';
-        used.textContent = `${songsCount(st.count)} · مستخدم ${fmtBytes(e.usage)} من ${fmtBytes(e.quota)} متاحة`;
-      }
-    });
-  }
-  if (navigator.storage && navigator.storage.persisted) {
-    navigator.storage.persisted().then((v) => { persistRow.textContent = v ? 'محمي ✓ — الجهاز لن يحذف الأغاني تلقائياً' : 'غير محمي — اضغط للطلب'; });
-  } else persistRow.textContent = 'غير مدعوم في هذا المتصفح';
-  p.append(...group('التخزين',
-    h('div.set-pad', h('b', 'المساحة'), meter, used),
-    native.isNative ? null : h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: async () => {
-      if (!navigator.storage || !navigator.storage.persist) return;
-      const ok = await navigator.storage.persist();
-      persistRow.textContent = ok ? 'محمي ✓ — الجهاز لن يحذف الأغاني تلقائياً' : 'رفض المتصفح الطلب (ثبّت التطبيق على الشاشة الرئيسية أولاً)';
-    } }, ic('check'), h('div.lbl', h('b', 'حماية التخزين'), persistRow)),
-    h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: exportBackup }, ic('share'), h('div.lbl', h('b', 'نسخة احتياطية للبيانات'), h('small', 'القوائم، المفضلة، عدد مرات التشغيل (بدون ملفات الأغاني)'))),
-    h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: importBackup }, ic('upload'), h('div.lbl', h('b', 'استرجاع نسخة احتياطية'), h('small', 'يطابق الأغاني بالاسم والحجم'))),
-    h('button.set-row', { style: { width: '100%', textAlign: 'start', color: 'var(--danger)' }, onclick: async () => {
-      if (!(await confirmDialog('تحذف كل الأغاني والقوائم من التطبيق؟ لا يمكن التراجع.', { ok: 'احذف الكل', danger: true }))) return;
-      player.pause();
-      await lib.deleteTracks(lib.list().map((t) => t.id));
-      for (const pl of [...lib.playlists.values()]) await lib.deletePlaylist(pl.id);
-      await db.clear('history');
-      toast('تم حذف المكتبة');
-    } }, ic('trash'), h('div.lbl', h('b', 'حذف كل المكتبة'))),
-  ));
-
-  p.append(...group('حول',
-    h('a.set-row', { href: '#/guide' }, ic('info'), h('div.lbl', h('b', 'دليل الاستخدام')), ic('chevL')),
-    h('a.set-row', { href: '#/stats' }, ic('stats'), h('div.lbl', h('b', 'إحصائيات الاستماع')), ic('chevL')),
-    h('div.set-row', ic('note'), h('div.lbl', h('b', 'دندنة'), h('small', `الإصدار ${VERSION}`)),
-      btn('refresh', 'تحقق من التحديث', async () => { const m = await import('./main.js'); m.checkForUpdate({ manual: true }); }, 'sm ghost')),
-    native.isNative ? null : h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: async () => {
-      if (!(await confirmDialog('يمسح نسخة التطبيق المحفوظة ويحمّل آخر نسخة من الإنترنت. أغانيك وقوائمك ما تتأثرش.', { ok: 'حدّث الآن' }))) return;
-      const m = await import('./main.js'); m.checkForUpdate({ force: true, manual: true });
-    } }, ic('download'), h('div.lbl', h('b', 'تحديث إجباري'), h('small', 'لو التطبيق قاعد على نسخة قديمة'))),
-    h('button.set-row', { style: { width: '100%', textAlign: 'start' }, onclick: async () => {
-      const n = await lib.repairNames();
-      lib.emit('tracks');
-      toast(n ? `صلّحنا أسماء ${n} أغنية ✓` : 'كل الأسماء سليمة ✓');
-    } }, ic('edit'), h('div.lbl', h('b', 'إصلاح الأسماء المشوّهة'), h('small', 'لو أسماء أغاني تظهر برموز مثل ÚãÑæ أو Ø§Ù'))),
-  ));
-}
-
-/** Settings row: the permanent copy of the songs in a folder the user picks. */
-function backupRow() {
-  const title = h('b'), sub = h('small'), box = h('div.btn-row', { style: { marginTop: '10px', flexWrap: 'wrap', overflow: 'visible' } });
-  const el = h('div.set-pad', { id: 'set-backup' }, h('b', { style: { display: 'block' } }, 'نسخة دائمة من أغانيك'),
-    h('p.muted', { style: { fontSize: '12.5px', margin: '6px 0 10px' } }, 'لو مسحت التطبيق، الآيفون يمسح مجلده معاه. اختار مجلد من عندك مرة وحدة (مثلاً في iCloud Drive)، وكل أغنية جديدة تنتسخ فيه وحدها مع المفضلة والقوائم والكلمات. وبعد أي تثبيت جديد اختار نفس المجلد وترجع كل شي.'),
-    h('div', title, h('div', sub)), box);
-  const draw = () => {
-    const st = backup.status, on = backup.isOn();
-    title.textContent = on ? `المجلد: ${backup.folderName()}` : 'مش مفعّلة';
-    sub.style.color = st.error ? 'var(--danger)' : '';
-    sub.textContent = !on ? '' : st.busy ? 'ينسخ الجديد…' : st.error || (st.at ? 'كل الأغاني منسوخة ✓' : 'تنتسخ وحدها بعد كل تغيير');
-    box.replaceChildren(
-      btn('folder', on ? 'غيّر المجلد' : 'اختار المجلد', pick, on ? 'sm' : 'sm primary'),
-      ...(on ? [
-        btn('refresh', 'انسخ الآن', async () => { const r = await backup.sync(); toast(r && !r.failed ? (r.copied ? `انتسخت ${songsCount(r.copied)} ✓` : 'كل شي منسوخ ✓') : backup.status.error || 'ما كملتش النسخة', { error: !r || !!r.failed }); }, 'sm'),
-        btn('download', 'رجّع منه', back, 'sm'),
-        btn('close', 'أوقفها', async () => { if (await confirmDialog('نوقفو النسخ لهذا المجلد؟ الأغاني اللي فيه تبقى فيه.', { ok: 'أوقفها' })) { await backup.forget(); draw(); } }, 'sm ghost'),
-      ] : []));
-  };
-  const pick = async () => {
-    let r;
-    try { r = await backup.choose(); } catch (e) { toast(e.message, { error: true, ms: 7000 }); return; }
-    if (!r) return;
-    draw();
-    try {
-      const n = backup.missing(r).length;
-      if (n && await confirmDialog(`في هذا المجلد ${songsCount(n)} مش موجودة في التطبيق. نرجّعوها؟`, { ok: 'رجّعها' })) await runRestore(r);
-    } finally { backup.close(r); }
-    backup.sync();
-  };
-  const back = async () => {
-    let r;
-    try { r = await backup.reopen(); } catch { toast('ما قدرنا نفتح المجلد — اختاره من جديد', { error: true }); return; }
-    try {
-      const n = backup.missing(r).length;
-      if (!n) toast('كل أغاني المجلد موجودة عندك ✓'); else await runRestore(r);
-    } finally { backup.close(r); }
-  };
-  const off = backup.onStatus(() => { if (el.isConnected) draw(); else off(); });
-  draw();
-  return el;
-}
-
-function runLyricsBatch() {
-  if (!ai.hasAI() && !prep.canTranslate()) toast('بدون مفتاح ذكاء اصطناعي ندوّرو على الكلمات في الإنترنت بس', { ms: 5000 });
-  const ctl = new AbortController();
-  const bar = h('div.bar', h('i'));
-  const line = h('p.muted', { style: { fontSize: '13px', minHeight: '38px' } }, 'يبدأ…');
-  const stats = h('p', { style: { fontWeight: '700' } }, '');
-  const stopBtn = h('button.btn.wide', { onclick: () => ctl.abort() }, 'إيقاف');
-  sheet(() => h('div.dialog', stats, bar, line, h('div.row.gap', stopBtn)), { title: 'كلمات وترجمة كل الأغاني', onClose: () => ctl.abort() });
-  prep.batch((st) => {
-    bar.firstChild.style.width = (st.total ? (st.done / st.total) * 100 : 100) + '%';
-    stats.textContent = `${st.done} من ${st.total} · كلمات ${st.ok} · ترجمة ${st.translated} · بدون كلمات ${st.failed}`;
-    line.textContent = st.current ? `الآن: ${st.current}` : (st.error || (st.total ? 'انتهى ✓' : 'كل الأغاني جاهزة ✓'));
-    if (!st.current) stopBtn.textContent = 'تم';
-  }, ctl.signal);
-}
-
-async function exportBackup() {
-  const data = {
-    app: 'dandana', version: 1, exportedAt: new Date().toISOString(),
-    tracks: lib.list().map((t) => ({
-      fileName: t.fileName, size: t.size, ytId: t.ytId, title: t.title, artist: t.artist, album: t.album,
-      liked: t.liked, likedAt: t.likedAt, plays: t.plays, lastPlayed: t.lastPlayed, skips: t.skips, lyrics: t.lyrics, addedAt: t.addedAt,
-      lyricsData: t.lyricsData, lyricsTr: t.lyricsTr,
-    })),
-    playlists: [...lib.playlists.values()].map((pl) => ({
-      name: pl.name, createdAt: pl.createdAt,
-      items: pl.trackIds.map((id) => lib.tracks.get(id)).filter(Boolean).map((t) => ({ fileName: t.fileName, size: t.size, ytId: t.ytId })),
-    })),
-    settings: lib.settingsWithoutKeys(),
-  };
-  const name = `dandana-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  const file = new File([JSON.stringify(data)], name, { type: 'application/json' });
-  if (native.isNative) {
-    try {
-      await native.writeBlob('backup/' + name, file, { root: 'caches' });
-      await native.share('backup/' + name, 'caches');
-    } catch (e) { toast('تعذّر حفظ النسخة: ' + (e.message || e), { error: true }); }
-    return;
-  }
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: 'نسخة دندنة الاحتياطية' }); return; } catch (e) { if (e.name === 'AbortError') return; }
-  }
-  const a = h('a', { href: URL.createObjectURL(file), download: name });
-  document.body.append(a); a.click(); a.remove();
-}
-
-function importBackup() {
-  const input = h('input', { type: 'file', accept: '.json,application/json' });
-  input.onchange = async () => {
-    try {
-      const data = JSON.parse(await input.files[0].text());
-      if (data.app !== 'dandana') throw new Error('ليس ملف نسخة احتياطية من دندنة');
-      const byKey = new Map(), byYt = new Map();
-      for (const t of lib.tracks.values()) { byKey.set(t.fileName + '|' + t.size, t); if (t.ytId) byYt.set(t.ytId, t); }
-      const find = (x) => (x.ytId && byYt.get(x.ytId)) || byKey.get(x.fileName + '|' + x.size);
-      let n = 0;
-      for (const x of data.tracks || []) {
-        const t = find(x);
-        if (!t) continue;
-        await lib.updateTrack(t.id, {
-          title: x.title || t.title, artist: x.artist ?? t.artist, album: x.album ?? t.album,
-          liked: x.liked || t.liked, likedAt: x.likedAt || t.likedAt, plays: Math.max(t.plays || 0, x.plays || 0),
-          lastPlayed: Math.max(t.lastPlayed || 0, x.lastPlayed || 0) || null, skips: x.skips || t.skips, lyrics: x.lyrics || t.lyrics,
-          ...(x.lyricsData && !t.lyricsData ? { lyricsData: x.lyricsData, lyricsTr: x.lyricsTr || null } : {}),
-        }, { silent: true });
-        n++;
-      }
-      let pn = 0;
-      for (const pl of data.playlists || []) {
-        const ids = pl.items.map(find).filter(Boolean).map((t) => t.id);
-        if (!ids.length) continue;
-        const exist = [...lib.playlists.values()].find((x) => x.name === pl.name);
-        if (exist) await lib.addToPlaylist(exist.id, ids); else await lib.createPlaylist(pl.name, ids);
-        pn++;
-      }
-      if (data.settings && data.settings.radioFavs) await lib.setSetting('radioFavs', data.settings.radioFavs);
-      lib.emit('tracks');
-      toast(`تم استرجاع بيانات ${songsCount(n)} و${pn} قائمة`);
-    } catch (e) { toast(e.message, { error: true }); }
-  };
-  input.click();
 }
 
 // ================================================================ STATS
@@ -1287,7 +896,7 @@ export function guide(root) {
       h('li', 'التشغيل يكمل وحده والشاشة مقفولة، وأزرار السيارة والسماعات (التالي/السابق/التقديم) تشتغل حتى لو التطبيق في الخلفية.'),
       h('li', 'في السيارة (CarPlay أو بلوتوث): شغّل أغنية من دندنة وافتح «قيد التشغيل» في شاشة السيارة. كلمات الأغنية وترجمتها تظهر هناك سطر بسطر (تقدر توقفها من الإعدادات).'),
       h('li', 'ودجت دندنة في CarPlay (iOS 26 أو أحدث): إعدادات الآيفون ← عام ← CarPlay ← سيارتك ← «الأدوات» ← دندنة. فيه السطر اللي يتغنى وترجمته وأزرار التشغيل. وتقدر تقول لـSiri: «شغّل دندنة».'),
-      h('li', 'باش أغانيك ما تضيعش أبداً: الإعدادات ← «نسخة دائمة من أغانيك» ← اختار مجلد (مثلاً في iCloud Drive). كل أغنية جديدة تنتسخ فيه وحدها.')),
+      h('li', 'باش أغانيك ما تضيعش أبداً: الإعدادات ← «أغانيك» ← «نسخة دائمة من أغانيك» ← اختار مجلد (مثلاً في iCloud Drive). كل أغنية جديدة تنتسخ فيه وحدها.')),
     h('p', 'مهم: حدّث بتثبيت ملف IPA الجديد فوق القديم بدون حذف. لو حذفت التطبيق، ثبّته واختار نفس مجلد النسخة وترجع أغانيك.'),
   ] : [
     h('h2', '١) تثبيت التطبيق على الآيفون'),
@@ -1328,7 +937,7 @@ export function guide(root) {
     h('ul',
       h('li', 'Gemini: افتح ', h('code', 'aistudio.google.com/apikey'), ' ← Create API key ← انسخه.'),
       h('li', 'أو Groq: افتح ', h('code', 'console.groq.com/keys'), ' ← Create API Key ← انسخه (يبدأ بـ gsk_).')),
-    h('p', 'حطه في الإعدادات ← «كلمات الأغاني وترجمتها» ← حفظ واختبار. بعدها الكلمات تتجهز وحدها للأغنية اللي تسمعها واللي بعدها، أو اضغط «جهّز كل المكتبة» مرة وحدة.'),
+    h('p', 'حطه في الإعدادات ← «المفاتيح» ← «احفظ واختبر». بعدها الكلمات تتجهز وحدها للأغنية اللي تسمعها واللي بعدها، أو اضغط «جهّز كل المكتبة» مرة وحدة.'),
 
     h('h2', '٣د) Claude — يرتب ويختار ويشرح'),
     h('p', 'Claude (من Anthropic) يشتغل بمفتاحك انت، ويقدر:'),
@@ -1337,7 +946,7 @@ export function guide(root) {
       h('li', 'يسوّي قائمة من كلامك: «مكتبتي» ← «القوائم» ← «قائمة بالكلام» (مثلاً: أغاني هادية للسواقة بالليل).'),
       h('li', 'يترجم الأغاني الأجنبية وحده تحت كل سطر، ويشرح معنى الأغنية: افتح الكلمات في المشغّل ← «✨ اشرح الأغنية».'),
       h('li', 'يقترح أغاني جديدة على ذوقك: «على ذوقي» ← «اسأل Claude».')),
-    h('p', 'المفتاح: افتح ', h('code', 'platform.claude.com'), ' ← سجّل ← Billing (اشحن رصيد) ← API Keys ← Create Key ← انسخه (يبدأ بـ sk-ant-). حطه في الإعدادات ← «Claude» ← حفظ واختبار. الاستعمال مدفوع من الرصيد هذا، منفصل عن اشتراك تطبيق Claude. Claude ما يسمعش الصوت، فكتابة الكلمات من الأغنية تبقى على Gemini أو Groq.'),
+    h('p', 'المفتاح: افتح ', h('code', 'platform.claude.com'), ' ← سجّل ← Billing (اشحن رصيد) ← API Keys ← Create Key ← انسخه (يبدأ بـ sk-ant-). حطه في الإعدادات ← «المفاتيح» ← «احفظ واختبر». الاستعمال مدفوع من الرصيد هذا، منفصل عن اشتراك تطبيق Claude. Claude ما يسمعش الصوت، فكتابة الكلمات من الأغنية تبقى على Gemini أو Groq.'),
 
     h('h2', '٤) البحث والتصفح داخل التطبيق — مفتاح يوتيوب المجاني'),
     h('p', 'للبحث في يوتيوب من داخل دندنة، وريلز يوتيوب، والأغاني الجديدة في «على ذوقي»، تحتاج «مفتاح» مجاني من جوجل (واجهة يوتيوب الرسمية). مرة وحدة، من الآيفون:'),
@@ -1346,25 +955,20 @@ export function guide(root) {
       h('li', 'من الأعلى: «Select a project» ← «New project» ← اكتب أي اسم ← Create.'),
       h('li', 'ابحث في الأعلى عن ', h('code', 'YouTube Data API v3'), ' ← افتحها ← Enable.'),
       h('li', 'من القائمة: «APIs & Services» ← «Credentials» ← «Create credentials» ← «API key».'),
-      h('li', 'انسخ المفتاح (يبدأ بـ AIza) وحطه في: الإعدادات ← «مفتاح يوتيوب» ← «حفظ واختبار».')),
+      h('li', 'انسخ المفتاح (يبدأ بـ AIza) وحطه في: الإعدادات ← «المفاتيح» ← «احفظ واختبر».')),
     h('p', 'الحصة المجانية تكفي حوالي 100 بحث في اليوم، وتتجدد يومياً. المفتاح يتخزن في جهازك فقط.'),
 
-    h('h2', '٥) خادم البيت (اختياري — الأكثر ثباتاً)'),
-    h('p', 'لو تبي تحميل ثابت 100% وأسرع، تقدر تشغّل «خادم دندنة» على كمبيوتر في البيت. يوتيوب ما يحجب إنترنت البيت.'),
-    h('ol',
-      h('li', 'ثبّت على الكمبيوتر: ', h('code', 'winget install Python.Python.3.12 Gyan.FFmpeg DenoLand.Deno Cloudflare.cloudflared'), ' (ويندوز) أو ', h('code', 'brew install python ffmpeg deno cloudflared'), ' (ماك).'),
-      h('li', 'شغّل ', h('code', 'start.bat'), ' أو ', h('code', './start.sh'), ' من مجلد ', h('code', 'dandana/server'), '، وفي نافذة ثانية:')),
-    h('div.code', 'cloudflared tunnel --url http://localhost:8765'),
-    h('p', 'انسخ رابط ', h('code', '.trycloudflare.com'), ' وحطه في الإعدادات ← «خادم البيت».'),
-
-    h('h2', '٦) الثيمات'),
+    h('h2', '٥) الثيمات'),
     h('p', 'اضغط أيقونة الألوان 🎨 في الرئيسية أو من الإعدادات: 10 ثيمات كاملة (ليل، أسود، طرب، بحر، زمرّد، ورد، بنفسج، غروب، نهار، رمل) أو «تلقائي» حسب وضع الجهاز، مع اختيار لون الأزرار.'),
 
-    h('h2', '٧) ريلز، على ذوقي، والراديو'),
+    h('h2', '٦) ريلز، على ذوقي، والراديو'),
     h('ul',
       h('li', 'ريلز: اسحب لفوق ولتحت. «مكتبتي» تعرض مقاطع من أغانيك وفيديوهاتك، و«يوتيوب» يجيب مقاطع قصيرة لفنانينك المفضلين (يحتاج مفتاح يوتيوب). ضغطتين = مفضلة.'),
       h('li', 'على ذوقي: يحلل الفنانين اللي تسمعهم أكثر واللي حطيتهم مفضلة، ويقترح أغاني جديدة مش موجودة عندك. «شغّل على ذوقي» يشغّل ميكس لا ينتهي.'),
       h('li', 'الراديو: محطات ليبية وعربية وعالمية مباشرة، واضغط ❤️ لحفظ المحطة.')),
+
+    h('h2', '٧) خيارات المطوّر'),
+    h('p', 'الإعدادات ← «خيارات المطوّر»: مفتاح لكل ميزة في دندنة. اللي ما تبيهاش اطفيها، و«رجّع الافتراضي» يرجّع كل شي زي ما كان.'),
 
     h('h2', '٨) مميزات أخرى'),
     h('ul',

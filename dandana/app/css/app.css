@@ -586,3 +586,12 @@ body.selecting #mini { transform: translateY(200%); }
 .fixrow .now { font-weight: 650; font-size: 15px; margin-top: 2px; overflow-wrap: anywhere; }
 .claude-out { white-space: pre-wrap; line-height: 1.85; font-size: 16px; padding: 4px 2px 8px; overflow-wrap: anywhere; }
 .claude-by { font-size: 11.5px; text-align: center; margin-top: 10px; opacity: .7; }
+
+/* settings: sections, notes, choices */
+a.set-row { color: inherit; text-decoration: none; }
+.set-row.danger, .set-row.danger > .ic { color: var(--danger); }
+.set-row .set-val { max-width: 45%; font-size: 13.5px; text-align: end; }
+.set-row .badge-new { margin-inline-start: 8px; vertical-align: middle; }
+.set-note { color: var(--muted); font-size: 12.5px; margin: -8px 6px 18px; }
+.set-note a { color: var(--accent); }
+.set-more > summary { color: var(--accent); font-weight: 700; font-size: 14px; margin: 0 6px 12px; }

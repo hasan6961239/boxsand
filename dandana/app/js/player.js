@@ -474,7 +474,7 @@ class Player extends EventTarget {
     if (this.stopWatch) { this.stopWatch(); this.stopWatch = null; }
     if (src.live && src.station) {
       src.now = null;
-      this.stopWatch = watchNowPlaying(src.station, (info) => {
+      if (lib.settings.radioNow) this.stopWatch = watchNowPlaying(src.station, (info) => {
         if (this.current !== src) return;
         if (src.now && src.now.song === info.song) return;
         src.now = info;
@@ -811,7 +811,7 @@ class Player extends EventTarget {
    */
   applyCarButtons() {
     if (NATIVE) {
-      if (native.Audio.setOptions) native.Audio.setOptions({ carButtons: lib.settings.carButtons, carLyrics: !!lib.settings.carLyrics, voiceFirst: !!lib.settings.voiceFirst }).catch(() => {});
+      if (native.Audio.setOptions) native.Audio.setOptions({ carButtons: lib.settings.carButtons, carLyrics: !!lib.settings.carLyrics, voiceFirst: !!lib.settings.voiceFirst, carWidget: !!lib.settings.carWidget }).catch(() => {});
       return;
     }
     if (!MS) return;

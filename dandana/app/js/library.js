@@ -57,6 +57,37 @@ export const DEFAULTS = {
   recentSearches: [],
   nearSearch: true,
   tabReset: true,
+  homeHello: true,
+  homeQuick: true,
+  homeRecent: true,
+  homeTaste: true,
+  homeTop: true,
+  homeArtists: true,
+  homeAdded: true,
+  homePlaylists: true,
+  homeStations: true,
+  tabDiscover: true,
+  tabReels: true,
+  tabRadio: true,
+  libVideos: true,
+  libArtists: true,
+  libAlbums: true,
+  autoInbox: true,
+  similar: true,
+  resumeLast: true,
+  npTint: true,
+  npSwipe: true,
+  npQueue: true,
+  npSleep: true,
+  npSpeed: true,
+  carWidget: true,
+  npLyrics: true,
+  lyrTap: true,
+  aiNames: true,
+  aiPlaylists: true,
+  aiExplain: true,
+  aiRecs: true,
+  radioNow: true,
   radioFavs: [],
   lastQueue: null,
 };
@@ -68,7 +99,27 @@ export async function loadSettings() {
   const s = await db.kvGet('settings', null);
   freshSettings = !s;
   Object.assign(settings, DEFAULTS, s || {});
+  // the home server is gone from the app; an address saved long ago must not get in the way
+  Object.assign(settings, { serverUrl: '', serverKey: '', dlEngine: 'auto' });
+  await loadBuiltinKeys();
 }
+
+// Keys that may come inside the app: an optional file next to index.html,
+// {"youtube":"…","gemini":"…","groq":"…","claude":"…"}. It is never in the
+// repository or on the web page; whoever signs the app can put it in. A key
+// typed in the settings wins over it.
+const builtin = {};
+const IN_FILE = { youtube: 'ytKey', gemini: 'geminiKey', groq: 'groqKey', claude: 'claudeKey' };
+async function loadBuiltinKeys() {
+  if (!window.Capacitor?.isNativePlatform?.()) return;
+  try {
+    const j = await (await fetch('builtin-keys.json', { cache: 'no-store' })).json();
+    for (const [name, k] of Object.entries(IN_FILE)) if (typeof j[name] === 'string' && j[name].trim()) builtin[k] = j[name].trim();
+  } catch { /* the usual case: no such file */ }
+}
+/** The key to use: ytKey, geminiKey, groqKey or claudeKey. */
+export const key = (k) => (settings[k] || '').trim() || builtin[k] || '';
+export const isBuiltin = (k) => !(settings[k] || '').trim() && !!builtin[k];
 /** Keys and passwords: they stay in the app's own database and go into no copy or backup. */
 export const SECRETS = ['serverKey', 'cobaltKey', 'ytKey', 'geminiKey', 'groqKey', 'claudeKey'];
 export function settingsWithoutKeys() {

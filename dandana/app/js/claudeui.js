@@ -7,7 +7,7 @@ import { h, ic, toast, sheet, actionSheet, confirmDialog, promptDialog, songsCou
 const go = (hash) => { location.hash = hash; };
 
 export function needKey() {
-  toast('هذي الميزة تحتاج مفتاح Claude', { action: { label: 'الإعدادات', fn: () => go('#/settings') }, ms: 5000 });
+  toast('هذي الميزة تحتاج مفتاح Claude', { action: { label: 'الإعدادات', fn: () => go('#/settings/keys') }, ms: 5000 });
 }
 
 /** A "working…" sheet. Closing it cancels the request. */

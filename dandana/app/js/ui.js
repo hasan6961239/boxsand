@@ -84,7 +84,7 @@ export function trackMenu(t) {
     { icon: 'queue', label: 'أضف لقائمة الانتظار', fn: () => { player.addToQueue({ type: 'track', id: t.id }); toast('أُضيفت لقائمة الانتظار'); } },
     { icon: 'listplus', label: 'أضف لقائمة تشغيل', fn: () => addToPlaylistSheet([t.id]) },
     { icon: t.liked ? 'heartf' : 'heart', label: t.liked ? 'أزل من المفضلة' : 'أضف للمفضلة', fn: async () => { const on = await lib.toggleLike(t.id); toast(on ? 'أُضيفت للمفضلة ❤️' : 'أُزيلت من المفضلة'); } },
-    { icon: 'sparkle', label: 'أغانٍ مشابهة', fn: () => similarSheet(t) },
+    lib.settings.similar ? { icon: 'sparkle', label: 'أغانٍ مشابهة', fn: () => similarSheet(t) } : null,
     t.artist ? { icon: 'user', label: `اذهب إلى ${t.artist}`, fn: () => go('#/artist/' + encodeURIComponent(lib.artistKey(t.artist))) } : null,
     t.album ? { icon: 'disc', label: 'اذهب للألبوم', fn: () => go('#/album/' + encodeURIComponent(lib.albums().find((a) => a.tracks.includes(t))?.key || '')) } : null,
     { icon: 'edit', label: 'عدّل المعلومات', fn: () => editTrack(t) },

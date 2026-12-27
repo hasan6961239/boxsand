@@ -13,7 +13,7 @@ import { parseLRC } from './lyrics.js';
 import { fetchTimeout } from './util.js';
 
 export const PROVIDERS = { gemini: 'Gemini (جوجل)', groq: 'Groq (Whisper)' };
-const keyOf = (p) => (p === 'groq' ? lib.settings.groqKey : lib.settings.geminiKey) || '';
+const keyOf = (p) => (p === 'groq' ? lib.key('groqKey') : lib.key('geminiKey')) || '';
 export const provider = () => (keyOf(lib.settings.aiProvider) ? lib.settings.aiProvider : keyOf('gemini') ? 'gemini' : keyOf('groq') ? 'groq' : null);
 export const hasAI = () => !!provider();
 /** The preferred service first, then the other one when it has a key too. */
@@ -162,7 +162,7 @@ const genConfig = (model, extra = {}) => ({
 
 /** generateContent on the newest model, asking for the model list again when that model is gone. */
 async function generate(parts, extra) {
-  const key = lib.settings.geminiKey;
+  const key = lib.key('geminiKey');
   const ask = (model, generationConfig) => gemini(`models/${model}:generateContent`, { contents: [{ role: 'user', parts }], generationConfig }, key);
   const run = async (model) => {
     const { thinkingConfig, ...rest } = genConfig(model, extra);
@@ -211,7 +211,7 @@ export const singing = (s) => {
 };
 
 async function viaGroq(trackId, onStatus) {
-  const key = lib.settings.groqKey;
+  const key = lib.key('groqKey');
   const a = await audioFor(trackId, 'groq', onStatus);
   onStatus && onStatus('يرفع الأغنية ويكتب الكلمات… (حتى دقيقة)');
   const fd = new FormData();
@@ -302,10 +302,10 @@ ${numbered}` }], { responseMimeType: 'application/json' });
 
 export async function testKey(prov) {
   if (prov === 'groq') {
-    const r = await fetchTimeout('https://api.groq.com/openai/v1/models', { headers: { Authorization: 'Bearer ' + lib.settings.groqKey } }, 15000);
+    const r = await fetchTimeout('https://api.groq.com/openai/v1/models', { headers: { Authorization: 'Bearer ' + lib.key('groqKey') } }, 15000);
     if (r.status === 401) throw new Error('مفتاح Groq غير صحيح');
     if (!r.ok) throw new Error(`Groq رد بخطأ (${r.status})`);
     return 'Groq · whisper-large-v3';
   }
-  return 'Gemini · ' + (await geminiModel(lib.settings.geminiKey, true));
+  return 'Gemini · ' + (await geminiModel(lib.key('geminiKey'), true));
 }

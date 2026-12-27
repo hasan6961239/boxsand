@@ -14,7 +14,7 @@ import { sleep, toast } from './util.js';
 
 const AI_MAX_VIDEO = 80 * 1024 * 1024; // bigger clips would have to be decoded in memory first
 
-export const canTranslate = () => claude.hasClaude() || !!lib.settings.geminiKey;
+export const canTranslate = () => claude.hasClaude() || !!lib.key('geminiKey');
 
 // ---------------------------------------------------------------- translation
 
@@ -28,11 +28,11 @@ export async function translateLines(meta, lines, opts = {}) {
   let map, by;
   if (claude.hasClaude()) {
     try { map = await claude.translateNumbered(meta, numbered, opts); by = 'Claude'; } catch (e) {
-      if (e.aborted || !lib.settings.geminiKey) throw e;
+      if (e.aborted || !lib.key('geminiKey')) throw e;
     }
   }
   if (!map) {
-    if (!lib.settings.geminiKey) throw new Error('الترجمة تحتاج مفتاح Claude (أو Gemini) من الإعدادات');
+    if (!lib.key('geminiKey')) throw new Error('الترجمة تحتاج مفتاح Claude (أو Gemini) من الإعدادات');
     map = await ai.translateNumbered(meta, numbered); by = 'Gemini';
   }
   const of = new Map(uniq.map((l, i) => [l, map.get(i + 1) || '']));
@@ -77,7 +77,7 @@ export async function prepare(id, { useAI = true, translate = true } = {}) {
   if (!data && listen && !t.aiNoLyrics) {
     out.usedAI = true;
     try { data = await ai.transcribe(id); } catch (e) { out.error = e; }
-  } else if (data && !data.synced && listen && lib.settings.geminiKey && !t.timingTried) {
+  } else if (data && !data.synced && listen && lib.key('geminiKey') && !t.timingTried) {
     // words without timing can't follow the song (or show in the car): let the AI time them
     out.usedAI = true;
     try { data = await ai.transcribe(id, null, { known: (data.plain || '').slice(0, 8000) }); } catch (e) { if (e.limit || e.badKey) out.error = e; }
@@ -111,7 +111,7 @@ function ready(t) {
   if (!d) return false;
   if (lib.settings.trAuto && canTranslate() && needsTranslation(t)) return false;
   if (!d.synced && !t.lyricsData && !t.lyricsChecked) return false; // the file's own words: there may be timed ones online
-  return !!d.synced || !!t.timingTried || !lib.settings.aiAuto || !lib.settings.geminiKey;
+  return !!d.synced || !!t.timingTried || !lib.settings.aiAuto || !lib.key('geminiKey');
 }
 
 async function pump() {

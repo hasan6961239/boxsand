@@ -7,7 +7,7 @@ import { fetchTimeout } from './util.js';
 import * as native from './native.js';
 
 const BASE = 'https://www.googleapis.com/youtube/v3/';
-export const hasKey = () => !!(lib.settings.ytKey || '').trim();
+export const hasKey = () => !!(lib.key('ytKey') || '').trim();
 
 function decode(s) {
   return (s || '')
@@ -23,7 +23,7 @@ export function isoSeconds(d) {
 }
 
 async function call(path, params) {
-  const key = cleanKey(lib.settings.ytKey);
+  const key = cleanKey(lib.key('ytKey'));
   if (!key) throw new Error('أضف مفتاح يوتيوب من الإعدادات للبحث');
   const q = new URLSearchParams({ ...params, key });
   let r;

@@ -303,7 +303,7 @@ export async function run() {
     box.textContent += `\n\nDONE: ${pass} passed, ${fail} failed`;
     // the build machine waits for this file, takes a screenshot, then one of the settings
     await native.writeBlob('selftest-result.txt', new Blob([lines.join('\n') + '\n' + done + '\n']), { root: 'caches' }).catch(() => {});
-    setTimeout(() => { box.remove(); location.hash = '#/settings'; }, 4000);
+    setTimeout(() => { box.remove(); location.hash = '#/settings/dev'; }, 4000);
   }
 }
 

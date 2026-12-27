@@ -18,6 +18,7 @@ import * as vault from './vault.js';
 import * as backup from './backup.js';
 import * as lyricFiles from './lyricfiles.js';
 import * as prep from './lyricsprep.js';
+import { settings } from './settings.js';
 
 const routes = [
   [/^home$/, views.home],
@@ -31,7 +32,7 @@ const routes = [
   [/^reels$/, reelsView],
   [/^radio$/, views.radio],
   [/^foryou$/, views.foryou],
-  [/^settings$/, views.settings],
+  [/^settings(?:\/(\w+))?$/, settings],
   [/^stats$/, views.stats],
   [/^guide$/, views.guide],
 ];
@@ -66,6 +67,12 @@ function route() {
   const tab = TAB_OF[hash.split('/')[0]] || 'home';
   $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
   requestAnimationFrame(() => { view.scrollTop = scrolls.get(hash) || 0; });
+}
+
+/** The tabs that can be switched off. */
+function showTabs() {
+  const on = { discover: 'tabDiscover', reels: 'tabReels', radio: 'tabRadio' };
+  for (const a of $$('#tabs a')) a.classList.toggle('hidden', !!on[a.dataset.tab] && !lib.settings[on[a.dataset.tab]]);
 }
 
 function updateBadge() {
@@ -117,7 +124,12 @@ async function boot() {
     }
   }
   if (restored && restored.tracks) setTimeout(() => toast(`رجّعنا ${restored.tracks} أغنية من النسخة المحفوظة على الجهاز ✓`, { ms: 6000 }), 1200);
-  lib.on('settings', (k) => { if (k === 'theme' || k === 'accent') themes.apply(); });
+  lib.on('settings', (k) => {
+    if (k === 'theme' || k === 'accent') themes.apply();
+    if (/^tab[DR]/.test(k)) showTabs();
+    if (/^(car|voiceFirst)/.test(k)) player.applyCarButtons();
+  });
+  showTabs();
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (lib.settings.theme === 'auto') themes.apply(); });
   if (lib.repairedOnLoad) setTimeout(() => toast(`صلّحنا أسماء ${lib.repairedOnLoad} أغنية كانت تظهر برموز غريبة ✓`, { ms: 5000 }), 1200);
   initPlayerUI();
@@ -141,7 +153,7 @@ async function boot() {
   prep.init();
   api.onDownloads(updateBadge);
   api.restoreDownloads().catch(console.error);
-  player.restore().catch(console.error);
+  if (lib.settings.resumeLast) player.restore().catch(console.error);
 
   // Unlock both media elements on the first touch so later programmatic
   // play() calls (after async reads, track changes, background) are allowed.
@@ -173,9 +185,10 @@ function setupNativeApp() {
   native.Files.takeOpenUrl().then((r) => r && r.url && openAppLink(r.url)).catch(() => {});
   // YouTube clips and streams from the last session
   native.Files.remove({ paths: ['stream', 'reels'], root: 'caches' }).catch(() => {});
-  setTimeout(checkInbox, 1500);
+  const look = () => { if (lib.settings.autoInbox) checkInbox(); };
+  setTimeout(look, 1500);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') setTimeout(checkInbox, 800);
+    if (document.visibilityState === 'visible') setTimeout(look, 800);
   });
   setTimeout(warmArt, 6000);
   setTimeout(() => lyricFiles.fill().catch(console.error), 9000);
@@ -188,7 +201,7 @@ async function offerBackup() {
   if (!backup.canPick || backup.isOn() || lib.tracks.size < 5 || (await db.kvGet('backupOffered', false))) return;
   await db.kvSet('backupOffered', true);
   toast('احمِ أغانيك: خلي نسخة دائمة منها في مجلد تختاره', {
-    action: { label: 'اختار', fn: () => { location.hash = '#/settings'; setTimeout(() => $('#set-backup')?.scrollIntoView({ block: 'center' }), 400); } }, ms: 9000,
+    action: { label: 'اختار', fn: () => { location.hash = '#/settings/songs'; setTimeout(() => $('#set-backup')?.scrollIntoView({ block: 'center' }), 400); } }, ms: 9000,
   });
 }
 

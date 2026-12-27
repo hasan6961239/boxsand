@@ -28,6 +28,12 @@ export function initPlayerUI() {
   // lyrics or a translation arrived from the background
   lib.on('prepared', (id) => { const c = player.current; if (panel === 'lyrics' && c && c.trackId === id) renderLyrics(true); });
   player.addEventListener('mode', refreshModes);
+  lib.on('settings', (k) => {
+    if (!/^np/.test(k)) return;
+    refreshModes();
+    if ((k === 'npLyrics' && panel === 'lyrics') || (k === 'npQueue' && panel === 'queue')) togglePanel(panel);
+    if (k === 'npTint') tint(player.current);
+  });
   player.addEventListener('sleep', refreshModes);
   player.addEventListener('queue', () => { if (panel === 'queue') renderQueue(); });
   player.addEventListener('element', placeMedia);
@@ -54,7 +60,7 @@ function buildMini() {
   // swipe up on the mini player opens the full player
   let y0 = null;
   mini.addEventListener('touchstart', (e) => { y0 = e.touches[0].clientY; }, { passive: true });
-  mini.addEventListener('touchend', (e) => { if (y0 != null && y0 - e.changedTouches[0].clientY > 30) openNP(); y0 = null; });
+  mini.addEventListener('touchend', (e) => { if (y0 != null && lib.settings.npSwipe && y0 - e.changedTouches[0].clientY > 30) openNP(); y0 = null; });
 }
 
 // ---------------------------------------------------------------- full
@@ -124,7 +130,7 @@ function buildNP() {
   // drag down to close (from the top bar / artwork)
   let y0 = null, dy = 0;
   np.addEventListener('touchstart', (e) => {
-    if (e.target.closest('.np-panel,.range,.np-ctrl,.np-tools,video')) return;
+    if (!lib.settings.npSwipe || e.target.closest('.np-panel,.range,.np-ctrl,.np-tools,video')) return;
     y0 = e.touches[0].clientY; dy = 0;
   }, { passive: true });
   np.addEventListener('touchmove', (e) => {
@@ -208,8 +214,12 @@ async function refreshTrack() {
   placeMedia();
   if (panel === 'lyrics') renderLyrics();
   if (panel === 'queue') renderQueue();
-  // tint the player with the cover colour
-  if (c.art) {
+  tint(c);
+}
+
+/** The player takes the colour of the cover. */
+async function tint(c) {
+  if (c && c.art && lib.settings.npTint) {
     const rgb = await dominantColor(c.art);
     if (rgb && player.current === c) {
       const [r, g, b] = rgb.map((v) => Math.round(v * 0.75));
@@ -246,6 +256,7 @@ function refreshTime() {
 }
 
 function refreshModes() {
+  for (const [b, k] of [[nLyrBtn, 'npLyrics'], [nQBtn, 'npQueue'], [nSleepBtn, 'npSleep'], [nSpeedBtn, 'npSpeed']]) b.classList.toggle('hidden', !lib.settings[k]);
   nShuf.classList.toggle('on', !!player.shuffle);
   nRep.classList.toggle('on', player.repeat !== 'off');
   nRep.classList.toggle('rep1', player.repeat === 'one');
@@ -341,7 +352,7 @@ async function renderLyrics(force) {
   if (data.synced && data.synced.length) {
     lyr = data.synced.map((l, i) => {
       const el = line(l.text, i);
-      el.addEventListener('click', () => player.seek(l.t));
+      el.addEventListener('click', () => { if (lib.settings.lyrTap) player.seek(l.t); });
       box.append(el);
       return { ...l, el };
     });
@@ -361,13 +372,13 @@ function lyricsFoot(c, t, data, lines, saved) {
     working ? h('span', 'يترجم الكلمات…') : null,
     foreign && !saved && !working ? b('🌍 ترجمها للعربي', () => { if (prep.canTranslate()) translateHere(c, data, true); else needTrKey(); }) : null,
     saved ? b(lib.settings.showTr ? 'اخفِ الترجمة' : '🌍 اظهر الترجمة', async () => { await lib.setSetting('showTr', !lib.settings.showTr); renderLyrics(true); }) : null,
-    t && !data.synced && lib.settings.geminiKey ? b('⏱ زامنها مع الصوت', () => writeWithAI(c, (data.plain || '').slice(0, 8000))) : null,
-    claude.hasClaude() && text.trim() ? b('✨ اشرح الأغنية (Claude)', () => lyricsMenu({ title: c.title, artist: c.artist }, text)) : null,
+    t && !data.synced && lib.key('geminiKey') ? b('⏱ زامنها مع الصوت', () => writeWithAI(c, (data.plain || '').slice(0, 8000))) : null,
+    claude.hasClaude() && lib.settings.aiExplain && text.trim() ? b('✨ اشرح الأغنية (Claude)', () => lyricsMenu({ title: c.title, artist: c.artist }, text)) : null,
     t && ai.hasAI() ? b('🎧 اسمعها واكتبها من جديد', () => writeWithAI(c)) : null);
 }
 
 function needTrKey() {
-  toast('الترجمة تحتاج مفتاح Claude (أو Gemini)', { action: { label: 'الإعدادات', fn: () => { dismissNP(); go('#/settings'); } }, ms: 5000 });
+  toast('الترجمة تحتاج مفتاح Claude (أو Gemini)', { action: { label: 'الإعدادات', fn: () => { dismissNP(); go('#/settings/keys'); } }, ms: 5000 });
 }
 
 const trFailed = new Set(); // don't try again on every opening
@@ -391,7 +402,7 @@ async function translateHere(c, data, asked = false) {
 function aiButton(c) {
   if (!ai.hasAI()) {
     return h('div', h('p', { style: { marginTop: '6px' } }, 'تقدر الذكاء الاصطناعي يسمع الأغنية ويكتب كلماتها — يحتاج مفتاح مجاني (Gemini أو Groq).'),
-      h('button.btn.primary', { onclick: () => { dismissNP(); go('#/settings'); } }, 'أضف مفتاح الذكاء الاصطناعي'));
+      h('button.btn.primary', { onclick: () => { dismissNP(); go('#/settings/keys'); } }, 'أضف مفتاح الذكاء الاصطناعي'));
   }
   return h('button.btn.primary', { onclick: () => writeWithAI(c) }, '✨ اكتب الكلمات بالذكاء الاصطناعي');
 }

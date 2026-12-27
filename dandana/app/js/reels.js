@@ -418,7 +418,7 @@ export function reelsView(root) {
     feed.append(h('div.reel.msg', h('div',
       h('h3', 'ما في مقاطع للعرض'),
       h('p', ytOn ? 'أضف أغاني لمكتبتك أو جرّب تبويب «يوتيوب».' : 'أضف أغاني أو فيديوهات لمكتبتك. ولمقاطع يوتيوب القصيرة أضف مفتاح يوتيوب المجاني من الإعدادات.'),
-      h('div.row.gap', { style: { justifyContent: 'center' } }, btn('upload', 'أضف أغاني', openImport, 'primary'), !ytOn ? btn('sliders', 'الإعدادات', () => go('#/settings'), 'ghost') : null))));
+      h('div.row.gap', { style: { justifyContent: 'center' } }, btn('upload', 'أضف أغاني', openImport, 'primary'), !ytOn ? btn('sliders', 'الإعدادات', () => go('#/settings/keys'), 'ghost') : null))));
   }
 
   function reset() {
