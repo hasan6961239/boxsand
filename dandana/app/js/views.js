@@ -7,6 +7,8 @@ import * as taste from './taste.js';
 import * as radioApi from './radio.js';
 import * as themes from './themes.js';
 import * as native from './native.js';
+import { on, heart, tide, pour } from './motion.js';
+import { greeting, garland } from './occasions.js';
 import * as claude from './claude.js';
 import { fixNamesFlow, textPlaylistFlow, needKey } from './claudeui.js';
 import { player } from './player.js';
@@ -18,8 +20,7 @@ import {
 import { SITES, mark, openSite, isOne, inside } from './sites.js';
 import {
   h, ic, btn, iconBtn, toast, sheet, actionSheet, confirmDialog, promptDialog, emptyState, debounce,
-  fmtTime, fmtBytes, fmtDuration, songsCount, isStandalone, isIOS, norm, $,
-} from './util.js';
+  fmtTime, fmtBytes, fmtDuration, songsCount, isStandalone, isIOS, norm, $, spinner } from './util.js';
 
 
 export function page(root, ...kids) {
@@ -66,11 +67,10 @@ export function home(root) {
   const p = page(root), S = lib.settings;
   const render = () => {
     p.innerHTML = '';
-    const hr = new Date().getHours();
-    const hello = hr < 5 ? 'سهرة طرب 🌙' : hr < 12 ? 'صباح الخير ☀️' : hr < 18 ? 'مساء الخير' : 'مساء الطرب 🌙';
+    const hello = S.homeHello ? greeting() : { title: 'دندنة', sub: '', art: null };
     const st = lib.stats();
-    p.append(h('div.page-head',
-      h('div.grow', h('div.hello', lib.settings.homeHello ? hello : 'دندنة'), h('div.hello-sub', st.count ? `${songsCount(st.count)} في مكتبتك` : 'مكتبتك جاهزة لأغانيك')),
+    p.append(...[S.homeHello ? garland(hello.occasion) : null].filter(Boolean), h('div.page-head.hello-head',
+      hello.art, h('div.grow', h('div.hello', hello.title), h('div.hello-sub', hello.sub || (st.count ? `${songsCount(st.count)} في مكتبتك` : 'مكتبتك جاهزة لأغانيك'))),
       iconBtn('palette', themes.themeSheet, 'الثيمات'),
       iconBtn('stats', () => go('#/stats'), 'إحصائيات'),
       iconBtn('sliders', () => go('#/settings'), 'الإعدادات')));
@@ -192,6 +192,7 @@ export function library(root, tab = 'songs') {
   p.append(seg);
   const body = h('div', { style: { marginTop: '12px' } });
   p.append(body);
+  requestAnimationFrame(() => pour(seg));
   search.addEventListener('input', debounce(() => { libQuery = search.value; renderBody(); }, 200));
 
   function toggleSelect(force) {
@@ -321,7 +322,7 @@ export function artist(root, key) {
     p.append(playAllButtons(() => tracks.map((t) => t.id), a.name));
     p.append(trackList(tracks.map((t) => t.id), a.name));
     if (a.key !== 'unknown') {
-      const more = h('div', h('div.spinner'));
+      const more = h('div', spinner());
       p.append(section(`أغانٍ أخرى لـ${a.name}`, null, more));
       taste.artistTop(a.name, 25).then((list) => {
         more.innerHTML = '';
@@ -445,7 +446,10 @@ export function smart(root, key) {
     p.append(trackList(tracks.map((t) => t.id), s.name));
   };
   render();
-  return subs(lib.on('tracks', debounce(render, 500)), onPlayer('track', () => markPlaying(p)));
+  // the greeting follows the clock while the page stays open
+  let hour = new Date().getHours();
+  const tick = setInterval(() => { const n = new Date().getHours(); if (n !== hour) { hour = n; render(); } }, 60000);
+  return subs(lib.on('tracks', debounce(render, 500)), onPlayer('track', () => markPlaying(p)), () => clearInterval(tick));
 }
 
 // ================================================================ «تنزيل»
@@ -497,7 +501,7 @@ export function discover(root) {
     if (!q) return;
     lastQuery = q;
     results.innerHTML = '';
-    results.append(h('div.spinner'));
+    results.append(spinner());
     try {
       if (api.isYouTubeUrl(q) || /^https?:\/\//.test(q)) {
         if (api.isPlaylistUrl(q)) {
@@ -553,6 +557,7 @@ export function discover(root) {
 }
 
 const ACTIVE_DL = ['queued', 'server', 'cobalt', 'transfer', 'saving'];
+const followed = new Set(); // downloads whose ring was seen filling; it stays to show how they ended
 function downloadRow(d) {
   const label = {
     queued: 'تستنى دورها…', server: d.detail || 'يجهّز الملف…', cobalt: d.detail || 'يجهّز الملف…', transfer: d.detail || 'ينزل…',
@@ -564,7 +569,8 @@ function downloadRow(d) {
     h('div.grow',
       h('div.t', d.title || d.url),
       h('div.s' + (d.status === 'error' ? '.err' : ''), [d.site && d.site !== 'يوتيوب' ? d.site : '', what, label].filter(Boolean).join(' · ')),
-      ACTIVE_DL.includes(d.status) ? h('div.bar', h('i', { style: { width: Math.round(d.progress * 100) + '%' } })) : null),
+      ACTIVE_DL.includes(d.status) && !on('mTide') ? h('div.bar', h('i', { style: { width: Math.round(d.progress * 100) + '%' } })) : null),
+    on('mTide') && (ACTIVE_DL.includes(d.status) || followed.has(d.id)) ? (followed.add(d.id), tide(d)) : null,
     ['queued', 'server', 'cobalt', 'transfer'].includes(d.status) ? iconBtn('close', () => api.cancelDownload(d), 'إلغاء', 'sm') : null,
     ['error', 'cancelled'].includes(d.status) ? iconBtn('refresh', () => api.retryDownload(d), 'جرّب مرة ثانية', 'sm') : null,
     d.status === 'done' && d.trackId && lib.tracks.has(d.trackId) ? iconBtn('play', () => player.playTracks([d.trackId], 0, { context: 'التنزيلات' }), 'شغّل', 'sm') : null);
@@ -625,6 +631,7 @@ export function radio(root) {
         e.stopPropagation(); toggleFav(s);
         fav.innerHTML = ''; fav.append(ic(isFav(s) ? 'heartf' : 'heart'));
         fav.style.color = isFav(s) ? 'var(--rose)' : '';
+        heart(fav, isFav(s));
       }, 'مفضلة', 'sm');
       if (isFav(s)) fav.style.color = 'var(--rose)';
       const needsProxy = (s.url_resolved || s.url || '').startsWith('http:') && !api.hasServer();
@@ -648,7 +655,7 @@ export function radio(root) {
     const key = search ? 'q:' + search : radioCat;
     if (radioCache.has(key)) return draw(radioCache.get(key));
     list.innerHTML = '';
-    list.append(h('div.spinner'));
+    list.append(spinner());
     try {
       const cat = radioApi.CATEGORIES.find((c) => c.id === radioCat);
       const st = search ? await radioApi.searchStations(search) : await radioApi.stations(cat ? cat.q : {});
@@ -732,7 +739,7 @@ export function foryou(root) {
     const cached = await taste.loadCachedRecs();
     if (cached && !force) draw(cached);
     if (!cached || force || Date.now() - cached.at > 6 * 3600e3) {
-      if (!cached || force) { recBox.innerHTML = ''; recBox.append(h('div.spinner')); }
+      if (!cached || force) { recBox.innerHTML = ''; recBox.append(spinner()); }
       try { draw(await taste.recommend()); } catch (e) {
         if (cached) { draw(cached); if (force) toast('تعذّر التحديث: ' + e.message, { error: true }); } else { recBox.innerHTML = ''; recBox.append(h('p.muted', 'تعذّر جلب الاقتراحات: ' + e.message)); }
       }
@@ -753,7 +760,7 @@ function claudeRecs(prof) {
   async function load() {
     if (!claude.hasClaude()) return needKey();
     box.innerHTML = '';
-    box.append(h('div.spinner'));
+    box.append(spinner());
     try {
       const songs = await claude.suggestSongs(prof);
       const items = [];
@@ -783,7 +790,7 @@ function claudeRecs(prof) {
 
 function artistSheet(name) {
   sheet(() => {
-    const box = h('div', h('div.spinner'));
+    const box = h('div', spinner());
     taste.artistTop(name, 20).then((list) => {
       box.innerHTML = '';
       box.append(h('div.list', list.map(recItem)));
@@ -797,7 +804,7 @@ function artistSheet(name) {
 export function stats(root) {
   const p = page(root);
   p.append(head('إحصائياتك', { back: '#/home' }));
-  const body = h('div', h('div.spinner'));
+  const body = h('div', spinner());
   p.append(body);
   (async () => {
     const now = Date.now();

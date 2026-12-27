@@ -2,6 +2,7 @@
 // an optional accent override recolours buttons and highlights only.
 import * as lib from './library.js';
 import { h, ic, sheet } from './util.js';
+import { reveal } from './motion.js';
 
 const T = (id, name, dark, c) => ({ id, name, dark, c });
 export const THEMES = [
@@ -15,6 +16,14 @@ export const THEMES = [
   T('sunset', 'غروب', true, { bg: '#140909', bg2: '#1c0d0c', card: '#281412', card2: '#341b17', card3: '#43241e', text: '#fff0ea', muted: '#d6a99b', dim: '#946c60', accent: '#ff8a4c', accent2: '#ffc09b', ink: '#2b0e02', rose: '#ff5c7a' }),
   T('day', 'نهار', false, { bg: '#f6f4f9', bg2: '#efecf3', card: '#ffffff', card2: '#f1eef5', card3: '#e6e1ec', text: '#17121e', muted: '#645c71', dim: '#9a92a7', accent: '#c7860f', accent2: '#8a5a00', ink: '#ffffff', rose: '#d63b60' }),
   T('sand', 'رمل', false, { bg: '#f6efe4', bg2: '#efe5d6', card: '#fffaf2', card2: '#f2e8d9', card3: '#e6d8c4', text: '#2a1d10', muted: '#7a6650', dim: '#a8957d', accent: '#c0622b', accent2: '#8a3f12', ink: '#ffffff', rose: '#d6455d' }),
+  T('neon', 'نيون', true, { bg: '#05060a', bg2: '#0a0e18', card: '#131722', card2: '#1b1f2a', card3: '#262b38', text: '#f3f6ff', muted: '#9a9eb0', dim: '#666b80', accent: '#6ee7ff', accent2: '#b9f3ff', ink: '#04222a', rose: '#ff7ab6' }),
+  T('silk', 'حرير', true, { bg: '#02121a', bg2: '#06202a', card: '#0b2a33', card2: '#113742', card3: '#1a4853', text: '#f1f6f7', muted: '#a3b7bc', dim: '#6b8389', accent: '#6bcade', accent2: '#b5e6ef', ink: '#06303a', rose: '#f07564' }),
+  T('lime', 'ليموني', true, { bg: '#0d1a31', bg2: '#12213b', card: '#182a48', card2: '#203556', card3: '#2b4268', text: '#f2f6ff', muted: '#a6b4cd', dim: '#6f7f9d', accent: '#c4ed57', accent2: '#dffb9b', ink: '#16200a', rose: '#ff7f63' }),
+  T('vinyl', 'فينيل', true, { bg: '#0a0c0c', bg2: '#0f1112', card: '#17191c', card2: '#202327', card3: '#2b2f34', text: '#f4f5f7', muted: '#a2a7ae', dim: '#6b7077', accent: '#5a8afc', accent2: '#adc4ff', ink: '#050f28', rose: '#e0705a' }),
+  T('vinylday', 'فينيل فاتح', false, { bg: '#ebecef', bg2: '#e3e5e9', card: '#f8f9fa', card2: '#eceef1', card3: '#dfe2e7', text: '#14171c', muted: '#5a606a', dim: '#8d939d', accent: '#2554d4', accent2: '#1a3fa6', ink: '#ffffff', rose: '#b8442f' }),
+  T('harbour', 'بحّار', false, { bg: '#eceeee', bg2: '#e2e6e7', card: '#f8f8f5', card2: '#ebecea', card3: '#dcdfde', text: '#17242c', muted: '#586870', dim: '#8b979d', accent: '#26637f', accent2: '#ad4b14', ink: '#ffffff', rose: '#cf5a2a' }),
+  T('mint', 'نعناع', false, { bg: '#dce6e4', bg2: '#d1dedb', card: '#fbfdfb', card2: '#eaf1ef', card3: '#d6e1de', text: '#132539', muted: '#4e697b', dim: '#8497a1', accent: '#1c3749', accent2: '#2f7d70', ink: '#ffffff', rose: '#c84f63' }),
+  T('honey', 'عسل', false, { bg: '#f1efe4', bg2: '#ece7d3', card: '#fbfaf4', card2: '#f3eedd', card3: '#e8dfc3', text: '#24241f', muted: '#6b6a62', dim: '#9d9b92', accent: '#976200', accent2: '#7d5200', ink: '#ffffff', rose: '#c8392b' }),
 ];
 
 export const ACCENTS = [
@@ -75,14 +84,14 @@ export function picker(onPick) {
     for (const t of items) {
       const c = t.auto ? null : t.c;
       const prev = t.auto
-        ? h('div.tprev.auto', h('div', { style: { background: THEMES[0].c.bg } }), h('div', { style: { background: THEMES[8].c.bg } }))
+        ? h('div.tprev.auto', h('div', { style: { background: THEMES[0].c.bg } }), h('div', { style: { background: byId('day').c.bg } }))
         : h('div.tprev', { style: { background: c.bg } },
           h('div.tp-card', { style: { background: c.card } }, h('i', { style: { background: c.accent } }), h('b', { style: { background: c.muted } })),
           h('div.tp-card', { style: { background: c.card } }, h('i', { style: { background: c.rose } }), h('b', { style: { background: c.dim } })),
           h('div.tp-btn', { style: { background: c.accent } }));
       grid.append(h('button.tcard' + (cur === t.id ? '.on' : ''), {
         type: 'button',
-        onclick: async () => { await lib.setSetting('theme', t.id); apply(); draw(); onPick && onPick(t.id); },
+        onclick: (e) => reveal(e, async () => { await lib.setSetting('theme', t.id); apply(); draw(); onPick && onPick(t.id); }),
       }, prev, h('span', t.name, cur === t.id ? ic('check') : null)));
     }
     wrap.append(grid);
@@ -91,7 +100,7 @@ export function picker(onPick) {
       acc.append(h('button.swatch' + ((lib.settings.accent || 'auto') === id ? '.on' : '') + (color ? '' : '.auto'), {
         type: 'button', title: name, 'aria-label': name,
         style: color ? { background: color } : {},
-        onclick: async () => { await lib.setSetting('accent', id); apply(); draw(); },
+        onclick: (e) => reveal(e, async () => { await lib.setSetting('accent', id); apply(); draw(); }),
       }, color ? null : ic('sparkle')));
     }
     wrap.append(h('div.acc-label', 'لون الأزرار'), acc);

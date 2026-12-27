@@ -2,6 +2,8 @@
 // YouTube action sheet.
 import * as lib from './library.js';
 import * as native from './native.js';
+import { on, fan, fly } from './motion.js';
+import { lyricsOf, linesOf } from './lyrics.js';
 import * as tube from './tube.js';
 import { openYouTube } from './sites.js';
 import * as media from './media.js';
@@ -15,8 +17,7 @@ import * as backup from './backup.js';
 import * as prep from './lyricsprep.js';
 import {
   h, ic, btn, iconBtn, toast, sheet, actionSheet, confirmDialog, promptDialog, onLongPress,
-  fmtTime, fmtCount, songsCount, $,
-} from './util.js';
+  fmtTime, fmtCount, songsCount, $, spinner } from './util.js';
 
 export const go = (hash) => {
   if (location.hash === hash) window.dispatchEvent(new Event('samepage')); // the player may be covering it
@@ -91,9 +92,24 @@ export function trackMenu(t) {
     t.album ? { icon: 'disc', label: 'اذهب للألبوم', fn: () => go('#/album/' + encodeURIComponent(lib.albums().find((a) => a.tracks.includes(t))?.key || '')) } : null,
     { icon: 'edit', label: 'عدّل المعلومات', fn: () => editTrack(t) },
     t.ytId ? { icon: 'link', label: 'افتح في يوتيوب', fn: () => window.open(`https://www.youtube.com/watch?v=${t.ytId}`, '_blank') } : null,
-    native.isNative && media.fileOf(t.id) ? { icon: 'share', label: native.isAndroid ? 'شارك الملف' : 'شارك الملف أو احفظه في «الملفات»', fn: () => native.share(media.fileOf(t.id)).catch(() => toast('تعذّرت المشاركة', { error: true })) } : null,
+    on('mShare') ? { icon: 'share', label: 'شارك', fn: () => shareSong(t) }
+      : native.isNative && media.fileOf(t.id) ? { icon: 'share', label: native.isAndroid ? 'شارك الملف' : 'شارك الملف أو احفظه في «الملفات»', fn: () => shareFile(t) } : null,
     { icon: 'trash', label: 'احذف من المكتبة', danger: true, fn: () => deleteTracksFlow([t.id]) },
   ], { header });
+}
+
+const shareFile = (t) => native.share(media.fileOf(t.id)).catch(() => { toast('تعذّرت المشاركة', { error: true }); return false; });
+/** What can be shared of a song: its file, its name, its words, its link. */
+function shareSong(t) {
+  const copy = async (text) => { try { await navigator.clipboard.writeText(text); } catch { toast('ما قدرناش ننسخو', { error: true }); return false; } return true; };
+  const words = lyricsOf(t), lines = words ? linesOf(words).join('\n').trim() : '';
+  const name = [t.title, t.artist].filter(Boolean).join(' - ');
+  fan([
+    native.isNative && media.fileOf(t.id) ? { icon: 'note', label: 'الملف', colour: '#f2b84b', done: 'الملف', fn: () => shareFile(t) } : null,
+    { icon: 'edit', label: 'انسخ الاسم', colour: '#8f9dff', done: 'انتسخ الاسم ✓', fn: () => copy(name) },
+    lines ? { icon: 'mic', label: 'انسخ الكلمات', colour: '#ff7ab6', done: 'انتسخت الكلمات ✓', fn: () => copy(`${name}\n\n${lines}`) } : null,
+    t.ytId ? { icon: 'link', label: 'انسخ الرابط', colour: '#3fd0b6', done: 'انتسخ الرابط ✓', fn: () => copy(`https://youtu.be/${t.ytId}`) } : null,
+  ], t.title);
 }
 
 export async function deleteTracksFlow(ids) {
@@ -102,6 +118,19 @@ export async function deleteTracksFlow(ids) {
   await lib.deleteTracks(ids);
   toast('تم الحذف');
   return true;
+}
+
+/** The song's cover flies from the player (or the middle of the page) to «مكتبتي». */
+function flyCover(id) {
+  const t = lib.tracks.get(id);
+  if (!t || !on('mFly')) return;
+  const to = document.querySelector('#tabs a[data-tab="library"] .tab-ic');
+  const from = document.querySelector('#mini:not(.hidden) .cover');
+  if (from && player.current && player.current.trackId === id) return fly(from, to);
+  const c = coverEl(t);
+  Object.assign(c.style, { position: 'fixed', width: '96px', height: '96px', left: 'calc(50% - 48px)', top: '46%', zIndex: 95, visibility: 'hidden' });
+  document.body.append(c);
+  setTimeout(() => { c.style.visibility = ''; fly(c, to); c.remove(); }, 180);
 }
 
 export function addToPlaylistSheet(ids) {
@@ -122,6 +151,7 @@ export function addToPlaylistSheet(ids) {
         onclick: async () => {
           close();
           const n = await lib.addToPlaylist(p.id, ids);
+          if (n) flyCover(ids[0]);
           toast(n ? `أُضيفت إلى «${p.name}»` : 'موجودة مسبقاً في القائمة');
         },
       }, ic('queue'), h('span', p.name), h('small', String(p.trackIds.length))));
@@ -178,7 +208,7 @@ export function editTrack(t) {
 
 export function similarSheet(t) {
   sheet((close) => {
-    const body = h('div', h('div.spinner'));
+    const body = h('div', spinner());
     (async () => {
       try {
         let rows = [];

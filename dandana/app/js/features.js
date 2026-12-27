@@ -4,11 +4,12 @@
 
 /**
  * key: name in lib.settings. opts: a choice instead of a switch. range: [from, to, unit],
- * a number. needs: the switch it belongs to. ios: only in the iPhone app.
+ * a number. needs: the switch it belongs to (hidden while that one is off). ios: only in the iPhone app.
  */
 export const GROUPS = [
   { id: 'home', name: 'الرئيسية', icon: 'home', items: [
     { key: 'homeHello', label: 'التحية', sub: 'صباح الخير، مساء الخير، سهرة طرب' },
+    { key: 'helloArt', label: 'صورة متحركة بجنب التحية', sub: 'شمس الصبح، المغرب، القمر', since: '2.0.0' },
     { key: 'homeQuick', label: 'الأزرار الثلاثة', sub: 'عشوائي، على ذوقي، ريلز' },
     { key: 'homeRecent', label: 'استمعت مؤخراً' },
     { key: 'homeTaste', label: 'اكتشف على ذوقك' },
@@ -17,6 +18,32 @@ export const GROUPS = [
     { key: 'homeAdded', label: 'أُضيفت حديثاً' },
     { key: 'homePlaylists', label: 'قوائمك' },
     { key: 'homeStations', label: 'محطاتك' },
+  ] },
+  { id: 'occasions', name: 'المناسبات', icon: 'sparkle', items: [
+    { key: 'occasions', label: 'المناسبات', sub: 'صورة وتحية في أيامها', since: '2.0.0' },
+    { key: 'occTint', label: 'ألوان المناسبة', sub: 'تلوين خفيف على الثيم', needs: 'occasions', since: '2.0.0' },
+    { key: 'occRamadan', label: 'رمضان', needs: 'occasions', since: '2.0.0' },
+    { key: 'occEid', label: 'عيد الفطر وعيد الأضحى', needs: 'occasions', since: '2.0.0' },
+    { key: 'occHijri', label: 'المولد ورأس السنة الهجرية', needs: 'occasions', since: '2.0.0' },
+    { key: 'occNational', label: 'أعياد ليبيا', sub: '17 فبراير، العمال، يوم الشهيد، التحرير، الاستقلال', needs: 'occasions', since: '2.0.0' },
+    { key: 'occNewYear', label: 'رأس السنة', needs: 'occasions', since: '2.0.0' },
+    { key: 'hijriShift', label: 'تعديل التاريخ الهجري', range: [-2, 2, 'يوم'], needs: 'occasions', since: '2.0.0' },
+  ] },
+  { id: 'motion', name: 'الحركات', icon: 'wave', items: [
+    { key: 'motion', label: 'كل الحركات', sub: 'اطفيها كلها مرة وحدة. ولو «تقليل الحركة» مفعّل في الآيفون تنطفي وحدها', since: '2.0.0' },
+    { key: 'mTabs', label: 'حلقة الضوء في التبويبات', sub: 'تتمطط بين التبويبات، وتقدر تسحبها بصبعك', needs: 'motion', since: '2.0.0' },
+    { key: 'mTabColors', label: 'لون لكل تبويب', needs: 'mTabs', since: '2.0.0' },
+    { key: 'mHeart', label: 'قلب المفضلة ينط', needs: 'motion', since: '2.0.0' },
+    { key: 'mDelete', label: 'سلة الحذف تاكل الحروف', needs: 'motion', since: '2.0.0' },
+    { key: 'mTide', label: 'موجة التنزيل', sub: 'كل ما التنزيل أسرع تعلى الموجة', needs: 'motion', since: '2.0.0' },
+    { key: 'mWait', label: 'حلقة الانتظار', needs: 'motion', since: '2.0.0' },
+    { key: 'mTheme', label: 'الثيم يتبدل بدائرة', sub: 'تتوسع من مكان صبعك', needs: 'motion', since: '2.0.0' },
+    { key: 'mLabels', label: 'كتابة الأزرار تنط', needs: 'motion', since: '2.0.0' },
+    { key: 'mModes', label: 'أقسام المكتبة تنزلق', needs: 'motion', since: '2.0.0' },
+    { key: 'mSearch', label: 'خانة البحث تنفتح', needs: 'motion', since: '2.0.0' },
+    { key: 'mShare', label: 'المشاركة على قوس', sub: 'الملف، الاسم، الكلمات، الرابط', needs: 'motion', since: '2.0.0' },
+    { key: 'mFly', label: 'الغلاف يطير لمكتبتك', sub: 'لما تضيف أغنية لقائمة', needs: 'motion', since: '2.0.0' },
+    { key: 'mEmpty', label: 'أسطوانة زعلانة في الصفحات الفاضية', needs: 'motion', since: '2.0.0' },
   ] },
   { id: 'tabs', name: 'التبويبات تحت', icon: 'grip', items: [
     { key: 'tabDiscover', label: 'تنزيل' },

@@ -2,7 +2,7 @@
 // a playlist from a sentence, and translating / explaining lyrics.
 import * as lib from './library.js';
 import * as claude from './claude.js';
-import { h, ic, toast, sheet, actionSheet, confirmDialog, promptDialog, songsCount } from './util.js';
+import { h, ic, toast, sheet, actionSheet, confirmDialog, promptDialog, songsCount, spinner } from './util.js';
 
 const go = (hash) => { location.hash = hash; };
 
@@ -15,7 +15,7 @@ function busy(title, text) {
   const ctrl = new AbortController();
   let finished = false;
   const status = h('p', text);
-  const close = sheet(h('div.empty', h('div.spinner'), h('h3', title), status, h('p.muted.claude-by', 'بواسطة Claude')), {
+  const close = sheet(h('div.empty', spinner(), h('h3', title), status, h('p.muted.claude-by', 'بواسطة Claude')), {
     title: 'Claude', onClose: () => { if (!finished) ctrl.abort(); },
   });
   return {
@@ -126,7 +126,7 @@ export function lyricsMenu(meta, lyrics) {
 function answerSheet(title, run) {
   const ctrl = new AbortController();
   let finished = false;
-  const out = h('div.claude-out', { dir: 'auto' }, h('div.spinner'));
+  const out = h('div.claude-out', { dir: 'auto' }, spinner());
   sheet(h('div', out, h('p.muted.claude-by', 'بواسطة Claude')), { title, cls: 'tall', onClose: () => { if (!finished) ctrl.abort(); } });
   run({ signal: ctrl.signal, onText: (t) => { out.textContent = t; } })
     .then((t) => { finished = true; out.textContent = t || '—'; })

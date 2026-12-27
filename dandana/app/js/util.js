@@ -3,6 +3,9 @@ import { icon } from './icons.js';
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
+/** Set by motion.js; util can't import it (it would be a circle). */
+export const hooks = { danger: null };
+
 /** Tiny element builder: h('div.card#id', {onclick}, child, 'text', ...) */
 export function h(tag, attrs, ...children) {
   const m = tag.match(/^([a-z0-9-]+)?((?:[.#][\w-]+)*)$/i);
@@ -176,6 +179,9 @@ export function toast(msg, opts = {}) {
   toastTimer = setTimeout(() => t.classList.remove('show'), opts.ms || (opts.action ? 5000 : 2600));
 }
 
+/** Something is on its way. Three pieces of a ring that hop into each other (or a plain spinner). */
+export const spinner = () => h('div.spinner', { role: 'status', 'aria-label': 'لحظة', html: '<svg viewBox="0 0 48 48" aria-hidden="true"><g><circle class="arc" cx="24" cy="24" r="19" pathLength="360"/><circle class="d1" cx="24" cy="24" r="19" pathLength="360"/><circle class="d2" cx="24" cy="24" r="19" pathLength="360"/></g></svg>' });
+
 /** Bottom sheet. content: Node | (close) => Node. Returns close(). */
 export function sheet(content, { title, cls = '', onClose } = {}) {
   const root = $('#sheets');
@@ -240,7 +246,14 @@ export function confirmDialog(message, { ok = 'تأكيد', danger = false, titl
     const close = sheet((close) => h('div.dialog',
       h('p', message),
       h('div.row.gap',
-        h('button.btn.wide' + (danger ? '.danger' : '.primary'), { onclick: () => { done = true; close(); resolve(true); } }, ok),
+        h('button.btn.wide' + (danger ? '.danger' : '.primary'), { onclick: (e) => {
+          if (done) return;
+          done = true;
+          // the deleting starts with the press; the button only shows it
+          const show = danger && hooks.danger && hooks.danger(e.currentTarget);
+          resolve(true);
+          if (show) show.catch(() => {}).then(close); else close();
+        } }, ok),
         h('button.btn.wide.ghost', { onclick: () => { close(); } }, 'إلغاء'),
       ),
     ), { title, onClose: () => { if (!done) resolve(false); } });
@@ -307,8 +320,9 @@ export function isStandalone() {
 export const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
+const SAD = '<svg class="sad" viewBox="0 0 120 84" aria-hidden="true"><path class="wind" d="M4 20h26q9 0 9-7t-7-7q-6 0-6 5M8 30h40q8 0 8 6" /><path class="wind two" d="M72 74h30q9 0 9-7t-7-6q-5 0-5 5" /><g class="disc"><circle cx="60" cy="46" r="29"/><circle class="gr" cx="60" cy="46" r="23.5"/><circle class="gr" cx="60" cy="46" r="18.5"/><circle class="lb" cx="60" cy="46" r="13.5"/><path class="fc" d="M55 43.5v1.6M65 43.5v1.6M55.5 52q4.5-4 9 0"/><path class="tear" d="M66.5 47.5q2.4 3.4 0 4.600-2.4-1.2 0-4.600z"/></g></svg>';
 export function emptyState(iconName, title, text, action) {
-  return h('div.empty', ic(iconName), h('h3', title), text ? h('p', text) : null, action || null);
+  return h('div.empty', h('span.sad-art', { html: SAD }), ic(iconName), h('h3', title), text ? h('p', text) : null, action || null);
 }
 
 export function fetchTimeout(url, opts = {}, ms = 15000) {

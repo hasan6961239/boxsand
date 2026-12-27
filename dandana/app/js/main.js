@@ -20,6 +20,8 @@ import * as lyricFiles from './lyricfiles.js';
 import * as prep from './lyricsprep.js';
 import * as covers from './covers.js';
 import { settings } from './settings.js';
+import * as motion from './motion.js';
+import * as occasions from './occasions.js';
 
 const routes = [
   [/^home$/, views.home],
@@ -66,7 +68,10 @@ function route() {
   }
   if (!matched) { location.replace('#/home'); return; }
   const tab = TAB_OF[hash.split('/')[0]] || 'home';
+  const other = !$('#tabs a.on') || $('#tabs a.on').dataset.tab !== tab;
   $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  motion.tabRing();
+  view.classList.toggle('fresh', other); // coming from another tab: the search bar opens
   requestAnimationFrame(() => { view.scrollTop = scrolls.get(hash) || 0; });
 }
 
@@ -131,6 +136,8 @@ async function boot() {
     if (/^(car|widget|voiceFirst|quietVoice|crossfade)/.test(k)) player.applyCarButtons();
   });
   showTabs();
+  motion.init();
+  occasions.init();
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (lib.settings.theme === 'auto') themes.apply(); });
   if (lib.repairedOnLoad) setTimeout(() => toast(`صلّحنا أسماء ${lib.repairedOnLoad} أغنية كانت تظهر برموز غريبة ✓`, { ms: 5000 }), 1200);
   initPlayerUI();

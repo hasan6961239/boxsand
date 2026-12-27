@@ -10,6 +10,7 @@ import * as backup from './backup.js';
 import * as prep from './lyricsprep.js';
 import * as claude from './claude.js';
 import * as covers from './covers.js';
+import * as occasions from './occasions.js';
 import { GROUPS, all, feature } from './features.js';
 import { ICONS, thumb } from './appicons.js';
 import { fixNamesFlow } from './claudeui.js';
@@ -17,7 +18,7 @@ import { VERSION } from './version.js';
 import { player } from './player.js';
 import { runRestore, go } from './ui.js';
 import { page, head } from './views.js';
-import { h, ic, btn, iconBtn, toast, sheet, actionSheet, confirmDialog, emptyState, debounce, fmtBytes, songsCount, norm } from './util.js';
+import { h, ic, btn, iconBtn, toast, sheet, actionSheet, confirmDialog, emptyState, debounce, fmtBytes, songsCount, norm, spinner } from './util.js';
 
 const PAGES = [
   ['car', 'السيارة', 'أزرار السيارة، الفويس، الودجت', 'radio', carPage],
@@ -25,7 +26,7 @@ const PAGES = [
   ['lyrics', 'الكلمات والترجمة', 'تتجهز وحدها، وتترجم', 'mic', lyricsPage],
   ['songs', 'أغانيك', 'المجلد، النسخة، الأسماء، المساحة', 'folder', songsPage],
   ['download', 'التنزيل', 'الجودة وطرق التنزيل', 'download', downloadPage],
-  ['look', 'الشكل', 'الثيمات، وأيقونة التطبيق', 'palette', lookPage],
+  ['look', 'الشكل', 'الثيمات، الحركات، المناسبات، الأيقونة', 'palette', lookPage],
   ['keys', 'المفاتيح', 'يوتيوب، Gemini، Groq، Claude', 'key', keysPage],
   ['dev', 'خيارات المطوّر', 'شغّل واطفي أي ميزة', 'sliders', devPage],
   ['about', 'حول دندنة', `الإصدار ${VERSION}`, 'info', aboutPage],
@@ -54,6 +55,15 @@ const here = (f) => (!f.ios || native.isIOS) && (!f.native || native.isNative);
 function row(key, { fresh } = {}) {
   const f = feature(key), S = lib.settings;
   if (!here(f)) return null;
+  /** Hidden while the switch it belongs to (or the one above that) is off. */
+  const tied = (el) => {
+    if (!f.needs) return el;
+    const show = () => { let ok = true; for (let k = f.needs; k; k = (feature(k) || {}).needs) ok = ok && !!lib.settings[k]; el.hidden = !ok; };
+    show();
+    const off = lib.on('settings', () => (el._shown && !document.contains(el) ? off() : show()));
+    requestAnimationFrame(() => { el._shown = document.contains(el); });
+    return el;
+  };
   const text = h('div.lbl', h('b', f.label, fresh ? h('span.badge-new', 'جديد') : null), f.sub ? h('small', f.sub) : null);
   if (f.opts) {
     const now = () => (f.opts.find((o) => o[0] === S[key]) || f.opts[0])[1];
@@ -68,17 +78,11 @@ function row(key, { fresh } = {}) {
     const bar = h('input', { type: 'range', min: from, max: to, step: 1, value: S[key], 'aria-label': f.label });
     bar.addEventListener('input', () => { val.textContent = `${bar.value} ${unit}`; });
     bar.addEventListener('change', () => lib.setSetting(key, +bar.value));
-    const el = h('div.set-row.ranged', { 'data-key': key }, h('div.set-top', text, val), bar);
-    if (f.needs) {
-      const show = () => { el.hidden = !lib.settings[f.needs]; };
-      show();
-      const off = lib.on('settings', (k) => { if (!el.isConnected && !document.contains(el)) return off(); if (k === f.needs) show(); });
-    }
-    return el;
+    return tied(h('div.set-row.ranged', { 'data-key': key }, h('div.set-top', text, val), bar));
   }
   const input = h('input', { type: 'checkbox', checked: !!S[key] });
   input.addEventListener('change', () => lib.setSetting(key, input.checked));
-  return h('label.set-row', { 'data-key': key }, text, h('span.switch', input, h('i')));
+  return tied(h('label.set-row', { 'data-key': key }, text, h('span.switch', input, h('i'))));
 }
 
 // ---------------------------------------------------------------- pages
@@ -157,12 +161,25 @@ function downloadPage(p) {
 
 function lookPage(p) {
   p.append(h('div.set-group', h('div.set-pad', themes.picker())));
+  const rows = (id) => GROUPS.find((g) => g.id === id).items.map((f) => row(f.key));
+  p.append(...group('التحية والمناسبات', row('homeHello'), row('helloArt'), ...rows('occasions'), occasionTry()));
+  p.append(...group('الحركات', ...rows('motion')));
   if (native.isIOS) p.append(...group('أيقونة التطبيق', iconPicker()));
+}
+
+/** See an occasion before its day comes. */
+function occasionTry() {
+  const chips = occasions.LIST.map((o) => h('button.chip' + (occasions.trying() === o.id ? '.on' : ''), { 'data-occ': o.id, onclick: () => {
+    const now = occasions.tryOut(o.id);
+    for (const c of chips) c.classList.toggle('on', c.dataset.occ === now);
+    if (now) go('#/home');
+  } }, o.name));
+  return h('div.set-pad', h('p.muted', { style: { fontSize: '12.5px', margin: '0 0 10px' } }, 'شوف شكل أي مناسبة توا. ترجع وحدها لما تسكّر التطبيق، أو اضغطها مرة ثانية.'), h('div.chips.wrap', chips));
 }
 
 /** The app's icon on the Home Screen. iOS shows its own message after each change. */
 function iconPicker() {
-  const box = h('div.set-pad.icons-pick', h('div.spinner'));
+  const box = h('div.set-pad.icons-pick', spinner());
   (async () => {
     let now = '', inside = [];
     try { ({ name: now, names: inside } = await native.Files.getIcon()); } catch { /* an older app */ }

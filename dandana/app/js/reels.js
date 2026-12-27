@@ -5,6 +5,7 @@
 // else (one tap enables sound for the session). YouTube's embedded player,
 // muted, is the last resort when a clip can't be fetched.
 import * as lib from './library.js';
+import { heart } from './motion.js';
 import * as db from './db.js';
 import * as api from './api.js';
 import * as tube from './tube.js';
@@ -14,7 +15,7 @@ import * as taste from './taste.js';
 import { player, unlockMedia, pageControls } from './player.js';
 import { artURL } from './art.js';
 import { addToPlaylistSheet, ytSheet, ytToItem, openImport, go } from './ui.js';
-import { h, ic, toast, shuffle, placeholderArt, btn } from './util.js';
+import { h, ic, toast, shuffle, placeholderArt, btn, spinner as waiting } from './util.js';
 
 let unlockedOnce = false;
 // YouTube clips fetched as files so they play in our own (already unlocked)
@@ -131,7 +132,8 @@ export function reelsView(root) {
       exhaustedYT = true;
     }
   }
-  const spinner = h('div.spinner', { style: { position: 'fixed', top: '45%', left: 'calc(50% - 14px)', zIndex: '3' } });
+  const spinner = waiting();
+  Object.assign(spinner.style, { position: 'fixed', top: '45%', left: 'calc(50% - 20px)', margin: '0', zIndex: '3' });
   let feedGen = 0;
   async function more() {
     if (loading) return;
@@ -243,6 +245,7 @@ export function reelsView(root) {
       b.classList.toggle('on', on);
       b.querySelector('.c').innerHTML = '';
       b.querySelector('.c').append(ic(on ? 'heartf' : 'heart'));
+      heart(b.querySelector('.c'), on);
       toast(on ? 'أُضيفت للمفضلة ❤️' : 'أُزيلت من المفضلة');
     } else {
       if (lib.findByYt(it.id)) return toast('موجودة في مكتبتك');

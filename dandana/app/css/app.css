@@ -627,3 +627,158 @@ a.set-row { color: inherit; text-decoration: none; }
 .set-row.ranged[hidden] { display: none; }
 .set-top { display: flex; align-items: center; gap: 12px; }
 .set-row.ranged input[type=range] { width: 100%; height: 28px; margin: 6px 0 0; accent-color: var(--accent); }
+
+/* ------------------------------------------------------------ motions (js/motion.js) */
+/* the ring of light in the tab bar */
+:root[data-m-ring] { --tab-h: 62px; }
+[data-m-ring] #tabs a { gap: 11px; padding-top: 4px; transition: color .3s; }
+[data-m-ring] #tabs a .ic { width: 22px; height: 22px; }
+[data-m-ring] #tabs a.on, [data-m-ring] body.reels-mode #tabs a.on { color: var(--tc, var(--accent)); }
+[data-m-ring] #tabs a .tab-ic { transition: transform .35s cubic-bezier(.34, 1.56, .64, 1); }
+[data-m-ring] #tabs a.on .tab-ic { transform: scale(1.06); }
+[data-m-ring] #tabs a:active .tab-ic { transform: scale(.86); }
+.tab-ring {
+  position: absolute; left: 0; top: 1.5px; height: 36px; width: 36px; border-radius: 18px; pointer-events: none; color: var(--accent);
+  border: 2px solid currentColor; background: color-mix(in srgb, currentColor 8%, transparent);
+  box-shadow: 0 0 12px -1px color-mix(in srgb, currentColor 55%, transparent), inset 0 0 8px -2px color-mix(in srgb, currentColor 45%, transparent);
+  transition: opacity .25s; will-change: transform, width;
+}
+.tab-ring::after { content: ''; position: absolute; left: 6px; right: 6px; top: 41px; height: 14px; border-radius: 50%; background: currentColor; opacity: .13; filter: blur(7px); }
+
+/* the favourite heart */
+.leaping .ic { visibility: hidden; }
+.leap { position: fixed; z-index: 96; pointer-events: none; transform-origin: 50% 100%; }
+.leap i { position: absolute; inset: 0; display: block; }
+.leap i svg { width: 100%; height: 100%; display: block; }
+.leap .drop { border-radius: 50%; }
+.leap .well { inset: auto 2% -6% 2%; height: 26%; border-radius: 50%; background: radial-gradient(closest-side, rgba(0, 0, 0, .75) 30%, rgba(0, 0, 0, .35) 65%, transparent); opacity: 0; }
+
+/* letters that move one by one */
+.lt { display: inline-block; white-space: pre; will-change: transform; }
+.btn > .hopping { display: inline-block; white-space: nowrap; text-align: center; }
+
+/* the delete button */
+.btn.gulping { overflow: visible; gap: 9px; background: var(--danger); color: #fff; pointer-events: none; transition: background .2s, color .2s; }
+.gulping .bin { width: 24px; height: 26px; overflow: visible; stroke: currentColor; stroke-width: 2; flex: none; transform-origin: 50% 100%; }
+.gulping .lid { transform-origin: 50% 7.5px; transform-box: view-box; }
+.gulping .fill { fill: currentColor; stroke: none; transform: scaleY(0); transform-box: fill-box; transform-origin: 50% 100%; }
+.gulping .word { display: inline-block; white-space: nowrap; }
+
+/* a download */
+.tide { position: relative; width: 46px; height: 46px; flex: none; color: var(--accent); transition: color .3s; }
+.tide svg { width: 100%; height: 100%; display: block; }
+.tide .t0 { stroke: color-mix(in srgb, currentColor 22%, transparent); stroke-width: 3; }
+.tide .t1 { stroke: currentColor; stroke-width: 3; }
+.tide .tw { stroke: currentColor; stroke-width: 2.6; }
+.tide small { position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; font-size: 9px; font-weight: 800; line-height: 1; direction: ltr; font-variant-numeric: tabular-nums; }
+.tide[data-state="done"] { color: var(--ok); }
+.tide[data-state="error"], .tide[data-state="cancelled"] { color: var(--danger); }
+
+/* waiting: an arc and two short pieces that run round and join it. Every 1/3 s the
+   picture is the same again, turned back by 20 degrees; 18 of those make a full turn */
+.spinner svg { display: none; }
+[data-m-hop] .spinner { width: 40px; height: 40px; border: 0; animation: none; color: var(--accent); }
+[data-m-hop] .spinner svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.spinner circle { fill: none; stroke: currentColor; stroke-width: 6.5; stroke-linecap: round; }
+[data-m-hop] .spinner g { transform-origin: 24px 24px; animation: hop-turn 7.2s steps(18) infinite; }
+.spinner .arc { stroke-dasharray: 200 360; animation: hop-arc .4s cubic-bezier(.5, 0, 1, .6) infinite; }
+.spinner .d1 { stroke-dasharray: 18 360; stroke-dashoffset: -224; animation: hop-one .4s linear infinite; }
+.spinner .d2 { stroke-dasharray: 18 360; stroke-dashoffset: -302; animation: hop-two .4s infinite; }
+@keyframes hop-turn { to { transform: rotate(-360deg); } }
+@keyframes hop-arc { to { stroke-dasharray: 222 360; } }
+@keyframes hop-one { from { stroke-dashoffset: -224; } to { stroke-dashoffset: -282; } }
+@keyframes hop-two { 0% { stroke-dashoffset: -302; animation-timing-function: linear; } 40% { stroke-dashoffset: -325; stroke-dasharray: 18 360; animation-timing-function: cubic-bezier(0, .5, .5, 1); } 100% { stroke-dashoffset: -340; stroke-dasharray: 22 360; } }
+
+/* the look changes inside a growing circle */
+[data-revealing]::view-transition-old(root), [data-revealing]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+[data-revealing]::view-transition-new(root) { z-index: 2; }
+
+/* the library's sections */
+[data-m-modes] .seg { position: relative; }
+[data-m-modes] .seg button { position: relative; z-index: 1; transition: color .25s; }
+[data-m-modes] .seg:has(.pill) button.on { background: none; box-shadow: none; }
+.seg .pill { position: absolute; top: 3px; bottom: 3px; border-radius: 9px; background: var(--card-3); box-shadow: 0 1px 4px rgba(0, 0, 0, .2); pointer-events: none; }
+
+/* a search field opens from a line, and its lens slides to its place */
+[data-m-search] .fresh .search { perspective: 700px; }
+.search > .ic { z-index: 1; pointer-events: none; }
+[data-m-search] .fresh .search input { animation: flip-open .48s cubic-bezier(.2, .9, .3, 1.15) backwards; }
+[data-m-search] .fresh .search > .ic { animation: lens .5s cubic-bezier(.3, .9, .3, 1) backwards; }
+@keyframes flip-open { from { transform: rotateX(-88deg); opacity: .2; } }
+@keyframes lens { from { inset-inline-start: calc(50% - 11px); transform: scale(1.35) rotate(-90deg); color: var(--accent); } }
+[data-m-search] .search .clear[aria-label="مسح"] { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1), opacity .2s; }
+[data-m-search] .search input:placeholder-shown ~ .clear[aria-label="مسح"] { transform: scale(.3) rotate(-90deg); opacity: 0; pointer-events: none; }
+
+/* a cover on its way */
+.flying { position: fixed; z-index: 95; pointer-events: none; border-radius: 14px; overflow: hidden; box-shadow: 0 14px 34px rgba(0, 0, 0, .45); }
+
+/* sharing */
+.fan { position: fixed; inset: 0; z-index: 85; background: rgba(5, 4, 9, .62); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); animation: fan-in .2s; }
+.fan.shut { opacity: 0; transition: opacity .2s; }
+@keyframes fan-in { from { opacity: 0; } }
+.fan-mid { position: absolute; left: 50%; top: 58%; width: 0; height: 0; }
+.fan .hub { position: absolute; left: -32px; top: -32px; width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; background: #dfe2ea; color: #1b1722; box-shadow: 0 12px 30px rgba(0, 0, 0, .4); animation: hub .4s cubic-bezier(.34, 1.4, .64, 1); }
+@keyframes hub { from { transform: scale(.5) rotate(-135deg); } }
+.fan-say { position: absolute; top: 48px; left: -140px; width: 280px; text-align: center; color: #fff; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.petal { position: absolute; left: -36px; top: -36px; width: 72px; display: flex; flex-direction: column; align-items: center; gap: 7px; color: #fff; }
+.petal .disc { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #1b1722; box-shadow: 0 10px 26px rgba(0, 0, 0, .35); transition: background .25s, color .25s, transform .15s; }
+.petal:active .disc { transform: scale(.92); }
+.petal small { font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.petal.picked .disc { background: var(--pc); color: #10131c; animation: petal-ring .5s ease-out; }
+@keyframes petal-ring { from { box-shadow: 0 0 0 0 var(--pc); } to { box-shadow: 0 0 0 22px transparent; } }
+
+/* empty pages: a sad record in the wind */
+.sad-art { display: none; }
+[data-m-empty] .empty .sad-art { display: block; }
+[data-m-empty] .empty .sad-art ~ .ic { width: 24px; height: 24px; margin: -2px auto 8px; }
+.sad { width: 150px; height: 105px; margin: 0 auto; display: block; overflow: visible; }
+.sad path, .sad circle { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.sad .disc { transform-origin: 60px 76px; animation: sway 4.55s ease-in-out infinite; }
+.sad .disc > circle:first-child { fill: var(--card-3); stroke: var(--line-2); }
+.sad .gr { stroke: var(--line-2); }
+.sad .lb { fill: var(--accent); }
+.sad .fc { stroke: var(--accent-ink); stroke-width: 2.2; }
+.sad .tear { fill: #7fc4ff; animation: tear 2.3s ease-in infinite; }
+.sad .wind { stroke: var(--dim); stroke-width: 2.4; stroke-dasharray: 60 200; stroke-dashoffset: 60; opacity: .8; animation: wind 4.55s ease-in-out infinite; }
+.sad .wind.two { animation-delay: .5s; }
+@keyframes sway { 0%, 40%, 100% { transform: none; } 55% { transform: rotate(-7deg) translateX(3px); } 70% { transform: rotate(3deg); } 82% { transform: rotate(-1.5deg); } }
+@keyframes tear { 0% { transform: none; opacity: 0; } 25% { opacity: 1; } 80% { opacity: 1; } 100% { transform: translateY(12px); opacity: 0; } }
+@keyframes wind { 0%, 25% { stroke-dashoffset: 60; } 75%, 100% { stroke-dashoffset: -110; } }
+
+/* ------------------------------------------------------------ greeting and occasions (js/occasions.js) */
+.hello-head { position: relative; }
+:root[data-occ] .hello { font-size: 23px; }
+.hello-art { width: 50px; height: 50px; flex: none; display: block; }
+.hello-art svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.hello-art .spin { animation: spin 26s linear infinite; }
+.hello-art .rise { animation: rise 1.3s cubic-bezier(.2, .8, .3, 1.1) both; }
+.hello-art .sink { animation: bob 6s ease-in-out infinite; }
+.hello-art .drift { animation: drift 7s ease-in-out infinite alternate; }
+.hello-art .drift.slow { animation-duration: 11s; animation-direction: alternate-reverse; }
+.hello-art .ripple { animation: glow 3s ease-in-out infinite; }
+.hello-art .tw { animation: twinkle 2.8s ease-in-out infinite; }
+.hello-art .glow { animation: glow 3.2s ease-in-out infinite; }
+.hello-art .nod { transform-origin: 32px 58px; animation: nod 4.5s ease-in-out infinite; }
+.hello-art .swing { transform-origin: 32px 3px; animation: swing 3.6s ease-in-out infinite; }
+.hello-art .wave { transform-origin: 11px 26px; animation: wave 2.6s ease-in-out infinite; }
+.hello-art .flame { animation: flame 1.1s ease-in-out infinite alternate; }
+.hello-art .boom { animation: boom 2.2s cubic-bezier(.1, .7, .3, 1) infinite; }
+@keyframes rise { from { transform: translateY(26px); } }
+@keyframes bob { 50% { transform: translateY(3px); } }
+@keyframes drift { from { transform: translateX(-3px); } to { transform: translateX(6px); } }
+@keyframes glow { 50% { opacity: .45; } }
+@keyframes twinkle { 50% { transform: scale(.45); opacity: .5; } }
+@keyframes nod { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+@keyframes swing { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg); } }
+@keyframes wave { 0%, 100% { transform: skewY(-3deg); } 50% { transform: skewY(4deg) scaleX(.97); } }
+@keyframes flame { from { transform: scale(.92, .9) rotate(-3deg); } to { transform: scale(1.04, 1.08) rotate(3deg); } }
+@keyframes boom { 0% { transform: scale(.1); opacity: 0; } 25% { opacity: 1; } 60% { transform: scale(1); opacity: 1; } 100% { transform: scale(1.12); opacity: 0; } }
+.garland { position: relative; height: 40px; margin: -6px -16px 2px; color: var(--line-2); pointer-events: none; }
+.garland > span svg { position: absolute; inset: 0; width: 100%; height: 24px; }
+.garland i { position: absolute; width: 15px; margin-left: -7.5px; transform-origin: 50% 0; animation: swing 3.4s ease-in-out infinite; }
+.garland i svg { width: 100%; display: block; }
+:root[data-occ] body { background:
+  radial-gradient(90% 38% at 88% -6%, color-mix(in srgb, var(--occ1) 24%, transparent), transparent 72%),
+  radial-gradient(90% 38% at 6% -4%, color-mix(in srgb, var(--occ2) 20%, transparent), transparent 72%), var(--bg); background-attachment: fixed; }
+.chips.wrap { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0; }
+@media (max-width: 360px) { .hello { font-size: 21px; } .hello-art { width: 42px; height: 42px; } }

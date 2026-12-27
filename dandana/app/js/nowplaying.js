@@ -1,6 +1,7 @@
 // Mini player + full-screen Now Playing (artwork/video, lyrics, queue, timer).
 import * as lib from './library.js';
 import * as native from './native.js';
+import { heart } from './motion.js';
 import * as media from './media.js';
 import { player } from './player.js';
 import { coverEl, dominantColor } from './art.js';
@@ -14,7 +15,7 @@ import * as api from './api.js';
 import { importOne } from './importer.js';
 import { cleanYouTubeTitle } from './tags.js';
 import { addToPlaylistSheet, trackMenu, go, stationInfoSheet } from './ui.js';
-import { h, ic, iconBtn, fmtTime, actionSheet, toast, $ } from './util.js';
+import { h, ic, iconBtn, fmtTime, actionSheet, toast, $, spinner } from './util.js';
 
 let np, mini, panel = null; // panel: 'lyrics' | 'queue' | null
 
@@ -85,8 +86,9 @@ function buildNP() {
   nLike = iconBtn('heart', async () => {
     const c = player.current;
     if (!c || !c.trackId) return;
-    await lib.toggleLike(c.trackId);
+    const on = await lib.toggleLike(c.trackId);
     refreshLike();
+    heart(nLike, on);
   }, 'مفضلة');
   const info = h('div.np-info', h('div.grow', nT, nA));
   nSeek = h('input.range', { type: 'range', min: 0, max: 1000, value: 0, step: 1, 'aria-label': 'الموضع' });
@@ -299,6 +301,7 @@ async function likeCurrent() {
   if (c.trackId) {
     const on = await lib.toggleLike(c.trackId);
     refreshLike();
+    heart(np.classList.contains('open') ? nHeart : mLike, on);
     toast(on ? 'أُضيفت للمفضلة ❤️' : 'أُزيلت من المفضلة');
     return;
   }
@@ -331,7 +334,7 @@ async function renderLyrics(force) {
   if (!force && lyrFor === c && nPanel.firstChild) return;
   lyrFor = c;
   lyr = null; lastLine = -1;
-  if (!force) { nPanel.innerHTML = ''; nPanel.append(h('div.spinner')); }
+  if (!force) { nPanel.innerHTML = ''; nPanel.append(spinner()); }
   const data = c.live ? null : await getLyrics({ trackId: c.trackId, title: c.title, artist: c.artist, duration: c.duration || player.el.duration });
   if (player.current !== c || panel !== 'lyrics') { if (lyrFor === c) lyrFor = null; return; }
   const t = c.trackId && lib.tracks.get(c.trackId);
@@ -431,7 +434,7 @@ async function writeWithAI(c, known = '') {
   const status = h('p', 'يجهّز…');
   lyr = null;
   nPanel.innerHTML = '';
-  nPanel.append(h('div.empty', h('div.spinner'), h('h3', known ? 'الذكاء الاصطناعي يزامن الكلمات' : 'الذكاء الاصطناعي يسمع الأغنية'), status));
+  nPanel.append(h('div.empty', spinner(), h('h3', known ? 'الذكاء الاصطناعي يزامن الكلمات' : 'الذكاء الاصطناعي يسمع الأغنية'), status));
   try {
     await ai.transcribe(c.trackId, (s) => { status.textContent = s; }, { known });
     trFailed.delete(c.trackId);

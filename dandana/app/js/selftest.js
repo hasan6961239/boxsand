@@ -356,6 +356,21 @@ export async function run() {
 
 /** iPhone app: icons, joining, downloading in pieces, the in-app browser. */
 async function webChecks(check, note) {
+  await check('motions: the ring of light, letters that move, the Hijri date', async () => {
+    const m = await import('./motion.js'), o = await import('./occasions.js');
+    if (!m.on('mTabs')) return 'switched off, or the phone asks for less motion';
+    const r = document.querySelector('.tab-ring').getBoundingClientRect(), t = document.querySelector('#tabs a.on .tab-ic').getBoundingClientRect();
+    if (Math.abs(r.left + r.width / 2 - t.left - t.width / 2) > 2) throw new Error('the ring is off its tab');
+    // Arabic letters moved one by one must keep their joined shapes, so the word keeps its width
+    const wide = (nodes) => { const d = h('span', { style: { position: 'fixed', left: 0, top: 0, font: '700 40px -apple-system, sans-serif', whiteSpace: 'nowrap' } }, ...nodes); document.body.append(d); const w = d.getBoundingClientRect().width; d.remove(); return w; };
+    for (const word of ['احذف', 'الآن', 'تنزيل', 'خلّيها']) {
+      const a = wide([word]), b = wide(m.letters(word).map((c) => h('span.lt', c)));
+      if (Math.abs(a - b) > a * 0.08) throw new Error(`${word}: ${a.toFixed(0)} → ${b.toFixed(0)}`);
+    }
+    const hj = o.hijri(new Date(2027, 1, 8));
+    if (!hj || hj.m !== 9 || hj.d !== 1 || hj.y !== 1448) throw new Error('8 Feb 2027 is ' + JSON.stringify(hj));
+    return `theme circle ${document.startViewTransition ? 'yes' : 'no'}`;
+  });
   await check('icons to choose from', async () => { const r = await native.Files.getIcon(); return r.names.length >= 50 ? `${r.names.length}` : false; });
   const { SOUND, PICTURE } = await import('./selftest-files.js');
   const root = 'caches';

@@ -3,7 +3,7 @@
 import * as lib from './library.js';
 import * as covers from './covers.js';
 import { canSpell, needsSpelling, spell } from './spell.js';
-import { h, toast, sheet, songsCount } from './util.js';
+import { h, toast, sheet, songsCount, spinner } from './util.js';
 
 const pic = (x, cls = '') => { const i = h('img', { alt: '', loading: 'lazy', decoding: 'async', src: x.small || x.big }); const c = h('div.cover' + cls, i); i.onload = () => c.classList.add('has-img'); i.onerror = () => i.remove(); return c; };
 
@@ -64,7 +64,7 @@ function review(found) {
 /** Pictures found for one song; onPick(art id) when the user taps one. */
 export function chooseCover(t, onPick) {
   sheet((close) => {
-    const box = h('div', h('div.spinner'));
+    const box = h('div', spinner());
     (async () => {
       let list = [];
       try {
