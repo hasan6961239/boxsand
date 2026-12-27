@@ -51,6 +51,8 @@ jobs:
           npx cap sync android
           # the service worker and Netlify files are for the website only
           rm -f android/app/src/main/assets/public/sw.js android/app/src/main/assets/public/_headers
+          # made-up keys, to check that the app finds the file (never real ones: this APK is public)
+          echo '{"youtube":"dummy-youtube","gemini":"dummy-gemini","groq":"dummy-groq"}' > android/app/src/main/assets/public/builtin-keys.json
 
       - name: Build
         working-directory: dandana/native/android

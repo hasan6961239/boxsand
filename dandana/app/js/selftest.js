@@ -49,6 +49,9 @@ export async function run() {
   const made = [];
   try {
     await check('native bridge', () => (native.isNative && !!native.Audio && !!native.Files ? native.platform : false));
+    // how many, never which: this list goes to a public log
+    const keys = ['ytKey', 'geminiKey', 'groqKey', 'claudeKey'].filter(lib.isBuiltin).length;
+    if (keys) log(true, 'keys that came inside the app', String(keys)); else note('no keys inside the app');
     await check('folders', async () => { const i = await native.Files.info(); return `free ${(i.free / 1e9).toFixed(1)} GB`; });
 
     // import two tones as songs (written to the songs folder)
