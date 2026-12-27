@@ -13,6 +13,11 @@ async function prefix(id) {
   return [...new Uint8Array(h)].slice(0, 2).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** What is already known about a video, without asking: [{start, end}] or null. */
+export const known = (id) => (cache && cache[id] ? cache[id].s : null);
+/** "12.5-30,200-215": how the native engine takes them. */
+export const text = (seg) => seg.map((x) => `${x.start}-${x.end}`).join(',');
+
 /** [{start, end}] to skip for a YouTube video id (cached for a week). */
 export async function segments(id) {
   if (!id || !crypto.subtle) return [];

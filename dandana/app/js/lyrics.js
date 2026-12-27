@@ -1,5 +1,7 @@
 // Lyrics from LRCLIB (free, no key). Synced (LRC) when available.
 import * as lib from './library.js';
+import * as media from './media.js';
+import { readTags } from './tags.js';
 import { fetchTimeout, hash, norm } from './util.js';
 
 export function parseLRC(text) {
@@ -29,13 +31,32 @@ export function arabicShare(s) {
   return letters ? (s.match(/[\u0600-\u06FF]/g) || []).length / letters : 0;
 }
 
+/** Versions before 1.6 saved the lyrics inside a song file as one long line. */
+const oneLine = (s) => !!s && s.length > 160 && !/\n/.test(s);
+const STAMP = /\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g;
+
 /** Lyrics already known for a library song, without asking anyone: {synced, plain, source} or null. */
 export function lyricsOf(t) {
   if (!t) return null;
   if (t.lyricsData) return t.lyricsData;
-  if (!t.lyrics) return null;
-  const synced = parseLRC(t.lyrics);
-  return { synced: synced.length > 3 ? synced : null, plain: t.lyrics, source: 'الملف' };
+  let text = t.lyrics;
+  if (!text) return null;
+  if (oneLine(text)) {
+    if ((text.match(STAMP) || []).length > 3) text = text.replace(/([^\]\s])\s*(?=\[\d{1,2}:\d{2})/g, '$1\n');
+    else if (!t.tagsReread) return null; // getLyrics reads them from the file again
+  }
+  const synced = parseLRC(text);
+  if (synced.length > 3) return { synced, plain: synced.map((l) => l.text).join('\n'), source: 'الملف' };
+  return { synced: null, plain: text, source: 'الملف' };
+}
+
+async function rereadLyrics(t) {
+  let text = null;
+  try {
+    const b = await media.parts(t);
+    if (b) text = (await readTags(b, t.fileName || '')).lyrics || null;
+  } catch (e) { console.warn('lyrics tag', e); }
+  if (lib.tracks.has(t.id)) await lib.updateTrack(t.id, { tagsReread: true, ...(text ? { lyrics: text } : {}) }, { silent: true });
 }
 
 /** The lines shown on screen, in order (timed ones when there are any). */
@@ -84,9 +105,11 @@ const RECHECK = 14 * 86400e3; // songs get added to LRCLIB all the time
 /** Returns {synced:[{t,text}]|null, plain:string|null, source} or null. */
 export async function getLyrics({ trackId, title, artist, duration }) {
   const t = trackId && lib.tracks.get(trackId);
+  if (t && !t.lyricsData && !t.tagsReread && oneLine(t.lyrics)) await rereadLyrics(t);
   const have = lyricsOf(t);
-  if (have) return have;
-  if (t && t.lyricsChecked && Date.now() - (t.lyricsCheckedAt || 0) < RECHECK) return null;
+  // words from the file without timing: there may be timed ones online
+  if (have && (have.synced || t.lyricsData)) return have;
+  if (t && t.lyricsChecked && Date.now() - (t.lyricsCheckedAt || 0) < RECHECK) return have;
   let hit = null;
   try {
     if (artist && title && duration) {
@@ -99,10 +122,11 @@ export async function getLyrics({ trackId, title, artist, duration }) {
       hit = pick(await lrclib('search?' + new URLSearchParams({ q })), { title, artist, duration });
     }
   } catch {
-    return null; // offline — don't cache the miss
+    return have; // offline — don't cache the miss
   }
   const synced = hit && hit.syncedLyrics ? parseLRC(hit.syncedLyrics) : null;
-  const data = hit ? { synced: synced && synced.length ? synced : null, plain: hit.plainLyrics || null, source: 'LRCLIB' } : null;
+  let data = hit ? { synced: synced && synced.length ? synced : null, plain: hit.plainLyrics || null, source: 'LRCLIB' } : null;
+  if (have && !(data && data.synced)) data = null; // the file's own words are as good
   if (t) await lib.updateTrack(t.id, { ...(data ? { lyricsData: data } : {}), lyricsChecked: true, lyricsCheckedAt: Date.now() }, { silent: true });
-  return data;
+  return data || have;
 }

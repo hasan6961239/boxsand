@@ -29,6 +29,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setNowPlaying", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setLyrics", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setOptions", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setSkips", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise)
     ]
 
@@ -45,6 +46,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         let tid: String?
         /// A JSON file with the song's timed lyrics, if it has any.
         var lyrics: String?
+        /// Parts that aren't music (talking, promos): jumped over while playing.
+        var skips: [(start: Double, end: Double)]
 
         init?(_ o: JSObject) {
             guard let key = o["key"] as? String,
@@ -60,6 +63,15 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             live = o["live"] as? Bool ?? false
             tid = o["tid"] as? String
             lyrics = o["lyrics"] as? String
+            skips = Item.parseSkips(o["skips"] as? String)
+        }
+
+        /// "12.5-30,200-215" in seconds
+        static func parseSkips(_ s: String?) -> [(start: Double, end: Double)] {
+            return (s ?? "").split(separator: ",").compactMap { part -> (start: Double, end: Double)? in
+                let p = part.split(separator: "-").compactMap { Double($0) }
+                return p.count == 2 && p[1] > p[0] ? (start: p[0], end: p[1]) : nil
+            }
         }
 
         static func makeURL(_ s: String) -> URL? {
@@ -87,6 +99,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private var rate: Float = 1
     private var repeatOne = false
     private var loopSingle = false
+    private var finished = false
+    private var lastSkip = Date.distantPast
     private var seekButtons = false
     private var carLyrics = true
     private var lines: [LyricLine] = []
@@ -270,6 +284,16 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// The parts of the current song to jump over (looked up by the web app).
+    @objc func setSkips(_ call: CAPPluginCall) {
+        let key = call.getString("key")
+        let skips = Item.parseSkips(call.getString("skips"))
+        DispatchQueue.main.async {
+            if key == self.current?.key { self.current?.skips = skips }
+            call.resolve()
+        }
+    }
+
     /// carLyrics: the line being sung on the car and lock screen.
     /// carButtons: "tracks" (next/previous) or "seek" (15 seconds forward/back).
     @objc func setOptions(_ call: CAPPluginCall) {
@@ -325,6 +349,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func start(_ item: Item, autoplay: Bool, startAt: Double) {
         current = item
+        finished = false
         listened = 0
         lastTime = nil
         pendingSeek = startAt
@@ -408,9 +433,16 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func doPlay() {
         guard let c = current else { return }
+        // a sleep timer that ran out while the music was paused (last night) is over
+        if let at = sleepAt, Date() >= at { sleepAt = nil }
         wantPlaying = true
         interruptedWhilePlaying = false
         activateSession()
+        if finished {
+            // the last song had ended: go on with what was added since, or play it again
+            if !upcoming.isEmpty { advance(dir: "auto") } else { start(c, autoplay: true, startAt: 0) }
+            return
+        }
         let item = player.currentItem
         if c.live || item == nil || item?.status == .failed {
             // live radio always reconnects; a broken item is rebuilt at the same spot
@@ -432,6 +464,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private func doSeek(_ t: Double) {
         guard let c = current, !c.live else { return }
         let target = max(0, min(t, duration > 0 ? duration - 0.2 : t))
+        finished = false
         lastTime = nil
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             guard let self = self else { return }
@@ -448,6 +481,18 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             if d > 0 && d < 2 { listened += d }
         }
         lastTime = t
+        if wantPlaying, let c = current, let s = c.skips.first(where: { t >= $0.start && t < $0.end - 0.6 }),
+           Date().timeIntervalSince(lastSkip) > 1.5 {
+            lastSkip = Date()
+            emit("skipped", ["key": c.key])
+            if duration > 0 && s.end >= duration - 1 {
+                player.pause()
+                onEnded()
+            } else {
+                doSeek(s.end)
+            }
+            return
+        }
         if !lines.isEmpty {
             let i = line(at: t)
             if i != lineIndex {
@@ -480,6 +525,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let c = current else { return }
         if sleepEndOfTrack {
             sleepEndOfTrack = false
+            finished = true
             doPause()
             emit("sleep", [:])
             return
@@ -495,6 +541,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             advance(dir: "auto")
         } else {
             wantPlaying = false
+            finished = true
             record("ended", ["key": c.key, "listened": listened])
             updateNowPlaying()
         }

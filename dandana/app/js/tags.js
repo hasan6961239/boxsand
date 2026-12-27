@@ -27,6 +27,12 @@ function clean(s) {
   return fixMojibake((s || '').replace(/\u0000/g, '').replace(/﻿/g, '').replace(/\s+/g, ' ').trim());
 }
 
+/** Lyrics: like clean(), but the lines stay lines. */
+function cleanLines(s) {
+  return fixMojibake((s || '').replace(/\u0000/g, '').replace(/\uFEFF/g, '').replace(/\r\n?|\u2028|\u2029/g, '\n')
+    .replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim());
+}
+
 // ---------------------------------------------------------------- mojibake
 // Arabic text that went through the wrong encoding once shows up as Latin
 // letters with accents: "ÚãÑæ ÏíÇÈ" (Windows-1256 read as Latin-1) or
@@ -174,7 +180,7 @@ function parseID3(b, out) {
         case 'USLT': case 'ULT': {
           const enc = data[0];
           const [, after] = termEnd(enc, data, 4);
-          out.lyrics ||= clean(decodeText(enc, data.subarray(after)).replace(/\r/g, '\n')) || null;
+          out.lyrics ||= cleanLines(decodeText(enc, data.subarray(after))) || null;
           break;
         }
         case 'APIC': {
@@ -329,7 +335,7 @@ async function parseMP4(blob, out) {
           case 'aART': out.albumArtist ||= str(); break;
           case '©gen': out.genre ||= str(); break;
           case '©day': out.year ||= str().slice(0, 4); break;
-          case '©lyr': out.lyrics ||= str() || null; break;
+          case '©lyr': out.lyrics ||= cleanLines(UTF8.decode(val)) || null; break;
           case 'covr': if (!out.picture) out.picture = { mime: kind === 14 ? 'image/png' : 'image/jpeg', data: val.slice() }; break;
           default: break;
         }
@@ -368,7 +374,7 @@ async function parseFLAC(blob, out) {
           else if (k === 'ARTIST') out.artist ||= v;
           else if (k === 'ALBUM') out.album ||= v;
           else if (k === 'ALBUMARTIST') out.albumArtist ||= v;
-          else if (k === 'LYRICS' || k === 'UNSYNCEDLYRICS') out.lyrics ||= v;
+          else if (k === 'LYRICS' || k === 'UNSYNCEDLYRICS') out.lyrics ||= cleanLines(s.slice(eq + 1)) || null;
           else if (k === 'GENRE') out.genre ||= v;
         }
       } else if (type === 6 && !out.picture) {
@@ -464,7 +470,7 @@ export function parseFileName(name, knownArtists = null) {
   base = base.replace(/(?:https?:\/\/)?(?:www\.)?[\w-]+\.(?:com|net|org|info|me|tv|co)\b/gi, ' ');
   base = base.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
   base = stripNoise(base);
-  base = base.replace(/^\s*(?:\d{1,3}|[٠-٩]{1,3})\s*[-.)_\s]\s*(?=\D)/, '');
+  base = base.replace(/^\s*(?:(?:\d{1,3}|[٠-٩]{1,3})\s*[-.)]\s*|[0٠][\d٠-٩]{1,2}\s+)(?=\D)/, '');
   const parts = base.split(/\s+[-–—]\s+|\s*[-–—]{2,}\s*|\s+\|\s+/).map((x) => x.trim()).filter(Boolean);
   if (parts.length >= 2) {
     let artist = parts[0], title = parts.slice(1).join(' - ');

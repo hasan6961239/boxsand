@@ -16,7 +16,7 @@ import * as native from './native.js';
 import * as media from './media.js';
 import * as lyricFiles from './lyricfiles.js';
 import { watchNowPlaying } from './radio.js';
-import { segments as sponsorSegments } from './sponsor.js';
+import * as sponsor from './sponsor.js';
 import { toast, shuffle as shuffled } from './util.js';
 
 // iPhone app: a native engine plays the sound (see native.js); the lock screen
@@ -63,6 +63,8 @@ export function unlockMedia(el, isBusy = () => false) {
   } catch { restore(); }
 }
 
+const AHEAD = NATIVE ? 3 : 2; // songs after this one kept ready
+
 class Player extends EventTarget {
   constructor() {
     super();
@@ -98,6 +100,7 @@ class Player extends EventTarget {
     this.setupAudioSession();
     document.addEventListener('visibilitychange', () => this.onVisibility());
     setInterval(() => this.saveQueue(), 15000);
+    lib.on('tracks', () => this.refreshInfo());
   }
 
   get shuffle() { return lib.settings.shuffle; }
@@ -177,7 +180,7 @@ class Player extends EventTarget {
       r = {
         src: URL.createObjectURL(rec.blob), blob: true, isVideo: t.kind === 'video',
         title: t.title, artist: t.artist, album: t.album, duration: t.duration,
-        art: await artURL(t.art, 'full'), trackId: t.id, lyrics: t.lyrics,
+        art: await artURL(t.art, 'full'), artId: t.art, trackId: t.id, lyrics: t.lyrics,
       };
     } else if (item.type === 'yt' || item.type === 'ytq') {
       if (!item.ytId) {
@@ -197,7 +200,8 @@ class Player extends EventTarget {
         streamBlob: p.blob || null, streamFile: p.file || null, streamName: p.filename || '',
       };
     } else if (item.type === 'preview') {
-      r = { src: item.url, title: item.title, artist: item.artist, album: 'مقطع تجريبي', duration: 30, art: item.cover, preview: true };
+      const url = item.refresh ? await item.refresh() : item.url;
+      r = { src: url, title: item.title, artist: item.artist, album: 'مقطع تجريبي', duration: 30, art: item.cover, preview: true };
     } else if (item.type === 'radio') {
       const s = item.station;
       let url = s.url_resolved || s.url;
@@ -212,8 +216,8 @@ class Player extends EventTarget {
   }
 
   prune() {
-    // keep resolved sources for previous, current and the next two so blob URLs don't pile up
-    const keep = new Set([this.queue[this.index - 1], this.queue[this.index], this.queue[this.index + 1], this.queue[this.index + 2]]);
+    // keep resolved sources for previous, current and the next few so blob URLs don't pile up
+    const keep = new Set(this.queue.slice(Math.max(0, this.index - 1), this.index + AHEAD + 1));
     if (this.repeat === 'all') keep.add(this.queue[0]);
     for (const [it, r] of this.cache) {
       if (!keep.has(it)) {
@@ -232,11 +236,58 @@ class Player extends EventTarget {
   prefetchNext() {
     const next = this.queue[this.index + 1] || (this.repeat === 'all' ? this.queue[0] : null);
     const take = (it, any) => it && (it.type === 'track' || (any && (it.type === 'yt' || it.type === 'ytq')));
-    if (take(next, true)) this.resolve(next, { quiet: true }).then(() => this.pushNeighbors()).catch(() => {});
+    if (take(next, true)) this.resolve(next, { quiet: true }).catch(() => {}).then(() => this.pushNeighbors());
     const prev = this.queue[this.index - 1];
     if (take(prev, false)) this.resolve(prev, { quiet: true }).catch(() => {});
     const after = this.queue[this.index + 2];
     if (take(after, false)) setTimeout(() => this.resolve(after, { quiet: true }).catch(() => {}), 3000);
+    this.fetchAhead();
+    this.skipsAhead();
+  }
+
+  /** iPhone app: have the next YouTube songs as files before the phone is locked (nobody can fetch them then). */
+  async fetchAhead() {
+    if (!NATIVE || this.fetching) return;
+    this.fetching = true;
+    try {
+      for (;;) {
+        const it = this.queue.slice(this.index + 1, this.index + 1 + AHEAD)
+          .find((x) => (x.type === 'yt' || x.type === 'ytq') && !this.cache.has(x) && !(Date.now() - (x._failed || 0) < 120e3));
+        if (!it) break;
+        try { await this.resolve(it, { quiet: true }); } catch { it._failed = Date.now(); }
+        this.pushNeighbors();
+      }
+    } finally { this.fetching = false; }
+  }
+
+  // ------------------------------------------------------------ parts that aren't music (SponsorBlock)
+
+  ytIdOf(src) { return src.live ? null : src.ytId || (src.trackId && (lib.tracks.get(src.trackId) || {}).ytId) || null; }
+
+  loadSkips(src) {
+    this.skips = null;
+    const id = lib.settings.sponsorSkip && this.ytIdOf(src);
+    if (!id) return;
+    sponsor.segments(id).then((seg) => {
+      if (this.current !== src || !seg.length) return;
+      this.skips = seg;
+      // the iPhone engine jumps over them by itself, also with the screen off
+      if (native.isIOS && this.el.isNative && this.el.key) native.Audio.setSkips({ key: this.el.key, skips: sponsor.text(seg) }).catch(() => {});
+    }).catch(() => {});
+  }
+
+  /** Look the next songs up while the page is awake. */
+  async skipsAhead() {
+    if (!native.isIOS || !lib.settings.sponsorSkip || this.lookingUp) return;
+    this.lookingUp = true;
+    let found = false;
+    try {
+      for (const it of this.queue.slice(this.index + 1, this.index + 16)) {
+        const id = it.ytId || (it.type === 'track' && (lib.tracks.get(it.id) || {}).ytId);
+        if (id && !sponsor.known(id) && (await sponsor.segments(id)).length) found = true;
+      }
+    } catch { /* optional */ } finally { this.lookingUp = false; }
+    if (found) this.pushNeighbors();
   }
 
   // ------------------------------------------------------------ queue ops
@@ -308,7 +359,7 @@ class Player extends EventTarget {
   }
 
   move(from, to) {
-    if (to < 0 || to >= this.queue.length) return;
+    if (to < 0 || to >= this.queue.length || (from > this.index && to <= this.index)) return;
     const cur = this.item;
     const [it] = this.queue.splice(from, 1);
     this.queue.splice(to, 0, it);
@@ -416,13 +467,10 @@ class Player extends EventTarget {
     el.loop = false;
     this.current = src;
     this.listened = 0; this.lastT = null; this.counted = false;
-    this.skips = null;
-    const ytId = src.ytId || (src.trackId && (lib.tracks.get(src.trackId) || {}).ytId);
-    if (ytId && !src.live && lib.settings.sponsorSkip) {
-      sponsorSegments(ytId).then((seg) => { if (this.current === src && seg.length) this.skips = seg; }).catch(() => {});
-    }
     if (el.isNative) { el.meta = this.nativeMeta(src); el.startAt = startAt || 0; }
     el.src = src.src;
+    this.tagItem(el);
+    this.loadSkips(src);
     el.playbackRate = src.live ? 1 : lib.settings.speed || 1;
     if (startAt) {
       el.addEventListener('loadedmetadata', () => { try { el.currentTime = startAt; } catch { /* ignore */ } }, { once: true });
@@ -443,6 +491,9 @@ class Player extends EventTarget {
     this.saveQueue();
     this.topUp();
   }
+
+  /** The engine names songs by key: after "previous" in the car this is how we find the song again. */
+  tagItem(el) { if (el.isNative && this.item) this.item._nk = el.key; }
 
   play() {
     if (!this.current) {
@@ -465,7 +516,9 @@ class Player extends EventTarget {
     const el = this.el, c = this.current;
     if (!c) return;
     const t = c.live ? 0 : el.currentTime || 0;
+    if (el.isNative) el.meta = this.nativeMeta(c);
     el.src = c.src;
+    this.tagItem(el);
     if (t > 0.5) el.addEventListener('loadedmetadata', () => { try { el.currentTime = t; } catch { /* ignore */ } }, { once: true });
   }
   pause() {
@@ -543,7 +596,7 @@ class Player extends EventTarget {
 
   onTime() {
     const t = this.el.currentTime;
-    if (this.skips) {
+    if (this.skips && !(native.isIOS && this.el.isNative)) {
       const seg = this.skips.find((x) => t >= x.start && t < x.end - 0.6);
       if (seg) {
         const d = this.el.duration;
@@ -594,6 +647,7 @@ class Player extends EventTarget {
     from.pause();
     if (to.isNative) { to.meta = this.nativeMeta(this.current); to.startAt = t; }
     to.src = this.current.src;
+    this.tagItem(to);
     to.playbackRate = from.playbackRate;
     to.addEventListener('loadedmetadata', () => {
       try { to.currentTime = t; } catch { /* ignore */ }
@@ -604,11 +658,11 @@ class Player extends EventTarget {
     from.load();
     this.el = to;
     this.lastT = null;
+    this.loadSkips(this.current);
     this.emit('element');
   }
 
-  onVisibility() {
-    if (NATIVE && !document.hidden) this.nativeSync();
+  async onVisibility() {
     if (document.hidden) {
       if (NATIVE) this.pushNeighbors(true);
       this.saveQueue();
@@ -616,10 +670,17 @@ class Player extends EventTarget {
         this.switchElement(false);
         this.autoSwitched = true;
       }
-    } else if (this.autoSwitched) {
-      this.autoSwitched = false;
-      if (this.npOpen && this.current && this.current.isVideo && lib.settings.videoMode) this.switchElement(true);
+      return;
     }
+    if (NATIVE) {
+      const before = this.current;
+      await this.nativeSync();
+      if (document.hidden) return;
+      if (this.current !== before) this.autoSwitched = true; // a clip may have come on meanwhile
+    }
+    if (!this.autoSwitched) return;
+    this.autoSwitched = false;
+    if (this.npOpen && this.current && this.current.isVideo && lib.settings.videoMode) this.switchElement(true);
   }
 
   setSpeed(r) {
@@ -642,10 +703,17 @@ class Player extends EventTarget {
   }
   fireSleep() {
     if (!this.sleepAt || Date.now() < this.sleepAt - 500) return;
+    const playing = this.playing;
+    // the native engine keeps the time itself and tells us (or let it pass: the music was paused)
+    if (NATIVE && this.el.isNative && playing && Date.now() < this.sleepAt + 5000) return;
+    const late = NATIVE && this.el.isNative && playing;
     this.sleepAt = null;
-    this.pause();
+    if (NATIVE) native.Audio.setSleep({ endOfTrack: false }).catch(() => {});
+    if (playing && !late) {
+      this.pause();
+      toast('انتهى مؤقت النوم — تصبح على خير 🌙');
+    }
     this.emit('sleep');
-    toast('انتهى مؤقت النوم — تصبح على خير 🌙');
   }
 
   // ------------------------------------------------------------ lock screen
@@ -737,6 +805,7 @@ class Player extends EventTarget {
       this.emit('sleep'); this.emit('state');
       toast('انتهى مؤقت النوم — تصبح على خير 🌙');
     });
+    a.addEventListener('nativeskipped', () => { if (!document.hidden) toast('تخطّينا جزء مش غناء ⏭'); });
     native.Audio.setRepeat({ mode: this.repeat }).catch(() => {});
   }
 
@@ -771,7 +840,12 @@ class Player extends EventTarget {
     return {
       title: src.title || '', artist: src.artist || '', album: src.album || 'دندنة', artwork, duration: src.duration || 0, live: !!src.live,
       ...(src.trackId ? { tid: src.trackId, lyrics: lyricFiles.pathOf(src.trackId) } : {}),
+      ...this.nativeSkips(this.ytIdOf(src)),
     };
+  }
+  nativeSkips(ytId) {
+    const seg = native.isIOS && ytId && lib.settings.sponsorSkip ? sponsor.known(ytId) : null;
+    return seg && seg.length ? { skips: sponsor.text(seg) } : {};
   }
 
   /** One queue entry for the engine's own list, or null when it needs the page (YouTube not fetched yet, radio). */
@@ -785,7 +859,7 @@ class Player extends EventTarget {
       return {
         key, url: native.absPath(f), title: t.title || '', artist: t.artist || '', album: t.album || 'دندنة',
         artwork: native.artPath(t.art, artBlob), duration: t.duration || 0,
-        tid: t.id, lyrics: lyricFiles.pathOf(t.id),
+        tid: t.id, lyrics: lyricFiles.pathOf(t.id), ...this.nativeSkips(t.ytId),
       };
     }
     const r = this.cache.get(it);
@@ -794,7 +868,7 @@ class Player extends EventTarget {
     if (!url) return null;
     return {
       key, url, title: r.title || '', artist: r.artist || '', album: r.album || 'دندنة',
-      artwork: /^https?:/.test(r.art || '') ? r.art : null, duration: r.duration || 0,
+      artwork: /^https?:/.test(r.art || '') ? r.art : null, duration: r.duration || 0, ...this.nativeSkips(r.ytId),
     };
   }
 
@@ -859,6 +933,21 @@ class Player extends EventTarget {
     } else if (this.queue.some((it) => it.type === 'track' && it.id === id)) this.pushNeighbors();
   }
 
+  /** The playing song's name or cover was edited: show it here and on the lock screen. */
+  refreshInfo() {
+    const c = this.current, t = c && c.trackId && lib.tracks.get(c.trackId);
+    if (!t) return;
+    const art = (t.art || null) !== (c.artId || null);
+    if (!art && c.title === t.title && (c.artist || '') === (t.artist || '') && (c.album || '') === (t.album || '')) return;
+    Object.assign(c, { title: t.title, artist: t.artist, album: t.album, artId: t.art });
+    if (NATIVE && this.el.isNative && this.el.key) {
+      native.Audio.setNowPlaying({ key: this.el.key, title: t.title || '', artist: t.artist || '', artwork: native.artPath(t.art, artBlob) || null }).catch(() => {});
+      this.pushNeighbors();
+    } else this.updateMediaSession();
+    this.emit('track', c);
+    if (art) artURL(t.art, 'full').then((u) => { c.art = u; if (this.current === c) this.emit('track', c); });
+  }
+
   /** Songs were deleted from the library: take them out of the queue, and move on if one is playing. */
   dropDeleted(ids) {
     const gone = new Set(ids);
@@ -910,12 +999,9 @@ class Player extends EventTarget {
   nativeNow(i, src) {
     this.index = i;
     this.current = src;
-    this.listened = 0; this.lastT = null; this.counted = false; this.skips = null;
+    this.listened = 0; this.lastT = null; this.counted = false;
     this.wantPlaying = true;
-    const ytId = src.ytId || (src.trackId && (lib.tracks.get(src.trackId) || {}).ytId);
-    if (ytId && lib.settings.sponsorSkip) {
-      sponsorSegments(ytId).then((seg) => { if (this.current === src && seg.length) this.skips = seg; }).catch(() => {});
-    }
+    this.loadSkips(src);
     this.emit('track', src);
     this.emit('queue');
     this.emit('state');
@@ -923,26 +1009,47 @@ class Player extends EventTarget {
     this.prefetchNext();
     this.saveQueue();
     this.topUp();
-    if (src.isVideo && lib.settings.videoMode && this.npOpen && !document.hidden) this.switchElement(true);
+    if (!this.syncing && src.isVideo && lib.settings.videoMode && this.npOpen && !document.hidden) this.switchElement(true);
   }
 
   /** Back from the background: catch up with what the engine did meanwhile. */
-  nativeSync() {
+  async nativeSync() {
     if (this.el !== this.audio) return;
-    this.audio.sync().then(() => { this.emit('time'); this.emit('state'); }).catch(() => {});
+    this.syncing = true;
+    try {
+      const s = await this.audio.sync();
+      // paused or stopped from the lock screen or the car meanwhile
+      if (s.key && s.key === this.audio.key && typeof s.wantPlaying === 'boolean') this.wantPlaying = s.wantPlaying;
+    } catch { /* keep what we have */ } finally { this.syncing = false; }
+    this.emit('time');
+    this.emit('state');
   }
 
   // ------------------------------------------------------------ persistence
 
   saveQueue() {
     if (!this.queue.length) return;
-    const items = this.queue.filter((x) => x.type === 'track').slice(0, 1000);
     const cur = this.item;
-    const idx = cur && cur.type === 'track' ? items.indexOf(cur) : -1;
+    const own = !!cur && cur.type === 'track';
+    // where we are among the library songs (after a YouTube song: the one after it)
+    const at = this.queue.slice(0, Math.max(0, this.index)).filter((x) => x.type === 'track').length;
+    const from = Math.max(0, at - 200); // very long queues: the part around this song
+    const ids = this.queue.filter((x) => x.type === 'track').slice(from, from + 1200).map((x) => x.id);
     db.kvSet('queue', {
-      ids: items.map((x) => x.id), index: Math.max(0, idx),
-      pos: idx >= 0 ? this.el.currentTime || 0 : 0, context: this.context,
+      ids, index: Math.max(0, Math.min(at - from, ids.length - 1)),
+      pos: own ? this.el.currentTime || 0 : 0, context: this.context,
     });
+  }
+
+  /** The saved queue without songs that are gone: {ids, index, pos}. */
+  savedQueue(q) {
+    const out = { ids: [], index: 0, pos: 0 };
+    ((q && q.ids) || []).forEach((id, i) => {
+      if (i === (q.index || 0)) { out.index = out.ids.length; out.pos = lib.tracks.has(id) ? q.pos || 0 : 0; }
+      if (lib.tracks.has(id)) out.ids.push(id);
+    });
+    out.index = Math.max(0, Math.min(out.index, out.ids.length - 1));
+    return out;
   }
 
   /**
@@ -951,8 +1058,9 @@ class Player extends EventTarget {
    */
   adoptNative(s, q) {
     if (!s || !s.key || !s.tid || !lib.tracks.has(s.tid) || !media.fileOf(s.tid)) return false;
-    let ids = ((q && q.ids) || []).filter((id) => lib.tracks.has(id));
-    let i = q && ids[q.index] === s.tid ? q.index : ids.indexOf(s.tid);
+    const saved = this.savedQueue(q);
+    let ids = saved.ids;
+    let i = ids[saved.index] === s.tid ? saved.index : ids.indexOf(s.tid);
     if (i < 0) { ids = [s.tid]; i = 0; }
     this.context = (q && q.context) || '';
     this.queue = ids.map((id) => ({ type: 'track', id }));
@@ -964,6 +1072,7 @@ class Player extends EventTarget {
     this.audio.adopt(s);
     this.nativeNow(i, src);
     this.wantPlaying = !!s.wantPlaying;
+    this.pushNeighbors(); // the engine's list came from the page that is gone
     this.emit('time');
     this.emit('state');
     artURL(src.artId, 'full').then((u) => { src.art = u; if (this.current === src) this.emit('track', src); });
@@ -977,14 +1086,12 @@ class Player extends EventTarget {
       const s = await native.Audio.getState({ since: 1e9 }).catch(() => null);
       if (s && this.adoptNative(s, q)) { this.audio.seq = s.seq || 0; return; }
     }
-    if (!q || !q.ids || !q.ids.length) return;
-    const ids = q.ids.filter((id) => lib.tracks.has(id));
+    const { ids, index, pos } = this.savedQueue(q);
     if (!ids.length) return;
     this.context = q.context || '';
     this.queue = ids.map((id) => ({ type: 'track', id }));
     this.original = this.queue.slice();
-    const idx = Math.min(q.index || 0, this.queue.length - 1);
-    await this.load(idx, false, q.pos || 0);
+    await this.load(index, false, pos);
   }
 }
 

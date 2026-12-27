@@ -66,7 +66,7 @@ export function ytId(s) {
 }
 export const isYouTubeUrl = (s) => /(?:youtube\.com|youtu\.be)\//i.test(s || '');
 export const playlistId = (s) => ((s || '').match(/[?&]list=((?:PL|OL|UU|FL)[\w-]+)/) || [])[1] || null;
-export const isPlaylistUrl = (s) => !!playlistId(s) && (!/[?&]v=/.test(s || '') || /\/playlist\?/.test(s || ''));
+export const isPlaylistUrl = (s) => !!playlistId(s) && (!ytId(s) || /\/playlist\?/.test(s || ''));
 export function siteName(url) {
   const h = (url.match(/^https?:\/\/(?:www\.|m\.|vm\.|vt\.)?([^/]+)/i) || [])[1] || '';
   if (/youtu/.test(h)) return 'يوتيوب';
@@ -147,7 +147,7 @@ export async function playableURL(id, { video = false, onStatus } = {}) {
     ? { url: native.fileSrc(res.file, 'caches'), file: res.file, fileRoot: 'caches', filename: res.filename }
     : { url: URL.createObjectURL(res.blob), blob: res.blob, filename: res.filename };
   playCache.set(k, out);
-  if (playCache.size > 6) {
+  if (playCache.size > 8) {
     const [oldK, old] = playCache.entries().next().value;
     if (old.file) native.Files.remove({ path: old.file, root: old.fileRoot }).catch(() => {});
     else URL.revokeObjectURL(old.url);

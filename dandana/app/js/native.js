@@ -261,6 +261,7 @@ export class NativeMedia extends EventTarget {
     });
     for (const n of ['advanced', 'ended', 'looped', 'remote']) on(n, (d) => this.onLogged(d.type ? d : { ...d, type: n }));
     on('sleep', () => this.fire('nativesleep'));
+    on('skipped', () => this.fire('nativeskipped'));
     // After iOS restarted the page, the engine may still be playing: start from
     // where it is, without replaying events meant for the page that is gone.
     this.boot = Audio.getState({ since: 1e9 }).then((s) => { this.seq = Math.max(this.seq, s.seq || 0); return s; }, () => null);

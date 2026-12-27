@@ -680,7 +680,7 @@ export function radio(root) {
 
 function recItem(r) {
   const acts = [];
-  if (r.preview) acts.push(iconBtn('play', (e) => { e.stopPropagation(); player.playItems([{ type: 'preview', url: r.preview, title: r.title, artist: r.artist, cover: r.coverBig || r.cover }], 0, { context: 'مقطع تجريبي' }); }, 'استمع لمقطع', 'sm'));
+  if (r.preview) acts.push(iconBtn('play', (e) => { e.stopPropagation(); player.playItems([taste.previewItem(r)], 0, { context: 'مقطع تجريبي' }); }, 'استمع لمقطع', 'sm'));
   if (api.canSearch()) acts.push(iconBtn('download', (e) => { e.stopPropagation(); downloadRec(r); }, 'تحميل', 'sm'));
   return recRow(r, () => recMenu(r), h('div.row', acts));
 }
@@ -699,7 +699,7 @@ function recMenu(r) {
   const header = h('div.action-head', coverEl({ title: r.title, cover: r.cover }), h('div.grow', h('div.t.ellipsis', r.title), h('div.s.ellipsis', r.artist)));
   actionSheet([
     api.canSearch() ? { icon: 'play', label: 'شغّل كاملة من يوتيوب', fn: () => player.playItems([taste.recToItem(r)], 0, { context: 'على ذوقي' }) } : null,
-    r.preview ? { icon: 'note', label: 'استمع لمقطع 30 ثانية', fn: () => player.playItems([{ type: 'preview', url: r.preview, title: r.title, artist: r.artist, cover: r.coverBig || r.cover }]) } : null,
+    r.preview ? { icon: 'note', label: 'استمع لمقطع 30 ثانية', fn: () => player.playItems([taste.previewItem(r)]) } : null,
     api.canSearch() ? { icon: 'download', label: 'حمّلها لمكتبتي', fn: () => downloadRec(r) } : null,
     api.canSearch() ? { icon: 'queue', label: 'أضف لقائمة الانتظار', fn: () => { player.addToQueue(taste.recToItem(r)); toast('أُضيفت'); } } : null,
     !api.canSearch() ? { icon: 'info', label: 'للتحميل والتشغيل الكامل أضف مفتاح يوتيوب', fn: () => go('#/settings') } : null,
@@ -744,7 +744,9 @@ export function foryou(root) {
     if (cached && !force) draw(cached);
     if (!cached || force || Date.now() - cached.at > 6 * 3600e3) {
       if (!cached || force) { recBox.innerHTML = ''; recBox.append(h('div.spinner')); }
-      try { draw(await taste.recommend()); } catch (e) { if (!cached) { recBox.innerHTML = ''; recBox.append(h('p.muted', 'تعذّر جلب الاقتراحات: ' + e.message)); } }
+      try { draw(await taste.recommend()); } catch (e) {
+        if (cached) { draw(cached); if (force) toast('تعذّر التحديث: ' + e.message, { error: true }); } else { recBox.innerHTML = ''; recBox.append(h('p.muted', 'تعذّر جلب الاقتراحات: ' + e.message)); }
+      }
     }
   }
   load();
@@ -1269,8 +1271,10 @@ export function guide(root) {
     h('ul',
       h('li', 'الأغاني ملفات حقيقية في تطبيق «الملفات» ← على الـiPhone ← دندنة ← الأغاني. تقدر تنسخها أو تشاركها من هناك.'),
       h('li', 'أي أغنية تحطها في مجلد «دندنة» تنضاف للمكتبة وحدها لما تفتح التطبيق.'),
-      h('li', 'التشغيل يكمل وحده والشاشة مقفولة، وأزرار السيارة والسماعات (التالي/السابق/التقديم) تشتغل حتى لو التطبيق في الخلفية.')),
-    h('p', 'مهم: لو حذفت التطبيق نفسه تنحذف أغانيه معه. حدّث بتثبيت ملف IPA الجديد فوقه بدل الحذف.'),
+      h('li', 'التشغيل يكمل وحده والشاشة مقفولة، وأزرار السيارة والسماعات (التالي/السابق/التقديم) تشتغل حتى لو التطبيق في الخلفية.'),
+      h('li', 'في السيارة (CarPlay أو بلوتوث): شغّل أغنية من دندنة وافتح «قيد التشغيل» في شاشة السيارة. كلمات الأغنية وترجمتها تظهر هناك سطر بسطر (تقدر توقفها من الإعدادات).'),
+      h('li', 'باش أغانيك ما تضيعش أبداً: الإعدادات ← «نسخة دائمة من أغانيك» ← اختار مجلد (مثلاً في iCloud Drive). كل أغنية جديدة تنتسخ فيه وحدها.')),
+    h('p', 'مهم: حدّث بتثبيت ملف IPA الجديد فوق القديم بدون حذف. لو حذفت التطبيق، ثبّته واختار نفس مجلد النسخة وترجع أغانيك.'),
   ] : [
     h('h2', '١) تثبيت التطبيق على الآيفون'),
     h('ol',
@@ -1305,19 +1309,19 @@ export function guide(root) {
       h('div.btn-row', btn('download', 'خطوات الإعداد', ashellSetupSheet, 'primary')),
     ]),
 
-    h('h2', '٣ج) الكلمات بالذكاء الاصطناعي'),
-    h('p', 'لو الأغنية ما لها كلمات، الذكاء الاصطناعي يسمعها من ملفها ويكتب الكلمات متزامنة مع الصوت. تحتاج مفتاح مجاني واحد:'),
+    h('h2', '٣ج) كلمات الأغاني وترجمتها'),
+    h('p', 'دندنة تدوّر الكلمات في الإنترنت، ولو ما لقتهاش الذكاء الاصطناعي يسمع الأغنية من ملفها ويكتب الكلمات مع التوقيت. الأغاني الأجنبية تترجم للعربي تحت كل سطر. تحتاج مفتاح مجاني واحد للسماع:'),
     h('ul',
       h('li', 'Gemini: افتح ', h('code', 'aistudio.google.com/apikey'), ' ← Create API key ← انسخه.'),
       h('li', 'أو Groq: افتح ', h('code', 'console.groq.com/keys'), ' ← Create API Key ← انسخه (يبدأ بـ gsk_).')),
-    h('p', 'حطه في الإعدادات ← «الذكاء الاصطناعي» ← حفظ واختبار. بعدها افتح الكلمات لأي أغنية، أو اضغط «اكتب كلمات كل الأغاني».'),
+    h('p', 'حطه في الإعدادات ← «كلمات الأغاني وترجمتها» ← حفظ واختبار. بعدها الكلمات تتجهز وحدها للأغنية اللي تسمعها واللي بعدها، أو اضغط «جهّز كل المكتبة» مرة وحدة.'),
 
     h('h2', '٣د) Claude — يرتب ويختار ويشرح'),
     h('p', 'Claude (من Anthropic) يشتغل بمفتاحك انت، ويقدر:'),
     h('ul',
       h('li', 'يرتب أسماء الأغاني المخربطة: «مكتبتي» ← زر «رتّب الأسماء». يوريك التصحيحات وانت تختار شن يتحفظ.'),
       h('li', 'يسوّي قائمة من كلامك: «مكتبتي» ← «القوائم» ← «قائمة بالكلام» (مثلاً: أغاني هادية للسواقة بالليل).'),
-      h('li', 'يترجم ويشرح الكلمات: افتح الكلمات في المشغّل ← «✨ ترجمة وشرح».'),
+      h('li', 'يترجم الأغاني الأجنبية وحده تحت كل سطر، ويشرح معنى الأغنية: افتح الكلمات في المشغّل ← «✨ اشرح الأغنية».'),
       h('li', 'يقترح أغاني جديدة على ذوقك: «على ذوقي» ← «اسأل Claude».')),
     h('p', 'المفتاح: افتح ', h('code', 'platform.claude.com'), ' ← سجّل ← Billing (اشحن رصيد) ← API Keys ← Create Key ← انسخه (يبدأ بـ sk-ant-). حطه في الإعدادات ← «Claude» ← حفظ واختبار. الاستعمال مدفوع من الرصيد هذا، منفصل عن اشتراك تطبيق Claude. Claude ما يسمعش الصوت، فكتابة الكلمات من الأغنية تبقى على Gemini أو Groq.'),
 

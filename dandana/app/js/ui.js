@@ -16,7 +16,10 @@ import {
   fmtTime, fmtCount, songsCount, $,
 } from './util.js';
 
-export const go = (hash) => { location.hash = hash; };
+export const go = (hash) => {
+  if (location.hash === hash) window.dispatchEvent(new Event('samepage')); // the player may be covering it
+  location.hash = hash;
+};
 
 export function isCurrentTrack(id) {
   return player.current && player.current.trackId === id;
@@ -186,7 +189,7 @@ export function similarSheet(t) {
           const items = await taste.artistTop(t.artist, 20);
           body.innerHTML = '';
           body.append(h('p.muted', { style: { fontSize: '13px', marginBottom: '8px' } }, 'مقاطع تجريبية (30 ثانية). أضف مفتاح يوتيوب في الإعدادات لتشغيل الأغاني كاملة وتحميلها.'));
-          rows = items.map((r) => recRow(r, () => { close(); player.playItems([{ type: 'preview', url: r.preview, title: r.title, artist: r.artist, cover: r.coverBig || r.cover }]); }));
+          rows = items.map((r) => recRow(r, () => { close(); player.playItems([taste.previewItem(r)]); }));
         } else {
           body.innerHTML = '';
           body.append(h('p.muted', 'أضف اسم الفنان لهذه الأغنية لنقدر نقترح لك أغاني مشابهة.'));
@@ -238,13 +241,15 @@ export function ytSheet(it) {
     if (isYT) {
       preview = h('div.preview', h('img', { src: thumb, alt: '' }), h('div.playov', h('span', ic('play'))));
       preview.addEventListener('click', () => {
+        // YouTube's embedded player refuses pages inside an iPhone app ("Error 153")
+        if (native.isIOS) { window.open(`https://www.youtube.com/watch?v=${vid}`, '_blank'); return; }
         preview.innerHTML = '';
         player.pause();
         preview.append(h('iframe', {
           src: `https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&playsinline=1&rel=0`,
           allow: 'autoplay; encrypted-media; picture-in-picture', allowfullscreen: true,
         }));
-      }, { once: true });
+      }, { once: !native.isIOS });
     } else if (thumb) {
       preview = h('div.preview', h('img', { src: thumb, alt: '' }));
     }
@@ -417,7 +422,7 @@ export function stationInfoSheet(station, now) {
       box.innerHTML = '';
       const tags = (st.tags || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 8);
       const row = (iconName, label, value) => value ? h('div.st-row', ic(iconName), h('span.muted', label), h('b', String(value))) : null;
-      box.append(
+      box.append(...[
         h('div.st-head', coverEl({ name: st.name, artUrl: st.favicon }, { eager: true }),
           h('div.grow', h('h3', st.name), h('div.muted', [st.country, st.state].filter(Boolean).join(' · ') || 'راديو'))),
         now && now.song ? h('div.st-now', h('span.live', 'الآن'), h('b', now.song)) : null,
@@ -430,7 +435,7 @@ export function stationInfoSheet(station, now) {
           row('check', 'آخر فحص للبث', st.lastcheckok === 1 ? 'شغّال ✓' : st.lastcheckok === 0 ? 'متوقف' : null),
           now && now.listeners ? row('user', 'يستمع الآن', now.listeners) : null),
         st.homepage ? h('div.btn-row', btn('link', 'موقع المحطة', () => window.open(st.homepage, '_blank'), 'primary')) : null,
-      );
+      ].filter(Boolean));
     };
     draw(station);
     radioApi.stationDetails(station).then(draw);

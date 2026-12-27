@@ -120,6 +120,7 @@ export async function recommend({ limit = 40 } = {}) {
     seen.add(r.dzId); seen.add(key);
     out.push(r);
   };
+  let failed = 0, why = null;
   await Promise.all(seeds.map(async (s) => {
     try {
       const a = await dzArtist(s.name);
@@ -133,9 +134,12 @@ export async function recommend({ limit = 40 } = {}) {
         for (const tr of shuffle(tt).slice(0, 2)) add(tr, `لأنك تحب ${s.name}`);
       }));
     } catch (e) {
+      failed++; why = e;
       console.warn('recs', s.name, e);
     }
   }));
+  // no connection: keep the suggestions we had
+  if (seeds.length && failed === seeds.length) throw new Error(navigator.onLine === false ? 'ما فيش إنترنت' : (why && why.message) || 'الخدمة ما ردّتش');
   lastRecs = { items: shuffle(out).slice(0, limit), artists: [...newArtists.values()].slice(0, 12), seeds: seeds.map((s) => s.name), at: Date.now() };
   db.kvSet('lastRecs', lastRecs);
   return lastRecs;
@@ -151,6 +155,17 @@ export async function artistTop(name, n = 20) {
   if (!a) return [];
   const idx = libraryIndex();
   return (await dzTop(a.id, n)).map((tr) => ({ ...recFrom(tr, ''), inLibrary: idx.has(norm(tr.title_short || tr.title)) }));
+}
+
+/** 30-second preview as a queue item. Deezer's links stop working after 15 minutes, so an old one is asked for again. */
+export function previewItem(r) {
+  const refresh = async () => {
+    const exp = +((r.preview || '').match(/[?&~]?exp=(\d+)/) || [])[1] || 0;
+    if (!r.dzId || (exp && exp * 1000 > Date.now() + 20e3)) return r.preview;
+    try { r.preview = (await dz('/track/' + r.dzId)).preview || r.preview; } catch { /* try the old one */ }
+    return r.preview;
+  };
+  return { type: 'preview', url: r.preview, refresh, title: r.title, artist: r.artist, cover: r.coverBig || r.cover };
 }
 
 // ---------------------------------------------------------------- radios
@@ -169,21 +184,25 @@ export function tasteRadio() {
     if (c && c.items) recs = shuffle(c.items);
     recommend().then((r) => { recs = shuffle(r.items); recPos = 0; }).catch(() => {});
   }
-  let reshuffles = 0;
+  let since = 0; // songs of yours since the last new one
   const batch = (n) => {
     const b = [];
+    let reshuffles = 0;
     if (!order.length) {
       while (b.length < n && recPos < recs.length) b.push(recToItem(recs[recPos++]));
       return b;
     }
     while (b.length < n) {
-      if (mix && recs.length && (b.length + pos) % 4 === 3 && recPos < recs.length) b.push(recToItem(recs[recPos++]));
+      if (mix && since >= 3 && recPos < recs.length) { b.push(recToItem(recs[recPos++])); since = 0; continue; }
       if (pos >= order.length) {
-        if (++reshuffles > 50) break;
         order.splice(0, order.length, ...tasteOrder());
         pos = 0;
+        if (!order.length || ++reshuffles > n) break;
       }
-      b.push({ type: 'track', id: order[pos++].id });
+      const { id } = order[pos++];
+      if (!lib.tracks.has(id)) continue; // deleted since
+      b.push({ type: 'track', id });
+      since++;
     }
     return b;
   };

@@ -195,10 +195,12 @@ async function pull(link, onProgress, signal) {
 }
 
 /** iPhone app: straight from the server into a file (nothing held in memory). */
-async function pullToFile(link, dest, onProgress, signal) {
+async function pullToFile(link, dest, ext, onProgress, signal) {
   const dir = (dest && dest.dir) || 'stream';
   const root = (dest && dest.root) || 'caches';
-  const rel = `${dir}/.part-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  // played straight from here: the type of a file is told by its extension
+  const type = dir === 'stream' || dir === 'reels' ? '.' + ext : '';
+  const rel = `${dir}/.part-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}${type}`;
   try {
     const f = await native.download(link, rel, { root, onProgress, signal });
     return { ...f, root };
@@ -236,7 +238,8 @@ export async function download(url, opts = {}, signal) {
       opts.onStatus && opts.onStatus('ينقل للآيفون…');
       const prog = (got, total) => opts.onProgress && opts.onProgress(total ? got / total : null, got);
       if (native.isNative) {
-        const f = await pullToFile(res.url, opts.dest, prog, signal);
+        const ext = ((res.filename || '').match(/\.(mp3|m4a|mp4|wav|mov)$/i) || [])[1] || (opts.kind === 'video' ? 'mp4' : 'mp3');
+        const f = await pullToFile(res.url, opts.dest, ext.toLowerCase(), prog, signal);
         note(base, true);
         return { file: f.path, root: f.root, size: f.size, mime: f.mime, filename: res.filename || f.filename || '', server: host };
       }

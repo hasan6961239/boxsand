@@ -294,8 +294,17 @@ export function reelsView(root) {
         if (i >= items.length - 3) more();
         return;
       }
-      // the free servers could not fetch this clip: YouTube's player, muted so it starts on its own
+      // the free servers could not fetch this clip
       video.removeAttribute('src');
+      if (native.isIOS) {
+        // YouTube's embedded player refuses pages inside an iPhone app ("Error 153")
+        frame = h('div.reel-frame.reel-miss', h('p', 'هذا المقطع ما قدرناش نجيبوه توّا.'),
+          btn('link', 'افتحه في يوتيوب', () => window.open(`https://www.youtube.com/shorts/${it.id}`, '_blank'), 'primary'));
+        slide._media.append(frame);
+        if (i >= items.length - 3) more();
+        return;
+      }
+      // YouTube's player, muted so it starts on its own
       const q = new URLSearchParams({
         autoplay: '1', mute: '1', playsinline: '1', controls: '1', loop: '1',
         playlist: it.id, rel: '0', enablejsapi: '1', modestbranding: '1', origin: location.origin,

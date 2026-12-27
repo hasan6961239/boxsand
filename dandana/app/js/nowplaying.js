@@ -34,6 +34,7 @@ export function initPlayerUI() {
   player.addEventListener('buffering', (e) => mini.classList.toggle('buffering', e.detail));
   player.addEventListener('meta', () => showNow());
   lib.on('tracks', () => refreshLike());
+  window.addEventListener('samepage', dismissNP);
   window.addEventListener('popstate', () => { if (np.classList.contains('open') && !history.state?.np) closeNP(true); });
 }
 
@@ -317,7 +318,7 @@ async function renderLyrics(force) {
   lyr = null; lastLine = -1;
   if (!force) { nPanel.innerHTML = ''; nPanel.append(h('div.spinner')); }
   const data = c.live ? null : await getLyrics({ trackId: c.trackId, title: c.title, artist: c.artist, duration: c.duration || player.el.duration });
-  if (player.current !== c || panel !== 'lyrics') return;
+  if (player.current !== c || panel !== 'lyrics') { if (lyrFor === c) lyrFor = null; return; }
   const t = c.trackId && lib.tracks.get(c.trackId);
   if (!data) {
     if (t && ai.hasAI() && lib.settings.aiAuto && !t.aiNoLyrics) { writeWithAI(c); return; }
@@ -363,7 +364,7 @@ function lyricsFoot(c, t, data, lines, saved) {
 }
 
 function needTrKey() {
-  toast('الترجمة تحتاج مفتاح Claude (أو Gemini)', { action: { label: 'الإعدادات', fn: () => { closeNP(); go('#/settings'); } }, ms: 5000 });
+  toast('الترجمة تحتاج مفتاح Claude (أو Gemini)', { action: { label: 'الإعدادات', fn: () => { dismissNP(); go('#/settings'); } }, ms: 5000 });
 }
 
 const trFailed = new Set(); // don't try again on every opening
@@ -387,7 +388,7 @@ async function translateHere(c, data, asked = false) {
 function aiButton(c) {
   if (!ai.hasAI()) {
     return h('div', h('p', { style: { marginTop: '6px' } }, 'تقدر الذكاء الاصطناعي يسمع الأغنية ويكتب كلماتها — يحتاج مفتاح مجاني (Gemini أو Groq).'),
-      h('button.btn.primary', { onclick: () => { closeNP(); go('#/settings'); } }, 'أضف مفتاح الذكاء الاصطناعي'));
+      h('button.btn.primary', { onclick: () => { dismissNP(); go('#/settings'); } }, 'أضف مفتاح الذكاء الاصطناعي'));
   }
   return h('button.btn.primary', { onclick: () => writeWithAI(c) }, '✨ اكتب الكلمات بالذكاء الاصطناعي');
 }
@@ -400,9 +401,9 @@ async function writeWithAI(c, known = '') {
   try {
     await ai.transcribe(c.trackId, (s) => { status.textContent = s; }, { known });
     trFailed.delete(c.trackId);
-    if (player.current === c && panel === 'lyrics') renderLyrics(true);
+    if (player.current === c && panel === 'lyrics') renderLyrics(true); else if (lyrFor === c) lyrFor = null;
   } catch (e) {
-    if (player.current !== c || panel !== 'lyrics') return;
+    if (player.current !== c || panel !== 'lyrics') { if (lyrFor === c) lyrFor = null; return; }
     if (lyricsOf(lib.tracks.get(c.trackId))) { toast(e.message, { error: true, ms: 5000 }); renderLyrics(true); return; } // the words we had are still there
     nPanel.innerHTML = '';
     nPanel.append(h('div.empty', ic('mic'), h('h3', 'ما قدرت نكتب الكلمات'), h('p', e.message),
@@ -435,6 +436,7 @@ function itemInfo(it) {
 }
 
 function renderQueue() {
+  lyrFor = null; lyr = null; // the panel no longer holds the lyrics
   nPanel.innerHTML = '';
   const box = h('div.qlist');
   const q = player.queue;
@@ -444,8 +446,8 @@ function renderQueue() {
       coverEl({ title: inf.title, art: inf.art, artUrl: inf.artUrl }),
       h('div.meta', h('div.t', inf.title), h('div.s', inf.isNew ? h('span.badge-new', 'جديد') : null, h('span.ellipsis', inf.artist || ''))));
     if (i > player.index) {
+      if (i > player.index + 1) row.append(iconBtn('arrowUp', (e) => { e.stopPropagation(); player.move(i, i - 1); }, 'لأعلى', 'sm'));
       row.append(
-        iconBtn('arrowUp', (e) => { e.stopPropagation(); player.move(i, i - 1); }, 'لأعلى', 'sm'),
         iconBtn('close', (e) => { e.stopPropagation(); player.removeAt(i); }, 'إزالة', 'sm'));
     }
     row.addEventListener('click', () => player.load(i, true));

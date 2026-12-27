@@ -74,6 +74,13 @@ export async function blob(id, type = '') {
   return rec ? rec.blob : null;
 }
 
+/** For reading parts of the file (its tags) without loading all of it. */
+export async function parts(t) {
+  if (!native.isNative) return blob(t.id);
+  const f = files.get(t.id);
+  return f && t.size ? native.fileBlob(f, t.size, '') : null;
+}
+
 /** A URL a media element can play. revoke() it when done (no-op for files). */
 export async function url(id) {
   if (native.isNative) {
