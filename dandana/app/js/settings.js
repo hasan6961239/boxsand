@@ -11,6 +11,7 @@ import * as prep from './lyricsprep.js';
 import * as claude from './claude.js';
 import * as covers from './covers.js';
 import { GROUPS, all, feature } from './features.js';
+import { ICONS, thumb } from './appicons.js';
 import { fixNamesFlow } from './claudeui.js';
 import { VERSION } from './version.js';
 import { player } from './player.js';
@@ -24,7 +25,7 @@ const PAGES = [
   ['lyrics', 'الكلمات والترجمة', 'تتجهز وحدها، وتترجم', 'mic', lyricsPage],
   ['songs', 'أغانيك', 'المجلد، النسخة، الأسماء، المساحة', 'folder', songsPage],
   ['download', 'التنزيل', 'الجودة وطرق التنزيل', 'download', downloadPage],
-  ['look', 'الشكل', 'الثيمات والألوان', 'palette', lookPage],
+  ['look', 'الشكل', 'الثيمات، وأيقونة التطبيق', 'palette', lookPage],
   ['keys', 'المفاتيح', 'يوتيوب، Gemini، Groq، Claude', 'key', keysPage],
   ['dev', 'خيارات المطوّر', 'شغّل واطفي أي ميزة', 'sliders', devPage],
   ['about', 'حول دندنة', `الإصدار ${VERSION}`, 'info', aboutPage],
@@ -154,6 +155,27 @@ function downloadPage(p) {
 
 function lookPage(p) {
   p.append(h('div.set-group', h('div.set-pad', themes.picker())));
+  if (native.isIOS) p.append(...group('أيقونة التطبيق', iconPicker()));
+}
+
+/** The app's icon on the Home Screen. iOS shows its own message after each change. */
+function iconPicker() {
+  const box = h('div.set-pad.icons-pick', h('div.spinner'));
+  (async () => {
+    let now = '', inside = [];
+    try { ({ name: now, names: inside } = await native.Files.getIcon()); } catch { /* an older app */ }
+    if (!inside || !inside.length) { box.replaceChildren(h('p.muted', 'تغيير الأيقونة مش متاح في هذي النسخة')); return; }
+    const tile = (id, name) => h('button.icon-tile' + (id === now ? '.on' : ''), { 'data-icon': id, 'aria-label': name, 'aria-pressed': String(id === now), onclick: async () => {
+      if (id === now) return;
+      try { await native.Files.setIcon({ name: id }); } catch (e) { toast('الأيقونة ما تبدّلتش: ' + e.message, { error: true }); return; }
+      now = id;
+      for (const b of box.querySelectorAll('.icon-tile')) { const on = b.dataset.icon === id; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+    } }, h('img', { src: thumb(id), alt: '', loading: 'lazy', decoding: 'async' }), h('small', name));
+    box.replaceChildren(
+      h('div.icon-grid', tile('', 'الأصلية')),
+      ...ICONS.flatMap((c) => { const has = c.icons.filter(([id]) => inside.includes(id)); return has.length ? [h('b.icon-cat', c.name), h('div.icon-grid', has.map(([id, name]) => tile(id, name)))] : []; }));
+  })();
+  return box;
 }
 
 /** Four keys, one button. A key that came with the app is never shown. */

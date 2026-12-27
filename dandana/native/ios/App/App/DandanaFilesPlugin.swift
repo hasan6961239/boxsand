@@ -32,7 +32,9 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
         CAPPluginMethod(name: "copyIn", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeFolder", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "takeOpenUrl", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "nativeLog", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "nativeLog", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getIcon", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setIcon", returnType: CAPPluginReturnPromise)
     ]
 
     private let fm = FileManager.default
@@ -110,6 +112,29 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
             }
             self.launchTaken = true
             call.resolve(["url": u?.absoluteString ?? NSNull()])
+        }
+    }
+
+    // MARK: - the app's icon
+
+    /// {name: "" for the first icon, else the id; names: every id inside the app}
+    @objc func getIcon(_ call: CAPPluginCall) {
+        let icons = (Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any])?["CFBundleAlternateIcons"] as? [String: Any] ?? [:]
+        let ids = icons.keys.filter { $0.hasPrefix("Icon-") }.map { String($0.dropFirst(5)) }.sorted()
+        DispatchQueue.main.async {
+            let now = UIApplication.shared.alternateIconName ?? ""
+            call.resolve(["name": now.hasPrefix("Icon-") ? String(now.dropFirst(5)) : "", "names": UIApplication.shared.supportsAlternateIcons ? ids : []])
+        }
+    }
+
+    /// name: an id from getIcon, or "" for the first icon.
+    @objc func setIcon(_ call: CAPPluginCall) {
+        let id = call.getString("name") ?? ""
+        DispatchQueue.main.async {
+            guard UIApplication.shared.supportsAlternateIcons else { return call.reject("unsupported") }
+            UIApplication.shared.setAlternateIconName(id.isEmpty ? nil : "Icon-" + id) { error in
+                if let e = error { call.reject(e.localizedDescription) } else { call.resolve() }
+            }
         }
     }
 
