@@ -806,7 +806,7 @@ class Player extends EventTarget {
 
   /**
    * Car/headphone buttons. 'tracks' (default): next/previous song. 'seek':
-   * fast-forward/rewind 15 s — some car screens use these to move along the
+   * fast-forward/rewind 10 s — some car screens use these to move along the
    * song, but on iOS they then replace next/previous on the lock screen.
    */
   applyCarButtons() {
@@ -817,8 +817,8 @@ class Player extends EventTarget {
     if (!MS) return;
     const seek = lib.settings.carButtons === 'seek';
     const set = (a, fn) => { try { navigator.mediaSession.setActionHandler(a, fn); } catch { /* unsupported */ } };
-    set('seekforward', seek ? (d) => this.seek((this.el.currentTime || 0) + ((d && d.seekOffset) || 15)) : null);
-    set('seekbackward', seek ? (d) => this.seek((this.el.currentTime || 0) - ((d && d.seekOffset) || 15)) : null);
+    set('seekforward', seek ? (d) => this.seek((this.el.currentTime || 0) + ((d && d.seekOffset) || 10)) : null);
+    set('seekbackward', seek ? (d) => this.seek((this.el.currentTime || 0) - ((d && d.seekOffset) || 10)) : null);
   }
 
   updateMediaSession() {

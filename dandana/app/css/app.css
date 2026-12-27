@@ -138,7 +138,7 @@ body.reels-mode #tabs a.on { color: #fff; }
 .btn.sm { height: 34px; padding: 0 13px; font-size: 13.5px; border-radius: 17px; }
 .btn.sm .ic { width: 17px; height: 17px; }
 .btn[disabled] { opacity: .45; pointer-events: none; }
-.btn-row { display: flex; gap: 10px; margin: 6px 0 14px; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0 14px; }
 .btn-row .btn { flex: 1; }
 
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 16px 4px; margin: 0 -16px; scrollbar-width: none; }

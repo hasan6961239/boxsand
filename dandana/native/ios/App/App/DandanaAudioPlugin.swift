@@ -342,7 +342,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// carLyrics: the line being sung on the car and lock screen.
-    /// carButtons: "tracks" (next/previous) or "seek" (15 seconds forward/back).
+    /// carButtons: "tracks" (next/previous) or "seek" (10 seconds forward/back).
     /// voiceFirst: a play command from outside waits while another app talks.
     @objc func setOptions(_ call: CAPPluginCall) {
         let lyrics = call.getBool("carLyrics")
@@ -691,8 +691,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         cc.seekForwardCommand.addTarget { [weak self] e in self?.scan(e, by: 5) ?? .commandFailed }
         cc.seekBackwardCommand.addTarget { [weak self] e in self?.scan(e, by: -5) ?? .commandFailed }
-        cc.skipForwardCommand.preferredIntervals = [15]
-        cc.skipBackwardCommand.preferredIntervals = [15]
+        cc.skipForwardCommand.preferredIntervals = [10]
+        cc.skipBackwardCommand.preferredIntervals = [10]
         cc.skipForwardCommand.isEnabled = false
         cc.skipBackwardCommand.isEnabled = false
         cc.skipForwardCommand.addTarget { [weak self] e in self?.skip(e, 1) ?? .commandFailed }
@@ -767,7 +767,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private func skip(_ e: MPRemoteCommandEvent, _ sign: Double) -> MPRemoteCommandHandlerStatus {
         guard current != nil, current?.live != true else { return .commandFailed }
         let by = (e as? MPSkipIntervalCommandEvent)?.interval ?? 15
-        doSeek(currentTime + sign * (by > 0 ? by : 15))
+        doSeek(currentTime + sign * (by > 0 ? by : 10))
         return .success
     }
 
