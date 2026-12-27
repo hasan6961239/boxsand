@@ -84,7 +84,7 @@ function row(key, { fresh } = {}) {
 // ---------------------------------------------------------------- pages
 
 function carPage(p) {
-  p.append(...group(null, row('carButtons'), row('voiceFirst'), row('quietVoice'), row('carLyrics'), row('carWidget')));
+  p.append(...group(null, row('carButtons'), row('voiceFirst'), row('quietVoice'), row('carLyrics'), row('carWidget'), row('widgetLyrics')));
   if (native.isIOS) p.append(h('p.set-note', 'الودجت: إعدادات الآيفون ← عام ← CarPlay ← سيارتك ← «الأدوات» ← دندنة. يبي iOS 26 أو أحدث.'));
 }
 

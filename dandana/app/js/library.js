@@ -83,6 +83,7 @@ export const DEFAULTS = {
   npSleep: true,
   npSpeed: true,
   carWidget: true,
+  widgetLyrics: true,
   crossfade: false,
   crossfadeSec: 5,
   quietVoice: false,

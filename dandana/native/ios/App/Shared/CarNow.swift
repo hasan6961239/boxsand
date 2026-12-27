@@ -50,29 +50,44 @@ struct CarEntry: TimelineEntry {
 }
 
 extension CarNow {
-    /// A line shows a moment early, like on the lock screen.
-    private static let lead = 0.35
+    /// A line shows a moment early: drawing it takes iOS a moment. The app asks for
+    /// a new drawing with the same lead, so the new line is already the one to show.
+    static let lead = 0.6
+    /// Lines handed over ahead of time. The app asks again with every line; these are
+    /// for when it can't. More would only slow the drawing down (iOS draws them all first).
+    private static let ahead = 12
 
-    private func index(at t: Double) -> Int {
-        (lines.firstIndex { $0.t > t + Self.lead } ?? lines.count) - 1
+    private func index(at t: Double) -> Int { Self.index(lines.map(\.t), at: t) }
+
+    /// Which of the lines (their times) shows at `t`; -1 before the first.
+    static func index(_ times: [Double], at t: Double) -> Int {
+        (times.firstIndex { $0 > t + lead } ?? times.count) - 1
     }
 
     private func entry(_ date: Date, _ i: Int) -> CarEntry {
         let l = lines.indices.contains(i) ? lines[i] : nil
-        return CarEntry(date: date, title: title, artist: artist, line: l?.text ?? "", sub: l?.sub ?? "", playing: playing, art: art)
+        return CarEntry(date: date, title: title, artist: artist, line: l?.text ?? "", sub: l?.sub ?? "", playing: playing,
+                        art: (l?.text ?? "").isEmpty ? art : nil) // the cover only shows without words
     }
 
-    /// One entry now, and one for every line still to be sung.
+    /// One entry now, and one for each of the next lines.
     func entries(from now: Date) -> [CarEntry] {
         let pos = position(at: now)
         let first = index(at: pos)
         var out = [entry(now, first)]
         guard playing, rate > 0 else { return out }
-        for i in lines.indices where i > first {
+        for i in lines.indices where i > first && out.count <= Self.ahead {
             let wait = (lines[i].t - Self.lead - pos) / rate
             if wait > 0 { out.append(entry(now.addingTimeInterval(wait), i)) }
         }
-        return Array(out.prefix(300))
+        return out
+    }
+
+    /// When to ask again if the app doesn't say so: after the last line handed over.
+    func renew(from now: Date, _ entries: [CarEntry]) -> Date? {
+        guard let stop = end(from: now) else { return nil }
+        guard entries.count > Self.ahead, let last = entries.last?.date else { return stop.addingTimeInterval(3) }
+        return Swift.min(last.addingTimeInterval(2), stop.addingTimeInterval(3))
     }
 
     /// When the song is over (nil: paused, or radio).

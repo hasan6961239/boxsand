@@ -128,7 +128,7 @@ async function boot() {
   lib.on('settings', (k) => {
     if (k === 'theme' || k === 'accent') themes.apply();
     if (/^tab[DR]/.test(k)) showTabs();
-    if (/^(car|voiceFirst|quietVoice|crossfade)/.test(k)) player.applyCarButtons();
+    if (/^(car|widget|voiceFirst|quietVoice|crossfade)/.test(k)) player.applyCarButtons();
   });
   showTabs();
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (lib.settings.theme === 'auto') themes.apply(); });

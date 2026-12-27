@@ -165,6 +165,13 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private var widgetSeen = ""
     private var widgetStart: Double = 0
     private var widgetArt: (key: String, data: Data?)?
+    private var widgetLyrics = true
+    private var widgetLine = -1
+    private var widgetLineWork: DispatchWorkItem?
+    private var widgetReloaded = Date.distantPast
+    private var widgetReloads = 0
+    /// Redraws asked for since the widget last came for the song: many, and nobody has added it.
+    private var widgetMisses = 0
     /// One song into the next: how many seconds they share (0: off), and the song on its way out.
     private var crossfade: Double = 0
     private var tail: AVPlayer?
@@ -188,6 +195,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         configureSession()
         setupPlayer()
         setupRemote()
+        CarServer.shared.onAsk = { [weak self] in self?.widgetMisses = 0 }
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(onInterruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         nc.addObserver(self, selector: #selector(onRouteChange(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
@@ -359,7 +367,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     /// carLyrics: the line being sung on the car and lock screen.
     /// carButtons: "tracks" (next/previous) or "seek" (10 seconds forward/back).
     /// voiceFirst: a play command from outside waits while another app talks.
-    /// carWidget: the widget shows the song.
+    /// carWidget: the widget shows the song. widgetLyrics: and the line being sung.
     /// crossfade: seconds one song and the next share (0: off).
     /// quietVoice: silence goes on playing during a voice note.
     @objc func setOptions(_ call: CAPPluginCall) {
@@ -367,6 +375,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         let buttons = call.getString("carButtons")
         let voice = call.getBool("voiceFirst")
         let widget = call.getBool("carWidget")
+        let words = call.getBool("widgetLyrics")
         let fade = call.getDouble("crossfade")
         let hush = call.getBool("quietVoice")
         DispatchQueue.main.async {
@@ -375,6 +384,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             if let l = lyrics { self.carLyrics = l }
             if let v = voice { self.voiceFirst = v }
             if let w = widget, w != self.widgetOn { self.widgetOn = w; self.updateWidget(force: true) }
+            if let w = words, w != self.widgetLyrics { self.widgetLyrics = w; self.updateWidget(force: true) }
             if let b = buttons { self.seekButtons = b == "seek" }
             self.updateCommands()
             if self.current != nil { self.updateNowPlaying(); self.saveLast() }
@@ -588,6 +598,11 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             if i != lineIndex {
                 lineIndex = i
                 if carLyrics { updateNowPlaying() }
+            }
+            let w = CarNow.index(lines.map(\.time), at: t)
+            if w != widgetLine {
+                widgetLine = w
+                if player.timeControlStatus == .playing { widgetNewLine() }
             }
         }
         if let at = sleepAt, Date() >= at {
@@ -934,6 +949,25 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
     }
 
+    /// Another line is sung. iOS doesn't keep to a list of lines a few seconds apart
+    /// (Apple: "at least about 5 minutes"), so the widget is drawn again for each one,
+    /// which costs nothing while دندنة is the app that plays (Apple: "Keeping a widget
+    /// up to date"). Lines close together share one drawing.
+    private func widgetNewLine() {
+        guard widgetOn, widgetLyrics, widgetLineWork == nil else { return }
+        let since = Date().timeIntervalSince(widgetReloaded)
+        // nobody came for the last ones: the widget isn't there. Look again now and then.
+        if widgetMisses >= 8 && since < 20 { return }
+        if since >= 1.5 { return updateWidget(force: true) }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.widgetLineWork = nil
+            if self.wantPlaying { self.updateWidget(force: true) }
+        }
+        widgetLineWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 - since, execute: w)
+    }
+
     /// Hands the song to the widget; tells iOS to redraw it only when what it shows is different.
     private func updateWidget(force: Bool = false, done: (() -> Void)? = nil) {
         let n = widgetState()
@@ -944,6 +978,9 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         if !force && seen == widgetSeen && abs(start - widgetStart) < 0.7 { done?(); return }
         widgetSeen = seen
         widgetStart = start
+        widgetReloaded = Date()
+        widgetReloads += 1
+        widgetMisses += 1
         guard let data = try? JSONEncoder().encode(n) else { done?(); return }
         // stay awake long enough for the widget to come and ask, also when paused
         let app = UIApplication.shared
@@ -968,11 +1005,12 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         n.title = nowOverride?.title ?? c.title
         n.artist = nowOverride.map { $0.artist.isEmpty ? c.title : $0.artist } ?? c.artist
         n.live = c.live
-        n.playing = wantPlaying
-        n.rate = wantPlaying && player.timeControlStatus == .playing ? Double(player.rate) : 0
+        // a call or a voice note has stopped the music: the play button shows meanwhile
+        n.playing = wantPlaying && !interruptedWhilePlaying
+        n.rate = n.playing && player.timeControlStatus == .playing ? Double(player.rate) : 0
         n.duration = c.live ? 0 : duration
         n.position = pendingSeek > 0.5 ? pendingSeek : currentTime
-        if carLyrics && !c.live { n.lines = lines.map { CarNow.Line(t: $0.time, text: $0.text, sub: $0.sub) } }
+        if widgetLyrics && !c.live { n.lines = lines.map { CarNow.Line(t: $0.time, text: $0.text, sub: $0.sub) } }
         if let img = artImage, let key = artKey {
             if widgetArt?.key != key {
                 let small = img.preparingThumbnail(of: CGSize(width: 140, height: 140 * img.size.height / max(1, img.size.width)))
@@ -1016,6 +1054,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let n = await CarLink.fetch() else { return call.reject("the widget gets no answer") }
             let list = n.entries(from: Date())
             call.resolve([
+                "reloads": self.widgetReloads,
                 "title": n.title, "playing": n.playing, "position": n.position(at: Date()), "art": n.art?.count ?? 0,
                 "lines": list.map { ["in": $0.date.timeIntervalSinceNow, "text": $0.line, "sub": $0.sub] as [String: Any] }
             ])
@@ -1038,7 +1077,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             let d: [String: Any] = [
                 "current": c.saved, "upcoming": self.upcoming.prefix(40).map(\.saved), "history": self.history.suffix(10).map(\.saved),
                 "loop": self.loopSingle, "repeatOne": self.repeatOne, "rate": Double(self.rate),
-                "carLyrics": self.carLyrics, "seekButtons": self.seekButtons, "voiceFirst": self.voiceFirst, "carWidget": self.widgetOn
+                "carLyrics": self.carLyrics, "seekButtons": self.seekButtons, "voiceFirst": self.voiceFirst, "carWidget": self.widgetOn, "widgetLyrics": self.widgetLyrics,
+                "crossfade": self.crossfade, "quietVoice": self.quietVoice
             ]
             guard let data = try? JSONSerialization.data(withJSONObject: d) else { return }
             DispatchQueue.global(qos: .utility).async { try? data.write(to: Self.lastFile, options: .atomic) }
@@ -1077,6 +1117,9 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         seekButtons = d["seekButtons"] as? Bool ?? false
         voiceFirst = d["voiceFirst"] as? Bool ?? true
         widgetOn = d["carWidget"] as? Bool ?? true
+        widgetLyrics = d["widgetLyrics"] as? Bool ?? true
+        crossfade = d["crossfade"] as? Double ?? 0
+        quietVoice = d["quietVoice"] as? Bool ?? false
         start(first, autoplay: true, startAt: at)
         return true
     }

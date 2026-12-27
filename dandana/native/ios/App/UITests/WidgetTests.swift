@@ -103,6 +103,30 @@ final class WidgetTests: HomeScreenTests {
         dump("8-next-line")
     }
 
+    /// The line keeps up with the song for more than a minute, not only at first.
+    func test2Steady() {
+        let line = text("السطر رقم")
+        XCTAssertTrue(line.waitForExistence(timeout: 20))
+        var got: [(at: Date, n: Int)] = []
+        let from = Date()
+        while Date().timeIntervalSince(from) < 75 {
+            let digits = line.exists ? line.label.components(separatedBy: "رقم").last?.split(whereSeparator: { !$0.isNumber }).first : nil
+            if let d = digits, let n = Int(d), got.last?.n != n {
+                got.append((Date(), n))
+                print("STEADY \(String(format: "%.1f", Date().timeIntervalSince(from)))s line \(n)")
+            }
+            usleep(250_000)
+        }
+        shot("8b-steady")
+        guard let a = got.first, let b = got.last else { return XCTFail("no line was read") }
+        // a line every 5 seconds: how far behind the last one came, against the first change
+        let base = got.count > 1 ? got[1] : a
+        let late = got.dropFirst().map { $0.at.timeIntervalSince(base.at) - Double($0.n - base.n) * 5 }
+        print("STEADY latest by \(String(format: "%.1f", late.max() ?? 0))s, \(got.count) lines seen of \(b.n - a.n + 1)")
+        XCTAssertGreaterThanOrEqual(b.n - a.n, 12, "the line goes on changing")
+        XCTAssertLessThan(Date().timeIntervalSince(b.at), 9, "the last line is not an old one")
+    }
+
     func test3Buttons() {
         XCTAssertTrue(tap(button("إيقاف"), "pause"))
         XCTAssertTrue(button("تشغيل").waitForExistence(timeout: 15), "pause works from the widget")

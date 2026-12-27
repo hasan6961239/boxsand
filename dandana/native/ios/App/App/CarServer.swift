@@ -10,6 +10,8 @@ final class CarServer {
     private var port: NWEndpoint.Port?
     private var body = Data("{}".utf8)
     private var waiting: [() -> Void] = []
+    /// The widget came and asked (called on the main queue).
+    var onAsk: (() -> Void)?
 
     /// `done` runs once the widget can read `data` (or no port was free).
     func publish(_ data: Data, done: @escaping () -> Void) {
@@ -92,6 +94,7 @@ final class CarServer {
         c.start(queue: q)
         c.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] d, _, _, _ in
             guard let self = self, let d = d, !d.isEmpty else { return c.cancel() }
+            DispatchQueue.main.async { self.onAsk?() }
             var out = Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: \(self.body.count)\r\n\r\n".utf8)
             out.append(self.body)
             c.send(content: out, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in c.cancel() })

@@ -119,6 +119,18 @@ export async function run() {
         if (!w.playing || now.text !== 'First line' || now.sub !== 'السطر الأول' || !next || next.text !== 'Second line' || next.in < 0.5 || next.in > 3) throw new Error(JSON.stringify(w));
         return `next line in ${next.in.toFixed(1)}s, cover ${w.art} bytes`;
       });
+      await check('widget: drawn again for every line, not only at first', async () => {
+        await player.playTracks(made, 0, { shuffle: false });
+        await until((x) => x.playing && x.time > 1.2);
+        const a = await native.Audio.getWidget({});
+        await until((x) => x.time > 3.2);
+        const b = await native.Audio.getWidget({});
+        await native.Audio.setOptions({ widgetLyrics: false });
+        const c = await native.Audio.getWidget({});
+        await native.Audio.setOptions({ widgetLyrics: true });
+        if (b.reloads <= a.reloads || a.lines[0].text !== 'First line' || b.lines[0].text !== 'Second line' || c.lines[0].text) throw new Error(JSON.stringify([a.reloads, b.reloads, a.lines, b.lines, c.lines]));
+        return `${b.reloads - a.reloads} for the second line`;
+      });
       await check('widget: its buttons work', async () => {
         const a = await native.Audio.getWidget({ press: 'toggle' });
         const b = await native.Audio.getWidget({ press: 'toggle' });
@@ -186,6 +198,8 @@ export async function run() {
         await native.Audio.pretend({ what: 'play' }); // the car sends "play" when the volume goes up
         await sleep(800);
         const during = await native.Audio.getState({});
+        const w = await native.Audio.getWidget({});
+        if (w.playing) throw new Error('the widget still shows the pause button');
         await native.Audio.pretend({ what: 'quiet' });
         const after = await until((x) => x.playing, 4000);
         await native.Audio.pause(); await sleep(300);

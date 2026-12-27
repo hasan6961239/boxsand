@@ -29,16 +29,18 @@ struct CarProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<CarEntry>) -> Void) {
         Task {
             let n = await now()
-            // the app asks for a new timeline whenever something changes; this one is for the end of the song
-            completion(Timeline(entries: n.entries, policy: n.end.map { .after($0.addingTimeInterval(3)) } ?? .never))
+            // the app asks for a new timeline with every line and every change; this is for when it can't
+            completion(Timeline(entries: n.entries, policy: n.renew.map { .after($0) } ?? .never))
         }
     }
 
-    private func now() async -> (entries: [CarEntry], end: Date?) {
+    private func now() async -> (entries: [CarEntry], renew: Date?) {
         if let n = await CarLink.fetch() {
             Self.remember(n)
             let d = Date()
-            return (n.key.isEmpty ? [CarEntry(date: d, empty: true)] : n.entries(from: d), n.end(from: d))
+            if n.key.isEmpty { return ([CarEntry(date: d, empty: true)], nil) }
+            let e = n.entries(from: d)
+            return (e, n.renew(from: d, e))
         }
         // the app is asleep or closed: the last song, waiting for the play button
         guard var n = Self.remembered, !n.key.isEmpty else { return ([CarEntry(date: Date(), empty: true)], nil) }

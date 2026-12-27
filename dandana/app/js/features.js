@@ -51,8 +51,9 @@ export const GROUPS = [
     { key: 'carButtons', label: 'أزرار السيارة والسماعات', opts: [['tracks', 'الأغنية التالية / السابقة'], ['seek', 'تقديم / ترجيع 10 ثواني']] },
     { key: 'voiceFirst', label: 'الفويس والمكالمات أول', sub: 'الأغنية ما ترجعش لين يكمّل الفويس', ios: true },
     { key: 'quietVoice', label: 'تجربة: السيارة ما تسكتش وقت الفويس', sub: 'لو شاشة السيارة تكتم الصوت لما يبدا الفويس، جرّبه', since: '1.9.0', ios: true },
-    { key: 'carLyrics', label: 'الكلمات على شاشة السيارة والقفل', sub: 'للراكب، مش للسايق', ios: true },
+    { key: 'carLyrics', label: 'الكلمات في «قيد التشغيل» وشاشة القفل', sub: 'للراكب، مش للسايق', ios: true },
     { key: 'carWidget', label: 'ودجت دندنة', sub: 'في CarPlay والشاشة الرئيسية', ios: true },
+    { key: 'widgetLyrics', label: 'الكلمات في الودجت', sub: 'مطفي: يوري اسم الأغنية وصورتها', since: '1.9.0', ios: true },
   ] },
   { id: 'lyrics', name: 'الكلمات والترجمة', icon: 'mic', items: [
     { key: 'npLyrics', label: 'زر الكلمات في المشغّل' },
