@@ -72,6 +72,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           cp -R "$RUNNER_TEMP"/app.xcarchive/Products/Applications/*.app "$RUNNER_TEMP/ipa/Payload/"
+          test -d "$RUNNER_TEMP"/ipa/Payload/App.app/PlugIns/DandanaWidget.appex
           (cd "$RUNNER_TEMP/ipa" && zip -qry "Dandana-$VERSION.ipa" Payload && rm -rf Payload)
           ls -la "$RUNNER_TEMP/ipa"
 
@@ -87,8 +88,9 @@ jobs:
           set -o pipefail
           xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/sim" build CODE_SIGNING_ALLOWED=NO \
-            | tee "$RUNNER_TEMP/simbuild.log" | grep -E "error:|\*\* BUILD" || true
+            -derivedDataPath "$RUNNER_TEMP/sim" build-for-testing \
+            CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM="" \
+            | tee "$RUNNER_TEMP/simbuild.log" | grep -E "error:|\*\* (TEST )?BUILD" || true
           ls "$RUNNER_TEMP"/sim/Build/Products/Debug-iphonesimulator/*.app
 
       - name: Run it in an iPhone simulator
@@ -100,10 +102,10 @@ jobs:
             const all = Object.entries(d).filter(([k]) => k.includes("iOS")).flatMap(([k, v]) => v.map((x) => ({...x, rt: k})));
             const pick = all.filter((x) => /^iPhone \d+( Pro)?$/.test(x.name)).sort((a, b) => b.rt.localeCompare(a.rt, undefined, {numeric: true}))[0] || all[0];
             console.log(pick.udid);')
-          echo "Simulator $DEV"
+          echo "Simulator $DEV"; echo "DEV=$DEV" >> "$GITHUB_ENV"
           xcrun simctl boot "$DEV"
           xcrun simctl bootstatus "$DEV" -b
-          APP=$(ls -d "$RUNNER_TEMP"/sim/Build/Products/Debug-iphonesimulator/*.app | head -1)
+          APP="$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/App.app"
           xcrun simctl install "$DEV" "$APP"
           xcrun simctl spawn "$DEV" log stream --style compact --level debug --predicate 'process == "App"' > "$RUNNER_TEMP/check/app.log" 2>&1 &
           LOGPID=$!
@@ -125,6 +127,24 @@ jobs:
           cp "$RESULT" "$RUNNER_TEMP/check/" 2>/dev/null || echo "no self-test result file"
           echo "---- self-test"; cat "$RESULT" 2>/dev/null || true
           echo "---- log"; grep -E "SELFTEST|DANDANA|⚡️" "$RUNNER_TEMP/check/app.log" | head -200 || true
+
+      - name: Put the widget on the simulator's Home Screen and press its buttons
+        continue-on-error: true
+        run: |
+          OUT="$RUNNER_TEMP/check/widget"; mkdir -p "$OUT"
+          xcrun simctl spawn "$DEV" log stream --style compact --level debug --predicate 'process == "DandanaWidget" OR (process == "App" AND eventMessage CONTAINS "DANDANA") OR (process == "chronod" AND eventMessage CONTAINS[c] "dandana")' > "$OUT/widget.log" 2>&1 &
+          LOGPID=$!
+          xcodebuild test-without-building -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -derivedDataPath "$RUNNER_TEMP/sim" -destination "id=$DEV" -resultBundlePath "$RUNNER_TEMP/widget.xcresult" \
+            > "$OUT/test.log" 2>&1 && echo "widget test passed" || echo "widget test FAILED"
+          kill $LOGPID || true
+          grep -E "error:|Test Case|Executed|\*\* TEST" "$OUT/test.log" | head -40 || true
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/widget.xcresult" --output-path "$RUNNER_TEMP/att" || true
+          node -e '
+            const fs = require("fs"), [src, out] = process.argv.slice(1);
+            for (const t of JSON.parse(fs.readFileSync(src + "/manifest.json")))
+              for (const a of t.attachments) fs.copyFileSync(src + "/" + a.exportedFileName, out + "/" + a.suggestedHumanReadableName.replace(/_\d+_[0-9A-F-]{36}/, ""));' "$RUNNER_TEMP/att" "$OUT" || true
+          ls "$OUT"
 
       - uses: actions/upload-artifact@v4
         if: always()

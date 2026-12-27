@@ -105,6 +105,9 @@ public class DandanaFilesPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDownload
             if u == nil && !self.launchTaken && ProcessInfo.processInfo.arguments.contains("-dandanaSelftest") {
                 u = URL(string: "dandana://selftest")
             }
+            if u == nil && !self.launchTaken && ProcessInfo.processInfo.arguments.contains("-dandanaWidgetDemo") {
+                u = URL(string: "dandana://widgetdemo")
+            }
             self.launchTaken = true
             call.resolve(["url": u?.absoluteString ?? NSNull()])
         }

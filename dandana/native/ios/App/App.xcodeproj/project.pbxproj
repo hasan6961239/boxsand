@@ -7,23 +7,67 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		04EE3DB20F8805B69037A9E0 /* DandanaWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 903B90CDFEA92F7A498871A3 /* DandanaWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
+		30256206C04FC85FFBDE4649 /* CarServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C71F26B4B5DCD5D8AF6D0CC /* CarServer.swift */; };
+		408868E8714AD6567D545D20 /* DandanaFilesPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEDD35C952E94620505068F2 /* DandanaFilesPlugin.swift */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
+		5BAADDC95A19C57EFB8A6AD5 /* WidgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F898C248020D70D09FE2602 /* WidgetTests.swift */; };
+		62838C50264B8124434233A6 /* CarWidgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0DF561F8210A6E93AA231FE /* CarWidgetView.swift */; };
+		7191EDBED16287FC27B01420 /* CarIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B1540088994981BE60E0D3E /* CarIntents.swift */; };
 		9575E845302683A8004C1ED7 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E844302683A6004C1ED7 /* App.swift */; };
 		9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E846302683BC004C1ED7 /* CapacitorView.swift */; };
 		9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D5004C1ED7 /* SceneDelegate.swift */; };
-		C94512A7A46261E67C3935B4 /* DandanaAudioPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52A0AD1657A7DAFC45889A73 /* DandanaAudioPlugin.swift */; };
-		408868E8714AD6567D545D20 /* DandanaFilesPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEDD35C952E94620505068F2 /* DandanaFilesPlugin.swift */; };
+		971287F266E45D3195A547E5 /* CarNow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2198DC418B36E70C4738416 /* CarNow.swift */; };
 		A9D0A4356368FB509424A3F6 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D1EA546701BFBB355E50F8A /* MainViewController.swift */; };
+		C94512A7A46261E67C3935B4 /* DandanaAudioPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52A0AD1657A7DAFC45889A73 /* DandanaAudioPlugin.swift */; };
+		D29504BC1F7E85E3C3F21B1D /* CarIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B1540088994981BE60E0D3E /* CarIntents.swift */; };
+		EA759FA7A802E6D36E83B5F6 /* CarShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A7BBD84F1803286D30FEF99 /* CarShortcuts.swift */; };
+		EEA1D462869A595B521088E9 /* CarNow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2198DC418B36E70C4738416 /* CarNow.swift */; };
+		EFEC3A868F6A6004CA91D843 /* DandanaWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C7682182AFA2871C20DA3C6 /* DandanaWidget.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		53A748B56AFDC201ECFFEDC5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9C77C8BFE2A247CA7F97AC78;
+			remoteInfo = DandanaWidget;
+		};
+		855A6440833721B521C42952 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 504EC3031FED79650016851F;
+			remoteInfo = App;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7BFBD619AB1D26E359AADE8E /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				04EE3DB20F8805B69037A9E0 /* DandanaWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		0D1EA546701BFBB355E50F8A /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
+		2F898C248020D70D09FE2602 /* WidgetTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WidgetTests.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
+		3A7BBD84F1803286D30FEF99 /* CarShortcuts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CarShortcuts.swift; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -31,12 +75,19 @@
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
+		52A0AD1657A7DAFC45889A73 /* DandanaAudioPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DandanaAudioPlugin.swift; sourceTree = "<group>"; };
+		5C71F26B4B5DCD5D8AF6D0CC /* CarServer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CarServer.swift; sourceTree = "<group>"; };
+		60CABA304D8D60AEF31AAC44 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		6B1540088994981BE60E0D3E /* CarIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CarIntents.swift; sourceTree = "<group>"; };
+		8C7682182AFA2871C20DA3C6 /* DandanaWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DandanaWidget.swift; sourceTree = "<group>"; };
+		903B90CDFEA92F7A498871A3 /* DandanaWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DandanaWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		9575E844302683A6004C1ED7 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		9575E846302683BC004C1ED7 /* CapacitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacitorView.swift; sourceTree = "<group>"; };
 		9575E848302683D5004C1ED7 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
-		52A0AD1657A7DAFC45889A73 /* DandanaAudioPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DandanaAudioPlugin.swift; sourceTree = "<group>"; };
+		B0DF561F8210A6E93AA231FE /* CarWidgetView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CarWidgetView.swift; sourceTree = "<group>"; };
+		C5E84D2AA46A00205A0E1566 /* DandanaUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DandanaUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DEDD35C952E94620505068F2 /* DandanaFilesPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DandanaFilesPlugin.swift; sourceTree = "<group>"; };
-		0D1EA546701BFBB355E50F8A /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
+		F2198DC418B36E70C4738416 /* CarNow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CarNow.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -48,14 +99,42 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		EB918A66880B75343264A322 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EE8063D706C52F2CE9427DD8 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		399A80911BADC64C29832435 /* Widget */ = {
+			isa = PBXGroup;
+			children = (
+				8C7682182AFA2871C20DA3C6 /* DandanaWidget.swift */,
+				B0DF561F8210A6E93AA231FE /* CarWidgetView.swift */,
+				60CABA304D8D60AEF31AAC44 /* Info.plist */,
+			);
+			name = Widget;
+			path = Widget;
+			sourceTree = "<group>";
+		};
 		504EC2FB1FED79650016851F = {
 			isa = PBXGroup;
 			children = (
 				504EC3061FED79650016851F /* App */,
 				504EC3051FED79650016851F /* Products */,
+				9376A1EFFF2FD5B07D412211 /* Shared */,
+				399A80911BADC64C29832435 /* Widget */,
+				A65F87A07B7C3722975B471F /* UITests */,
 			);
 			sourceTree = "<group>";
 		};
@@ -63,6 +142,8 @@
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				903B90CDFEA92F7A498871A3 /* DandanaWidget.appex */,
+				C5E84D2AA46A00205A0E1566 /* DandanaUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -83,8 +164,29 @@
 				504EC3131FED79650016851F /* Info.plist */,
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
+				5C71F26B4B5DCD5D8AF6D0CC /* CarServer.swift */,
+				3A7BBD84F1803286D30FEF99 /* CarShortcuts.swift */,
 			);
 			path = App;
+			sourceTree = "<group>";
+		};
+		9376A1EFFF2FD5B07D412211 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				F2198DC418B36E70C4738416 /* CarNow.swift */,
+				6B1540088994981BE60E0D3E /* CarIntents.swift */,
+			);
+			name = Shared;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		A65F87A07B7C3722975B471F /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				2F898C248020D70D09FE2602 /* WidgetTests.swift */,
+			);
+			name = UITests;
+			path = UITests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -97,10 +199,12 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				7BFBD619AB1D26E359AADE8E /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E22D255E873036AD6E8165C6 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -109,6 +213,41 @@
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
+		};
+		6D1745322258A8E0E3C2F68C /* DandanaUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5B454A1B296AC44FA6C7690F /* Build configuration list for PBXNativeTarget "DandanaUITests" */;
+			buildPhases = (
+				BA8AC490E4A6D313B6687030 /* Sources */,
+				EB918A66880B75343264A322 /* Frameworks */,
+				6AC0A1F1F153BDBB9701B833 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				2EAE701B891D2A11DE46FBF9 /* PBXTargetDependency */,
+			);
+			name = DandanaUITests;
+			productName = DandanaUITests;
+			productReference = C5E84D2AA46A00205A0E1566 /* DandanaUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		9C77C8BFE2A247CA7F97AC78 /* DandanaWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FB56E6506FD17932F3689202 /* Build configuration list for PBXNativeTarget "DandanaWidget" */;
+			buildPhases = (
+				79554A126FC310072E82E063 /* Sources */,
+				EE8063D706C52F2CE9427DD8 /* Frameworks */,
+				FE8483142E6C0E43AE530D1B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DandanaWidget;
+			productName = DandanaWidget;
+			productReference = 903B90CDFEA92F7A498871A3 /* DandanaWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -123,6 +262,9 @@
 						CreatedOnToolsVersion = 9.2;
 						LastSwiftMigration = 1100;
 						ProvisioningStyle = Automatic;
+					};
+					6D1745322258A8E0E3C2F68C = {
+						TestTargetID = 504EC3031FED79650016851F;
 					};
 				};
 			};
@@ -143,6 +285,8 @@
 			projectRoot = "";
 			targets = (
 				504EC3031FED79650016851F /* App */,
+				9C77C8BFE2A247CA7F97AC78 /* DandanaWidget */,
+				6D1745322258A8E0E3C2F68C /* DandanaUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -160,6 +304,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		6AC0A1F1F153BDBB9701B833 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FE8483142E6C0E43AE530D1B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -174,10 +332,48 @@
 				A9D0A4356368FB509424A3F6 /* MainViewController.swift in Sources */,
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
+				EEA1D462869A595B521088E9 /* CarNow.swift in Sources */,
+				D29504BC1F7E85E3C3F21B1D /* CarIntents.swift in Sources */,
+				30256206C04FC85FFBDE4649 /* CarServer.swift in Sources */,
+				EA759FA7A802E6D36E83B5F6 /* CarShortcuts.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		79554A126FC310072E82E063 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				971287F266E45D3195A547E5 /* CarNow.swift in Sources */,
+				7191EDBED16287FC27B01420 /* CarIntents.swift in Sources */,
+				EFEC3A868F6A6004CA91D843 /* DandanaWidget.swift in Sources */,
+				62838C50264B8124434233A6 /* CarWidgetView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BA8AC490E4A6D313B6687030 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5BAADDC95A19C57EFB8A6AD5 /* WidgetTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		2EAE701B891D2A11DE46FBF9 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = App;
+			target = 504EC3031FED79650016851F /* App */;
+			targetProxy = 855A6440833721B521C42952 /* PBXContainerItemProxy */;
+		};
+		E22D255E873036AD6E8165C6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = DandanaWidget;
+			target = 9C77C8BFE2A247CA7F97AC78 /* DandanaWidget */;
+			targetProxy = 53A748B56AFDC201ECFFEDC5 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		504EC3101FED79650016851F /* LaunchScreen.storyboard */ = {
@@ -191,6 +387,29 @@
 /* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
+		25EDA30712FEF2DD1A3C1E8A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ly.dandana.app.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
 		504EC3141FED79650016851F /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -311,7 +530,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.6.0;
+				MARKETING_VERSION = 1.7.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = ly.dandana.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -333,12 +552,63 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.6.0;
+				MARKETING_VERSION = 1.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ly.dandana.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		6E94CDCA349E9992FBFBD37C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ly.dandana.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = App;
+			};
+			name = Debug;
+		};
+		8708704363C7DAF40975F3EC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ly.dandana.app.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		A947A1201337CF7C40B2741C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ly.dandana.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = App;
 			};
 			name = Release;
 		};
@@ -359,6 +629,24 @@
 			buildConfigurations = (
 				504EC3171FED79650016851F /* Debug */,
 				504EC3181FED79650016851F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5B454A1B296AC44FA6C7690F /* Build configuration list for PBXNativeTarget "DandanaUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A947A1201337CF7C40B2741C /* Release */,
+				6E94CDCA349E9992FBFBD37C /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FB56E6506FD17932F3689202 /* Build configuration list for PBXNativeTarget "DandanaWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8708704363C7DAF40975F3EC /* Release */,
+				25EDA30712FEF2DD1A3C1E8A /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

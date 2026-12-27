@@ -5,7 +5,8 @@ import Capacitor
 /// The web view that hosts دندنة, with the app's own native plugins attached.
 class MainViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
-        bridge?.registerPluginInstance(DandanaAudioPlugin())
+        DandanaAudioPlugin.shared.eventListeners?.removeAllObjects() // of a page that is gone
+        bridge?.registerPluginInstance(DandanaAudioPlugin.shared)
         bridge?.registerPluginInstance(DandanaFilesPlugin())
     }
 

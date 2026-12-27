@@ -2,7 +2,7 @@
 // the cached copy is used only when offline (or the network is very slow).
 // Media lives in IndexedDB, never here. API/relay/radio requests always go
 // straight to the network.
-const VERSION = 'dandana-v1.6.0';
+const VERSION = 'dandana-v1.7.0';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/version.js', 'js/util.js', 'js/icons.js', 'js/db.js', 'js/library.js', 'js/tags.js', 'js/zip.js',

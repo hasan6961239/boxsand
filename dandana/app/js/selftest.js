@@ -108,6 +108,22 @@ export async function run() {
         return a.shownTitle === 'First line' && a.shownArtist === 'السطر الأول' && b.shownTitle === 'Second line' && b.shownArtist === 'السطر الثاني'
           ? `${b.lyricLines} lines` : (() => { throw new Error(JSON.stringify([a.shownTitle, a.shownArtist, b.shownTitle, b.shownArtist, b.lyricLines])); })();
       });
+      await check('widget: gets the lines from the engine', async () => {
+        await player.playTracks(made, 0, { shuffle: false });
+        await until((x) => x.playing && x.shownTitle === 'First line');
+        await sleep(600);
+        const w = await native.Audio.getWidget({});
+        const [now, next] = w.lines;
+        if (!w.playing || now.text !== 'First line' || now.sub !== 'السطر الأول' || !next || next.text !== 'Second line' || next.in < 0.5 || next.in > 3) throw new Error(JSON.stringify(w));
+        return `next line in ${next.in.toFixed(1)}s, cover ${w.art} bytes`;
+      });
+      await check('widget: its buttons work', async () => {
+        const a = await native.Audio.getWidget({ press: 'toggle' });
+        const b = await native.Audio.getWidget({ press: 'toggle' });
+        const c = await native.Audio.getWidget({ press: 'next' });
+        if (a.playing || !b.playing || c.title !== 'Tone 660') throw new Error(JSON.stringify([a.playing, b.playing, c.title]));
+        return 'pause, play, next';
+      });
       await check('lyrics off: the song name shows', async () => {
         await native.Audio.setOptions({ carLyrics: false, carButtons: 'seek' });
         const s = await until((x) => x.shownTitle === 'Tone 440' && x.shownArtist === 'Selftest A', 2000);
@@ -249,4 +265,24 @@ export async function run() {
     await native.writeBlob('selftest-result.txt', new Blob([lines.join('\n') + '\n' + done + '\n']), { root: 'caches' }).catch(() => {});
     setTimeout(() => { box.remove(); location.hash = '#/settings'; }, 4000);
   }
+}
+
+/** For the widget's test on the build machine: two songs, the first with a line of lyrics every 5 seconds. */
+export async function widgetDemo() {
+  const { textHash, linesOf } = await import('./lyrics.js');
+  const ids = [];
+  for (const [title, freq] of [['أغنية تجريبية', 440], ['أغنية ثانية', 660]]) {
+    const b = tone(240, freq);
+    const r = await importOne({ name: `${title}.wav`, size: b.size, type: 'audio/wav', get: async () => b }, { force: true });
+    ids.push(r.track.id);
+    await lib.updateTrack(r.track.id, { title, artist: 'دندنة' }, { silent: true });
+  }
+  const n = Array.from({ length: 48 }, (_, i) => i + 1);
+  const data = { synced: n.map((i) => ({ t: (i - 1) * 5, text: `هذا السطر رقم ${i}` })), plain: '', source: 'test' };
+  await lib.updateTrack(ids[0], { lyricsData: data, lyricsTr: { lang: 'en', by: 'test', of: textHash(linesOf(data)), lines: n.map((i) => `This is line number ${i}`) } }, { silent: true });
+  await sleep(1500);
+  lib.emit('tracks');
+  await player.playTracks(ids, 0, { shuffle: false });
+  await sleep(2000);
+  document.body.append(h('div', { style: { position: 'fixed', inset: '60px 12px auto', zIndex: 99999, background: '#111', color: '#fff', padding: '12px' } }, 'DEMO READY'));
 }

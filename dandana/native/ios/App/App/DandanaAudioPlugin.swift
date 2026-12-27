@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import MediaPlayer
 import UIKit
+import WidgetKit
 import Capacitor
 
 /// Native music engine for دندنة.
@@ -30,8 +31,13 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setLyrics", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setOptions", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSkips", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getWidget", returnType: CAPPluginReturnPromise)
     ]
+
+    /// One engine for the page, the widget's buttons and Siri. The last two can
+    /// start the app in the background, where there is no page.
+    static let shared = DandanaAudioPlugin()
 
     struct Item {
         let key: String
@@ -72,6 +78,30 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
                 let p = part.split(separator: "-").compactMap { Double($0) }
                 return p.count == 2 && p[1] > p[0] ? (start: p[0], end: p[1]) : nil
             }
+        }
+
+        /// The same fields `init` reads, to keep on disk.
+        var saved: [String: Any] {
+            var d: [String: Any] = [
+                "key": key, "url": Item.portable(url.isFileURL ? url.path : url.absoluteString),
+                "title": title, "artist": artist, "album": album, "duration": duration, "live": live,
+                "skips": skips.map { "\($0.start)-\($0.end)" }.joined(separator: ",")
+            ]
+            if let a = artwork { d["artwork"] = Item.portable(a) }
+            if let t = tid { d["tid"] = t }
+            if let l = lyrics { d["lyrics"] = Item.portable(l) }
+            return d
+        }
+
+        /// iOS moves the app's folder with every update: keep paths without it.
+        private static let home = "@HOME@/"
+        static func portable(_ path: String) -> String {
+            guard !path.hasPrefix("http") else { return path }
+            let plain = path.hasPrefix("file://") ? (URL(string: path)?.path ?? path) : path
+            return plain.replacingOccurrences(of: "/.*/Containers/Data/Application/[^/]+/", with: home, options: .regularExpression)
+        }
+        static func local(_ path: String) -> String {
+            path.replacingOccurrences(of: home, with: NSHomeDirectory() + "/")
         }
 
         static func makeURL(_ s: String) -> URL? {
@@ -124,6 +154,13 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private var seq = 0
     private var log: [[String: Any]] = []
     private var lastTimeEvent = Date.distantPast
+    private var isSetUp = false
+    private var saveWork: DispatchWorkItem?
+    private var savedPosition = Date.distantPast
+    private var widgetWork: DispatchWorkItem?
+    private var widgetSeen = ""
+    private var widgetStart: Double = 0
+    private var widgetArt: (key: String, data: Data?)?
 
     // MARK: - lifecycle
 
@@ -132,6 +169,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func setup() {
+        if isSetUp { return }
+        isSetUp = true
         configureSession()
         setupPlayer()
         setupRemote()
@@ -197,6 +236,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             self.history = hist
             self.loopSingle = loop
             self.preloadNext()
+            self.saveLast()
             call.resolve(["applied": true])
         }
     }
@@ -221,6 +261,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             self.lines = []
             self.lineIndex = -1
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            self.saveLast()
+            self.widgetChanged()
             call.resolve()
         }
     }
@@ -238,13 +280,14 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             self.player.defaultRate = self.rate
             if self.player.rate > 0 { self.player.rate = self.rate }
             self.updateNowPlaying()
+            self.saveLast()
             call.resolve()
         }
     }
 
     @objc func setRepeat(_ call: CAPPluginCall) {
         let mode = call.getString("mode", "off")
-        DispatchQueue.main.async { self.repeatOne = mode == "one"; call.resolve() }
+        DispatchQueue.main.async { self.repeatOne = mode == "one"; self.saveLast(); call.resolve() }
     }
 
     @objc func setSleep(_ call: CAPPluginCall) {
@@ -280,6 +323,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             self.current?.lyrics = path
             self.loadLyrics(path)
             self.updateNowPlaying()
+            self.saveLast()
             call.resolve(["lines": self.lines.count])
         }
     }
@@ -303,7 +347,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             if let l = lyrics { self.carLyrics = l }
             if let b = buttons { self.seekButtons = b == "seek" }
             self.updateCommands()
-            if self.current != nil { self.updateNowPlaying() }
+            if self.current != nil { self.updateNowPlaying(); self.saveLast() }
             call.resolve()
         }
     }
@@ -376,6 +420,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         updateNowPlaying(full: true)
         updateCommands()
         preloadNext()
+        savePosition(startAt)
+        saveLast()
     }
 
     private func observe(_ item: AVPlayerItem) {
@@ -459,6 +505,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         interruptedWhilePlaying = false
         player.pause()
         updateNowPlaying()
+        savePosition(finished ? 0 : currentTime)
     }
 
     private func doSeek(_ t: Double) {
@@ -481,6 +528,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             if d > 0 && d < 2 { listened += d }
         }
         lastTime = t
+        if wantPlaying, Date().timeIntervalSince(savedPosition) > 10 { savePosition(t) }
         if wantPlaying, let c = current, let s = c.skips.first(where: { t >= $0.start && t < $0.end - 0.6 }),
            Date().timeIntervalSince(lastSkip) > 1.5 {
             lastSkip = Date()
@@ -544,6 +592,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             finished = true
             record("ended", ["key": c.key, "listened": listened])
             updateNowPlaying()
+            savePosition(0)
         }
     }
 
@@ -727,6 +776,162 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             loadArtwork(artSource, key: wantKey)
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        widgetChanged()
+    }
+
+    // MARK: - the widget (Home Screen and CarPlay)
+
+    /// Something the widget shows may have changed.
+    private func widgetChanged() {
+        widgetWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.updateWidget() }
+        widgetWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
+    }
+
+    /// Hands the song to the widget; tells iOS to redraw it only when what it shows is different.
+    private func updateWidget(force: Bool = false, done: (() -> Void)? = nil) {
+        let n = widgetState()
+        // same song, same state, and the song has run on normally since the last time
+        let start = n.rate > 0 ? n.at - n.position / n.rate : n.position
+        let seen = [n.key, n.title, n.artist, "\(n.playing)", "\(n.rate)", "\(Int(n.duration))", "\(n.art?.count ?? 0)",
+                    "\(n.lines.map { $0.text + $0.sub }.joined().hashValue)"].joined(separator: "|")
+        if !force && seen == widgetSeen && abs(start - widgetStart) < 0.7 { done?(); return }
+        widgetSeen = seen
+        widgetStart = start
+        guard let data = try? JSONEncoder().encode(n) else { done?(); return }
+        // stay awake long enough for the widget to come and ask, also when paused
+        let app = UIApplication.shared
+        var task = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            if task != .invalid { app.endBackgroundTask(task) }
+            task = .invalid
+        }
+        task = app.beginBackgroundTask(withName: "widget", expirationHandler: end)
+        CarServer.shared.publish(data) {
+            WidgetCenter.shared.reloadTimelines(ofKind: CarLink.kind)
+            DispatchQueue.main.async { done?() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: end)
+        }
+    }
+
+    private func widgetState() -> CarNow {
+        var n = CarNow()
+        n.at = Date().timeIntervalSince1970
+        guard let c = current else { return n }
+        n.key = c.key
+        n.title = nowOverride?.title ?? c.title
+        n.artist = nowOverride.map { $0.artist.isEmpty ? c.title : $0.artist } ?? c.artist
+        n.live = c.live
+        n.playing = wantPlaying
+        n.rate = wantPlaying && player.timeControlStatus == .playing ? Double(player.rate) : 0
+        n.duration = c.live ? 0 : duration
+        n.position = pendingSeek > 0.5 ? pendingSeek : currentTime
+        if carLyrics && !c.live { n.lines = lines.map { CarNow.Line(t: $0.time, text: $0.text, sub: $0.sub) } }
+        if let img = artImage, let key = artKey {
+            if widgetArt?.key != key {
+                let small = img.preparingThumbnail(of: CGSize(width: 140, height: 140 * img.size.height / max(1, img.size.width)))
+                widgetArt = (key, small?.jpegData(compressionQuality: 0.7))
+            }
+            n.art = widgetArt?.data
+        }
+        return n
+    }
+
+    /// A button of the widget, or "Hey Siri, شغّل دندنة": "play", "toggle", "next" or "prev".
+    func remote(_ command: String) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async {
+                self.setup()
+                if self.current == nil {
+                    // the app was closed: go on from where the music stopped
+                    if self.loadLast(), command == "next", !self.upcoming.isEmpty { self.advance(dir: "next") }
+                } else {
+                    switch command {
+                    case "next":
+                        if self.upcoming.isEmpty { self.record("remote", ["command": "next"]) } else { self.advance(dir: "next") }
+                    case "prev":
+                        self.back()
+                    case "play":
+                        self.doPlay()
+                    default:
+                        if self.player.timeControlStatus == .paused { self.doPlay() } else { self.doPause() }
+                    }
+                }
+                self.updateWidget(force: true) { c.resume() }
+            }
+        }
+    }
+
+    /// The self-test: what the widget gets when it asks.
+    @objc func getWidget(_ call: CAPPluginCall) {
+        let press = call.getString("press")
+        Task {
+            if let p = press { await self.remote(p) }
+            guard let n = await CarLink.fetch() else { return call.reject("the widget gets no answer") }
+            let list = n.entries(from: Date())
+            call.resolve([
+                "title": n.title, "playing": n.playing, "position": n.position(at: Date()), "art": n.art?.count ?? 0,
+                "lines": list.map { ["in": $0.date.timeIntervalSinceNow, "text": $0.line, "sub": $0.sub] as [String: Any] }
+            ])
+        }
+    }
+
+    // MARK: - the last queue, for when a button of the widget starts the app
+
+    private static let lastFile: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("last-queue.json")
+    }()
+
+    private func saveLast() {
+        saveWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            guard let c = self.current else { try? FileManager.default.removeItem(at: Self.lastFile); return }
+            let d: [String: Any] = [
+                "current": c.saved, "upcoming": self.upcoming.prefix(40).map(\.saved), "history": self.history.suffix(10).map(\.saved),
+                "loop": self.loopSingle, "repeatOne": self.repeatOne, "rate": Double(self.rate),
+                "carLyrics": self.carLyrics, "seekButtons": self.seekButtons
+            ]
+            guard let data = try? JSONSerialization.data(withJSONObject: d) else { return }
+            DispatchQueue.global(qos: .utility).async { try? data.write(to: Self.lastFile, options: .atomic) }
+        }
+        saveWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
+    }
+
+    private func savePosition(_ t: Double) {
+        savedPosition = Date()
+        UserDefaults.standard.set(current?.live == true ? 0 : t, forKey: "lastPosition")
+    }
+
+    /// Plays the last song again from where it stopped. false: there is none.
+    private func loadLast() -> Bool {
+        guard let data = try? Data(contentsOf: Self.lastFile),
+              let d = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        let read: (Any?) -> Item? = { o in
+            guard var o = o as? [String: Any] else { return nil }
+            for k in ["url", "artwork", "lyrics"] { if let p = o[k] as? String { o[k] = Item.local(p) } }
+            guard let js = JSTypes.coerceDictionaryToJSObject(o as [AnyHashable: Any]), let i = Item(js),
+                  !i.url.isFileURL || FileManager.default.fileExists(atPath: i.url.path) else { return nil }
+            return i
+        }
+        var up = (d["upcoming"] as? [Any] ?? []).compactMap { read($0) }
+        var at = UserDefaults.standard.double(forKey: "lastPosition")
+        var item = read(d["current"])
+        if item == nil && !up.isEmpty { item = up.removeFirst(); at = 0 } // that song was deleted
+        guard let first = item else { return false }
+        history = (d["history"] as? [Any] ?? []).compactMap { read($0) }
+        upcoming = up
+        loopSingle = d["loop"] as? Bool ?? false
+        repeatOne = d["repeatOne"] as? Bool ?? false
+        rate = Float(d["rate"] as? Double ?? 1)
+        carLyrics = d["carLyrics"] as? Bool ?? true
+        seekButtons = d["seekButtons"] as? Bool ?? false
+        start(first, autoplay: true, startAt: at)
+        return true
     }
 
     // MARK: - lyrics on the car and lock screen
