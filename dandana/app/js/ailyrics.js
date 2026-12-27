@@ -113,7 +113,7 @@ async function gemini(path, body, key, ms = 120000) {
     if (reasons.includes('API_KEY_INVALID') || /API key not valid/i.test(e.message)) throw Object.assign(new Error('مفتاح Gemini غير صحيح'), { badKey: true });
     if (r.status === 429) throw Object.assign(new Error('وصلت حد Gemini المجاني الآن — جرّب بعد دقيقة'), { limit: true });
     if (r.status === 404) throw Object.assign(new Error('النموذج غير متاح'), { model404: true });
-    throw new Error((e.message || `خطأ من Gemini (${r.status})`).slice(0, 200));
+    throw Object.assign(new Error((e.message || `خطأ من Gemini (${r.status})`).slice(0, 200)), { noThinking: r.status === 400 && /thinking/i.test(e.message || '') });
   }
   return d;
 }
@@ -163,7 +163,15 @@ const genConfig = (model, extra = {}) => ({
 /** generateContent on the newest model, asking for the model list again when that model is gone. */
 async function generate(parts, extra) {
   const key = lib.settings.geminiKey;
-  const run = (model) => gemini(`models/${model}:generateContent`, { contents: [{ role: 'user', parts }], generationConfig: genConfig(model, extra) }, key);
+  const ask = (model, generationConfig) => gemini(`models/${model}:generateContent`, { contents: [{ role: 'user', parts }], generationConfig }, key);
+  const run = async (model) => {
+    const { thinkingConfig, ...rest } = genConfig(model, extra);
+    if (!thinkingConfig) return ask(model, rest);
+    try { return await ask(model, { ...rest, thinkingConfig }); } catch (e) {
+      if (!e.noThinking) throw e;
+      return ask(model, rest); // a model that doesn't take this setting
+    }
+  };
   let model = await geminiModel(key);
   let d;
   try { d = await run(model); } catch (e) {
@@ -194,7 +202,13 @@ async function viaGemini(trackId, onStatus, known) {
 
 // ---------------------------------------------------------------- Groq (Whisper)
 
-const JUNK = /(ترجمة|اشترك|الاشتراك|شكرا للمشاهدة|شكراً للمشاهدة|نانسي|قنقر|subtitles?|amara|موسيقى|music|♪|\[.*?\]|\(.*?\))/i;
+// what Whisper writes over music with no singing: credits it learned from subtitles, or just "Music"
+const JUNK = /نانسي قنقر|ترجمة\s*:|اشترك(?:وا)? في (?:ال)?قناة|شكر(?:ا|اً|ًا) (?:لل|على ال)مشاهدة|subtitles? by|amara\.org|thanks? (?:you )?for watching/i;
+const ONLY_MUSIC = /^(?:موسيقى|موسيقي|music|playing|[\s.…!♪♫*-])+$/i;
+export const singing = (s) => {
+  const text = (s || '').replace(/\[[^\]]*\]|♪|♫/g, ' ').replace(/^\s*\([^)]*\)\s*$/, '').replace(/\s+/g, ' ').trim();
+  return !text || JUNK.test(text) || ONLY_MUSIC.test(text) ? '' : text;
+};
 
 async function viaGroq(trackId, onStatus) {
   const key = lib.settings.groqKey;
@@ -223,8 +237,8 @@ async function viaGroq(trackId, onStatus) {
   }
   const lines = [];
   for (const s of d.segments || []) {
-    const text = (s.text || '').trim();
-    if (!text || JUNK.test(text) || (s.no_speech_prob || 0) > 0.6) continue;
+    const text = singing(s.text);
+    if (!text || (s.no_speech_prob || 0) > 0.6) continue;
     const prev = lines.slice(-3).map((x) => x.text);
     if (prev.length === 3 && prev.every((x) => x === text)) continue; // Whisper loops
     lines.push({ t: s.start || 0, text });
