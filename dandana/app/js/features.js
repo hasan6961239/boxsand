@@ -2,7 +2,10 @@
 // المطوّر» are both drawn from it, so a feature that isn't here has no switch:
 // add new ones here, with `since` = the version they first appear in.
 
-/** key: name in lib.settings. opts: a choice instead of a switch. ios: only in the iPhone app. */
+/**
+ * key: name in lib.settings. opts: a choice instead of a switch. range: [from, to, unit],
+ * a number. needs: the switch it belongs to. ios: only in the iPhone app.
+ */
 export const GROUPS = [
   { id: 'home', name: 'الرئيسية', icon: 'home', items: [
     { key: 'homeHello', label: 'التحية', sub: 'صباح الخير، مساء الخير، سهرة طرب' },
@@ -36,6 +39,8 @@ export const GROUPS = [
     { key: 'bgAudio', label: 'الفيديو يكمل كصوت', sub: 'لما تقفل الشاشة' },
     { key: 'sponsorSkip', label: 'يتخطى اللي مش غناء', sub: 'المقدمات والكلام في أغاني يوتيوب' },
     { key: 'mixNew', label: 'أغاني جديدة داخل «على ذوقي»' },
+    { key: 'crossfade', label: 'انتقال ناعم بين الأغاني', sub: 'الأغنية تخفت واللي بعدها تدخل عليها', since: '1.9.0', ios: true },
+    { key: 'crossfadeSec', label: 'مدة الانتقال', range: [1, 12, 'ثانية'], needs: 'crossfade', since: '1.9.0', ios: true },
     { key: 'npTint', label: 'لون الغلاف ورا المشغّل' },
     { key: 'npSwipe', label: 'السحب يفتح المشغّل ويسكّره' },
     { key: 'npQueue', label: 'زر قائمة الانتظار' },
@@ -45,6 +50,7 @@ export const GROUPS = [
   { id: 'car', name: 'السيارة', icon: 'radio', items: [
     { key: 'carButtons', label: 'أزرار السيارة والسماعات', opts: [['tracks', 'الأغنية التالية / السابقة'], ['seek', 'تقديم / ترجيع 10 ثواني']] },
     { key: 'voiceFirst', label: 'الفويس والمكالمات أول', sub: 'الأغنية ما ترجعش لين يكمّل الفويس', ios: true },
+    { key: 'quietVoice', label: 'تجربة: السيارة ما تسكتش وقت الفويس', sub: 'لو شاشة السيارة تكتم الصوت لما يبدا الفويس، جرّبه', since: '1.9.0', ios: true },
     { key: 'carLyrics', label: 'الكلمات على شاشة السيارة والقفل', sub: 'للراكب، مش للسايق', ios: true },
     { key: 'carWidget', label: 'ودجت دندنة', sub: 'في CarPlay والشاشة الرئيسية', ios: true },
   ] },

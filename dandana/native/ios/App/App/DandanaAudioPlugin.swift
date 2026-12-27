@@ -165,6 +165,16 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private var widgetSeen = ""
     private var widgetStart: Double = 0
     private var widgetArt: (key: String, data: Data?)?
+    /// One song into the next: how many seconds they share (0: off), and the song on its way out.
+    private var crossfade: Double = 0
+    private var tail: AVPlayer?
+    private var fadeTimer: Timer?
+    private var fadeLength: Double = 0
+    private var fadeDone: Double = 0
+    /// Trial: silence that keeps the car's Bluetooth awake during a voice note.
+    private var quietVoice = false
+    private var quiet: AVAudioPlayer?
+    private var quietTimer: Timer?
 
     // MARK: - lifecycle
 
@@ -256,6 +266,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func stop(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             self.wantPlaying = false
+            self.dropTail()
+            self.endQuiet()
             self.player.pause()
             self.player.replaceCurrentItem(with: nil)
             self.current = nil
@@ -283,6 +295,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             if self.current?.live == true { return call.resolve() }
             self.player.defaultRate = self.rate
             if self.player.rate > 0 { self.player.rate = self.rate }
+            self.tail?.defaultRate = self.rate
+            if let t = self.tail, t.rate > 0 { t.rate = self.rate }
             self.updateNowPlaying()
             self.saveLast()
             call.resolve()
@@ -346,12 +360,18 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     /// carButtons: "tracks" (next/previous) or "seek" (10 seconds forward/back).
     /// voiceFirst: a play command from outside waits while another app talks.
     /// carWidget: the widget shows the song.
+    /// crossfade: seconds one song and the next share (0: off).
+    /// quietVoice: silence goes on playing during a voice note.
     @objc func setOptions(_ call: CAPPluginCall) {
         let lyrics = call.getBool("carLyrics")
         let buttons = call.getString("carButtons")
         let voice = call.getBool("voiceFirst")
         let widget = call.getBool("carWidget")
+        let fade = call.getDouble("crossfade")
+        let hush = call.getBool("quietVoice")
         DispatchQueue.main.async {
+            if let f = fade { self.crossfade = max(0, min(f, 15)) }
+            if let q = hush { self.quietVoice = q; if !q { self.endQuiet() } }
             if let l = lyrics { self.carLyrics = l }
             if let v = voice { self.voiceFirst = v }
             if let w = widget, w != self.widgetOn { self.widgetOn = w; self.updateWidget(force: true) }
@@ -383,6 +403,10 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             "listened": listened,
             "tid": current?.tid ?? NSNull(),
             "lyricLines": lines.count,
+            "fading": tail.map { $0.timeControlStatus == .playing } ?? false,
+            "volume": Double(player.volume),
+            "tailVolume": Double(tail?.volume ?? 0),
+            "quiet": quiet?.isPlaying ?? false,
             "skipButtons": MPRemoteCommandCenter.shared().skipForwardCommand.isEnabled,
             "shownTitle": MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String ?? "",
             "shownArtist": MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtist] as? String ?? ""
@@ -401,7 +425,9 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         return current?.duration ?? 0
     }
 
-    private func start(_ item: Item, autoplay: Bool, startAt: Double) {
+    /// keepTail: the song before is still fading out (crossOver); anything else ends it.
+    private func start(_ item: Item, autoplay: Bool, startAt: Double, keepTail: Bool = false) {
+        if !keepTail { dropTail() }
         current = item
         finished = false
         listened = 0
@@ -489,6 +515,7 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func doPlay() {
         guard let c = current else { return }
+        endQuiet()
         // a sleep timer that ran out while the music was paused (last night) is over
         if let at = sleepAt, Date() >= at { sleepAt = nil }
         wantPlaying = true
@@ -507,19 +534,23 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         player.play()
+        tail?.play()
         updateNowPlaying()
     }
 
     private func doPause() {
         wantPlaying = false
         interruptedWhilePlaying = false
+        endQuiet()
         player.pause()
+        tail?.pause()
         updateNowPlaying()
         savePosition(finished ? 0 : currentTime)
     }
 
-    private func doSeek(_ t: Double) {
+    private func doSeek(_ t: Double, keepTail: Bool = false) {
         guard let c = current, !c.live else { return }
+        if !keepTail { dropTail() }
         let target = max(0, min(t, duration > 0 ? duration - 0.2 : t))
         finished = false
         lastTime = nil
@@ -547,10 +578,11 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
                 player.pause()
                 onEnded()
             } else {
-                doSeek(s.end)
+                doSeek(s.end, keepTail: true)
             }
             return
         }
+        if let left = crossLeft(t) { crossOver(left); return }
         if !lines.isEmpty {
             let i = line(at: t)
             if i != lineIndex {
@@ -606,15 +638,71 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    // MARK: - one song into the next
+
+    /// Time to bring the next song in? → the seconds left of this one.
+    private func crossLeft(_ t: Double) -> Double? {
+        guard crossfade > 0, wantPlaying, player.timeControlStatus == .playing, tail == nil, !repeatOne, !sleepEndOfTrack, !finished,
+              let c = current, !c.live, let n = upcoming.first, !n.live, n.url.isFileURL, duration > 0 else { return nil }
+        // the music may end before the file does (the talk after it is skipped)
+        let end = c.skips.first { $0.end >= duration - 1 }?.start ?? duration
+        let left = (end - t) / Double(max(rate, 0.1))
+        guard left <= crossfade, left > 0.4 else { return nil }
+        // short pieces (a jingle, a voice memo) play one after the other
+        guard end >= crossfade * 2 + 1, n.duration <= 0 || n.duration >= crossfade * 2 + 1 else { return nil }
+        return left
+    }
+
+    /// The next song starts now, on a player of its own, and becomes the current
+    /// one: its name and words are what the car shows from here. The song before
+    /// goes on under it, quieter and quieter.
+    private func crossOver(_ seconds: Double) {
+        let old = player
+        setupPlayer()
+        tail = old
+        player.volume = 0
+        fadeLength = seconds
+        fadeDone = 0
+        advance(dir: "auto", keepTail: true)
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.fadeStep() }
+        RunLoop.main.add(timer, forMode: .common)
+        fadeTimer = timer
+    }
+
+    private func fadeStep() {
+        guard let old = tail else { return dropTail() }
+        // paused, or the new song isn't sounding yet: wait with it
+        guard player.timeControlStatus == .playing else { return }
+        fadeDone += 0.05
+        let p = min(1, fadeDone / max(0.2, fadeLength))
+        // equal power: no dip in the middle
+        player.volume = Float(sin(p * .pi / 2))
+        old.volume = Float(cos(p * .pi / 2))
+        if p >= 1 { dropTail() }
+    }
+
+    private func dropTail() {
+        fadeTimer?.invalidate()
+        fadeTimer = nil
+        if let old = tail {
+            tail = nil
+            old.pause()
+            old.replaceCurrentItem(with: nil)
+        }
+        if player.volume != 1 { player.volume = 1 }
+    }
+
+    // MARK: - next, previous
+
     /// Move to the next song on our own (end of song, or "next" from the car).
-    private func advance(dir: String) {
+    private func advance(dir: String, keepTail: Bool = false) {
         guard let from = current, !upcoming.isEmpty else { return }
         let l = listened
         let next = upcoming.removeFirst()
         history.append(from)
         if history.count > 50 { history.removeFirst(history.count - 50) }
         nowOverride = nil
-        start(next, autoplay: true, startAt: 0)
+        start(next, autoplay: true, startAt: 0, keepTail: keepTail)
         record("advanced", ["key": next.key, "from": from.key, "dir": dir, "listened": l])
     }
 
@@ -1069,10 +1157,12 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 self.emit("interruption", ["state": "began"])
                 self.updateNowPlaying()
+                if self.quietVoice && self.interruptedWhilePlaying { self.startQuiet() }
             } else {
                 let opts = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
                 let short = Date().timeIntervalSince(self.interruptedAt) < 180
                 let resume = self.interruptedWhilePlaying && (opts.contains(.shouldResume) || short)
+                self.endQuiet()
                 self.emit("interruption", ["state": "ended", "resumed": resume])
                 if resume {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.doPlay() }
@@ -1080,6 +1170,63 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
     }
+
+    /// A trial for cars that go mute when the music pauses, and then also mute the
+    /// voice note: silence goes on, mixed under the other app. iOS then sends no
+    /// "ended", so we look for ourselves whether the other app is still talking.
+    private func startQuiet() {
+        guard quiet == nil else { return }
+        let s = AVAudioSession.sharedInstance()
+        do {
+            try s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try s.setActive(true)
+            let p = try AVAudioPlayer(data: Self.silence)
+            p.numberOfLoops = -1
+            guard p.play() else { throw NSError(domain: "dandana", code: 2) }
+            quiet = p
+        } catch {
+            // a phone call, for example: as if the trial were off
+            NSLog("DANDANA silence during the voice note: no (\(error.localizedDescription))")
+            configureSession()
+            return
+        }
+        var calm = 0
+        let began = Date()
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self = self, self.quiet != nil else { return }
+            let talking = self.pretendVoice || s.isOtherAudioPlaying
+            calm = talking ? 0 : calm + 1
+            if Date().timeIntervalSince(began) > 600 { return self.endQuiet() }
+            // two seconds of quiet: the voice note is over
+            guard calm >= 4, Date().timeIntervalSince(began) > 2 else { return }
+            let resume = self.interruptedWhilePlaying
+            self.endQuiet()
+            if resume { self.doPlay() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        quietTimer = timer
+    }
+
+    private func endQuiet() {
+        quietTimer?.invalidate()
+        quietTimer = nil
+        guard let p = quiet else { return }
+        quiet = nil
+        p.stop()
+        configureSession()
+    }
+
+    /// One second of nothing (WAV, 8 kHz).
+    private static let silence: Data = {
+        func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+        let n: UInt32 = 16000
+        var d = Data("RIFF".utf8) + le(36 + n) + Data("WAVEfmt ".utf8)
+        d += le(UInt32(16)) + le(UInt16(1)) + le(UInt16(1))
+        d += le(UInt32(8000)) + le(UInt32(16000)) + le(UInt16(2)) + le(UInt16(16))
+        d += Data("data".utf8) + le(n)
+        d += Data(count: Int(n))
+        return d
+    }()
 
     @objc private func onRouteChange(_ n: Notification) {
         guard let raw = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
@@ -1099,6 +1246,8 @@ public class DandanaAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             let c = self.current
             let t = self.currentTime
             let was = self.wantPlaying
+            self.dropTail()
+            self.endQuiet()
             self.configureSession()
             self.setupPlayer()
             if let c = c { self.start(c, autoplay: was, startAt: c.live ? 0 : t) }

@@ -62,6 +62,20 @@ function row(key, { fresh } = {}) {
       icon: v === S[key] ? 'check' : f.group.icon, label: l, fn: async () => { await lib.setSetting(key, v); val.textContent = now(); },
     })), { title: f.label }) }, ic(f.group.icon), text, val);
   }
+  if (f.range) {
+    const [from, to, unit] = f.range;
+    const val = h('span.muted.set-val', `${S[key]} ${unit}`);
+    const bar = h('input', { type: 'range', min: from, max: to, step: 1, value: S[key], 'aria-label': f.label });
+    bar.addEventListener('input', () => { val.textContent = `${bar.value} ${unit}`; });
+    bar.addEventListener('change', () => lib.setSetting(key, +bar.value));
+    const el = h('div.set-row.ranged', { 'data-key': key }, h('div.set-top', text, val), bar);
+    if (f.needs) {
+      const show = () => { el.hidden = !lib.settings[f.needs]; };
+      show();
+      const off = lib.on('settings', (k) => { if (!el.isConnected && !document.contains(el)) return off(); if (k === f.needs) show(); });
+    }
+    return el;
+  }
   const input = h('input', { type: 'checkbox', checked: !!S[key] });
   input.addEventListener('change', () => lib.setSetting(key, input.checked));
   return h('label.set-row', { 'data-key': key }, text, h('span.switch', input, h('i')));
@@ -70,12 +84,12 @@ function row(key, { fresh } = {}) {
 // ---------------------------------------------------------------- pages
 
 function carPage(p) {
-  p.append(...group(null, row('carButtons'), row('voiceFirst'), row('carLyrics'), row('carWidget')));
+  p.append(...group(null, row('carButtons'), row('voiceFirst'), row('quietVoice'), row('carLyrics'), row('carWidget')));
   if (native.isIOS) p.append(h('p.set-note', 'الودجت: إعدادات الآيفون ← عام ← CarPlay ← سيارتك ← «الأدوات» ← دندنة. يبي iOS 26 أو أحدث.'));
 }
 
 function playPage(p) {
-  p.append(...group(null, ...['resumeLast', 'videoMode', 'bgAudio', 'sponsorSkip', 'mixNew'].map((k) => row(k))));
+  p.append(...group(null, ...['resumeLast', 'crossfade', 'crossfadeSec', 'videoMode', 'bgAudio', 'sponsorSkip', 'mixNew'].map((k) => row(k))));
 }
 
 function lyricsPage(p) {

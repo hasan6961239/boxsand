@@ -194,6 +194,36 @@ export async function run() {
         if (during.playing || !after.playing || !press.playing) throw new Error(JSON.stringify([during.playing, after.playing, press.playing]));
         return 'kept quiet, then played on';
       });
+      await check('silence during a voice note (trial), then the music comes back', async () => {
+        if (!(await native.Audio.pretend({ what: '' })).on) return 'only in test builds';
+        await native.Audio.setOptions({ quietVoice: true });
+        await player.playTracks([made[0]], 0, { shuffle: false });
+        await until((x) => x.playing && x.time > 0.2);
+        await native.Audio.pretend({ what: 'voice' });
+        const during = await until((x) => x.quiet && !x.playing, 2500);
+        await native.Audio.pretend({ what: 'quiet' });
+        const after = await until((x) => x.playing && !x.quiet, 4000);
+        await native.Audio.setOptions({ quietVoice: false });
+        if (!during.quiet || during.playing || !after.playing || after.quiet) throw new Error(JSON.stringify([during.quiet, during.playing, after.quiet, after.playing]));
+        return 'silent, then played on';
+      });
+      await check('one song fades into the next', async () => {
+        await native.Audio.setOptions({ crossfade: 2 });
+        try {
+          await player.playTracks(made, 0, { shuffle: false });
+          await until((x) => x.playing && x.time > 0.3);
+          player.seek(5);
+          const a = await until((x) => x.fading, 4000);
+          const name = await until((x) => x.shownArtist === 'Selftest B' || x.shownTitle === 'Tone 660', 1500);
+          const b = await until((x) => x.fading && x.volume > 0.3 && x.tailVolume < 0.95, 2500);
+          await native.Audio.pause(); await sleep(400);
+          const p = await native.Audio.getState({});
+          await native.Audio.play();
+          const c = await until((x) => !x.fading && x.volume === 1 && x.playing, 4000);
+          if (!a.fading || !b.fading || p.fading || p.playing || c.fading || c.volume !== 1 || !c.playing || player.current.trackId !== made[1]) throw new Error(JSON.stringify([a, b, p, c].map((x) => [x.fading, x.volume, x.tailVolume, x.playing, x.time])));
+          return `both at ${b.tailVolume.toFixed(2)} and ${b.volume.toFixed(2)}, the name changed at once: «${name.shownTitle}»`;
+        } finally { await native.Audio.setOptions({ crossfade: 0 }); }
+      });
       await check('play works again after the last song ended', async () => {
         await player.playTracks([made[1]], 0, { shuffle: false });
         await until((x) => x.playing && x.time > 0.2);

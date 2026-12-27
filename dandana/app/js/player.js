@@ -811,7 +811,7 @@ class Player extends EventTarget {
    */
   applyCarButtons() {
     if (NATIVE) {
-      if (native.Audio.setOptions) native.Audio.setOptions({ carButtons: lib.settings.carButtons, carLyrics: !!lib.settings.carLyrics, voiceFirst: !!lib.settings.voiceFirst, carWidget: !!lib.settings.carWidget }).catch(() => {});
+      if (native.Audio.setOptions) native.Audio.setOptions({ carButtons: lib.settings.carButtons, carLyrics: !!lib.settings.carLyrics, voiceFirst: !!lib.settings.voiceFirst, carWidget: !!lib.settings.carWidget, quietVoice: !!lib.settings.quietVoice, crossfade: lib.settings.crossfade ? +lib.settings.crossfadeSec || 5 : 0 }).catch(() => {});
       return;
     }
     if (!MS) return;
